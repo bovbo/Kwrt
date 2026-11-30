@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: '编译版本：slim=精简(推荐小闪存) / slim_tailscale=精简+Tailscale / full=XiaoHaiSly原版全部功能 / all=三个都编'
+        description: '编译版本：slim=精简含MASQUE(推荐小闪存) / slim_tailscale=精简+MASQUE+Tailscale / full=XiaoHaiSly原版全部功能 / all=三个都编'
         required: true
         default: 'slim'
         type: choice
@@ -116,7 +116,7 @@ jobs:
           cp -r /tmp/hp/hiddify-core package/hiddify-core
           MK=package/hiddify-core/Makefile
 
-          SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
+          SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_masque,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
           case "${{ matrix.mode }}" in
             slim)           sed -i "s|^GO_PKG_TAGS:=.*|GO_PKG_TAGS:=$SLIM|" $MK ;;
             slim_tailscale) sed -i "s|^GO_PKG_TAGS:=.*|GO_PKG_TAGS:=$SLIM,with_tailscale|" $MK ;;
@@ -262,7 +262,7 @@ jobs:
           cat > notes.md <<'EOF'
           XiaoHaiSly/luci-app-homeproxy 配套 hiddify-core，OpenWrt 25.12 SDK（与 Kwrt 25.12 同源工具链）编译，opkg ipk 格式。
 
-          - `_slim`：精简版（去掉 Tor、Naive、OpenVPN、OpenConnect、MASQUE、Tailscale 等大模块），推荐小闪存路由
+          - `_slim`：精简版（保留 MASQUE；去掉 Tor、Naive、OpenVPN、OpenConnect、Tailscale 等大模块），推荐小闪存路由
           - `_slim_tailscale`：精简版 + Tailscale
           - `_full`：XiaoHaiSly 原版全部功能标签
           - 带 `_upx` 的是 UPX 压缩版：占闪存少，但启动时整个程序解压进内存
