@@ -72,6 +72,7 @@ jobs:
           test -f devices/common/.config
           test -f devices/common/diy.sh
           test -f devices/ipq40xx_generic/.config
+          echo 'Using tracked device config: devices/ipq40xx_generic/.config'
 
           git clone --depth 1 --branch "${{ inputs.openwrt_ref }}" "$OPENWRT_REPO" openwrt
 
@@ -110,29 +111,56 @@ jobs:
           cp -rf devices/ipq40xx_generic/. openwrt/
           cp -rf devices openwrt/
           cd openwrt
+
+          # Retain Kwrt's source patches, but replace its all-feeds package
+          # installation with a minimal allowlist. The original commands are
+          # multiline-sensitive: remove them with anchored regexes so no shell
+          # continuation fragments are left behind.
+          python3 - <<'PYDIY'
+          from pathlib import Path
+          import re
+          p = Path('devices/common/diy.sh')
+          src = p.read_text()
+          patterns = [
+              r'(?m)^[ \t]*\./scripts/feeds install -a -p kiddin9 -f[ \t]*$',
+              r'(?m)^[ \t]*\./scripts/feeds install -a[ \t]*$',
+          ]
+          for pattern in patterns:
+              src, count = re.subn(pattern, '# Disabled: device workflow installs a minimal feed allowlist.', src)
+              if count != 1:
+                  raise SystemExit(f'Expected one full-feed install command for {pattern!r}, found {count}')
+
+          # Kwrt injects a large generic DEFAULT_PACKAGES list using a shell
+          # command continued across multiple lines. Remove the complete command,
+          # not just its first line, then rely on devices/ipq40xx_generic/.config.
+          pattern = r'(?ms)^sed -i "s/DEFAULT_PACKAGES:=.*?/" include/target\.mk[ \t]*$'
+          src, count = re.subn(pattern, '# Omitted: all image package selections are maintained in devices/ipq40xx_generic/.config.', src)
+          if count != 1:
+              raise SystemExit(f'Expected one complete Kwrt DEFAULT_PACKAGES injection, found {count}')
+
+          if re.search(r'(?m)^[ \t]*\./scripts/feeds install -a(?:[ \t]|$)', src):
+              raise SystemExit('A full-feed install command remains in the customized diy.sh')
+          p.write_text(src)
+          PYDIY
+
           chmod +x devices/common/diy.sh
           /bin/bash devices/common/diy.sh
 
-          # Overlay the exact Kwrt common and ipq40xx configs, then select only RT-AC42U.
+          if [ -d package/feeds/kiddin9 ] && find package/feeds/kiddin9 -mindepth 1 -maxdepth 1 | grep -q .; then
+            echo 'Unexpected Kiddin9 feed package symlinks after diy.sh; refusing broad Kconfig scan.'
+            find package/feeds/kiddin9 -mindepth 1 -maxdepth 1 -printf '%f\n' | head -80
+            exit 1
+          fi
+
+          # The device-specific .config is the authoritative place for target,
+          # package selection, filesystem and image-size choices. Do not rebuild
+          # that list here in workflow YAML.
           cp -f devices/common/.config .config
           cat devices/ipq40xx_generic/.config >> .config
-          cat >> .config <<'EOF'
-          CONFIG_USE_APK=n
-          CONFIG_SIGNED_PACKAGES=n
-          CONFIG_SIGNATURE_CHECK=n
-          CONFIG_TARGET_MULTI_PROFILE=n
-          CONFIG_TARGET_ALL_PROFILES=n
-          CONFIG_TARGET_DEVICE_ipq40xx_generic_DEVICE_asus_rt-ac42u=y
-          CONFIG_TARGET_ROOTFS_SQUASHFS=y
-          CONFIG_TARGET_ROOTFS_EXT4FS=n
-          CONFIG_TARGET_ROOTFS_TARGZ=n
-          CONFIG_KERNEL_DEBUG_INFO=n
-          CONFIG_KERNEL_DEBUG_INFO_BTF=n
-          CONFIG_PACKAGE_coremark=n
-          CONFIG_PACKAGE_luci-theme-bootstrap=n
-          CONFIG_PACKAGE_luci-nginx=y
-          CONFIG_GOLANG_BUILD_BOOTSTRAP=n
-          EOF
+
+          # This path belongs to the GitHub runner and therefore remains the
+          # only build-time setting injected outside the tracked device config.
+          sed -i '/^CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT=/d' .config
           echo "CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT=\"$(go env GOROOT)\"" >> .config
 
           # Confirm the Kwrt source tree resolves to the exact target kernel.
@@ -144,7 +172,8 @@ jobs:
 
           # Keep a copy of the user's device config and build inputs in the artifact.
           mkdir -p "$GITHUB_WORKSPACE/build-metadata"
-          cp .config "$GITHUB_WORKSPACE/build-metadata/kwrt-base-before-package-selection.config"
+          cp .config "$GITHUB_WORKSPACE/build-metadata/kwrt-merged-before-defconfig.config"
+          cp devices/ipq40xx_generic/.config "$GITHUB_WORKSPACE/build-metadata/device-ipq40xx_generic.config"
           git -C .. rev-parse HEAD > "$GITHUB_WORKSPACE/build-metadata/kwrt-commit.txt"
           git rev-parse HEAD > "$GITHUB_WORKSPACE/build-metadata/openwrt-commit.txt"
 
@@ -164,7 +193,13 @@ jobs:
           grep -q '^GO_VERSION_MAJOR_MINOR:=1\.27$' feeds/packages/lang/golang/golang1.27/Makefile
           grep -q '^GO_VERSION_PATCH:=4$' feeds/packages/lang/golang/golang1.27/Makefile
           ./scripts/feeds update -i packages
-          ./scripts/feeds install -a -p packages -f
+
+          # Install only feed sources referenced by the tracked device config.
+          # Never run scripts/feeds install -a: it creates Kconfig cycles from
+          # unrelated third-party packages and expands the image footprint.
+          ./scripts/feeds install -p packages golang golang1.27 golang-bootstrap jq oniguruma bind libuv liburcu libnghttp2 curl wget
+          ./scripts/feeds install -p luci luci-base luci-compat luci-lib-ipkg luci-app-firewall
+          ./scripts/feeds install -p kiddin9 luci-app-vantage luci-app-vantage-traffic luci-theme-vantage
 
       - name: Import XiaoHaiSly HomeProxy and Hiddify Core packages
         working-directory: openwrt
@@ -450,24 +485,19 @@ jobs:
         working-directory: openwrt
         run: |
           set -euo pipefail
-          cat >> .config <<'EOF'
-          CONFIG_PACKAGE_hiddify-core=y
-          CONFIG_PACKAGE_luci-app-homeproxy=y
-          CONFIG_PACKAGE_luci-theme-vantage=y
-          CONFIG_PACKAGE_luci-app-vantage=y
-          CONFIG_PACKAGE_luci-app-vantage-traffic=y
-          CONFIG_PACKAGE_kmod-tun=y
-          CONFIG_PACKAGE_jq-full=y
-          CONFIG_PACKAGE_bind-dig=y
-          CONFIG_PACKAGE_tcpdump-mini=y
-          CONFIG_PACKAGE_ip-full=y
-          CONFIG_PACKAGE_kmod-inet-diag=y
-          CONFIG_PACKAGE_kmod-nft-queue=y
-          CONFIG_PACKAGE_kmod-nft-tproxy=y
-          CONFIG_PACKAGE_firewall4=y
-          CONFIG_PACKAGE_ca-bundle=y
-          CONFIG_PACKAGE_rpcd=y
-          EOF
+          # Do not append package selections here. Every package toggle must
+          # come from the tracked devices/ipq40xx_generic/.config file.
+          grep -q '^CONFIG_TARGET_DEVICE_ipq40xx_generic_DEVICE_asus_rt-ac42u=y$' .config
+          grep -q '^CONFIG_PACKAGE_hiddify-core=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-homeproxy=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-vantage=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-vantage-traffic=y$' .config
+          grep -q '^CONFIG_PACKAGE_kmod-tun=y$' .config
+          grep -q '^CONFIG_PACKAGE_jq-full=y$' .config
+          grep -q '^CONFIG_PACKAGE_bind-dig=y$' .config
+          grep -q '^CONFIG_PACKAGE_tcpdump-mini=y$' .config
+          grep -q '^CONFIG_PACKAGE_ip-full=y$' .config
           make defconfig
 
           grep -q '^CONFIG_USE_APK=n$' .config
@@ -475,7 +505,7 @@ jobs:
           ARCH_PKG=$(sed -n 's/^CONFIG_TARGET_ARCH_PACKAGES="\(.*\)"$/\1/p' .config)
           echo "Target package architecture: $ARCH_PKG"
           test "$ARCH_PKG" = 'arm_cortex-a7_neon-vfpv4'
-          for p in hiddify-core luci-app-homeproxy luci-theme-vantage luci-app-vantage luci-app-vantage-traffic kmod-tun jq-full bind-dig tcpdump-mini ip-full; do
+          for p in hiddify-core luci-app-homeproxy luci-theme-vantage luci-app-vantage luci-app-vantage-traffic luci-app-firewall kmod-tun jq-full bind-dig tcpdump-mini ip-full; do
             grep -q "^CONFIG_PACKAGE_${p}=y$" .config || { echo "Package not selected: $p"; exit 1; }
           done
 
@@ -487,6 +517,7 @@ jobs:
           done
 
           cp .config "$GITHUB_WORKSPACE/build-metadata/final.config"
+          cp devices/ipq40xx_generic/.config "$GITHUB_WORKSPACE/build-metadata/device-ipq40xx_generic.config"
           grep -E '^(CONFIG_TARGET_DEVICE|CONFIG_PACKAGE_(hiddify-core|luci-app-homeproxy|luci-theme-vantage|luci-app-vantage|kmod-tun|jq-full|bind-dig|tcpdump-mini|ip-full))=' .config > "$GITHUB_WORKSPACE/build-metadata/selected-packages.txt"
           printf 'Kernel: %s\nDevice: %s\nHiddify: %s\n' "$EXPECTED_KERNEL" "$EXPECTED_DEVICE" "${{ inputs.hiddify_ref }}" > "$GITHUB_WORKSPACE/build-metadata/build-target.txt"
 
@@ -521,7 +552,7 @@ jobs:
           MANIFEST=$(find "$OUT_DIR" -maxdepth 1 -type f -name '*asus_rt-ac42u*manifest' | head -n1)
           test -n "$MANIFEST" || MANIFEST=$(find "$OUT_DIR" -maxdepth 1 -type f -name '*.manifest' | head -n1)
           test -n "$MANIFEST"
-          for p in hiddify-core luci-app-homeproxy luci-theme-vantage luci-app-vantage luci-app-vantage-traffic kmod-tun jq-full bind-dig tcpdump-mini ip-full; do
+          for p in hiddify-core luci-app-homeproxy luci-theme-vantage luci-app-vantage luci-app-vantage-traffic luci-app-firewall kmod-tun jq-full bind-dig tcpdump-mini ip-full; do
             grep -q "^${p} " "$MANIFEST" || { echo "Manifest missing: $p"; exit 1; }
           done
 
@@ -554,6 +585,7 @@ jobs:
             out/*
             build-metadata/kwrt-commit.txt
             build-metadata/openwrt-commit.txt
+            build-metadata/device-ipq40xx_generic.config
             build-metadata/hiddify-binary-file.txt
             build-metadata/build.log
           retention-days: 30
