@@ -6,7 +6,8 @@ on:
       - 25.12
     paths:
       - '.github/workflows/build-kwrt-homeproxy-firmware.yml'
-      - 'devices/ipq40xx_generic/patches/disable-nf-conntrack-chain-events.patch'
+      - 'devices/ipq40xx_generic/**'
+      - 'devices/common/**'
   workflow_dispatch:
     inputs:
       openwrt_ref:
@@ -153,6 +154,14 @@ jobs:
 
           chmod +x devices/common/diy.sh
           /bin/bash devices/common/diy.sh
+
+          # Apply the RT-AC42U device overlay as well as the shared Kwrt overlay.
+          # This fetches the device's 896 MHz IPQ4019 OPP / clock-table patch.
+          test -f devices/ipq40xx_generic/diy.sh
+          /bin/bash devices/ipq40xx_generic/diy.sh
+          CPU_PATCH=target/linux/ipq40xx/patches-6.12/991-ipq40xx-unlock-cpu-frequency.patch
+          test -s "$CPU_PATCH"
+          grep -Fq 'Subject: [PATCH] ipq40xx: improve CPU clock' "$CPU_PATCH"
 
           # Pin the Qualcomm conntrack chain-event Kconfig option to its default-off value.
           KERNEL_CONFIG=target/linux/generic/config-6.12
@@ -498,6 +507,25 @@ jobs:
           PY
           chmod 755 files/etc/uci-defaults/99-rt-ac42u-firstboot
 
+          # Install the tracked HomeProxy customization layer into the rootfs.
+          # Its uci-default runs after packages are unpacked, so all upstream
+          # HomeProxy files exist before the patcher performs its anchor checks.
+          HP_LAYER_SRC="devices/ipq40xx_generic/homeproxy-ui-layer.sh"
+          HP_LAYER_DST="files/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"
+          test -s "$HP_LAYER_SRC"
+          install -D -m 0755 "$HP_LAYER_SRC" "$HP_LAYER_DST"
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/98-homeproxy-ui-layer <<'HP_LAYER_EOF'
+          #!/bin/sh
+          set -eu
+          LAYER=/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh
+          test -x "$LAYER"
+          "$LAYER" install
+          HP_LAYER_EOF
+          chmod 0755 files/etc/uci-defaults/98-homeproxy-ui-layer
+          grep -Fq 'homeproxy-ui-layer.sh install' files/etc/uci-defaults/98-homeproxy-ui-layer
+          sha256sum "$HP_LAYER_SRC" > "$GITHUB_WORKSPACE/build-metadata/homeproxy-ui-layer.sha256"
+
       - name: Configure single-device firmware and verify packages
         working-directory: openwrt
         run: |
@@ -516,6 +544,9 @@ jobs:
           grep -q '^CONFIG_PACKAGE_tcpdump-mini=y$' .config
           grep -q '^CONFIG_PACKAGE_ip-full=y$' .config
           grep -q '^CONFIG_PACKAGE_unzip=y$' .config
+          test -x files/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh
+          test -x files/etc/uci-defaults/98-homeproxy-ui-layer
+          grep -Fq 'homeproxy-ui-layer.sh install' files/etc/uci-defaults/98-homeproxy-ui-layer
           make defconfig
 
           # Kconfig writes disabled bools as '# CONFIG_USE_APK is not set',
@@ -615,6 +646,7 @@ jobs:
           name: Kwrt-RT-AC42U-HomeProxy-Hiddify-Vantage
           path: |
             out/*
+            build-metadata/homeproxy-ui-layer.sha256
             build-metadata/kwrt-commit.txt
             build-metadata/openwrt-commit.txt
             build-metadata/device-ipq40xx_generic.config
