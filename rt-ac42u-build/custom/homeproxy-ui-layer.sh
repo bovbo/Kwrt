@@ -680,6 +680,347 @@ __HP_PAYLOAD_HOMEPROXY_URLTEST_SELECTOR_JS__
 'require uci';
 'require ui';
 'require dom';
+'require rpc';
+
+/* HP_IMPORT_SUB_FIX_V1 HP_IMPORT_SUB_FIX_V2: import share links / subscription update robustness */
+const hpCallUciCommit = rpc.declare({ object: 'uci', method: 'commit', params: [ 'config' ], reject: true });
+let hpCurrentMap = null;
+const HP_NOTICE_KEY = 'hp-node-notice';
+
+function hpErrText(err) {
+  if (!err) return '未知错误';
+  if (typeof err === 'string') return err;
+  return err.message || String(err);
+}
+
+/* Persist pending UI edits (e.g. a just-typed subscription URL) and commit them, because the
+   background updater only reads the committed /etc/config/homeproxy. Only the options of the
+   subscription section are parsed: map.save() would parse and re-render every node grid, which
+   froze the browser for tens of seconds with a few hundred nodes. */
+function hpParseSubscriptionOptions() {
+  const map = hpCurrentMap;
+  if (!map || !Array.isArray(map.children)) return Promise.resolve();
+  const sec = map.children.filter((c) => c && c.section === 'subscription')[0];
+  if (!sec || !Array.isArray(sec.children)) return Promise.resolve();
+  const tasks = [];
+  for (const opt of sec.children) {
+    if (!opt || opt.subsection || opt instanceof form.Button || typeof opt.parse !== 'function') continue;
+    try { tasks.push(Promise.resolve(opt.parse('subscription'))); } catch (e) { tasks.push(Promise.reject(e)); }
+  }
+  return Promise.all(tasks);
+}
+
+function hpCommitConfig() {
+  return hpParseSubscriptionOptions().catch((err) => {
+    throw new Error('页面上有字段未通过校验（比如订阅地址格式不对），请先修正：' + hpErrText(err));
+  }).then(() => uci.save()).then(() => hpCallUciCommit('homeproxy')).catch((err) => {
+    if (err && /未通过校验/.test(err.message || '')) throw err;
+    throw new Error('写入配置失败：' + hpErrText(err));
+  }).then(() => L.resolveDefault(fs.exec('/etc/homeproxy/scripts/update_subscription_schedule.sh'), null)).then(() => {
+    try { return Promise.resolve(ui.changes.init()).catch(() => null); } catch (e) { return null; }
+  });
+}
+
+/* Toasts pinned to the bottom-right of the viewport: visible wherever the page is scrolled. */
+function hpToastBox() {
+  let box = document.getElementById('hp-toast-box');
+  if (!box) {
+    box = E('div', { id: 'hp-toast-box', style: 'position:fixed;right:18px;bottom:18px;z-index:30000;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(480px,calc(100vw - 36px));max-height:70vh;overflow:auto;pointer-events:none' });
+    document.body.appendChild(box);
+  }
+  /* Stay above the sticky 保存/应用/复位 bar so it remains clickable. */
+  const bar = document.querySelector('.cbi-page-actions');
+  if (bar) {
+    const r = bar.getBoundingClientRect();
+    const fixed = /fixed|sticky/.test(getComputedStyle(bar).position) && r.top < window.innerHeight && r.bottom > 0;
+    box.style.bottom = (fixed ? Math.max(18, Math.round(window.innerHeight - r.top) + 10) : 18) + 'px';
+  }
+  return box;
+}
+
+const HP_TOAST_COLORS = { info: '#1a73e8', done: '#1e8e3e', error: '#d93025' };
+
+function hpNotify(content, kind, timeout) {
+  const text = (content && content.textContent != null) ? content.textContent : String(content == null ? '' : content);
+  if (!kind) kind = /失败|错误|超时|无法/.test(text) ? 'error' : 'info';
+  const body = E('div', { style: 'flex:1;min-width:0;white-space:pre-wrap;word-break:break-word' }, [ content ]);
+  const toast = E('div', { class: 'hp-toast', style: 'pointer-events:auto;display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:12px;box-shadow:0 8px 28px rgba(0,40,90,.28);background:rgba(255,255,255,.98);color:#0b2545;font-size:13px;line-height:1.55;font-weight:600;border-left:5px solid ' + HP_TOAST_COLORS[kind] });
+  const close = E('button', { type: 'button', title: '关闭', style: 'flex:none;border:0;background:transparent;font-size:18px;line-height:1;cursor:pointer;color:#5f6b7a;padding:0 2px', click: () => toast.remove() }, '×');
+  toast.appendChild(body);
+  toast.appendChild(close);
+  hpToastBox().appendChild(toast);
+  if (timeout === undefined) timeout = kind === 'error' ? 0 : 12000;
+  let timer = timeout ? setTimeout(() => toast.remove(), timeout) : null;
+  return {
+    toast,
+    update(newContent, newKind, newTimeout) {
+      body.textContent = '';
+      body.appendChild(typeof newContent === 'string' ? document.createTextNode(newContent) : newContent);
+      if (newKind) toast.style.borderLeftColor = HP_TOAST_COLORS[newKind] || HP_TOAST_COLORS.info;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (newTimeout) timer = setTimeout(() => toast.remove(), newTimeout);
+    }
+  };
+}
+
+/* Status line directly under the button that was clicked. */
+function hpInline(btn) {
+  if (!btn || !btn.closest) return null;
+  const field = btn.closest('.cbi-value-field') || btn.parentNode;
+  if (!field) return null;
+  let line = field.querySelector('.hp-inline-status');
+  if (!line) {
+    line = E('div', { class: 'hp-inline-status', style: 'margin-top:6px;font-size:13px;font-weight:700;white-space:pre-wrap;word-break:break-word' });
+    field.appendChild(line);
+  }
+  return line;
+}
+
+/* Turn updater log lines into short Chinese explanations. */
+function hpHumanize(line) {
+  line = String(line || '').replace(/^.*\[SUBSCRIBE\]\s*/, '').trim();
+  if (!line) return '';
+  let m = line.match(/^(.*?)Failed to fetch resources from (\S+):\s+(.*)$/);
+  if (m) m = [ m[0], m[2], m[3], m[1] ];
+  if (m) {
+    let host = m[1];
+    try { host = new URL(m[1]).hostname; } catch (e) { }
+    const d = m[2];
+    let why = '连接失败';
+    if (/exit status 4\b/.test(d)) why = '直连不通（网络/DNS 被阻断或超时）';
+    else if (/exit status 5\b/.test(d)) why = 'SSL 证书校验失败';
+    else if (/exit status 8\b/.test(d)) why = '服务器返回错误（地址失效或需要 token）';
+    else if (/exit status 6\b/.test(d)) why = '需要认证';
+    if (/127\.0\.0\.1:5330|over proxy 127\.0\.0\.1/.test(d)) why += '；走本地代理也失败（HomeProxy 未运行或代理节点不可用）';
+    return (m[3] || '') + '拉取失败 ' + host + '：' + why;
+  }
+  if ((m = line.match(/^Successfully fetched (\d+) nodes of total (\d+) from (\S+?)\.?$/))) {
+    let host = m[3];
+    try { host = new URL(m[3]).hostname; } catch (e) { }
+    return '已获取 ' + host + '：' + m[1] + ' 个节点（原始 ' + m[2] + ' 条）';
+  }
+  if ((m = line.match(/^(\d+) nodes added, (\d+) removed, (\d+) modified/))) return '新增 ' + m[1] + '，删除 ' + m[2] + '，修改 ' + m[3];
+  if (/no valid node found/i.test(line)) return '没有拿到可用节点，原有节点已保留';
+  if (/^Successfully updated subscriptions/.test(line)) return '订阅更新完成';
+  if (/^Restarting service/.test(line)) return '正在重启 HomeProxy…';
+  if ((m = line.match(/^Direct fetch failed .*retrying/))) return '直连失败，1.5 秒后重试…';
+  if ((m = line.match(/^Direct retry failed .*local mixed proxy/))) return '直连重试失败，改走本地代理…';
+  if ((m = line.match(/^Adding node: (.*)\.$/))) return '新增节点：' + m[1];
+  if ((m = line.match(/^Removing node: (.*)\.$/))) return '移除节点：' + m[1];
+  if ((m = line.match(/^Skipping duplicate endpoint.*: (.*)\.$/))) return '跳过重复节点：' + m[1];
+  if ((m = line.match(/^Skipping blacklist node: (.*)\.$/))) return '按关键词过滤：' + m[1];
+  if ((m = line.match(/^Skipping endpoint already owned by another subscription: (.*?)\.?$/))) return '与其他订阅重复，跳过：' + m[1];
+  return line;
+}
+
+function hpHumanizeAll(text) {
+  return String(text || '').split('\n').map(hpHumanize).filter(Boolean)
+    .filter((v, i, a) => a.indexOf(v) === i).join('\n');
+}
+
+function hpSetInline(line, text, kind) {
+  if (!line) return;
+  line.textContent = text;
+  line.style.color = HP_TOAST_COLORS[kind] || HP_TOAST_COLORS.info;
+}
+
+function hpQueueNotice(text) {
+  try { sessionStorage.setItem(HP_NOTICE_KEY, text); } catch (e) { }
+}
+
+function hpShowQueuedNotice() {
+  let text = null;
+  try { text = sessionStorage.getItem(HP_NOTICE_KEY); sessionStorage.removeItem(HP_NOTICE_KEY); } catch (e) { }
+  if (text)
+    hpNotify(text, /失败|无法解析/.test(text) ? 'error' : 'done', 20000);
+}
+
+/* Split pasted text into share links: one per line, several per line separated by
+   whitespace, or a base64-encoded subscription blob. Raw spaces inside a #label are kept. */
+function hpSplitLinks(text) {
+  const raw = String(text || '').replace(/^\uFEFF/, '').trim();
+  if (!raw) return [];
+  const scheme = /[a-z][a-z0-9+.-]*:\/\//i;
+  let lines = raw.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.some((l) => scheme.test(l))) {
+    try {
+      let b = raw.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+      while (b.length % 4) b += '=';
+      const bin = atob(b);
+      const decoded = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+      if (scheme.test(decoded))
+        lines = decoded.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean);
+    } catch (e) { }
+  }
+  const out = [];
+  for (const line of lines)
+    for (const part of line.split(/\s+(?=[a-z][a-z0-9+.-]*:\/\/)/i))
+      if (part.trim()) out.push(part.trim());
+  return out.filter((v, i, a) => a.indexOf(v) === i);
+}
+
+/* A literal '%' or broken escape in the #label made decodeURIComponent() throw and
+   silently abort the whole import in the original handler. */
+function hpSanitizeLink(link) {
+  const i = link.indexOf('#');
+  if (i < 0) return link;
+  const frag = link.slice(i + 1);
+  try { decodeURIComponent(frag); return link; } catch (e) { }
+  return link.slice(0, i + 1) + encodeURIComponent(frag);
+}
+
+function hpNodeKey(c) {
+  return [ c.type, c.address, c.port, c.uuid || c.password || '', c.ws_path || c.http_path || c.grpc_servicename || '',
+    c.ws_host || c.httpupgrade_host || '', c.tls_sni || '' ].map((v) => Array.isArray(v) ? v.join(',') : (v == null ? '' : String(v))).join('|');
+}
+
+function installLinkImport(ss, config, features, parseShareLink, md5) {
+  ss.handleLinkImport = function() {
+    const textarea = new ui.Textarea('', { rows: 10, placeholder: 'vless://…  vmess://…  ss://…  trojan://…  hysteria2://…（每行一条，也可粘贴 base64 订阅内容）' });
+    const status = E('div', { class: 'hp-import-status', style: 'margin:.6em 0;white-space:pre-wrap;font-weight:600' });
+    const setStatus = (text, bad) => {
+      status.textContent = text || '';
+      status.style.color = bad ? '#d93025' : '';
+    };
+    let busy = false;
+
+    const doImport = () => {
+      if (busy) return;
+      const links = hpSplitLinks(textarea.getValue());
+      if (!links.length) {
+        setStatus('没有输入内容。', true);
+        return;
+      }
+      busy = true;
+      setStatus('正在解析 ' + links.length + ' 条链接…');
+      const allowInsecure = uci.get(config, 'subscription', 'allow_insecure');
+      const packetEncoding = uci.get(config, 'subscription', 'packet_encoding');
+      const existingKeys = new Set();
+      uci.sections(config, 'node', (n) => existingKeys.add(hpNodeKey(n)));
+      let added = 0, duplicate = 0;
+      const failed = [];
+
+      links.forEach((link, idx) => {
+        let cfg = null;
+        try {
+          cfg = parseShareLink(hpSanitizeLink(link), features);
+        } catch (e) {
+          failed.push('#' + (idx + 1) + ' ' + link.slice(0, 48) + '…：' + hpErrText(e));
+          return;
+        }
+        if (!cfg) {
+          failed.push('#' + (idx + 1) + ' ' + link.slice(0, 48) + '…：不支持的协议或格式');
+          return;
+        }
+        if (!cfg.label) cfg.label = (cfg.address || 'node') + ':' + (cfg.port || '');
+        if (cfg.tls === '1' && allowInsecure === '1') cfg.tls_insecure = '1';
+        if ([ 'vless', 'vmess' ].includes(cfg.type)) cfg.packet_encoding = packetEncoding;
+        const key = hpNodeKey(cfg);
+        if (existingKeys.has(key)) { duplicate++; return; }
+        /* Same label used to overwrite an existing node (md5(label) collision): suffix it instead. */
+        const base = cfg.label;
+        let n = 2, sid = md5(cfg.label);
+        while (uci.get(config, sid)) {
+          cfg.label = base + ' (' + (n++) + ')';
+          sid = md5(cfg.label);
+        }
+        sid = uci.add(config, 'node', sid);
+        Object.keys(cfg).forEach((k) => {
+          if (cfg[k] != null && cfg[k] !== '') uci.set(config, sid, k, cfg[k]);
+        });
+        existingKeys.add(key);
+        added++;
+      });
+
+      const summary = '新增 ' + added + ' 个节点' + (duplicate ? '，跳过重复 ' + duplicate + ' 个' : '') +
+        (failed.length ? '，无法解析 ' + failed.length + ' 条' : '') + '（共 ' + links.length + ' 条）。';
+      const failText = failed.length ? '\n' + failed.slice(0, 8).join('\n') + (failed.length > 8 ? '\n…' : '') : '';
+      if (!added) {
+        busy = false;
+        setStatus((duplicate && !failed.length ? '这些节点都已存在，没有新增。' : '没有可导入的节点：') + summary + failText, !duplicate || failed.length);
+        return;
+      }
+      setStatus(summary + '\n正在保存到路由器…');
+      return hpCommitConfig(false).then(() => {
+        setStatus(summary + '\n已保存，正在刷新页面…');
+        hpQueueNotice('导入分享链接：' + summary + failText);
+        location.reload();
+      }).catch((err) => {
+        busy = false;
+        console.error('[homeproxy-ui] import', err);
+        setStatus('导入失败：' + hpErrText(err) + '\n' + summary + failText, true);
+      });
+    };
+
+    ui.showModal(_('Import share links'), [
+      E('p', _('Support Hysteria, Shadowsocks, Trojan, v2rayN (VMess), and XTLS (VLESS) online configuration delivery standard.')),
+      textarea.render(),
+      status,
+      E('div', { class: 'right' }, [
+        E('button', { class: 'btn', click: ui.hideModal }, [ _('Cancel') ]), ' ',
+        E('button', { class: 'btn cbi-button-action', click: ui.createHandlerFn(this, doImport) }, [ _('Import') ])
+      ])
+    ]);
+  };
+}
+
+function hpReadLastLogLine(skip) {
+  return L.resolveDefault(fs.read('/var/run/homeproxy/homeproxy.log'), '').then((log) => {
+    const lines = String(log || '').trim().split('\n').slice(skip || 0).filter((l) => l.indexOf('[SUBSCRIBE]') >= 0);
+    return lines.length ? lines[lines.length - 1].replace(/^.*\[SUBSCRIBE\]\s*/, '') : '';
+  });
+}
+
+const HP_ACTIVE_NOTES = {};
+
+/* Returns true (and flashes the existing toast) when this job is already running. */
+function hpAlreadyRunning(title) {
+  const n = HP_ACTIVE_NOTES[title];
+  if (!n || !n.toast.toast.isConnected) return false;
+  const el = n.toast.toast;
+  el.animate && el.animate([ { transform: 'scale(1)' }, { transform: 'scale(1.04)' }, { transform: 'scale(1)' } ], { duration: 350 });
+  if (!el.parentNode) hpToastBox().appendChild(el);
+  return true;
+}
+
+function hpReloadButton() {
+  return E('button', { type: 'button', class: 'btn cbi-button cbi-button-apply', style: 'margin-top:6px', click: () => location.reload() }, '刷新页面查看新节点');
+}
+
+function hpProgressNote(title, anchor) {
+  const toast = hpNotify(title + '：正在保存并提交…', 'info', 0);
+  const inline = hpInline(anchor);
+  hpSetInline(inline, '正在保存并提交…', 'info');
+  const t0 = Date.now();
+  const note = { skip: 0, toast };
+  HP_ACTIVE_NOTES[title] = note;
+  if (anchor && anchor.classList) anchor.classList.add('spinning');
+  L.resolveDefault(fs.read('/var/run/homeproxy/homeproxy.log'), '').then((log) => {
+    note.skip = String(log || '').trim().split('\n').length;
+  });
+  return Object.assign(note, {
+    log: () => hpReadLastLogLine(note.skip),
+    set: (state, extra) => {
+      const sec = Math.round((Date.now() - t0) / 1000);
+      const t = state + '（已用 ' + sec + ' 秒）' + (extra ? ' — ' + hpHumanize(extra) : '');
+      toast.update(title + '：' + t, 'info');
+      hpSetInline(inline, t, 'info');
+    },
+    done: (text, kind, offerReload) => {
+      kind = kind || (/失败|超时/.test(text) ? 'error' : 'done');
+      text = hpHumanizeAll(text);
+      if (HP_ACTIVE_NOTES[title] === note) delete HP_ACTIVE_NOTES[title];
+      if (anchor && anchor.classList) anchor.classList.remove('spinning');
+      if (offerReload) {
+        toast.update(E('div', {}, [ E('div', {}, title + '：' + text), hpReloadButton() ]), kind, 0);
+        if (inline) { hpSetInline(inline, text, kind); inline.appendChild(E('div', {}, hpReloadButton())); }
+      } else {
+        toast.update(title + '：' + text, kind, kind === 'error' ? 0 : 15000);
+        hpSetInline(inline, text, kind);
+      }
+    }
+  });
+}
 
 function addSubscriptionControls(section, subinfo) {
   window.__hpSubInfo = (subinfo || []).map((i) => ({ hash: i.hash, title: i.title }));
@@ -694,16 +1035,19 @@ function addSubscriptionControls(section, subinfo) {
       });
       return '只更新此订阅（当前 ' + count + ' 个节点）';
     };
-    update.onclick = function() {
-      return fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ info.hash ]).then((res) => {
+    update.onclick = function(ev) {
+      const anchor = (ev && (ev.currentTarget || ev.target)) || document.activeElement;
+      if (hpAlreadyRunning('订阅「' + info.title + '」')) return;
+      const note = hpProgressNote('订阅「' + info.title + '」', anchor);
+      return hpCommitConfig().then(() =>
+        fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ info.hash ])).then((res) => {
         if (res.code !== 0) {
-          ui.addNotification(null, E('p', '启动订阅更新失败：' + (res.stderr || res.stdout || '未知错误')));
+          note.done('启动失败：' + (res.stderr || res.stdout || '未知错误'), 'error');
           return;
         }
-        ui.addNotification(null, E('p', '已加入后台更新队列：「' + info.title + '」更新；页面可继续操作，完成后会单独通知结果。'));
-        watchUpdate(info.hash, info.title);
+        watchUpdate(info.hash, info.title, note);
       }).catch((err) => {
-        ui.addNotification(null, E('p', '启动订阅更新失败：' + err));
+        note.done('启动失败：' + hpErrText(err), 'error');
       });
     };
 
@@ -741,20 +1085,21 @@ function addSubscriptionControls(section, subinfo) {
   }
 }
 
-function waitForUpdate(hash) {
+function waitForUpdate(hash, note) {
   return new Promise((resolve, reject) => {
     let attempts = 0;
     const poll = () => fs.exec_direct('/etc/homeproxy/scripts/subscription_update_status.sh', [ hash ]).then((res) => {
       const output = String(res.stdout || '').trim();
       const state = output.split('\n')[0] || '';
-      if (state === 'running') {
-        if (attempts++ < 180) return setTimeout(poll, 2000);
-        return reject(new Error('订阅更新状态等待超时'));
+      if (state === 'running' || state === 'queued' || state === 'idle') {
+        if (note) note.log().then((l) => note.set(state === 'queued' ? '排队中' : '更新中', l));
+        if (attempts++ < 900) return setTimeout(poll, 2000);
+        return reject(new Error('订阅更新状态等待超时（后台任务可能仍在运行）'));
       }
       if (state === 'done') return resolve(output);
       if (state === 'busy') return reject(new Error('另一个订阅正在更新'));
       if (state === 'error') return reject(new Error(output.split('\n').slice(1).join(' ')));
-      if (attempts++ >= 180) return reject(new Error('订阅更新状态等待超时'));
+      if (attempts++ >= 900) return reject(new Error('订阅更新状态等待超时'));
       setTimeout(poll, 2000);
     }).catch(reject);
     setTimeout(poll, 1200);
@@ -762,44 +1107,52 @@ function waitForUpdate(hash) {
 }
 
 function startAllUpdate() {
-  return fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ 'all' ]).then((res) => {
+  if (hpAlreadyRunning('更新全部订阅')) return Promise.resolve();
+  const note = hpProgressNote('更新全部订阅', document.activeElement);
+  return hpCommitConfig().then(() => {
+    return fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ 'all' ]);
+  }).then((res) => {
     if (res.code !== 0) throw new Error(res.stderr || res.stdout || '无法启动后台更新');
-    return waitForUpdate('all');
+    return waitForUpdate('all', note);
+  }).then((out) => {
+    const summary = String(out || '').split('\n').slice(1).filter(Boolean).join('\n');
+    if (note) note.done('完成。' + (summary ? '\n' + summary : ''), 'done', true);
+    return out;
+  }, (err) => {
+    if (note) note.done('失败：' + hpErrText(err));
+    throw err;
   });
 }
 
-function watchUpdate(hash, title) {
+function watchUpdate(hash, title, note) {
   let attempts = 0;
+  note = note || hpProgressNote('订阅「' + title + '」');
   const poll = () => {
     fs.exec_direct('/etc/homeproxy/scripts/subscription_update_status.sh', [ hash ]).then((res) => {
       const output = String(res.stdout || '').trim();
       const lines = output.split('\n');
       const state = lines.shift() || '';
-      if (state === 'running' || state === 'idle') {
-        if (attempts++ < 180) setTimeout(poll, 2000);
-        else ui.addNotification(null, E('p', '订阅更新状态等待超时；后台任务可能仍在运行。'));
+      if (state === 'running' || state === 'idle' || state === 'queued') {
+        note.log().then((l) => note.set(state === 'queued' ? '排队中' : '更新中', l));
+        if (attempts++ < 450) setTimeout(poll, 2000);
+        else note.done('状态等待超时；后台任务可能仍在运行。');
         return;
       }
       if (state === 'done') {
-        const summary = lines.filter(Boolean).join('\n');
-        const box = E('div', {}, [
-          E('p', {}, '订阅「' + title + '」更新完成。'),
-          summary ? E('pre', { style: 'white-space:pre-wrap;max-height:14em;overflow:auto' }, summary) : ''
-        ]);
-        ui.addNotification(null, box);
-        setTimeout(() => location.reload(), 1500);
+        const summary = lines.filter(Boolean).map((l) => l.replace(/^.*\[SUBSCRIBE\]\s*/, '')).slice(-4).join('\n');
+        note.done('完成。' + (summary ? '\n' + summary : ''), 'done', true);
       } else if (state === 'error') {
-        ui.addNotification(null, E('p', '订阅「' + title + '」更新失败：' + lines.join(' ')));
+        note.done('失败：' + lines.map((l) => l.replace(/^.*\[SUBSCRIBE\]\s*/, '')).filter(Boolean).slice(-3).join('\n'), 'error');
       } else if (state === 'busy') {
-        ui.addNotification(null, E('p', '另一个订阅正在更新，请稍后再试。'));
+        note.done('另一个订阅正在更新，请稍后再试。', 'error');
       } else if (attempts++ < 180) {
         setTimeout(poll, 2000);
       } else {
-        ui.addNotification(null, E('p', '订阅更新状态等待超时；后台任务可能仍在运行。'));
+        note.done('订阅更新状态等待超时；后台任务可能仍在运行。', 'error');
       }
     }).catch((err) => {
       if (attempts++ < 180) setTimeout(poll, 2000);
-      else ui.addNotification(null, E('p', '读取订阅更新状态失败：' + err));
+      else note.done('读取订阅更新状态失败：' + err, 'error');
     });
   };
   setTimeout(poll, 1200);
@@ -1048,7 +1401,7 @@ function attachBatchSelector(root, config, map) {
     if (!ids.length || !confirm('确定删除选中的 ' + ids.length + ' 个节点？')) return;
     for (const id of ids) uci.remove(config, id);
     map.save(null, true).then(() => ui.changes.apply(true)).catch((err) => {
-      ui.addNotification(null, E('p', '批量删除失败：' + err));
+      hpNotify(E('p', '批量删除失败：' + err));
     });
   }, 'cbi-button-reset');
   bar.appendChild(count);
@@ -1060,6 +1413,8 @@ function attachBatchSelector(root, config, map) {
 
 function attach(root, config, map) {
   if (!root) return;
+  if (map) hpCurrentMap = map;
+  hpShowQueuedNotice();
   if (map && !map._hpSubscriptionSchedulerWrapped) {
     const originalSave = map.save;
     map.save = function(cb, silent) {
@@ -1101,7 +1456,7 @@ function attach(root, config, map) {
   attachBatchSelector(root, config, map);
 }
 
-return baseclass.extend({ addSubscriptionControls, attach, startAllUpdate });
+return baseclass.extend({ addSubscriptionControls, attach, startAllUpdate, installLinkImport });
 __HP_PAYLOAD_HOMEPROXY_NODE_EXTRAS_JS__
   cat > "$WORK/generator-insert.txt" <<'__HP_PAYLOAD_GENERATOR_INSERT_TXT__'
 const hp_selector_enabled = uci.get(uciconfig, ucimain, 'hp_urltest_selector_enabled') === '1';
@@ -1207,8 +1562,14 @@ if [ "$HASH" = all ]; then
 else
   printf '%s\n' "$HASH" > "$MARKER"
 fi
-/etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
+# HP_UPDATE_WATCHDOG: a hung fetch/restart must not block the queue forever.
+if command -v timeout >/dev/null 2>&1; then
+  timeout -k 10 900 /etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
+else
+  /etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
+fi
 RC=$?
+[ "$RC" != 124 ] && [ "$RC" != 137 ] || echo "FATAL ERROR: 订阅更新超过 15 分钟，已强制终止（多半是网络/DNS 卡住）。" >> "$OUT"
 SUMMARY=$(tail -n +$((BEFORE_LINES + 1)) "$RUN_DIR/homeproxy.log" 2>/dev/null | grep -E 'Successfully fetched|No valid node found|Failed to fetch|Adding node:|Removing node:|Successfully updated|FATAL ERROR|Failed to update' | tail -n 12)
 if [ "$RC" -eq 0 ] && ! printf '%s\n' "$SUMMARY" | grep -Eq 'FATAL ERROR|Failed to update subscriptions'; then
   {
@@ -1676,7 +2037,17 @@ patch_exec_acl() {
 
 subscription_layer_extend() {
   if [ -d /var/run/homeproxy/subscription-update.lock ] || [ -d /var/run/homeproxy/subscription-update.worker.lock ] || [ -s /var/run/homeproxy/subscription-update.queue ]; then
-    fail '订阅更新任务正在运行或排队；请等队列清空后再安装维护层升级'
+    # HP_STALE_QUEUE_HEAL: a lock/queue without any live updater process is stale (it blocks every later update forever).
+    if ps w 2>/dev/null | grep -E 'subscription_update_worker\.sh|update_subscription_one\.sh|update_subscriptions\.uc' | grep -v grep >/dev/null 2>&1; then
+      fail '订阅更新任务正在运行；等它结束（或执行：kill $(ps w | grep -E "subscription_update_worker|update_subscription_one|update_subscriptions.uc" | grep -v grep | awk "{print \$1}")）后再安装'
+    fi
+    say '发现残留的订阅更新锁/队列（没有任何更新进程在运行），已自动清理'
+    rm -rf /var/run/homeproxy/subscription-update.lock /var/run/homeproxy/subscription-update.worker.lock /var/run/homeproxy/subscription-update.queue.lock
+    rm -f /var/run/homeproxy/subscription-update.queue /var/run/homeproxy/subscription-update.active
+    for st in /var/run/homeproxy/subscription-update-*.status; do
+      [ -f "$st" ] || continue
+      case "$(sed -n '1p' "$st")" in queued|running) printf 'error\n上次任务异常中断，已清理；请重新点更新。\n' > "$st" ;; esac
+    done
   fi
   cat > "$WORK/wget-result-insert.txt" <<'__HP_WGET_RESULT__'
 /* Return wget body and exit status separately; keep the original wGET API intact. */
@@ -1687,7 +2058,7 @@ export function wGETResult(url, ua, timeout) {
 		ua = 'Wget/1.21 (HomeProxy, like v2rayN)';
 	if (!timeout || int(timeout) < 1)
 		timeout = 10;
-	const output = executeCommand(`/usr/bin/wget -qO- --user-agent ${shellQuote(ua)} --timeout=${int(timeout)} ${shellQuote(url)}`);
+	const output = executeCommand(`/usr/bin/wget -qO- --user-agent ${shellQuote(ua)} --timeout=${int(timeout)} --tries=1 ${shellQuote(url)}`);
 	if (!output)
 		return { content: null, error: 'wget execution failed' };
 	if (output.exitcode !== 0)
@@ -1715,7 +2086,7 @@ function fetch_via_local_proxy(url, ua) {
 				return { content: trim(output.stdout), error: null };
 		}
 	} else {
-		output = executeCommand(`http_proxy=http://127.0.0.1:5330 https_proxy=http://127.0.0.1:5330 /usr/bin/wget -qO- --user-agent ${agent} --timeout=30 ${target}`);
+		output = executeCommand(`http_proxy=http://127.0.0.1:5330 https_proxy=http://127.0.0.1:5330 /usr/bin/wget -qO- --user-agent ${agent} --timeout=30 --tries=1 ${target}`);
 		if (output && output.exitcode === 0 && !output.binary && !isEmpty(output.stdout))
 			return { content: trim(output.stdout), error: null };
 	}
@@ -1853,6 +2224,17 @@ __HP_NODE_DIFF__
     insert_before_file "$WORK/homeproxy.uc" '/* Utilities end */' "$WORK/wget-result-insert.txt" || fail 'homeproxy.uc 的 Utilities end 锚点不匹配'
   fi
 
+  # HP_WGET_TRIES1: GNU wget retries 20 times by default, so one unreachable subscription
+  # blocked the whole queue for ~9 minutes per attempt. One try, bounded by --timeout.
+  for HP_OLD in '--timeout=${int(timeout)} ${shellQuote(url)}' '--timeout=10 ${shellQuote(url)}'; do
+    if grep -Fq -- "$HP_OLD" "$WORK/homeproxy.uc"; then
+      HP_NEW=$(printf '%s' "$HP_OLD" | sed 's/ \${shellQuote(url)}$/ --tries=1 ${shellQuote(url)}/')
+      replace_literal_count "$WORK/homeproxy.uc" "$HP_OLD" "$HP_NEW" "$(grep -Fo -- "$HP_OLD" "$WORK/homeproxy.uc" | wc -l | tr -d ' ')" || fail 'homeproxy.uc 的 wget 重试次数替换失败'
+    fi
+  done
+  if grep -Fq -- '--timeout=30 ${target}' "$WORK/update_subscriptions.uc"; then
+    replace_once "$WORK/update_subscriptions.uc" '--timeout=30 ${target}' '--timeout=30 --tries=1 ${target}' || fail '订阅更新器代理 wget 重试次数替换失败'
+  fi
   # Extend only the imports actually used by the updater; retain its original parser and feature query.
   if grep -Fq 'wGET, decodeBase64Str, getTime, isEmpty, parseURL,' "$WORK/update_subscriptions.uc"; then
     replace_once "$WORK/update_subscriptions.uc" 'wGET, decodeBase64Str, getTime, isEmpty, parseURL,' 'wGETResult, decodeBase64Str, getTime, isEmpty, parseURL,' || fail '订阅更新器下载函数导入替换失败'
@@ -1999,7 +2381,7 @@ __HP_UPDATER_TAIL__
   fi
   # Do not force a page reload after the first queued job; later queued jobs may still be running.
   if grep -Fq 'setTimeout(() => location.reload(), 1500);' "$WORK/homeproxy-node-extras.js"; then
-    replace_once "$WORK/homeproxy-node-extras.js" 'setTimeout(() => location.reload(), 1500);' "ui.addNotification(null, E('p', '节点数据已更新；查看最新节点时请手动刷新本页。'));" || fail '后台更新自动刷新语句替换失败'
+    replace_once "$WORK/homeproxy-node-extras.js" 'setTimeout(() => location.reload(), 1500);' "/* reload skipped: later queued jobs may still be running */" || fail '后台更新自动刷新语句替换失败'
   fi
 
   # Serialized job queue: fast successive clicks on three subscriptions are queued, never reported as a false busy failure.
@@ -2016,8 +2398,14 @@ printf 'running\n' > "$STATUS"
 BEFORE_LINES=$(wc -l < "$RUN_DIR/homeproxy.log" 2>/dev/null || echo 0)
 : > "$OUT"
 if [ "$HASH" = all ]; then rm -f "$MARKER"; else printf '%s\n' "$HASH" > "$MARKER"; fi
-/etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
+# HP_UPDATE_WATCHDOG: a hung fetch/restart must not block the queue forever.
+if command -v timeout >/dev/null 2>&1; then
+  timeout -k 10 900 /etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
+else
+  /etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
+fi
 RC=$?
+[ "$RC" != 124 ] && [ "$RC" != 137 ] || echo "FATAL ERROR: 订阅更新超过 15 分钟，已强制终止（多半是网络/DNS 卡住）。" >> "$OUT"
 rm -f "$MARKER"
 SUMMARY=$(tail -n +$((BEFORE_LINES + 1)) "$RUN_DIR/homeproxy.log" 2>/dev/null | grep -E 'Successfully fetched|No valid node found|Failed to fetch|Adding node:|Removing node:|modified|Successfully updated|FATAL ERROR|Failed to update|Skipping duplicate endpoint|Skipping endpoint already owned' | tail -n 16)
 if [ "$RC" -eq 0 ] && ! printf '%s\n' "$SUMMARY" | grep -Eq 'FATAL ERROR|Failed to update subscriptions'; then
@@ -2748,6 +3136,29 @@ install() {
   if ! grep -Fq "fs.exec_direct('/etc/homeproxy/scripts/update_subscriptions.uc')" "$WORK/node.js"; then :; else
     replace_once "$WORK/node.js" "fs.exec_direct('/etc/homeproxy/scripts/update_subscriptions.uc')" 'hpNodeExtras.startAllUpdate()' || fail 'node.js 的总订阅更新入口不匹配'
   fi
+  # Part 4: replace the silent-failing share-link importer; tolerate duplicate / invalid subscription URLs.
+  if ! grep -Fq 'hpNodeExtras.installLinkImport(' "$WORK/node.js"; then
+    insert_before_regex "$WORK/node.js" "ss\.renderSectionAdd[[:space:]]*=[[:space:]]*function" 'hpNodeExtras.installLinkImport(ss, data[0], features, parseShareLink, hp.calcStringMD5);' || fail 'node.js 的导入分享链接接管点不匹配'
+  fi
+  if grep -Fq 'const url=new URL(suburl);' "$WORK/node.js"; then
+    replace_once "$WORK/node.js" 'const url=new URL(suburl);' 'let url;try{url=new URL(suburl);}catch(e){continue;}' || fail 'node.js 订阅 URL 容错替换失败'
+  elif grep -Fq 'const url = new URL(suburl);' "$WORK/node.js"; then
+    replace_once "$WORK/node.js" 'const url = new URL(suburl);' 'let url; try { url = new URL(suburl); } catch (e) { continue; }' || fail 'node.js 订阅 URL 容错替换失败'
+  fi
+  if grep -Fq "subinfo.push({'hash':urlhash,'title':title});" "$WORK/node.js"; then
+    replace_once "$WORK/node.js" "subinfo.push({'hash':urlhash,'title':title});" "if(!subinfo.some((i)=>i.hash===urlhash))subinfo.push({'hash':urlhash,'title':title});" || fail 'node.js 重复订阅去重替换失败'
+  elif grep -Fq "subinfo.push({ 'hash': urlhash, 'title': title });" "$WORK/node.js"; then
+    replace_once "$WORK/node.js" "subinfo.push({ 'hash': urlhash, 'title': title });" "if (!subinfo.some((i) => i.hash === urlhash)) subinfo.push({ 'hash': urlhash, 'title': title });" || fail 'node.js 重复订阅去重替换失败'
+  fi
+  # Update-all failure: the toast already shows the error; map.reset() re-rendered every grid (page freeze).
+  HP_ALL_RELOAD_OLD="hpNodeExtras.startAllUpdate().then((res)=>{return location.reload();})"
+  if grep -Fq -- "$HP_ALL_RELOAD_OLD" "$WORK/node.js"; then
+    replace_once "$WORK/node.js" "$HP_ALL_RELOAD_OLD" "hpNodeExtras.startAllUpdate().then((res)=>{})" || fail 'node.js 更新全部订阅后的刷新替换失败'
+  fi
+  HP_ALL_CATCH_OLD="catch((err)=>{ui.addNotification(null,E('p',_('An error occurred during updating subscriptions: %s').format(err)));return this.map.reset();});"
+  if grep -Fq -- "$HP_ALL_CATCH_OLD" "$WORK/node.js"; then
+    replace_once "$WORK/node.js" "$HP_ALL_CATCH_OLD" "catch((err)=>{console.error('[homeproxy-ui] update all',err);});" || fail 'node.js 更新全部订阅的错误处理替换失败'
+  fi
   if ! grep -Fq 'hpNodeExtras.attach(root, data[0], m);' "$WORK/node.js"; then
     replace_once "$WORK/node.js" 'return m.render();' 'return m.render().then((root) => { hpNodeExtras.attach(root, data[0], m); return root; });' || fail 'node.js 的页面 render 锚点不匹配'
   fi
@@ -2836,12 +3247,50 @@ install() {
   grep -Fq 'hpUrltestSelector.attach(node, data[0], m, proxy_nodes, hp.calcStringMD5)' "$WORK/client.js" || fail 'client.js 校验失败'
   grep -Fq 'hpNodeExtras.addSubscriptionControls(s, subinfo);' "$WORK/node.js" || fail 'node.js 订阅控件校验失败'
   grep -Fq 'hpNodeExtras.attach(root, data[0], m);' "$WORK/node.js" || fail 'node.js 批量节点控件校验失败'
+  grep -Fq 'hpNodeExtras.installLinkImport(' "$WORK/node.js" || fail 'node.js 导入分享链接接管校验失败'
   grep -Fq 'hp_selector_enabled' "$WORK/generate_client.uc" || fail '生成器抽样逻辑校验失败'
   grep -Fq 'HP ipv4-only DNS rules' "$WORK/generate_client.uc" || fail '生成器代理 IPv4 域名规则校验失败'
   grep -Fq 'HP ipv4-only route rules' "$WORK/generate_client.uc" || fail '生成器直连 IPv4 域名规则校验失败'
   [ "$(grep -Fc 'proxy_ipv4_domain_list' "$WORK/luci.homeproxy")" -ge 2 ] || fail 'RPC 代理 IPv4 域名白名单校验失败'
   grep -Fq 'all_subscription_urls' "$WORK/update_subscriptions.uc" || fail '单订阅更新过滤校验失败'
   grep -Fq 'update_subscriptions.uc' "$WORK/update_crond.sh" && fail '全局定时任务仍会更新全部订阅，拒绝安装'
+
+  # HP_CORE_FEATURES_CACHE: core_get_features ran `hiddify-core version` inside rpcd on every
+  # client/node page load. With the ~100 MB binary on squashfs this blocks the single-threaded
+  # rpcd for tens of seconds, so LuCI requests die (XHR aborted / ERR_INCOMPLETE_CHUNKED_ENCODING).
+  # Serve a cached result keyed by the binary's size/mtime; refresh it in the background.
+  cat > "$WORK/core_version_cached.sh" <<'__HP_CORE_VERSION_CACHED__'
+#!/bin/sh
+PROG=/usr/bin/hiddify-core
+C=/etc/homeproxy/.core-version.cache
+L=/var/run/homeproxy/core-version.lock
+K=$(ls -lL "$PROG" 2>/dev/null | awk '{print $5"-"$6"-"$7"-"$8}')
+if [ -s "$C" ] && [ "$(sed -n 1p "$C")" = "key $K" ]; then
+  sed 1d "$C"
+  exit 0
+fi
+mkdir -p /var/run/homeproxy
+[ -d "$L" ] && [ -n "$(find "$L" -maxdepth 0 -mmin +10 2>/dev/null)" ] && rmdir "$L" 2>/dev/null
+if [ -x "$PROG" ] && mkdir "$L" 2>/dev/null; then
+  ( "$PROG" version > "$C.tmp" 2>/dev/null && grep -q 'version' "$C.tmp" &&
+      { echo "key $K"; cat "$C.tmp"; } > "$C.new" && mv "$C.new" "$C"
+    rm -f "$C.tmp" "$C.new"; rmdir "$L" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+fi
+[ "${1:-}" = wait ] && { while [ -d "$L" ]; do sleep 1; done; [ -s "$C" ] && sed 1d "$C"; exit 0; }
+# A stale result (older binary) is better than blocking rpcd.
+[ -s "$C" ] && sed 1d "$C"
+exit 0
+__HP_CORE_VERSION_CACHED__
+  HP_FEAT_OLD='const fd = popen(`${PROG} version`);'
+  HP_FEAT_NEW="const fd = popen('/etc/homeproxy/scripts/core_version_cached.sh');"
+  if grep -Fq -- "$HP_FEAT_OLD" "$WORK/luci.homeproxy"; then
+    replace_once "$WORK/luci.homeproxy" "$HP_FEAT_OLD" "$HP_FEAT_NEW" || fail 'luci.homeproxy 核心特性缓存补丁失败'
+  fi
+  grep -Fq "$HP_FEAT_NEW" "$WORK/luci.homeproxy" || say '警告：luci.homeproxy 未找到 core_get_features 的 hiddify-core version 调用，跳过缓存补丁'
+  cp "$WORK/core_version_cached.sh" "$HP_SCRIPT/core_version_cached.sh"
+  chmod 0755 "$HP_SCRIPT/core_version_cached.sh"
+  # Pre-warm in the background (also runs at every boot via the layer's init script).
+  "$HP_SCRIPT/core_version_cached.sh" >/dev/null 2>&1 &
 
   # Commit patched sources only after preflight passed.
   cp -p "$WORK/client.js" "$VIEW/client.js"
