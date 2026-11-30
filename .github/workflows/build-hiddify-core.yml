@@ -1,0 +1,281 @@
+#=================================================
+# 编译 XiaoHaiSly/luci-app-homeproxy 配套的 hiddify-core
+# 工具链：OpenWrt 25.12 官方 SDK（ipq40xx/generic，与 Kwrt 25.12 同源）
+# Go：与 Kwrt diy.sh 一致，使用 openwrt/packages master 的 golang（1.27.x）
+# 输出：Kwrt 用的 opkg .ipk（arm_cortex-a7_neon-vfpv4），另附 UPX 压缩版
+# 用法：Actions -> Build hiddify-core (XiaoHaiSly + Kwrt) -> Run workflow
+#=================================================
+
+name: Build hiddify-core (XiaoHaiSly + Kwrt)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '编译版本：slim=精简(推荐小闪存) / slim_tailscale=精简+Tailscale / full=XiaoHaiSly原版全部功能 / all=三个都编'
+        required: true
+        default: 'slim'
+        type: choice
+        options:
+          - slim
+          - slim_tailscale
+          - full
+          - all
+      target:
+        description: 'OpenWrt 目标平台（RT-AC42U = ipq40xx/generic）'
+        required: true
+        default: 'ipq40xx/generic'
+      sdk_url:
+        description: '可选：手动指定 SDK 下载地址（留空自动找最新 25.12）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+env:
+  HP_REPO: https://github.com/XiaoHaiSly/luci-app-homeproxy
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    name: Build ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJSON(inputs.mode == 'all' && '["slim","slim_tailscale","full"]' || format('["{0}"]', inputs.mode)) }}
+
+    steps:
+      - name: 安装编译依赖
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y build-essential clang flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev python3 python3-setuptools rsync swig unzip zlib1g-dev \
+            file wget curl zstd xz-utils jq
+          df -h /
+
+      - name: 安装引导 Go（用于编译 OpenWrt host golang 1.27）
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: 下载 OpenWrt 25.12 SDK
+        run: |
+          set -euo pipefail
+          TARGET="${{ inputs.target }}"
+          SDK_URL="${{ inputs.sdk_url }}"
+          BASE=https://downloads.openwrt.org/releases
+          if [ -z "$SDK_URL" ]; then
+            VER=$(curl -fsSL "$BASE/" | grep -oE 'href="25\.12\.[0-9]+/"' | grep -oE '25\.12\.[0-9]+' | sort -uV | tail -1 || true)
+            if [ -n "$VER" ]; then
+              DIR="$BASE/$VER/targets/$TARGET/"
+            else
+              VER=$(curl -fsSL "$BASE/" | grep -oE 'href="25\.12\.[0-9]+-rc[0-9]+/"' | grep -oE '25\.12\.[0-9]+-rc[0-9]+' | sort -uV | tail -1 || true)
+              if [ -n "$VER" ]; then DIR="$BASE/$VER/targets/$TARGET/"; else DIR="$BASE/25.12-SNAPSHOT/targets/$TARGET/"; fi
+            fi
+            SDK_FILE=$(curl -fsSL "$DIR" | grep -oE 'openwrt-sdk-[^"<>]+\.tar\.(zst|xz)' | head -1)
+            [ -n "$SDK_FILE" ] || { echo "没找到 SDK：$DIR"; exit 1; }
+            SDK_URL="$DIR$SDK_FILE"
+          fi
+          echo "SDK: $SDK_URL"
+          echo "SDK_URL=$SDK_URL" >> $GITHUB_ENV
+          wget -q --tries=5 -O sdk.tar "$SDK_URL"
+          mkdir sdk
+          case "$SDK_URL" in
+            *.zst) tar --zstd -xf sdk.tar -C sdk --strip-components=1 ;;
+            *)     tar -xJf sdk.tar -C sdk --strip-components=1 ;;
+          esac
+          rm -f sdk.tar
+          ls sdk
+
+      - name: 配置 feeds（同 Kwrt：github 源 + packages master 的 golang）
+        working-directory: sdk
+        run: |
+          set -euo pipefail
+          sed -i "s?git.openwrt.org/\(project\|feed\)?github.com/openwrt?g" feeds.conf.default
+          sed -i "/telephony/d;/video/d" feeds.conf.default
+          cat feeds.conf.default
+          ./scripts/feeds update -a
+          # 换成 openwrt/packages master 的整套 golang（Go 1.27.x，hiddify-core v5.9.15 需要 >= 1.27.3）
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/openwrt/packages /tmp/owpk
+          git -C /tmp/owpk sparse-checkout set lang/golang
+          rm -rf feeds/packages/lang/golang
+          cp -r /tmp/owpk/lang/golang feeds/packages/lang/golang
+          grep -h "^GO_VERSION" feeds/packages/lang/golang/golang1*/Makefile
+          ./scripts/feeds update -i packages
+          ./scripts/feeds install -a
+
+      - name: 放入 XiaoHaiSly 的 hiddify-core 包并按版本改编译标签
+        working-directory: sdk
+        run: |
+          set -euo pipefail
+          git clone -q --depth 1 "$HP_REPO" /tmp/hp
+          rm -rf package/hiddify-core
+          cp -r /tmp/hp/hiddify-core package/hiddify-core
+          MK=package/hiddify-core/Makefile
+
+          SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
+          case "${{ matrix.mode }}" in
+            slim)           sed -i "s|^GO_PKG_TAGS:=.*|GO_PKG_TAGS:=$SLIM|" $MK ;;
+            slim_tailscale) sed -i "s|^GO_PKG_TAGS:=.*|GO_PKG_TAGS:=$SLIM,with_tailscale|" $MK ;;
+            full)           echo "保持 XiaoHaiSly 原版标签" ;;
+          esac
+
+          # 运行依赖写进下面自己打的 ipk 里；SDK 里只保留 Go 架构依赖，避免顺带编译 firewall4 等无关包
+          sed -i 's|^  DEPENDS:=.*|  DEPENDS:=$(GO_ARCH_DEPENDS)|' $MK
+
+          echo "HC_VERSION=$(grep '^PKG_VERSION:=' $MK | cut -d= -f2)" >> $GITHUB_ENV
+          echo "HC_RELEASE=$(grep '^PKG_RELEASE:=' $MK | cut -d= -f2)" >> $GITHUB_ENV
+          grep -E "^PKG_VERSION|^GO_PKG_TAGS|DEPENDS:=" $MK
+
+      - name: 生成 .config
+        working-directory: sdk
+        run: |
+          set -euo pipefail
+          cat >> .config <<EOF
+          CONFIG_PACKAGE_hiddify-core=m
+          CONFIG_SIGNED_PACKAGES=n
+          CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT="$(go env GOROOT)"
+          CONFIG_GOLANG_BUILD_BOOTSTRAP=n
+          EOF
+          sed -i 's/^[ \t]*//' .config
+          make defconfig
+          ARCH_PKG=$(grep '^CONFIG_TARGET_ARCH_PACKAGES=' .config | cut -d'"' -f2)
+          echo "ARCH_PKG=$ARCH_PKG" >> $GITHUB_ENV
+          echo "架构: $ARCH_PKG"
+          grep -E "GOLANG|hiddify" .config || true
+
+      - name: 编译 hiddify-core
+        working-directory: sdk
+        run: |
+          set -o pipefail
+          make package/hiddify-core/compile -j$(nproc) V=s 2>&1 | tee /tmp/build.log | grep -E "^(make|go:|#|ERROR|error)" || true
+          if ! find build_dir -type f -path '*/usr/bin/hiddify-core' | grep -q .; then
+            echo "编译失败，最后 200 行日志："
+            tail -n 200 /tmp/build.log
+            exit 1
+          fi
+
+      - name: 打包 ipk（普通版 + UPX 压缩版）
+        working-directory: sdk
+        run: |
+          set -euo pipefail
+          BIN=$(find build_dir -type f -path '*/hiddify-core/usr/bin/hiddify-core' | grep -v '/.go_work/' | head -1)
+          [ -n "$BIN" ] || BIN=$(find build_dir -type f -path '*/usr/bin/hiddify-core' | head -1)
+          IDIR="${BIN%/usr/bin/hiddify-core}"
+          echo "安装目录: $IDIR"
+          file "$BIN"
+          ls -la "$BIN"
+
+          OUT=$GITHUB_WORKSPACE/out
+          mkdir -p "$OUT"
+          VER="${HC_VERSION}-r${HC_RELEASE}"
+          NAME="hiddify-core_${VER}_${ARCH_PKG}_${{ matrix.mode }}"
+
+          pack_ipk() {
+            local src="$1" out="$2" w
+            w=$(mktemp -d)
+            mkdir -p "$w/data" "$w/control"
+            cp -a "$src/." "$w/data/"
+            rm -rf "$w/data/CONTROL"
+            local size
+            size=$(du -sb "$w/data" | cut -f1)
+            cat > "$w/control/control" <<CTRL
+          Package: hiddify-core
+          Version: $VER
+          Depends: libc, ca-bundle, kmod-inet-diag, kmod-tun, firewall4, kmod-nft-queue
+          Source: https://github.com/XiaoHaiSly/luci-app-homeproxy/tree/main/hiddify-core
+          SourceName: hiddify-core
+          License: GPL-3.0-or-later
+          Section: net
+          Architecture: $ARCH_PKG
+          Installed-Size: $size
+          Maintainer: Hiddify <wrt@hiddify.com>
+          Description: Hiddify universal proxy platform (XiaoHaiSly package, ${{ matrix.mode }} build, OpenWrt 25.12 SDK)
+          CTRL
+            sed -i 's/^[ \t]*//' "$w/control/control"
+            printf '/etc/config/hiddify-core\n/etc/hiddify-core/config.json\n' > "$w/control/conffiles"
+            printf '#!/bin/sh\n[ -s ${IPKG_INSTROOT}/lib/functions.sh ] || exit 0\n. ${IPKG_INSTROOT}/lib/functions.sh\ndefault_postinst $0 $@\n' > "$w/control/postinst"
+            printf '#!/bin/sh\n[ -s ${IPKG_INSTROOT}/lib/functions.sh ] || exit 0\n. ${IPKG_INSTROOT}/lib/functions.sh\ndefault_prerm $0 $@\n' > "$w/control/prerm"
+            chmod 755 "$w/control/postinst" "$w/control/prerm"
+            ( cd "$w/data"    && tar --owner=0 --group=0 --numeric-owner -czf ../data.tar.gz . )
+            ( cd "$w/control" && tar --owner=0 --group=0 --numeric-owner -czf ../control.tar.gz . )
+            echo "2.0" > "$w/debian-binary"
+            ( cd "$w" && tar --owner=0 --group=0 --numeric-owner -czf "$out" ./debian-binary ./data.tar.gz ./control.tar.gz )
+            rm -rf "$w"
+          }
+
+          # 普通版
+          pack_ipk "$IDIR" "$OUT/${NAME}.ipk"
+
+          # UPX 压缩版（省闪存，但运行时整个程序解压进内存）
+          wget -q -O /tmp/upx.tar.xz https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz
+          tar -xJf /tmp/upx.tar.xz -C /tmp
+          UDIR=$(mktemp -d)
+          cp -a "$IDIR/." "$UDIR/"
+          /tmp/upx-4.2.4-amd64_linux/upx --lzma --best -q "$UDIR/usr/bin/hiddify-core"
+          /tmp/upx-4.2.4-amd64_linux/upx -t "$UDIR/usr/bin/hiddify-core"
+          pack_ipk "$UDIR" "$OUT/${NAME}_upx.ipk"
+
+          # 同时附上 SDK 原生生成的包（25.12 默认 apk 格式，Kwrt 用不上，仅供参考）
+          find bin/packages -name 'hiddify-core*' -exec cp {} "$OUT/" \; || true
+
+          {
+            echo "### hiddify-core ${VER} · ${{ matrix.mode }} · ${ARCH_PKG}"
+            echo ""
+            echo "SDK: ${SDK_URL}"
+            echo ""
+            echo "| 文件 | 大小 |"
+            echo "|---|---|"
+            echo "| 二进制(未压缩) | $(du -h "$BIN" | cut -f1) |"
+            echo "| 二进制(UPX) | $(du -h "$UDIR/usr/bin/hiddify-core" | cut -f1) |"
+            for f in "$OUT"/*; do echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"; done
+          } | tee -a $GITHUB_STEP_SUMMARY
+          ls -la "$OUT"
+
+      - name: 上传 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hiddify-core-${{ matrix.mode }}
+          path: out/*
+          retention-days: 30
+
+  release:
+    name: 发布 Release
+    needs: build
+    if: always() && needs.build.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 下载全部产物
+        uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: 生成说明
+        run: |
+          ls -la out
+          VER=$(ls out/*.ipk | head -1 | xargs basename | cut -d_ -f2)
+          echo "VER=$VER" >> $GITHUB_ENV
+          cat > notes.md <<'EOF'
+          XiaoHaiSly/luci-app-homeproxy 配套 hiddify-core，OpenWrt 25.12 SDK（与 Kwrt 25.12 同源工具链）编译，opkg ipk 格式。
+
+          - `_slim`：精简版（去掉 Tor、Naive、OpenVPN、OpenConnect、MASQUE、Tailscale 等大模块），推荐小闪存路由
+          - `_slim_tailscale`：精简版 + Tailscale
+          - `_full`：XiaoHaiSly 原版全部功能标签
+          - 带 `_upx` 的是 UPX 压缩版：占闪存少，但启动时整个程序解压进内存
+
+          安装（先把 ipk 传到路由器 /tmp）：
+          opkg install /tmp/hiddify-core_*.ipk --force-reinstall
+          EOF
+          sed -i 's/^[ \t]*//' notes.md
+
+      - name: 发布
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: hiddify-core-${{ env.VER }}-${{ github.run_number }}
+          name: hiddify-core ${{ env.VER }} (Kwrt 25.12 / ${{ inputs.target }})
+          body_path: notes.md
+          files: out/*
