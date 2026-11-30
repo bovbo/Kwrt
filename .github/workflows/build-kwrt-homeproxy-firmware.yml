@@ -1,6 +1,12 @@
 name: Build Kwrt RT-AC42U HomeProxy Hiddify Firmware
 
 on:
+  push:
+    branches:
+      - 25.12
+    paths:
+      - '.github/workflows/build-kwrt-homeproxy-firmware.yml'
+      - 'devices/ipq40xx_generic/patches/disable-nf-conntrack-chain-events.patch'
   workflow_dispatch:
     inputs:
       openwrt_ref:
@@ -28,6 +34,8 @@ env:
   OPENWRT_REPO: https://github.com/openwrt/openwrt.git
   EXPECTED_KERNEL: 6.12.118
   EXPECTED_DEVICE: asus_rt-ac42u
+  OPENWRT_REF: ${{ inputs.openwrt_ref || 'openwrt-25.12' }}
+  HIDDIFY_REF: ${{ inputs.hiddify_ref || 'v5.9.15' }}
   IMAGE_SIZE_LIMIT: 20439364
 
 jobs:
@@ -74,7 +82,7 @@ jobs:
           test -f devices/ipq40xx_generic/.config
           echo 'Using tracked device config: devices/ipq40xx_generic/.config'
 
-          git clone --depth 1 --branch "${{ inputs.openwrt_ref }}" "$OPENWRT_REPO" openwrt
+          git clone --depth 1 --branch "${{ env.OPENWRT_REF }}" "$OPENWRT_REPO" openwrt
 
           # The Kwrt diy.sh uses this exported helper for sparse repository overlays.
           function git_clone_path() {
@@ -145,6 +153,15 @@ jobs:
 
           chmod +x devices/common/diy.sh
           /bin/bash devices/common/diy.sh
+
+          # Pin the Qualcomm conntrack chain-event Kconfig option to its default-off value.
+          KERNEL_CONFIG=target/linux/generic/config-6.12
+          KERNEL_CONFIG_PATCH=devices/ipq40xx_generic/patches/disable-nf-conntrack-chain-events.patch
+          test -f "$KERNEL_CONFIG"
+          test -f "$KERNEL_CONFIG_PATCH"
+          git apply --check "$KERNEL_CONFIG_PATCH"
+          git apply "$KERNEL_CONFIG_PATCH"
+          grep -Fxq '# CONFIG_NF_CONNTRACK_CHAIN_EVENTS is not set' "$KERNEL_CONFIG"
 
           if [ -d package/feeds/kiddin9 ] && find package/feeds/kiddin9 -mindepth 1 -maxdepth 1 | grep -q .; then
             echo 'Unexpected Kiddin9 feed package symlinks after diy.sh; refusing broad Kconfig scan.'
@@ -219,10 +236,10 @@ jobs:
           cp -a /tmp/homeproxy-source/hiddify-core package/hiddify-core
           cp -a /tmp/homeproxy-source/luci-app-homeproxy package/luci-app-homeproxy
 
-          test "${{ inputs.hiddify_ref }}" = "v5.9.15" || { echo "This firmware workflow is pinned to v5.9.15"; exit 1; }
-          git clone --depth 1 --branch "${{ inputs.hiddify_ref }}" https://github.com/hiddify/hiddify-core.git /tmp/hiddify-core-source
+          test "${{ env.HIDDIFY_REF }}" = "v5.9.15" || { echo "This firmware workflow is pinned to v5.9.15"; exit 1; }
+          git clone --depth 1 --branch "${{ env.HIDDIFY_REF }}" https://github.com/hiddify/hiddify-core.git /tmp/hiddify-core-source
           grep -Eq '^go 1\.27\.3([[:space:]]|$)' /tmp/hiddify-core-source/go.mod
-          echo "Hiddify source: ${{ inputs.hiddify_ref }}"
+          echo "Hiddify source: ${{ env.HIDDIFY_REF }}"
           grep '^GO_PKG_TAGS:=' package/hiddify-core/Makefile
 
       - name: Configure persistent LuCI session and first-boot router defaults
@@ -534,7 +551,7 @@ jobs:
           cp .config "$GITHUB_WORKSPACE/build-metadata/final.config"
           cp devices/ipq40xx_generic/.config "$GITHUB_WORKSPACE/build-metadata/device-ipq40xx_generic.config"
           grep -E '^(CONFIG_TARGET_DEVICE|CONFIG_PACKAGE_(hiddify-core|luci-app-homeproxy|luci-theme-vantage|luci-app-vantage|kmod-tun|jq-full|bind-dig|tcpdump-mini|ip-full))=' .config > "$GITHUB_WORKSPACE/build-metadata/selected-packages.txt"
-          printf 'Kernel: %s\nDevice: %s\nHiddify: %s\n' "$EXPECTED_KERNEL" "$EXPECTED_DEVICE" "${{ inputs.hiddify_ref }}" > "$GITHUB_WORKSPACE/build-metadata/build-target.txt"
+          printf 'Kernel: %s\nDevice: %s\nHiddify: %s\n' "$EXPECTED_KERNEL" "$EXPECTED_DEVICE" "${{ env.HIDDIFY_REF }}" > "$GITHUB_WORKSPACE/build-metadata/build-target.txt"
 
       - name: Build firmware image
         working-directory: openwrt

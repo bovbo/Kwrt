@@ -1,0 +1,9 @@
+--- a/target/linux/generic/config-6.12
++++ b/target/linux/generic/config-6.12
+@@ -4360,5 +4360,6 @@
+ # CONFIG_NF_CONNTRACK is not set
+ # CONFIG_NF_CONNTRACK_AMANDA is not set
+ # CONFIG_NF_CONNTRACK_BRIDGE is not set
++# CONFIG_NF_CONNTRACK_CHAIN_EVENTS is not set
+ # CONFIG_NF_CONNTRACK_EVENTS is not set
+ # CONFIG_NF_CONNTRACK_FTP is not set
