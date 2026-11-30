@@ -197,7 +197,7 @@ jobs:
           # Install only feed sources referenced by the tracked device config.
           # Never run scripts/feeds install -a: it creates Kconfig cycles from
           # unrelated third-party packages and expands the image footprint.
-          ./scripts/feeds install -p packages golang golang1.27 golang-bootstrap jq oniguruma bind libuv liburcu libnghttp2 curl wget
+          ./scripts/feeds install -p packages golang golang1.27 golang-bootstrap jq oniguruma bind libuv liburcu libnghttp2 curl wget unzip
           ./scripts/feeds install -p luci luci-base luci-compat luci-lib-ipkg luci-app-firewall
           ./scripts/feeds install -p kiddin9 luci-app-vantage luci-app-vantage-traffic luci-theme-vantage
 
@@ -498,15 +498,30 @@ jobs:
           grep -q '^CONFIG_PACKAGE_bind-dig=y$' .config
           grep -q '^CONFIG_PACKAGE_tcpdump-mini=y$' .config
           grep -q '^CONFIG_PACKAGE_ip-full=y$' .config
+          grep -q '^CONFIG_PACKAGE_unzip=y$' .config
           make defconfig
 
-          grep -q '^CONFIG_USE_APK=n$' .config
+          # Kconfig writes disabled bools as '# CONFIG_USE_APK is not set',
+          # not always as '=n'. Reject APK only when it is actually enabled.
+          if grep -q '^CONFIG_USE_APK=y$' .config; then
+            echo 'ERROR: CONFIG_USE_APK is enabled; this firmware must use opkg/IPK.'
+            grep '^CONFIG_USE_APK=' .config || true
+            exit 1
+          fi
           grep -q '^CONFIG_TARGET_DEVICE_ipq40xx_generic_DEVICE_asus_rt-ac42u=y$' .config
           ARCH_PKG=$(sed -n 's/^CONFIG_TARGET_ARCH_PACKAGES="\(.*\)"$/\1/p' .config)
           echo "Target package architecture: $ARCH_PKG"
           test "$ARCH_PKG" = 'arm_cortex-a7_neon-vfpv4'
-          for p in hiddify-core luci-app-homeproxy luci-theme-vantage luci-app-vantage luci-app-vantage-traffic luci-app-firewall kmod-tun jq-full bind-dig tcpdump-mini ip-full; do
-            grep -q "^CONFIG_PACKAGE_${p}=y$" .config || { echo "Package not selected: $p"; exit 1; }
+          require_package() {
+            local p="$1"
+            if ! grep -q "^CONFIG_PACKAGE_${p}=y$" .config; then
+              echo "ERROR: required package was dropped by make defconfig: $p"
+              grep -E "^(CONFIG_PACKAGE_${p}=|# CONFIG_PACKAGE_${p} is not set)$" .config || true
+              exit 1
+            fi
+          }
+          for p in hiddify-core luci-app-homeproxy luci-theme-vantage luci-app-vantage luci-app-vantage-traffic luci-app-firewall kmod-tun jq-full bind-dig tcpdump-mini ip-full unzip; do
+            require_package "$p"
           done
 
           # Ensure this remains the unmodified complete XiaoHaiSly feature-tag set.
@@ -552,7 +567,7 @@ jobs:
           MANIFEST=$(find "$OUT_DIR" -maxdepth 1 -type f -name '*asus_rt-ac42u*manifest' | head -n1)
           test -n "$MANIFEST" || MANIFEST=$(find "$OUT_DIR" -maxdepth 1 -type f -name '*.manifest' | head -n1)
           test -n "$MANIFEST"
-          for p in hiddify-core luci-app-homeproxy luci-theme-vantage luci-app-vantage luci-app-vantage-traffic luci-app-firewall kmod-tun jq-full bind-dig tcpdump-mini ip-full; do
+          for p in hiddify-core luci-app-homeproxy luci-theme-vantage luci-app-vantage luci-app-vantage-traffic luci-app-firewall kmod-tun jq-full bind-dig tcpdump-mini ip-full unzip; do
             grep -q "^${p} " "$MANIFEST" || { echo "Manifest missing: $p"; exit 1; }
           done
 
