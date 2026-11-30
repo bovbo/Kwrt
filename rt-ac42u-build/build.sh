@@ -1,0 +1,730 @@
+#!/usr/bin/env bash
+# =============================================================================
+# RT-AC42U 一体化固件：Kwrt 25.12 出厂软件包
+#                     + XiaoHaiSly/luci-app-homeproxy（含 hiddify-core v5.9.15，内置）
+#                     + 我的自定义（HomeProxy 一体化界面层、IPv6 中继、无线、root 密码、永久在线）
+# 设备：ASUS RT-AC42U / RT-ACRH17 / RT-AC2200（ipq40xx/generic，ARMv7 Cortex-A7）
+#
+# 流程（不改 Kwrt 源码树、不重编内核）：
+#   阶段 1  sdk ：OpenWrt 25.12 SDK + openwrt/packages 固定提交里的 Go 1.27
+#                 → 用 XiaoHaiSly 仓库的 hiddify-core Makefile 编译（GOARCH=arm GOARM=7，默认 full 标签）
+#                 → 编译 luci-app-homeproxy，构建时把 custom/homeproxy-ui-layer.sh
+#                   （界面美化 + URLTest 抽样 + 单订阅更新 + Clash API 修复）直接打进 IPK
+#                 → 手工打包成 opkg IPK（25.12 SDK 默认出 APK，Kwrt 用 opkg）
+#   阶段 2  ib  ：Kwrt 官方 ImageBuilder（内核 6.12.118，kmod 与 Kwrt 在线源一致）
+#                 → 出厂软件包 + HomeProxy + hiddify-core + Vantage + custom/ 里的自定义
+#   阶段 3  校验：manifest、内核、镜像大小、解包 squashfs 逐项检查自定义是否到位
+#
+# 自定义文件都在 custom/ 下：
+#   custom/homeproxy-ui-layer.sh        你的 HomeProxy 一体化脚本（原样，构建时应用，刷机后也会每次开机自检）
+#   custom/router-defaults/network      IPv6 中继网络配置
+#   custom/router-defaults/dhcp         IPv6 中继 DHCP/DNS 配置
+#   custom/router-defaults/wireless     无线配置
+#
+# 用法：
+#   ./build.sh                  # 全部阶段（GitHub Actions 就是这样跑）
+#   STAGES=sdk ./build.sh       # 只编译 IPK
+#   STAGES=ib  ./build.sh       # 只合成固件（out/ipk 里已有 IPK）
+# 主机：Ubuntu 22.04/24.04 x86_64，约 30 GB 磁盘；full 标签编译 hiddify-core 需要 >= 8 GB 内存。
+# =============================================================================
+set -Eeuo pipefail
+trap 'echo "ERROR: line $LINENO: $BASH_COMMAND" >&2' ERR
+
+# ----------------------------- 固定版本（可用环境变量覆盖） -----------------------------
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CUSTOM_DIR="$ROOT_DIR/custom"
+: "${WORKDIR:=$ROOT_DIR/work}"
+: "${OUTDIR:=$ROOT_DIR/out}"
+: "${STAGES:=sdk ib}"
+
+: "${PROFILE:=asus_rt-ac42u}"
+: "${TARGET:=ipq40xx/generic}"
+: "${ARCH_PKG:=arm_cortex-a7_neon-vfpv4}"
+: "${EXPECTED_KERNEL:=6.12.118}"
+
+# Kwrt ImageBuilder（滚动更新的文件，同目录 sha256sums 校验完整性）
+: "${KWRT_BASE:=https://dl.openwrt.ai/releases/25.12}"
+: "${KWRT_IB_FILE:=kwrt-imagebuilder-ipq40xx-generic.Linux-x86_64.tar.zst}"
+
+# OpenWrt 官方 SDK（只用来编译用户态包；Go 程序与内核版本无关）
+: "${OPENWRT_RELEASE:=25.12.6}"
+: "${SDK_FILE:=openwrt-sdk-${OPENWRT_RELEASE}-ipq40xx-generic_gcc-14.3.0_musl_eabi.Linux-x86_64.tar.zst}"
+
+# 源码固定到提交，保证可复现（升级时改这里）
+: "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
+: "${HP_REF:=1a3a9379c64478f7cb92ecfc53c58d24cf95196a}"        # 2026-11-29，hiddify-core 5.9.15
+: "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
+: "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
+: "${HIDDIFY_VERSION:=5.9.15}"
+: "${GO_BOOTSTRAP_VERSION:=go1.26.11}"                            # 只用于编译 host 端 golang 1.27
+
+# hiddify-core 功能标签：full = XiaoHaiSly Makefile 原样（默认）；slim / slim_tailscale = 本地低内存测试用
+: "${HIDDIFY_PROFILE:=full}"
+HIDDIFY_TAGS_SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_masque,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
+# HomeProxy Dashboard：full = 原样；slim = 去掉 5.7 MB emoji 字体；none = 不带
+: "${HP_DASHBOARD:=full}"
+
+# ----------------------------- 软件包 -----------------------------
+# 出厂软件包（就是你给的清单，原样；ImageBuilder 默认包里不在清单中的会被自动去掉）
+PKGS_FACTORY=(
+  ath10k-board-qca4019 ath10k-firmware-qca4019-ct ath10k-firmware-qca9984-ct autocore base-files bash
+  block-mount ca-bundle coremark curl dnsmasq-full dropbear ds-lite firewall4 fstools htop
+  kmod-ath10k-ct kmod-gpio-button-hotplug kmod-leds-gpio kmod-lib-zstd kmod-tcp-bbr kmod-usb-dwc3
+  kmod-usb-dwc3-qcom kmod-usb-ledtrig-usbport kmod-usb3 libgcc libustream-mbedtls logd
+  luci-app-advancedplus luci-app-crontab-wizard luci-app-firewall luci-app-footstrap-files
+  luci-app-package-manager luci-app-syscontrol luci-app-sysctl luci-app-wifihistory luci-app-wizard
+  luci-base luci-compat luci-lib-fs luci-lib-ipkg mtd nano netifd odhcp6c odhcpd-ipv6only
+  openssh-sftp-server opkg ppp ppp-mod-pppoe resolveip swconfig uboot-envtools uci uclient-fetch
+  urandom-seed urngd wget-ssl wpad-basic-mbedtls zram-swap
+  kmod-tun jq-full bind-dig tcpdump-mini ip-full
+)
+# 一体化需要的额外包
+PKGS_EXTRA=(
+  # LuCI 的 Web 服务器（Kwrt 官方固件同款）
+  uhttpd uhttpd-mod-ubus luci-light
+  # 默认主题 Vantage
+  luci-theme-vantage luci-app-vantage luci-app-vantage-traffic
+  # XiaoHaiSly HomeProxy + hiddify-core（内置）及运行依赖
+  luci-app-homeproxy luci-i18n-homeproxy-zh-cn hiddify-core
+  firewall4 kmod-nft-tproxy kmod-nft-queue kmod-inet-diag ca-bundle flock ucode-mod-digest unzip
+  # 自定义界面层要用：Kwrt 的 busybox 没有 base64（解内嵌主题）和 timeout（Clash API 3 秒超时）
+  coreutils-base64 coreutils-timeout
+  # CF 优选 IP 插件依赖（tar / gzip 用 busybox 自带的）
+  ucode ucode-mod-fs curl ca-bundle
+)
+# 永远不从默认包里去掉的
+PKGS_KEEP=(libc)
+
+# 镜像大小上限：ubi 分区 124 MiB，扣掉 UBI 开销和 ASUS 的 Factory/nvram 卷，给 overlay 留 30 MiB 以上
+: "${MAX_IMAGE_KIB:=81920}"
+: "${ALLOW_OVERSIZE:=0}"
+
+JOBS="${JOBS:-$(nproc)}"
+SDK_DIR="$WORKDIR/sdk"
+IB_DIR="$WORKDIR/ib"
+IPK_DIR="$OUTDIR/ipk"
+LOG_DIR="$OUTDIR/logs"
+UI_LAYER="$CUSTOM_DIR/homeproxy-ui-layer.sh"
+# CF 优选 IP 插件（你给的 v11.16.5 一键安装脚本，原样保存）+ 配套 mcis ARMv7 程序（gzip，原样保存）
+CFIP_INSTALLER="$CUSTOM_DIR/cfip-install.sh"
+CFIP_INSTALLER_SHA256="f3a0919556d63fe225e4612838ac179dcb7e573ef4edadcdfb8588c89b280d87"
+MCIS_GZ="$CUSTOM_DIR/mcis-armv7.gz"
+MCIS_GZ_SHA256="647177c9b07ce18969162de24e795732c44f607fd13de39975e5c043a55dce88"
+MCIS_VERSION="0.2.4-cfip5"
+
+log()  { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
+warn() { printf '\033[1;33mWARN: %s\033[0m\n' "$*" >&2; }
+die()  { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+in_list() { local x="$1"; shift; local y; for y in "$@"; do [ "$x" = "$y" ] && return 0; done; return 1; }
+
+# 下载并按 sha256sums 校验
+fetch_verified() { # url sumsurl dest
+  local url="$1" sums="$2" dest="$3" name expected actual
+  name="$(basename "$url")"
+  if [ ! -s "$dest" ]; then
+    curl -fL --retry 5 --retry-delay 5 -o "$dest.part" "$url"
+    mv "$dest.part" "$dest"
+  fi
+  expected="$(curl -fsSL --retry 3 "$sums" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1}')"
+  [ -n "$expected" ] || die "sha256sums 里没有 $name"
+  actual="$(sha256sum "$dest" | cut -d' ' -f1)"
+  [ "$expected" = "$actual" ] || { rm -f "$dest"; die "$name sha256 不匹配：期望 $expected 实际 $actual"; }
+  echo "$name sha256 OK ($actual)"
+}
+
+preflight() {
+  log "检查主机环境"
+  local missing=() t
+  for t in git curl make gcc g++ gawk python3 rsync unzip file zstd tar xz readelf sha256sum perl busybox unsquashfs; do
+    command -v "$t" >/dev/null || missing+=("$t")
+  done
+  if [ ${#missing[@]} -gt 0 ]; then
+    echo "缺少：${missing[*]}"
+    echo "Ubuntu 安装："
+    echo "  sudo apt-get install -y build-essential clang flex bison g++ gawk gettext git \\"
+    echo "    libncurses-dev libssl-dev python3 python3-setuptools rsync swig unzip zlib1g-dev \\"
+    echo "    file wget curl zstd xz-utils jq binutils perl busybox-static squashfs-tools"
+    exit 1
+  fi
+  [ "$(id -u)" != 0 ] || warn "不建议用 root 运行（自定义层会在本机试运行）"
+  mkdir -p "$WORKDIR" "$OUTDIR" "$IPK_DIR" "$LOG_DIR"
+  local free_gb; free_gb=$(df -Pk "$WORKDIR" | awk 'NR==2{print int($4/1024/1024)}')
+  [ "$free_gb" -ge 20 ] || warn "可用磁盘只有 ${free_gb} GB，建议 >= 30 GB"
+  case "$HIDDIFY_PROFILE" in full|slim|slim_tailscale) ;; *) die "HIDDIFY_PROFILE 只能是 full|slim|slim_tailscale";; esac
+  case "$HP_DASHBOARD" in full|slim|none) ;; *) die "HP_DASHBOARD 只能是 full|slim|none";; esac
+  local f
+  for f in "$UI_LAYER" "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless}; do
+    [ -s "$f" ] || die "缺少自定义文件：$f"
+  done
+  if grep -q $'\r' "$UI_LAYER" "$CUSTOM_DIR"/router-defaults/*; then
+    die "custom/ 里有 Windows 换行（CRLF），请转成 LF：sed -i 's/\\r\$//' custom/homeproxy-ui-layer.sh custom/router-defaults/*"
+  fi
+  busybox ash -n "$UI_LAYER" || die "custom/homeproxy-ui-layer.sh 语法错误"
+}
+
+# ----------------------------- 阶段 1：SDK 编译 IPK -----------------------------
+setup_go_bootstrap() {
+  GO_BOOT="$WORKDIR/go-bootstrap"
+  if [ -x "$GO_BOOT/bin/go" ] && "$GO_BOOT/bin/go" version | grep -q "$GO_BOOTSTRAP_VERSION "; then
+    return
+  fi
+  log "下载 Go 引导编译器 $GO_BOOTSTRAP_VERSION"
+  local f="$GO_BOOTSTRAP_VERSION.linux-amd64.tar.gz" sha
+  sha="$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' \
+    | python3 -c 'import json,sys; f=sys.argv[1]; print(next(x["sha256"] for r in json.load(sys.stdin) for x in r["files"] if x["filename"]==f))' "$f")"
+  curl -fL --retry 5 -o "$WORKDIR/$f" "https://go.dev/dl/$f"
+  echo "$sha  $WORKDIR/$f" | sha256sum -c -
+  rm -rf "$GO_BOOT"; mkdir -p "$GO_BOOT"
+  tar -xzf "$WORKDIR/$f" -C "$GO_BOOT" --strip-components=1
+}
+
+setup_sdk() {
+  log "准备 OpenWrt $OPENWRT_RELEASE SDK"
+  local base="https://downloads.openwrt.org/releases/$OPENWRT_RELEASE/targets/$TARGET"
+  fetch_verified "$base/$SDK_FILE" "$base/sha256sums" "$WORKDIR/$SDK_FILE"
+  if [ ! -f "$SDK_DIR/.extracted" ]; then
+    rm -rf "$SDK_DIR"; mkdir -p "$SDK_DIR"
+    tar --zstd -xf "$WORKDIR/$SDK_FILE" -C "$SDK_DIR" --strip-components=1
+    touch "$SDK_DIR/.extracted"
+  fi
+
+  cd "$SDK_DIR"
+  sed -i 's#git.openwrt.org/\(project\|feed\)#github.com/openwrt#g' feeds.conf.default
+  sed -i '/telephony/d;/video/d;/routing/d' feeds.conf.default
+  ./scripts/feeds update -a
+
+  log "用 openwrt/packages@${PACKAGES_GOLANG_REF:0:12} 的 lang/golang 替换 Go 工具链"
+  local pk="$WORKDIR/openwrt-packages"
+  if [ ! -d "$pk/.git" ]; then
+    git clone --filter=blob:none --no-checkout "$PACKAGES_REPO" "$pk"
+    git -C "$pk" sparse-checkout set lang/golang
+  fi
+  git -C "$pk" fetch --depth 1 origin "$PACKAGES_GOLANG_REF"
+  git -C "$pk" checkout -q --detach "$PACKAGES_GOLANG_REF"
+  rm -rf feeds/packages/lang/golang
+  cp -a "$pk/lang/golang" feeds/packages/lang/golang
+  grep -h '^GO_VERSION' feeds/packages/lang/golang/golang1.27/Makefile
+  ./scripts/feeds update -i packages
+  ./scripts/feeds install golang luci-base
+
+  log "导入 XiaoHaiSly/luci-app-homeproxy@${HP_REF:0:12}"
+  local hp="$WORKDIR/homeproxy-src"
+  if [ ! -d "$hp/.git" ]; then git clone "$HP_REPO" "$hp"; fi
+  git -C "$hp" fetch -q origin "$HP_REF" 2>/dev/null || git -C "$hp" fetch -q origin
+  git -C "$hp" checkout -q --detach "$HP_REF"
+  grep -q "^PKG_VERSION:=$HIDDIFY_VERSION\$" "$hp/hiddify-core/Makefile" \
+    || die "XiaoHaiSly@$HP_REF 的 hiddify-core 不是 $HIDDIFY_VERSION"
+  rm -rf package/hiddify-core package/luci-app-homeproxy
+  cp -a "$hp/hiddify-core" package/hiddify-core
+  cp -a "$hp/luci-app-homeproxy" package/luci-app-homeproxy
+
+  # 记录原始运行依赖（写进手工打包的 IPK），再把 SDK 里的编译依赖收窄，
+  # 避免为了编译一个 Go 程序把 firewall4 / kmod 等全部编一遍。
+  python3 - "$HIDDIFY_PROFILE" "$HIDDIFY_TAGS_SLIM" "$IPK_DIR" <<'PY'
+import re, sys, pathlib
+profile, slim, ipkdir = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3])
+
+def joined(text):  # 合并 Makefile 续行
+    return re.sub(r'\\\n[ \t]*', ' ', text)
+
+hc = pathlib.Path('package/hiddify-core/Makefile')
+src = hc.read_text()
+m = re.search(r'^\s*DEPENDS:=(.*)$', joined(src), re.M)
+if not m: sys.exit('hiddify-core Makefile: 找不到 DEPENDS')
+deps = [d.lstrip('+') for d in m.group(1).split() if d.startswith('+')]
+(ipkdir / 'hiddify-core.depends').write_text(', '.join(['libc'] + deps) + '\n')
+src, n = re.subn(r'^(\s*)DEPENDS:=.*$', r'\1DEPENDS:=$(GO_ARCH_DEPENDS)', src, count=1, flags=re.M)
+if n != 1: sys.exit('hiddify-core Makefile: DEPENDS 替换失败')
+tags = {'full': None, 'slim': slim, 'slim_tailscale': slim + ',with_tailscale'}[profile]
+if tags:
+    src, n = re.subn(r'^GO_PKG_TAGS:=.*$', 'GO_PKG_TAGS:=' + tags, src, count=1, flags=re.M)
+    if n != 1: sys.exit('hiddify-core Makefile: GO_PKG_TAGS 替换失败')
+hc.write_text(src)
+print('GO_PKG_TAGS =', re.search(r'^GO_PKG_TAGS:=(.*)$', src, re.M).group(1))
+
+hp = pathlib.Path('package/luci-app-homeproxy/Makefile')
+src = hp.read_text()
+m = re.search(r'^LUCI_DEPENDS:=(.*)$', joined(src), re.M)
+if not m: sys.exit('luci-app-homeproxy Makefile: 找不到 LUCI_DEPENDS')
+deps = [d.lstrip('+') for d in m.group(1).split() if d.startswith('+')]
+(ipkdir / 'luci-app-homeproxy.depends').write_text(', '.join(['libc'] + deps) + '\n')
+src = re.sub(r'^LUCI_DEPENDS:=(?:.*\\\n)*.*$', 'LUCI_DEPENDS:=', src, count=1, flags=re.M)
+hp.write_text(src)
+m = re.search(r'define Package/luci-app-homeproxy/conffiles\n(.*?)\nendef', src, re.S)
+(ipkdir / 'luci-app-homeproxy.conffiles').write_text((m.group(1).strip() + '\n') if m else '')
+print('homeproxy runtime deps =', ', '.join(deps))
+PY
+
+  cat > .config <<EOF
+CONFIG_PACKAGE_hiddify-core=m
+CONFIG_PACKAGE_luci-app-homeproxy=m
+CONFIG_LUCI_LANG_zh_Hans=y
+CONFIG_PACKAGE_luci-i18n-homeproxy-zh-cn=m
+CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT="${GO_BOOT:-}"
+# CONFIG_GOLANG_BUILD_BOOTSTRAP is not set
+# CONFIG_SIGNED_PACKAGES is not set
+# CONFIG_ALL is not set
+# CONFIG_ALL_KMODS is not set
+# CONFIG_ALL_NONSHARED is not set
+# CONFIG_LUCI_CSSTIDY is not set
+# CONFIG_LUCI_SRCDIET is not set
+EOF
+  make defconfig >/dev/null
+  grep -q '^CONFIG_PACKAGE_hiddify-core=m$' .config || die "defconfig 丢掉了 hiddify-core"
+  local arch; arch="$(sed -n 's/^CONFIG_TARGET_ARCH_PACKAGES="\(.*\)"$/\1/p' .config)"
+  [ "$arch" = "$ARCH_PKG" ] || die "SDK 架构是 $arch，不是 $ARCH_PKG"
+}
+
+compile_pkg() { # pkg
+  local p="$1"
+  log "编译 $p（日志：$LOG_DIR/$p.log）"
+  if ! make "package/$p/compile" -j"$JOBS" V=s >"$LOG_DIR/$p.log" 2>&1; then
+    tail -n 80 "$LOG_DIR/$p.log"
+    die "$p 编译失败"
+  fi
+}
+
+# 在 build_dir 找到某个包的安装目录（APK 或 IPK 模式都适用）
+find_pkg_root() { # pkg
+  find "$SDK_DIR/build_dir" -type d \
+    \( -path "*/.pkgdir/$1" -o -path "*/ipkg-*/$1" -o -path "*/apk-*/$1" \) 2>/dev/null | sort | head -n1
+}
+
+# 手工打 opkg IPK（25.12 SDK 默认只出 APK）
+pack_ipk() { # srcdir out name version arch depends conffiles_file description luci(0/1)
+  local src="$1" out="$2" name="$3" ver="$4" arch="$5" deps="$6" conff="$7" desc="$8" luci="$9" w size
+  w="$(mktemp -d)"
+  mkdir -p "$w/data" "$w/control"
+  cp -a "$src/." "$w/data/"
+  rm -rf "$w/data/CONTROL" "$w/data/lib/apk"
+  size="$(du -sb "$w/data" | cut -f1)"
+  {
+    echo "Package: $name"
+    echo "Version: $ver"
+    if [ -n "$deps" ]; then echo "Depends: $deps"; fi
+    echo "Source: $HP_REPO@$HP_REF"
+    echo "SourceName: $name"
+    echo "License: GPL-3.0-or-later"
+    echo "Section: $([ "$luci" = 1 ] && echo luci || echo net)"
+    echo "Architecture: $arch"
+    echo "Installed-Size: $size"
+    echo "Description: $desc"
+  } > "$w/control/control"
+  # conffiles 只能列真实文件：目录展开成其中的文件，不存在的条目丢弃（与 ipkg-build 行为一致）
+  if [ -n "$conff" ] && [ -s "$conff" ]; then
+    local c
+    while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      if [ -d "$w/data$c" ]; then
+        ( cd "$w/data" && find ".${c%/}" -type f | sed 's#^\.##' )
+      elif [ -f "$w/data$c" ]; then
+        echo "$c"
+      fi
+    done < "$conff" | sort -u > "$w/control/conffiles"
+    [ -s "$w/control/conffiles" ] || rm -f "$w/control/conffiles"
+  fi
+  {
+    echo '#!/bin/sh'
+    if [ "$luci" = 1 ]; then
+      echo '[ -n "${IPKG_INSTROOT}" ] || { rm -f /tmp/luci-indexcache.* 2>/dev/null; rm -rf /tmp/luci-modulecache/ 2>/dev/null; killall -HUP rpcd 2>/dev/null; }'
+    fi
+    echo '[ -s ${IPKG_INSTROOT}/lib/functions.sh ] || exit 0'
+    echo '. ${IPKG_INSTROOT}/lib/functions.sh'
+    echo 'default_postinst $0 $@'
+  } > "$w/control/postinst"
+  printf '#!/bin/sh\n[ -s ${IPKG_INSTROOT}/lib/functions.sh ] || exit 0\n. ${IPKG_INSTROOT}/lib/functions.sh\ndefault_prerm $0 $@\n' > "$w/control/prerm"
+  chmod 755 "$w/control/postinst" "$w/control/prerm"
+  ( cd "$w/data"    && tar --owner=0 --group=0 --numeric-owner --sort=name -czf ../data.tar.gz . )
+  ( cd "$w/control" && tar --owner=0 --group=0 --numeric-owner --sort=name -czf ../control.tar.gz . )
+  echo "2.0" > "$w/debian-binary"
+  ( cd "$w" && tar --owner=0 --group=0 --numeric-owner -czf "$out" ./debian-binary ./data.tar.gz ./control.tar.gz )
+  rm -rf "$w"
+  tar -xzOf "$out" ./control.tar.gz | tar -xzO ./control | grep -q "^Package: $name$" || die "IPK 结构校验失败：$out"
+  echo "打包：$(basename "$out")  ($(du -h "$out" | cut -f1))"
+}
+
+pack_hiddify_built() {
+  log "校验 hiddify-core 是 32 位 ARMv7 二进制"
+  local root bin hc_rel
+  root="$(find_pkg_root hiddify-core)"
+  [ -n "$root" ] && [ -x "$root/usr/bin/hiddify-core" ] || die "找不到 hiddify-core 安装目录"
+  bin="$root/usr/bin/hiddify-core"
+  file "$bin"
+  readelf -h "$bin" | grep -Eq 'Class:[[:space:]]+ELF32' || die "不是 ELF32"
+  readelf -h "$bin" | grep -Eq 'Machine:[[:space:]]+ARM$' || die "不是 ARM"
+  readelf -A "$bin" | grep -Eq 'Tag_CPU_arch: v7' || warn "未读到 Tag_CPU_arch: v7（纯 Go 静态程序可能没有该属性，按 file 输出判断）"
+  "$bin" version 2>/dev/null || true   # 主机上跑不了是正常的
+
+  hc_rel="$(sed -n 's/^PKG_RELEASE:=//p' package/hiddify-core/Makefile)"
+
+  pack_ipk "$root" "$IPK_DIR/hiddify-core_${HIDDIFY_VERSION}-r${hc_rel}_${ARCH_PKG}.ipk" \
+    hiddify-core "${HIDDIFY_VERSION}-r${hc_rel}" "$ARCH_PKG" "$(cat "$IPK_DIR/hiddify-core.depends")" \
+    "$IPK_DIR/hiddify-core.conffiles" \
+    "Hiddify Core (XiaoHaiSly package, $HIDDIFY_PROFILE tags, GOARM=7)" 0
+
+}
+
+# 在 HomeProxy 的安装目录上运行你的一体化脚本（install），结果直接打进 luci-app-homeproxy IPK。
+# 脚本原样不改，只是用 BusyBox ash + BusyBox 工具运行（和路由器同一套命令行为），
+# 并把它开头的路径变量指向暂存目录。任何锚点对不上都会让构建失败，而不是刷进路由器后才发现。
+apply_ui_layer() { # stage_dir
+  local stage="$1" bb="$WORKDIR/busybox-bin" host_copy="$WORKDIR/homeproxy-ui-layer.host.sh" a
+  log "应用 HomeProxy 一体化界面层（custom/homeproxy-ui-layer.sh）"
+  rm -rf "$bb"; mkdir -p "$bb"
+  for a in $(busybox --list); do ln -s "$(command -v busybox)" "$bb/$a"; done
+
+  python3 - "$UI_LAYER" "$host_copy" <<'PY'
+import re, sys
+src, dst = sys.argv[1], sys.argv[2]
+s = open(src, encoding='utf-8').read()
+lines = s.split('\n')
+n = 0
+for i in range(min(25, len(lines))):
+    m = re.match(r"^([A-Z_]+)='(/[^']*)'$", lines[i])
+    if m:
+        lines[i] = f"{m.group(1)}=\"$HPL_ROOT\"'{m.group(2)}'"
+        n += 1
+s = '\n'.join(lines)
+def once(old, new):
+    global s
+    c = s.count(old)
+    if c != 1:
+        sys.exit(f"homeproxy-ui-layer.sh: 锚点出现 {c} 次（应为 1）：{old}")
+    s = s.replace(old, new)
+# rpcd ACL 白名单在暂存目录里改
+once('for f in /usr/share/rpcd/acl.d/*.json; do', 'for f in "$HPL_ROOT"/usr/share/rpcd/acl.d/*.json; do')
+# 订阅定时任务要读路由器上的 uci，留到路由器开机时由 homeproxy-subscription-scheduler 生成
+once('"$HP_SCRIPT/update_subscription_schedule.sh" || fail', ': "$HP_SCRIPT/update_subscription_schedule.sh" || fail')
+if n < 11:
+    sys.exit(f"homeproxy-ui-layer.sh: 只找到 {n} 个路径变量，脚本结构变了，请检查")
+open(dst, 'w', encoding='utf-8').write(s)
+print(f"路径变量已指向暂存目录：{n} 个")
+PY
+
+  ( cd "$WORKDIR" && env -i PATH="$bb" HOME="$WORKDIR" HPL_ROOT="$stage" "$bb/ash" "$host_copy" install ) \
+    >"$LOG_DIR/homeproxy-ui-layer.log" 2>&1 || { cat "$LOG_DIR/homeproxy-ui-layer.log"; die "一体化界面层应用失败（XiaoHaiSly 代码和脚本锚点不匹配？）"; }
+  cat "$LOG_DIR/homeproxy-ui-layer.log"
+
+  # 路由器上保存的是原版脚本（开机时 homeproxy-ui-layer 服务用它自检/补装）
+  install -D -m 0755 "$UI_LAYER" "$stage/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"
+
+  # 校验（同脚本自己的 status 项目）
+  local v="$stage/www/luci-static/resources/view/homeproxy" s="$stage/etc/homeproxy/scripts" p fail=0
+  for p in client.js node.js server.js status.js; do grep -Fq "'require homeproxy-theme';" "$v/$p" || { echo "$p 未接入主题"; fail=1; }; done
+  grep -Fq 'hpUrltestSelector.attach' "$v/client.js"                 || { echo "client.js 未接入节点选择器"; fail=1; }
+  grep -Fq 'hpNodeExtras.addSubscriptionControls' "$v/node.js"       || { echo "node.js 未接入订阅控件"; fail=1; }
+  grep -Fq 'hp_selector_enabled' "$s/generate_client.uc"             || { echo "generate_client.uc 未接入抽样"; fail=1; }
+  grep -Fq 'proxy_ipv4_domain_list' "$stage/usr/share/rpcd/ucode/luci.homeproxy" || { echo "RPC 未接入"; fail=1; }
+  grep -Fq 'all_subscription_urls' "$s/update_subscriptions.uc"      || { echo "单订阅更新未接入"; fail=1; }
+  grep -Fql 'start_subscription_update.sh' "$stage"/usr/share/rpcd/acl.d/*.json || { echo "rpcd ACL 未接入"; fail=1; }
+  for p in "$stage"/usr/share/rpcd/acl.d/*.json; do
+    python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$p" || { echo "$p 不是合法 JSON"; fail=1; }
+  done
+  for p in homeproxy-theme.js homeproxy-urltest-selector.js homeproxy-node-extras.js; do
+    [ -s "$stage/www/luci-static/resources/$p" ] || { echo "缺少 $p"; fail=1; }
+  done
+  for p in homeproxy-ui-layer homeproxy-subscription-scheduler; do
+    [ -x "$stage/etc/init.d/$p" ] || { echo "缺少 /etc/init.d/$p"; fail=1; }
+  done
+  [ $fail = 0 ] || die "一体化界面层校验失败"
+  rm -f "$host_copy"
+  echo "一体化界面层已打进 luci-app-homeproxy（$(du -sh "$stage" | cut -f1)）"
+}
+
+stage_sdk() {
+  setup_go_bootstrap
+  setup_sdk
+  cd "$SDK_DIR"
+  compile_pkg hiddify-core
+  compile_pkg luci-app-homeproxy
+  rm -f "$IPK_DIR"/*.ipk
+  printf '/etc/config/hiddify-core\n/etc/hiddify-core/config.json\n' > "$IPK_DIR/hiddify-core.conffiles"
+  pack_hiddify_built
+
+  local root hp_ver hp_rel
+  hp_ver="$(sed -n 's/^PKG_VERSION:=//p' package/luci-app-homeproxy/Makefile)"
+  hp_rel="$(sed -n 's/^PKG_RELEASE:=//p' package/luci-app-homeproxy/Makefile)"
+  root="$(find_pkg_root luci-app-homeproxy)"; [ -n "$root" ] || die "找不到 luci-app-homeproxy 安装目录"
+  local hp_stage="$WORKDIR/hp-stage"
+  rm -rf "$hp_stage"; cp -a "$root" "$hp_stage"
+  rm -rf "$hp_stage/CONTROL" "$hp_stage/lib/apk"
+  case "$HP_DASHBOARD" in
+    slim) find "$hp_stage/etc/homeproxy/dashboard" -name 'noto-color-emoji-*.woff2' -delete 2>/dev/null || true ;;
+    none) rm -rf "$hp_stage/etc/homeproxy/dashboard" ;;
+    full) ;;
+  esac
+  apply_ui_layer "$hp_stage"
+  pack_ipk "$hp_stage" "$IPK_DIR/luci-app-homeproxy_${hp_ver}-r${hp_rel}_all.ipk" \
+    luci-app-homeproxy "${hp_ver}-r${hp_rel}" all "$(cat "$IPK_DIR/luci-app-homeproxy.depends")" \
+    "$IPK_DIR/luci-app-homeproxy.conffiles" "HomeProxy LuCI (XiaoHaiSly, Hiddify Core) + custom UI layer" 1
+
+  root="$(find_pkg_root luci-i18n-homeproxy-zh-cn)"
+  if [ -n "$root" ]; then
+    pack_ipk "$root" "$IPK_DIR/luci-i18n-homeproxy-zh-cn_${hp_ver}-r${hp_rel}_all.ipk" \
+      luci-i18n-homeproxy-zh-cn "${hp_ver}-r${hp_rel}" all "luci-app-homeproxy" "" \
+      "Simplified Chinese translation for luci-app-homeproxy" 1
+  else
+    warn "没有生成 luci-i18n-homeproxy-zh-cn（界面会是英文）"
+  fi
+  ( cd "$IPK_DIR" && sha256sum ./*.ipk > SHA256SUMS && cat SHA256SUMS )
+}
+
+
+# ----------------------------- 阶段 2：Kwrt ImageBuilder 合成固件 -----------------------------
+# CF 优选 IP：从安装脚本里取出内嵌的插件包解到固件里，等同于在路由器上执行安装脚本
+install_cfip() { # files_dir
+  local d="$1" tmp
+  echo "$CFIP_INSTALLER_SHA256  $CFIP_INSTALLER" | sha256sum -c --quiet - || die "custom/cfip-install.sh 校验失败（换了新版请同时改 CFIP_INSTALLER_SHA256）"
+  echo "$MCIS_GZ_SHA256  $MCIS_GZ" | sha256sum -c --quiet - || die "custom/mcis-armv7.gz 校验失败（换了新版请同时改 MCIS_GZ_SHA256）"
+  tmp="$(mktemp -d)"
+  tr -d '\r' < "$CFIP_INSTALLER" | sed -n "/^cat > \/tmp\/cfip.b64 <<'CFIP_B64_EOF'$/,/^CFIP_B64_EOF$/p" | sed '1d;$d' | base64 -d > "$tmp/cfip.tgz" \
+    || die "cfip-install.sh 里的插件包解码失败"
+  tar -tzf "$tmp/cfip.tgz" >/dev/null || die "cfip 插件包损坏"
+  tar -xzf "$tmp/cfip.tgz" -C "$d" --no-same-owner
+  chmod 755 "$d/usr/bin/cfip" "$d/usr/bin/cfip-bypass" "$d/etc/init.d/cfip" "$d/etc/hotplug.d/firewall/99-cfip-bypass"
+  mkdir -p "$d/etc/config"
+  install -m 0644 "$d/etc/cfip/config.default" "$d/etc/config/cfip"
+  gzip -dc "$MCIS_GZ" > "$tmp/mcis" || die "mcis-armv7.gz 解压失败"
+  file "$tmp/mcis" | grep -q 'ELF 32-bit.*ARM' || die "mcis 不是 ARM 32 位程序"
+  grep -aqF "$MCIS_VERSION" "$tmp/mcis" || die "mcis 版本不是 $MCIS_VERSION（cfip v11 需要配套版本）"
+  install -D -m 0755 "$tmp/mcis" "$d/usr/bin/mcis"
+  rm -rf "$tmp"
+
+  # 首次开机：预填 6 个外部优选源（和安装脚本一样，只做一次；默认不自动合并）
+  cat > "$d/etc/uci-defaults/zzzz-cfip" <<'EOF'
+#!/bin/sh
+[ -f /etc/config/cfip ] || cp /etc/cfip/config.default /etc/config/cfip
+if [ "$(uci -q get cfip.main.ext_seeded)" != "1" ]; then
+	if [ -z "$(uci -q get cfip.main.ext_urls)" ]; then
+		for u in \
+			"https://raw.githubusercontent.com/ymyuuu/IPDB/refs/heads/main/BestCF/bestcfv6.txt" \
+			"https://bestcf.pages.dev/gslege/US.txt" \
+			"https://bestcf.pages.dev/gslege/SG.txt" \
+			"https://bestcf.pages.dev/tiancheng2/jp.txt" \
+			"https://bestcf.pages.dev/tiancheng/jp.txt" \
+			"https://bestcf.pages.dev/tiancheng/sg.txt"; do
+			uci -q add_list cfip.main.ext_urls="$u"
+		done
+	fi
+	uci -q set cfip.main.ext_seeded='1'
+fi
+[ "$(uci -q get cfip.main.ext_test_max)" = "12" ] && uci -q set cfip.main.ext_test_max='30'
+uci -q commit cfip
+rm -f /tmp/luci-indexcache* 2>/dev/null
+rm -rf /tmp/luci-modulecache 2>/dev/null
+exit 0
+EOF
+  chmod 755 "$d/etc/uci-defaults/zzzz-cfip"
+}
+
+make_files_overlay() { # dir
+  local d="$1"
+  rm -rf "$d"
+  mkdir -p "$d/etc/uci-defaults" "$d/etc/init.d" "$d/etc/ac42u-defaults" "$d/etc/rpcd/sessions"
+  chmod 700 "$d/etc/rpcd" "$d/etc/rpcd/sessions"
+
+  # 你的网络（IPv6 中继）、DHCP、无线配置，原样放进固件
+  install -m 0644 "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless} "$d/etc/ac42u-defaults/"
+
+  # 首次开机：写入上面三份配置 + root 密码 root（只在第一次做，之后保留配置升级不会再覆盖你的修改）
+  # 每次开机：Vantage 默认主题、永久在线
+  # 文件名 zzzz- 保证排在 Kwrt 自己的 99-default-settings 之后执行，不会被它改回去
+  cat > "$d/etc/uci-defaults/zzzz-ac42u-custom" <<'EOF'
+#!/bin/sh
+D=/etc/ac42u-defaults
+
+if [ "$(uci -q get system.@system[0].ac42u_custom)" != "1" ]; then
+	for f in network dhcp wireless; do
+		[ -s "$D/$f" ] && cp "$D/$f" "/etc/config/$f"
+	done
+	(echo root; sleep 1; echo root) | passwd root >/dev/null 2>&1
+	uci -q set system.@system[0].ac42u_custom='1'
+	uci -q commit system
+fi
+
+# 默认主题 Vantage
+if [ -d /www/luci-static/vantage ]; then
+	uci -q set luci.themes.Vantage='/luci-static/vantage'
+	uci -q set luci.main.mediaurlbase='/luci-static/vantage'
+fi
+
+# 永久在线：会话 2147483 秒（rpcd 计时器上限，约 24.8 天，每次打开 LuCI 都会重新计时）
+# + 持久 Cookie（Kwrt 的 LuCI 自带，persistent_cookies 不为 0 时 Max-Age=2147483647）
+# + 会话保存在 /etc/rpcd/sessions（见 /etc/init.d/ac42u-rpcd-sessions），重启/rpcd 重载/保留配置升级后不用重新登录
+uci -q set luci.sauth.sessiontime='2147483'
+uci -q set luci.main.persistent_cookies='1'
+uci -q commit luci
+mkdir -p /etc/rpcd/sessions
+chmod 700 /etc/rpcd /etc/rpcd/sessions
+touch /etc/sysupgrade.conf
+grep -qxF '/etc/rpcd/sessions/' /etc/sysupgrade.conf || echo '/etc/rpcd/sessions/' >> /etc/sysupgrade.conf
+
+exit 0
+EOF
+
+  # rpcd 关闭时把会话写到 /var/run/rpcd/sessions（内存），启动时读回。
+  # 在 rpcd（START=12）之前把这个目录链接到闪存上的 /etc/rpcd/sessions，会话就能跨重启保留。
+  # 不需要改 rpcd 源码；会话只在 rpcd 停止时写一次闪存。
+  cat > "$d/etc/init.d/ac42u-rpcd-sessions" <<'EOF'
+#!/bin/sh /etc/rc.common
+START=11
+
+boot() {
+	start
+}
+
+start() {
+	mkdir -p /etc/rpcd/sessions /var/run/rpcd
+	chmod 700 /etc/rpcd /etc/rpcd/sessions
+	[ -L /var/run/rpcd/sessions ] && return 0
+	rm -rf /var/run/rpcd/sessions
+	ln -s /etc/rpcd/sessions /var/run/rpcd/sessions
+}
+EOF
+  chmod 755 "$d/etc/uci-defaults/zzzz-ac42u-custom" "$d/etc/init.d/ac42u-rpcd-sessions"
+
+  install_cfip "$d"
+}
+
+stage_ib() {
+  log "准备 Kwrt ImageBuilder"
+  local base="$KWRT_BASE/targets/$TARGET"
+  fetch_verified "$base/$KWRT_IB_FILE" "$base/sha256sums" "$WORKDIR/$KWRT_IB_FILE"
+  rm -rf "$IB_DIR"; mkdir -p "$IB_DIR"
+  tar --zstd -xf "$WORKDIR/$KWRT_IB_FILE" -C "$IB_DIR" --strip-components=1
+
+  cd "$IB_DIR"
+  # Kwrt 的 IB 把软件源写成了他们服务器上的本地路径（file://www/wwwroot/...），改回 HTTPS
+  sed -i -E 's#file://+www/wwwroot/dl\.openwrt\.ai/#https://dl.openwrt.ai/#' repositories.conf
+  grep -q 'file://www' repositories.conf && die "repositories.conf 仍有本地路径"
+  cat repositories.conf
+
+  local kver
+  kver="$(ls packages/kernel_*.ipk 2>/dev/null | head -n1 | sed -E 's#.*/kernel_([0-9.]+)[~-].*#\1#')"
+  if [ -z "$kver" ]; then
+    kver="$(grep -m1 -oE 'targets/[^ ]+/([0-9]+\.[0-9]+\.[0-9]+)$' repositories.conf | grep -oE '[0-9]+\.[0-9]+\.[0-9]+$')"
+  fi
+  echo "ImageBuilder 内核：$kver"
+  [ "$kver" = "$EXPECTED_KERNEL" ] || die "Kwrt IB 内核是 $kver，不是 $EXPECTED_KERNEL（Kwrt 已升级内核，确认后改 EXPECTED_KERNEL）"
+
+  ls "$IPK_DIR"/luci-app-homeproxy_*.ipk "$IPK_DIR"/hiddify-core_*.ipk >/dev/null 2>&1 \
+    || die "out/ipk 里没有 luci-app-homeproxy / hiddify-core 的 IPK，先运行 STAGES=sdk"
+  cp "$IPK_DIR"/luci-app-homeproxy_*.ipk "$IPK_DIR"/hiddify-core_*.ipk packages/
+  cp "$IPK_DIR"/luci-i18n-homeproxy-zh-cn_*.ipk packages/ 2>/dev/null || true
+
+  # 软件包 = 出厂清单 + 一体化额外包；IB 默认包里不在清单中的加 "-" 去掉
+  local pkgs=() p info defaults profile_pkgs removed=()
+  for p in "${PKGS_FACTORY[@]}" "${PKGS_EXTRA[@]}"; do in_list "$p" "${pkgs[@]}" || pkgs+=("$p"); done
+  info="$(make info 2>/dev/null)"
+  defaults="$(sed -n 's/^Default Packages: //p' <<<"$info")"
+  profile_pkgs="$(awk -v p="$PROFILE:" '$1==p{f=1; next} f && /^ *Packages:/{sub(/^ *Packages: */, ""); print; exit}' <<<"$info")"
+  [ -n "$defaults" ] || die "make info 没有给出默认包列表"
+  for p in $defaults $profile_pkgs; do
+    in_list "$p" "${pkgs[@]}" "${PKGS_KEEP[@]}" || in_list "-$p" "${removed[@]}" || removed+=("-$p")
+  done
+  echo "从 IB 默认包中去掉（不在出厂清单里）：${removed[*]:-无}"
+
+  local files="$WORKDIR/files"
+  make_files_overlay "$files"
+
+  local bin="$WORKDIR/ib-out"
+  rm -rf "$bin"
+  log "make image PROFILE=$PROFILE"
+  echo "PACKAGES=${pkgs[*]} ${removed[*]}"
+  if ! make image PROFILE="$PROFILE" PACKAGES="${pkgs[*]} ${removed[*]}" FILES="$files" BIN_DIR="$bin" \
+        >"$LOG_DIR/imagebuilder.log" 2>&1; then
+    tail -n 80 "$LOG_DIR/imagebuilder.log"; die "ImageBuilder 失败"
+  fi
+  # Kwrt 的 IB 对 opkg install 用了 "|| true"，失败不会中断，必须看日志和 manifest
+  grep -E 'Unknown package|Cannot install|cannot find dependency|Collected errors|incompatible with the architectures' \
+    "$LOG_DIR/imagebuilder.log" && warn "opkg 报告了错误（见上），下面用 manifest 判定"
+
+  stage_verify "$bin" "${pkgs[@]}"
+}
+
+
+# ----------------------------- 阶段 3：校验与产物 -----------------------------
+stage_verify() {
+  local bin="$1"; shift
+  local img manifest limit_kib size p fail=0
+  img="$(find "$bin" -maxdepth 1 -name "*${PROFILE}*squashfs-sysupgrade.bin" | head -n1)"
+  manifest="$(find "$bin" -maxdepth 1 -name "*${PROFILE}*.manifest" | head -n1)"
+  limit_kib="$(awk -v p="DEVICE_$PROFILE" '$0=="Target-Profile: "p{f=1} f&&/^Target-Profile-ImageSize:/{print $2; exit}' "$IB_DIR/.targetinfo")"
+  [ -n "$img" ] || die "没有生成 sysupgrade 镜像，见 $LOG_DIR/imagebuilder.log"
+  size=$(( $(stat -c %s "$img") / 1024 ))
+  echo "镜像：$(basename "$img")  ${size} KiB（上限 MAX_IMAGE_KIB=${MAX_IMAGE_KIB}；generic.mk 的 IMAGE_SIZE=${limit_kib:-?} KiB 对 NAND sysupgrade 不生效）"
+  echo "估算 overlay 剩余：约 $(( (117*1024 - 4*1024 - size) / 1024 )) MiB（以刷机后的 df -h /overlay 为准）"
+  if [ "$size" -gt "$MAX_IMAGE_KIB" ]; then
+    if [ "$ALLOW_OVERSIZE" = 1 ]; then warn "超过 MAX_IMAGE_KIB，按 ALLOW_OVERSIZE=1 继续"
+    else die "镜像 ${size} KiB 超过 MAX_IMAGE_KIB=${MAX_IMAGE_KIB}"; fi
+  fi
+
+  [ -n "$manifest" ] || die "没有 manifest"
+  for p in "$@"; do  # 库包在 manifest 里带 ABI 后缀，例如 libgcc1、libustream-mbedtls20201210
+    grep -Eq "^${p}[0-9]* - " "$manifest" || { echo "manifest 缺少：$p"; fail=1; }
+  done
+  grep -q "^kernel - ${EXPECTED_KERNEL}" "$manifest" || { echo "内核不是 $EXPECTED_KERNEL"; fail=1; }
+  grep -q '^sing-box - ' "$manifest" && { echo "装进了 sing-box（Kwrt 源里的 homeproxy 版本），不是 XiaoHaiSly 版"; fail=1; }
+  grep -E '^(luci-app-homeproxy|hiddify-core|kernel|luci-theme-vantage) - ' "$manifest"
+
+  # 解开 squashfs，逐项确认自定义真的在固件里
+  log "检查固件内容"
+  local x="$WORKDIR/verify" r
+  rm -rf "$x"; mkdir -p "$x"
+  tar -xf "$img" -C "$x"
+  # 只解需要检查的目录（/dev 里的设备节点非 root 用户建不了）
+  unsquashfs -q -no-xattrs -d "$x/root" "$(find "$x" -type f -name root | head -n1)" bin etc usr www >/dev/null
+  # shellcheck disable=SC2034  # r 在 chk 的 eval 里使用
+  r="$x/root"
+  chk() { if eval "$2"; then echo "  [OK] $1"; else echo "  [缺] $1"; fail=1; fi; }
+  chk "hiddify-core 内置（ARM ELF）"             'file -L "$r/usr/bin/hiddify-core" | grep -q "ELF 32-bit.*ARM"'
+  chk "HomeProxy 一体化：主题/选择器模块"        '[ -s "$r/www/luci-static/resources/homeproxy-theme.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-urltest-selector.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-node-extras.js" ]'
+  chk "HomeProxy 一体化：页面已接入"             'grep -Fq hpUrltestSelector.attach "$r/www/luci-static/resources/view/homeproxy/client.js"'
+  chk "HomeProxy 一体化：开机自检服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-ui-layer >/dev/null 2>&1'
+  chk "HomeProxy 一体化：订阅定时服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-subscription-scheduler >/dev/null 2>&1'
+  chk "HomeProxy 一体化：维护脚本与 custom/ 一致" 'cmp -s "$UI_LAYER" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"'
+  chk "base64 / timeout 命令（界面层需要）"      '[ "$(readlink "$r/bin/base64" || readlink "$r/usr/bin/base64")" = /usr/libexec/base64-coreutils ] && [ "$(readlink "$r/usr/bin/timeout" || readlink "$r/bin/timeout")" = /usr/libexec/timeout-coreutils ]'
+  chk "IPv6 中继 network/dhcp + 无线配置"         'cmp -s "$CUSTOM_DIR/router-defaults/network" "$r/etc/ac42u-defaults/network" && cmp -s "$CUSTOM_DIR/router-defaults/dhcp" "$r/etc/ac42u-defaults/dhcp" && cmp -s "$CUSTOM_DIR/router-defaults/wireless" "$r/etc/ac42u-defaults/wireless"'
+  chk "首次开机脚本（配置 + root 密码 + 永久在线）" '[ -x "$r/etc/uci-defaults/zzzz-ac42u-custom" ]'
+  chk "永久在线：rpcd 会话持久化服务已启用"      'ls "$r"/etc/rc.d/S11ac42u-rpcd-sessions >/dev/null 2>&1'
+  chk "永久在线：LuCI 持久 Cookie（Kwrt 自带）"  'grep -q "Max-Age=" "$r/usr/share/ucode/luci/dispatcher.uc"'
+  chk "CF 优选 IP：插件文件 + LuCI 菜单"          '[ -x "$r/usr/bin/cfip" ] && [ -x "$r/usr/bin/cfip-bypass" ] && [ -s "$r/www/luci-static/resources/view/cfip/main.js" ] && [ -s "$r/usr/share/luci/menu.d/luci-app-cfip.json" ] && [ -s "$r/etc/config/cfip" ]'
+  chk "CF 优选 IP：mcis $MCIS_VERSION（ARM）"     'file -L "$r/usr/bin/mcis" | grep -q "ELF 32-bit.*ARM" && grep -aqF "$MCIS_VERSION" "$r/usr/bin/mcis"'
+  chk "CF 优选 IP：服务已启用 + 首次开机脚本"      'ls "$r"/etc/rc.d/S*cfip >/dev/null 2>&1 && [ -x "$r/etc/uci-defaults/zzzz-cfip" ]'
+  chk "CF 优选 IP：依赖 ucode/fs/curl/nft"         '[ -x "$r/usr/bin/ucode" ] && [ -e "$r/usr/lib/ucode/fs.so" ] && [ -x "$r/usr/bin/curl" ] && [ -x "$r/usr/sbin/nft" ]'
+  chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
+  chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'
+  [ $fail = 0 ] || die "固件校验失败（解包内容保留在 $x）"
+  rm -rf "$x"
+
+  mkdir -p "$OUTDIR/firmware"
+  rm -f "$OUTDIR/firmware/"*
+  cp "$img" "$manifest" "$OUTDIR/firmware/"
+  {
+    echo "build_date=$(date -u +%FT%TZ)"
+    echo "profile=$PROFILE target=$TARGET arch=$ARCH_PKG kernel=$EXPECTED_KERNEL"
+    echo "kwrt_ib=$KWRT_IB_FILE sha256=$(sha256sum "$WORKDIR/$KWRT_IB_FILE" | cut -d' ' -f1)"
+    echo "openwrt_sdk=$SDK_FILE"
+    echo "homeproxy=$HP_REPO@$HP_REF"
+    echo "golang_feed=$PACKAGES_REPO@$PACKAGES_GOLANG_REF"
+    echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core profile=$HIDDIFY_PROFILE embedded=1 dashboard=$HP_DASHBOARD"
+    echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
+    echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.16.5)"
+    echo "mcis_gz_sha256=$MCIS_GZ_SHA256 ($MCIS_VERSION)"
+    echo "custom_router_defaults_sha256=$(cat "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless} | sha256sum | cut -d' ' -f1)"
+    echo "image_kib=$size"
+  } > "$OUTDIR/firmware/build-info.txt"
+  ( cd "$OUTDIR/firmware" && sha256sum ./*.bin > SHA256SUMS )
+  log "完成：$OUTDIR/firmware"
+  ls -la "$OUTDIR/firmware" "$IPK_DIR" 2>/dev/null || true
+}
+
+# ----------------------------- main -----------------------------
+preflight
+for s in $STAGES; do
+  case "$s" in
+    sdk) stage_sdk ;;
+    ib)  stage_ib ;;
+    *)   die "未知阶段 $s（可用：sdk ib）" ;;
+  esac
+done

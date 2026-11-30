@@ -1,0 +1,141 @@
+# RT-AC42U 一体化固件：Kwrt 25.12 + XiaoHaiSly HomeProxy + Hiddify Core 5.9.15 + 我的自定义
+
+一次构建，一个固件，刷完即用。
+
+| 项目 | 值 |
+|---|---|
+| 设备 | ASUS RT-AC42U / RT-ACRH17 / RT-AC2200（`asus_rt-ac42u`） |
+| Target / 架构 | `ipq40xx/generic` / `arm_cortex-a7_neon-vfpv4`（GOARCH=arm GOARM=7） |
+| 内核 | 6.12.118（Kwrt 官方 ImageBuilder 自带，kmod 与 Kwrt 在线源一致） |
+| 包格式 | opkg IPK |
+| 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout |
+| HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 固定提交 `1a3a937` |
+| Hiddify Core | v5.9.15 stable，**用 XiaoHaiSly 仓库里的 `hiddify-core/Makefile` 编译**（full 标签，Go 1.27），内置进 squashfs |
+| 自定义 | HomeProxy 一体化界面层（按理想图例：冰川蓝〔默认〕/ 极光青）、IPv6 中继、无线、root 密码 root、永久在线 |
+| CF 优选 IP | v11.16.5 插件（LuCI：服务 → CF 优选 IP）+ mcis 0.2.4-cfip5（ARMv7），开机即用 |
+
+## 目录
+```
+rt-ac42u-build/
+├── build.sh                         # 唯一的构建脚本（本地和 GitHub Actions 都用它）
+├── rt-ac42u-kwrt-homeproxy.yml      # 放到 .github/workflows/
+└── custom/                          # 我的自定义，改这里就行
+    ├── homeproxy-ui-layer.sh        # 你的 HomeProxy 界面美化/优化/一体化脚本（内嵌主题已按理想图例改为 v25）
+    ├── cfip-install.sh              # CF 优选 IP v11.16.5 一键安装脚本（原样，构建时从里面取插件包）
+    ├── mcis-armv7.gz                # mcis 0.2.4-cfip5 ARMv7 程序（原样，sha256 固定在 build.sh）
+    └── router-defaults/
+        ├── network                  # IPv6 中继（wan6 dhcpv6, reqprefix no, 固定 DUID）
+        ├── dhcp                     # IPv6 relay（ra/dhcpv6/ndp relay），DNS 设置
+        └── wireless                 # ASUS_10_5G / ASUS_10_2G，sae-mixed
+```
+
+## 流程
+```
+阶段 1：OpenWrt 25.12.6 SDK
+  XiaoHaiSly@1a3a937 ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_5.9.15-r1_arm_cortex-a7_neon-vfpv4.ipk
+                      └─ luci-app-homeproxy ──┐
+  custom/homeproxy-ui-layer.sh install ───────┴──▶ luci-app-homeproxy_*_all.ipk（界面层已打进去）+ zh-cn
+        （用 BusyBox ash 在暂存目录里跑你的脚本：锚点对不上就直接构建失败）
+
+阶段 2：Kwrt ImageBuilder（6.12.118）
+  出厂软件包 + HomeProxy + hiddify-core + Vantage + custom/router-defaults + 永久在线
+  + CF 优选 IP（从 cfip-install.sh 解出插件）+ /usr/bin/mcis
+  make image PROFILE=asus_rt-ac42u
+
+阶段 3：校验
+  manifest 逐包核对 → 解开 squashfs 逐项检查 hiddify-core / 界面层 / 开机服务 / 配置文件 / 永久在线
+  → out/firmware/kwrt-ipq40xx-generic-asus_rt-ac42u-squashfs-sysupgrade.bin
+```
+
+## 自定义是怎么进固件的
+| 你的要求 | 固件里的实现 |
+|---|---|
+| HomeProxy 界面美化、优化、一体化 | 构建时在 HomeProxy 安装目录上执行 `homeproxy-ui-layer.sh install`，修改后的文件直接打进 `luci-app-homeproxy` IPK。原版脚本也装到 `/usr/libexec/homeproxy-custom-layer/`；脚本自带的 `homeproxy-ui-layer` 和 `homeproxy-subscription-scheduler` 两个开机服务都会启用，行为和你现在手动安装的一样（开机自检；HomeProxy 升级后会自动补装）。 |
+| IPv6 中继 | `custom/router-defaults/network`、`dhcp` 首次开机写入 `/etc/config/` |
+| 内置无线 | `custom/router-defaults/wireless` 首次开机写入 |
+| 默认密码 root | 首次开机 `passwd root`（Kwrt 自己的默认设置也是 root） |
+| 永久在线 | `luci.sauth.sessiontime=2147483`（rpcd 计时器上限约 24.8 天，每次打开 LuCI 都会重新计时）；Kwrt 的 LuCI 本身就发持久 Cookie；`/etc/init.d/ac42u-rpcd-sessions` 让 rpcd 把会话存到闪存上的 `/etc/rpcd/sessions`。重启、rpcd 重载、保留配置升级之后都不用重新登录。不需要改 rpcd 源码。 |
+| 默认主题 Vantage | 每次开机确认 `luci.main.mediaurlbase=/luci-static/vantage` |
+| HomeProxy 界面按理想图例 | 内嵌主题 v25：冰川蓝 = 淡蓝磨砂卡片 + 深色字（默认），极光青 = 深祖母绿 + 青色光晕，页面右侧开关一键切换（浏览器记住选择）。状态胶囊只包住“HomeProxy (hiddify-core v5.9.15) 运行中”，当前节点在下一行；分区标签是分段胶囊组；订阅组卡片是厚玻璃块（选中发蓝光）；全部加入 = 青色、全部移除 = 玻璃、清空已选 = 鲑红。顺带修了版本号显示成 `vv5.9.15` 的问题（官方二进制自己带 v），描述翻成中文。 |
+| CF 优选 IP 插件 | 构建时从 `custom/cfip-install.sh` 解出内嵌的插件包放进固件（和在路由器上执行安装脚本得到的文件一样）；`/etc/config/cfip` 来自 `config.default`；`/usr/bin/mcis` 来自 `custom/mcis-armv7.gz`；服务开机自启（定时守护 + 20 秒后补 HomeProxy 放行规则，防火墙重载时 hotplug 自动补回）；首次开机脚本 `zzzz-cfip` 预填 6 个外部优选源（和安装脚本一样，只做一次）。依赖 ucode / ucode-mod-fs / curl / ca-bundle / coreutils-base64 都在固件里。 |
+
+“首次开机”的意思：第一次刷这个固件时写入（标记 `system.@system[0].ac42u_custom=1`）。之后保留配置升级，**不会**再覆盖你在 LuCI 里改过的网络、无线和密码。
+如果想重新套用 custom 里的配置：
+```sh
+uci delete system.@system[0].ac42u_custom; uci commit system
+sh /rom/etc/uci-defaults/zzzz-ac42u-custom
+reboot
+```
+
+## 构建
+### GitHub Actions（推荐）
+1. 把 `rt-ac42u-build/` 整个目录放到仓库根目录。
+2. 把 `rt-ac42u-kwrt-homeproxy.yml` 放到 `.github/workflows/`。
+3. 推送到 `ac42u-build` 分支会**自动**构建；或者 Actions → “RT-AC42U Kwrt + HomeProxy + Hiddify 一体化固件” → Run workflow（需要发布就勾选 `publish_release`；GitHub 规定手动按钮只有默认分支里也有这个 yml 时才会出现）。
+
+工作流只有这一种配置：XiaoHaiSly 的 hiddify-core（full 标签）+ 原版 Dashboard + 全部自定义。GitHub 的 ubuntu-24.04 机器有 16 GB 内存，full 标签编译大约 40–60 分钟。
+
+### 本地
+```bash
+sudo apt-get install -y build-essential clang flex bison g++ gawk gettext git \
+  libncurses-dev libssl-dev python3 python3-setuptools rsync swig unzip zlib1g-dev \
+  file wget curl zstd xz-utils jq binutils perl busybox-static squashfs-tools
+./build.sh                # 全部阶段
+STAGES=ib ./build.sh      # 只改了 custom/router-defaults 时，重新合成固件即可
+```
+改了 `custom/homeproxy-ui-layer.sh` 就要重跑 `sdk` 阶段（界面层是打进 IPK 的）；hiddify-core 已经编译过时会直接复用。
+换新版 CF 优选 IP / mcis：替换 `custom/cfip-install.sh` / `custom/mcis-armv7.gz`，同时改 `build.sh` 里的 `CFIP_INSTALLER_SHA256` / `MCIS_GZ_SHA256` / `MCIS_VERSION`，然后 `STAGES=ib` 即可。
+
+## 刷机
+**已经在跑 Kwrt / OpenWrt：** LuCI → 系统 → 备份/升级 → 上传 `*-squashfs-sysupgrade.bin`。
+第一次刷这个固件建议**不保留配置**，这样 custom 里的网络、无线、密码会干净地写入。命令行也可以：`sysupgrade -n /tmp/kwrt-*.bin`。
+刷完后：后台 `http://10.0.0.1`，用户 root，密码 root；Wi-Fi `ASUS_10_5G` / `ASUS_10_2G`。
+
+刷之前请先看一下 `ubinfo -a`：不应该有原厂的 `jffs2` 卷，否则 overlay 空间会被它占掉。
+
+**从华硕原厂固件刷入：** 先用救援模式（TFTP）刷 Kwrt 的 `kwrt-ipq40xx-generic-asus_rt-ac42u-initramfs-uImage.itb`（dl.openwrt.ai），删除原厂的 `jffs2` UBI 卷，再 sysupgrade。详见 OpenWrt `target/linux/ipq40xx/image/generic.mk` 中 `Device/asus_rt-ac42u` 上面的说明。
+
+刷完后检查：
+```sh
+hiddify-core version
+sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh status
+uci get luci.sauth.sessiontime; ls -l /var/run/rpcd/sessions
+df -h /overlay; free -m
+```
+
+## 空间
+NAND 上的 `ubi` 分区有 124 MiB。sysupgrade 时 rootfs 卷按 squashfs 的实际大小建立，剩下的全部给 `rootfs_data`。`generic.mk` 里的 `IMAGE_SIZE`（19,960 KiB）不限制 NAND sysupgrade 镜像，脚本的上限是 `MAX_IMAGE_KIB=81920`。
+hiddify-core 放在 squashfs（xz 压缩）里，比装在 overlay（UBIFS lzo）里少占一半闪存：
+
+| hiddify-core | 原始大小 | squashfs | overlay (lzo) |
+|---|---|---|---|
+| full 标签（官方同配置） | 101.6 MB | 26.8 MiB | 53.8 MiB |
+| slim | 83.0 MB | 20.3 MiB | 42.5 MiB |
+
+full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay 估计剩约 60 MiB。
+
+## 可调参数（环境变量，一般不用动）
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `HIDDIFY_PROFILE` | `full` | `full`=XiaoHaiSly Makefile 原样；`slim`/`slim_tailscale` 只适合内存不够的本地测试 |
+| `HP_DASHBOARD` | `full` | `full`/`slim`（去掉 5.7 MB emoji 字体）/`none` |
+| `HP_REF` / `PACKAGES_GOLANG_REF` | 固定提交 | 升级 HomeProxy / Go 时修改 |
+| `EXPECTED_KERNEL` | `6.12.118` | Kwrt 升级内核后修改 |
+| `MAX_IMAGE_KIB` | `81920` | 镜像上限 |
+
+## 已验证（2026-11-30，本沙箱）
+- 你上传的脚本原本是 Windows 换行（CRLF），放进 `custom/` 时已转成 LF，内容没有改动。
+- 你的 `homeproxy-ui-layer.sh`：在 XiaoHaiSly@1a3a937 上用 BusyBox ash 执行 `install`，所有锚点都匹配，状态检查全部正常；再执行一次不会产生任何改动（幂等）。
+- 完整流程跑通：SDK 编译 → IPK → Kwrt IB → 解包检查（13 项全部 OK）。固件 43,980 KiB，overlay 估计剩约 70 MiB。
+  - ImageBuilder 默认包里不在你出厂清单中的，只去掉了 `luci-app-upnp` 和 `luci-app-fan`。
+  - manifest 里有 `hiddify-core 5.9.15-r1`、内核 `6.12.118~1-r1`、Vantage 1.2.2。
+- 沙箱只有约 2 GB 内存，hiddify-core 只能用 slim 标签测试，所以 `out-sample/` 是 slim 版。full 标签在 GitHub Actions 上编译，固件预计约 50 MB。
+- 第二轮（加入理想图例主题 + CF 优选 IP）：重新打包 luci-app-homeproxy（界面层 v25）→ `STAGES=ib`，解包检查 **17 项全部 OK**（新增 4 项 CF 优选 IP 检查）。沙箱测试固件 40,350 KiB（slim hiddify + slim Dashboard）。
+- 界面在无头 Chromium 里用模拟的 HomeProxy 页面结构截图核对过两套配色（不是真机 LuCI）。
+- **没有上机测试过**。
+
+## 注意
+- **内存是瓶颈**：只有 256 MB。规则集多、连接多时注意 `free -m`，zram-swap 已包含在出厂包里。
+- 仓库如果是公开的，`custom/router-defaults/wireless` 里的 Wi-Fi 密码和 `network` 里的 DUID 别人也能看到。这是你要求内置的，这里只是提醒一下。
+- 界面层开机自检服务每次启动都会重新执行 `install` 并重启一次 rpcd（这是你脚本原本的行为，固件里保持不变）；会话已持久化，所以不会掉线。
+- Kwrt 源里也有一个 `luci-app-homeproxy`（sing-box 版，版本号 `27.x`）。opkg 认为 XiaoHaiSly 版的 `20261123` 更高，`opkg upgrade` 不会把它替换掉。
