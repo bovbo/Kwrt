@@ -144,6 +144,23 @@ full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay �
 | MASQUE 订阅 `No valid node found (json, lines: 0)` | XiaoHaiSly HomeProxy 没有 MASQUE 节点类型，JSON 订阅只认数组/SIP008 | 新增 MASQUE 节点：识别 `masque://`、Xray JSON（`protocol: masque`）、Throne/sing-box JSON（`endpoints` 里 `type: masque`）；生成时 WARP 网段 → `warp` 端点（mode=masque），其他 → `masque` 出站 |
 | 规则 4 | 之前 full 标签原样 | 去掉 `with_openvpn`（XiaoHaiSly 标签里本来没有 Naive），缺 `with_masque` 直接构建失败 |
 
+## 2026-12-01 合并（ac42u-fix 补丁 + 之前的修复，一个分支）
+`ac42u-fix.patch` 是从较早的 78233929 做的，缺少之后的导入/订阅修复；这次三方合并成一份界面层：
+- **保留补丁的**：fastdeps 索引、滚动保持、订阅队列 V3、开机就绪即跳过、uhttpd/rpcd 参数、规则 4、MASQUE（`masque_link`/`masque_json` 节点，masque:// / Xray / Throne JSON）。
+- **补回之前的**：导入分享链接逐条容错（`HP_IMPORT_SUB_FIX_V2`）、按钮旁/右下角跟随视口的状态提示（不再 `location.reload()` 跳回页头）、`wget --tries=1`（死链不再卡 9 分钟）、残留锁自愈 + 15 分钟看门狗、**hiddify-core 版本/特性缓存**。
+- 旧的 `HP_MASQUE_SUPPORT`（awk 版）去掉，统一用补丁的 MASQUE；补丁本身兼容旧字段（masque_private_key …）的节点。
+
+| 问题 | 原因 | 修复 |
+|---|---|---|
+| 客户端设置 `XHR request timed out` | 每次打开页面 rpcd 都现跑一次 `hiddify-core version`（50 MB 程序，路由器上十几秒），rpcd 单线程，期间所有 ubus 请求排队超时 | `core_version_cached.sh`：按程序大小/时间缓存结果，开机服务后台预热；rpcd 不再等 hiddify-core |
+| 节点多时仍会“页面无响应” | 索引后剩下的大头：`cbid()`/`lookupOption()` 里的 `String.format`；主题 `hpHeadCards`/`hpCapsules` 每批 DOM 变化都扫描整页所有 a/span/div 并反复强制排版；每行写内联列宽；屏幕外几千张卡片也要排版 | fastdeps V2：cbid 缓存、lookupOption 直接查索引、操作列宽改 CSS 变量、节点卡片 `content-visibility:auto`；主题扫描跳过节点表、对齐每个宽度最多 4 次（`HP_THEME_FAST`） |
+| 超长订阅地址/密钥把页面横向撑宽 | 几百字符没有空格，不换行 | 单行省略号，鼠标悬停显示全文 |
+| 「保存并应用」后切到别的标签页，5～10 分钟回来还在“正在应用” | 原版是带回滚的应用：页面要在 90 秒内不停发确认，浏览器把后台标签节流/冻结后确认发不出去，回来卡住，甚至改动被回滚；应用完还要整页重载（节点多时很慢） | `HP_BG_APPLY`：只改了 homeproxy 配置时由路由器端直接应用（不依赖页面确认），遮罩立即关闭，右下角提示后台进度，切回标签立即刷新状态，不再整页重载；改了网络等其他配置仍走原版安全流程。保存阶段复用索引（`HP_SAVE_INDEX`） |
+
+无头 Chromium 实测 2067 个节点（模拟器里的 rpcd）：节点页主线程总阻塞 4.6s→2.3s，最长单次 2.8s→1.8s；加订阅地址 1.35s→0.38s；打字无卡顿。
+
+热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `c7aa157b073775b19369754e718d1cf702a23535f7c156647b76853a96a13600`
+
 ## 注意
 - **内存是瓶颈**：只有 256 MB。规则集多、连接多时注意 `free -m`，zram-swap 已包含在出厂包里。
 - 仓库如果是公开的，`custom/router-defaults/wireless` 里的 Wi-Fi 密码和 `network` 里的 DUID 别人也能看到。这是你要求内置的，这里只是提醒一下。
