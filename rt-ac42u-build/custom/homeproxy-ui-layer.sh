@@ -857,7 +857,7 @@ function buildUI(data, ad) {
     stats.textContent = ad.stats();
     const tun = sel.filter((id) => { const t = (nodeOf(id) || {}).type; return t === 'masque' || t === 'wireguard'; }).length;
     if (tun > 3) {
-      tunWarn.textContent = '⚠ 已选 ' + tun + ' 个 MASQUE / WARP / WireGuard 隧道节点：生成配置时只启用前 3 个，其余 ' + (tun - 3) + ' 个跳过。每个隧道节点都会常驻一条连接（RT-AC42U 只有 256MB 内存），放太多会让路由器卡死、国内外全部断网。';
+      tunWarn.textContent = '⚠ 已选 ' + tun + ' 个 MASQUE / WARP / WireGuard 隧道节点：生成配置时每组只启用 3 个（RT-AC42U 只有 256MB 内存，每个隧道都常驻一条连接）。不是盲选前 3 个：先去掉完全重复的，再按测速记录挑——测得通的优先，没测过的其次，测不通的排最后；HomeProxy 运行时自动记录测速结果，主节点组全部测不通时会自动换下一批。';
       tunWarn.style.display = '';
     } else tunWarn.style.display = 'none';
   }
@@ -3208,14 +3208,26 @@ __HP_MASQUE_SHARE__
     mq_ins "$N" after "function parseShareLink[(][[:space:]]*uri,[[:space:]]*features[[:space:]]*[)][[:space:]]*[{]" "$WORK/masque-ui-share.js" || say '警告：MASQUE 节点页“导入分享链接”入口未找到，masque:// 请用订阅导入'
   fi
   cat > "$WORK/ep-cap.txt" <<'__HP_EP_CAP__'
-/* HP_EP_CAP2：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
+/* HP_EP_PICK：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
  * 测速组 / 分流节点组里放几十上百个，会把路由器 CPU / 内存拖垮：服务显示“运行中”，但 DNS 和所有连接都超时（国内外全断）。
- * 每个组超过上限只启用前 N 个（默认 3：RT-AC42U 只有 256MB 内存；homeproxy.config.hp_tunnel_cap 可改，0 = 不限），并写进 HomeProxy 日志。
- * 只处理真正在用的组（主节点没选这个组时不动、不写日志）。 */
+ * 每个在用的组最多启用 N 个（默认 3：RT-AC42U 只有 256MB 内存；homeproxy.config.hp_tunnel_cap 可改，0 = 不限）。
+ * 不是盲选“前 N 个”：先去掉完全相同的重复节点，再按测速记录挑——上次测得通的优先（延迟低的在前），没测过的其次，
+ * 测不通的排最后（失败超过 24 小时重新给机会）。测速记录由直连保护 hp_guard.sh 在核心运行时从 Clash API 读取，
+ * 存在 /etc/homeproxy/tunnel-health.json。 */
 const hp_ep_cap_max = (() => {
 	const v = uci.get(uciconfig, ucimain, 'hp_tunnel_cap');
 	return (v != null && match('' + v, /^[0-9]+$/)) ? +v : 3;
 })();
+const hp_tun_health = (() => {
+	try {
+		const j = json(readfile(HP_DIR + '/tunnel-health.json') || '{}');
+		return (type(j) === 'object') ? j : {};
+	} catch (e) {
+		return {};
+	}
+})();
+const hp_tun_now = time();
+const hp_tun_state = { tags: {}, spare: {} };
 const hp_ep_cap_seen = {};
 function hp_ep_cap_log(msg) {
 	try {
@@ -3228,25 +3240,79 @@ function hp_ep_cap_log(msg) {
 	} catch (e) {}
 	warn('homeproxy: ' + msg + '\n');
 }
+function hp_tun_rank(id) {
+	const h = hp_tun_health[id];
+	if (type(h) !== 'object')
+		return 1;
+	if (h.s === 'good')
+		return 0;
+	if (h.s === 'bad' && hp_tun_now - (+h.t || 0) > 86400)
+		return 1;
+	return (h.s === 'bad') ? 2 : 1;
+}
+function hp_tun_key(cfg) {
+	let k = [];
+	for (let n in sort(keys(cfg))) {
+		if (substr(n, 0, 1) === '.' || n === 'label' || n === 'grouphash')
+			continue;
+		let v = cfg[n];
+		if (type(v) === 'array')
+			v = join(',', v);
+		if (n === 'masque_link')
+			v = replace('' + v, /#.*$/, '');
+		push(k, n + '=' + v);
+	}
+	return join('&', k);
+}
 function hp_ep_cap(list, where) {
-	if (!hp_ep_cap_max || type(list) !== 'array')
+	if (type(list) !== 'array')
 		return list;
-	let out = [], kept = 0, dropped = 0;
+	let tun = [], seen_key = {}, dup = {}, ndup = 0, idx = 0;
 	for (let id in list) {
 		const cfg = uci.get_all(uciconfig, id) || {};
-		if (cfg.type === 'masque' || cfg.type === 'wireguard') {
-			if (kept >= hp_ep_cap_max) {
-				dropped++;
-				continue;
-			}
-			kept++;
+		if (cfg.type !== 'masque' && cfg.type !== 'wireguard')
+			continue;
+		const key = hp_tun_key(cfg);
+		if (seen_key[key]) {
+			dup[id] = true;
+			ndup++;
+			continue;
 		}
+		seen_key[key] = true;
+		const h = hp_tun_health[id] || {};
+		push(tun, { id: id, r: hp_tun_rank(id), d: +h.d || 99999, i: idx++ });
+	}
+	if (!length(tun) && !ndup)
+		return list;
+	sort(tun, (a, b) => (a.r - b.r) || ((a.r === 0) ? (a.d - b.d) : 0) || (a.i - b.i));
+	const max = hp_ep_cap_max || length(tun);
+	let keep = {}, cnt = [ 0, 0, 0 ], spare = 0;
+	for (let j = 0; j < length(tun); j++) {
+		if (j < max) {
+			keep[tun[j].id] = true;
+			cnt[tun[j].r]++;
+			hp_tun_state.tags[node_out_tag(tun[j].id)] = tun[j].id;
+		} else if (tun[j].r < 2)
+			spare++;
+	}
+	hp_tun_state.spare[where] = spare;
+	let out = [];
+	for (let id in list) {
+		if (dup[id])
+			continue;
+		const cfg = uci.get_all(uciconfig, id) || {};
+		if ((cfg.type === 'masque' || cfg.type === 'wireguard') && !keep[id])
+			continue;
 		push(out, id);
 	}
-	if (dropped && !hp_ep_cap_seen[where]) {
+	try {
+		writefile(RUN_DIR + '/hp-tunnels.json', sprintf('%J', hp_tun_state));
+	} catch (e) {}
+	const skipped = length(tun) - (cnt[0] + cnt[1] + cnt[2]);
+	if ((skipped || ndup) && !hp_ep_cap_seen[where]) {
 		hp_ep_cap_seen[where] = true;
-		hp_ep_cap_log(sprintf('%s：有 %d 个 MASQUE/WARP/WireGuard 隧道节点，只启用前 %d 个，跳过 %d 个（太多会拖垮路由器、导致全部断网；上限 hp_tunnel_cap=%d）。',
-			where, kept + dropped, kept, dropped, hp_ep_cap_max));
+		hp_ep_cap_log(sprintf('%s：%d 个 MASQUE/WARP/WireGuard 隧道节点（另有完全重复的 %d 个已去掉），按测速记录启用 %d 个：上次测得通 %d、没测过 %d、上次测不通 %d；其余 %d 个跳过（上限 hp_tunnel_cap=%d）。',
+			where, length(tun), ndup, cnt[0] + cnt[1] + cnt[2], cnt[0], cnt[1], cnt[2], skipped, hp_ep_cap_max));
 	}
 	return out;
 }
@@ -3256,7 +3322,7 @@ else if (main_node === 'fallback')
 	main_fallback_nodes = hp_ep_cap(main_fallback_nodes, '主节点故障转移组');
 else if (main_node === 'balancer')
 	main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
-/* HP_EP_CAP2 end */
+/* HP_EP_PICK end */
 
 __HP_EP_CAP__
   cat > "$WORK/ep-cap-vnl.txt" <<'__HP_EP_CAP_VNL__'
@@ -3266,11 +3332,11 @@ function valid_node_list(list) {
 }
 
 __HP_EP_CAP_VNL__
-  # 旧版 HP_EP_CAP（默认 6、不管组是否在用都处理）→ 换成 HP_EP_CAP2
-  if grep -Fq 'function hp_vnl_raw(list)' "$G" && ! grep -Fq 'HP_EP_CAP2' "$G"; then
+  # 旧版 HP_EP_CAP / HP_EP_CAP2（盲选前 N 个）→ 换成 HP_EP_PICK（去重 + 按测速记录挑）
+  if grep -Fq 'function hp_vnl_raw(list)' "$G" && ! grep -Fq 'HP_EP_PICK end' "$G"; then
     _t="$WORK/epcap-old.$$"
     awk '
-      !skip && index($0, "/* HP_EP_CAP：MASQUE / WARP / WireGuard") == 1 { skip = 1; found = 1; next }
+      !skip && !found && (index($0, "/* HP_EP_CAP：MASQUE / WARP / WireGuard") == 1 || index($0, "/* HP_EP_CAP2：MASQUE / WARP / WireGuard") == 1) { skip = 1; found = 1; next }
       skip { if (index($0, "main_balancer_nodes = hp_ep_cap(main_balancer_nodes")) { skip = 2 } ; if (skip == 2 && $0 == "") { skip = 0 } ; next }
       { print }
       END { if (!found || skip) exit 49 }' "$G" > "$_t" || { rm -f "$_t"; fail 'HP_EP_CAP：旧版限流代码块没找全，无法升级'; }
@@ -3284,7 +3350,7 @@ __HP_EP_CAP_VNL__
     replace_once "$G" "function valid_node_list(list) {" "function hp_vnl_raw(list) {" || fail 'HP_EP_CAP：分流节点组锚点不匹配'
     insert_before_file "$G" 'function app_rule_label(cfg) {' "$WORK/ep-cap-vnl.txt" || fail 'HP_EP_CAP：分流节点组插入锚点不匹配'
   fi
-  grep -Fq 'hp_ep_cap(hp_vnl_raw(list)' "$G" && grep -Fq 'HP_EP_CAP2 end' "$G" || fail 'HP_EP_CAP：生成器校验失败'
+  grep -Fq 'hp_ep_cap(hp_vnl_raw(list)' "$G" && grep -Fq 'HP_EP_PICK end' "$G" || fail 'HP_EP_CAP：生成器校验失败'
   grep -Fq 'hp_node_is_endpoint(main_node_cfg)' "$G" || fail 'MASQUE：生成器校验失败'
   grep -Fq 'hp_mq_expand(parsed_ok ? parsed : null, nodes)' "$U" || fail 'MASQUE：订阅解析校验失败'
   grep -Fq "o.value('masque'" "$N" || fail 'MASQUE：节点页校验失败'
@@ -3307,6 +3373,52 @@ hp_init_nil_log() {
   cat "$_t" > "$HP_INITD"; rm -f "$_t"
 }
 
+# HP_START_TIME：日志记录每段启动耗时；配置没变时不再多跑一遍 hiddify-core parse / version
+# （低内存路由器上每加载一次核心都要很久，原版一次启动要加载 3 次）。
+hp_init_fast() {
+  [ -f "$HP_INITD" ] || return 0
+  grep -Fq 'HP_START_TIME' "$HP_INITD" && return 0
+  _t="$WORK/initd-fast.$$"
+  awk '
+    !a && $0 == "start_service() {" {
+      print "# HP_START_TIME：配置和核心都没变时跳过 parse 检查，核心版本号也缓存（每次加载核心都很慢）"
+      print "hp_core_stamp() {"
+      print "\tls -lL \"$PROG\" 2>\"/dev/null\" | awk '\''{print $5\"-\"$6\"-\"$7\"-\"$8}'\''"
+      print "}"
+      print "hp_config_check_cached() {"
+      print "\tlocal sum"
+      print "\tsum=\"$(md5sum < \"$1\" 2>\"/dev/null\" | cut -d\" \" -f1)-$(hp_core_stamp)\""
+      print "\t[ \"$(cat \"$HP_DIR/.hp-checked\" 2>\"/dev/null\")\" = \"$sum\" ] && return 0"
+      print "\tconfig_check \"$1\" || return 1"
+      print "\techo \"$sum\" > \"$HP_DIR/.hp-checked\""
+      print "}"
+      print "hp_core_version() {"
+      print "\tlocal st v"
+      print "\tst=\"$(hp_core_stamp)\""
+      print "\tv=\"$(cat \"$HP_DIR/.hp-core-version\" 2>\"/dev/null\")\""
+      print "\tif [ \"${v%% *}\" = \"$st\" ] && [ -n \"${v#* }\" ]; then echo \"${v#* }\"; return; fi"
+      print "\tv=\"$(\"$PROG\" version -n 2>\"/dev/null\")\""
+      print "\t[ -n \"$v\" ] && echo \"$st $v\" > \"$HP_DIR/.hp-core-version\""
+      print "\techo \"$v\""
+      print "}"
+      print ""
+      print; print "\thp_t0=$(date +%s)  # HP_START_TIME"; a = 1; next
+    }
+    !b && index($0, "\t\tucode -S \"$HP_DIR/scripts/generate_client.uc\" 2>>\"$LOG_PATH\"") == 1 { print; print "\t\thp_t1=$(date +%s)"; b = 1; next }
+    !c && $0 == "\t\telif ! config_check \"$RUN_DIR/hiddify-core-c.json\"; then" { print "\t\telif ! hp_config_check_cached \"$RUN_DIR/hiddify-core-c.json\"; then"; c = 1; cc = 1; next }
+    cc == 1 && $0 == "\t\tfi" { print; print "\t\thp_t2=$(date +%s)"; cc = 2; next }
+    !d && $0 == "\tucode \"$HP_DIR/scripts/firewall_pre.uc\"" { print "\thp_t3=$(date +%s)"; print; d = 1; next }
+    !e && $0 == "\tlog \"hiddify-core $(\"$PROG\" version -n) started.\"" {
+      print "\thp_t4=$(date +%s)"
+      print "\tlog \"hiddify-core $(hp_core_version) started.\""
+      print "\t[ -n \"$hp_t1\" ] && log \"启动耗时 $((hp_t4 - hp_t0)) 秒：生成配置 $((hp_t1 - hp_t0))s，配置检查 $((${hp_t2:-$hp_t1} - hp_t1))s，DNS/路由/进程 $((${hp_t3:-$hp_t4} - ${hp_t2:-$hp_t1}))s，防火墙 $((hp_t4 - ${hp_t3:-$hp_t4}))s（核心自己初始化到 DNS 就绪的时间看 [GUARD] 那行）\""
+      e = 1; next
+    }
+    { print }
+    END { if (!a || !b || !c || cc != 2 || !d || !e) exit 52 }' "$HP_INITD" > "$_t" || { rm -f "$_t"; say '警告：启动脚本锚点不匹配，未加启动耗时记录（HP_START_TIME）'; return 0; }
+  cat "$_t" > "$HP_INITD"; rm -f "$_t"
+}
+
 # HP_FAILOPEN：hiddify-core 卡死 / 崩溃 / 启动慢时自动撤掉防火墙接管和 DNS 转发，国内不断网（只是外网不通）。
 hp_init_guard() {
   cat > "$WORK/hp_guard.sh" <<'__HP_GUARD__'
@@ -3323,6 +3435,9 @@ ST="$RUN_DIR/failopen"
 PORT=$(uci -q get homeproxy.infra.dns_port); PORT=${PORT:-5333}
 FAILN=3
 OKN=2
+# HP_EP_PICK：核心正常运行 3 分钟后，每分钟记一次隧道节点测速结果；主节点组全部测不通时自动换一批（最多每 15 分钟一次）
+ROTATE=$(uci -q get homeproxy.config.hp_tunnel_rotate); ROTATE=${ROTATE:-1}
+HEALTH_UC=/etc/homeproxy/scripts/hp_tunnel_health.uc
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') [GUARD] $*" >> "$LOG"; }
 
@@ -3376,8 +3491,28 @@ restore() {
 	fi
 }
 
+tunnel_health() {
+	[ -f "$HEALTH_UC" ] || return 0
+	ucode -S "$HEALTH_UC" 2>/dev/null | while IFS= read -r line; do
+		case "$line" in
+		'LOG '*) log "${line#LOG }" ;;
+		ROTATE)
+			[ "$ROTATE" = 1 ] || continue
+			last=$(cat "$RUN_DIR/hp-rotate.last" 2>/dev/null || echo 0)
+			now=$(date +%s)
+			[ $((now - last)) -ge 900 ] || continue
+			echo "$now" > "$RUN_DIR/hp-rotate.last"
+			log '主节点组里的节点全部测不通（外网本来就不通），自动换下一批隧道节点并重启 HomeProxy；重启期间国内照常（uci set homeproxy.config.hp_tunnel_rotate=0 可关闭）。'
+			( sleep 2; /etc/init.d/homeproxy restart ) >/dev/null 2>&1 </dev/null &
+			;;
+		esac
+	done
+}
+
 mode=normal
 [ -d "$ST" ] && mode=failopen
+up=0
+last_h=0
 boot=1
 fails=0
 oks=0
@@ -3394,8 +3529,15 @@ while :; do
 		if [ "$mode" = failopen ] && [ "$oks" -ge "$OKN" ]; then
 			restore && mode=normal
 		fi
+		now=$(date +%s)
+		[ "$up" = 0 ] && up=$now
+		if [ "$mode" = normal ] && [ $((now - up)) -ge 180 ] && [ $((now - last_h)) -ge 60 ]; then
+			last_h=$now
+			tunnel_health
+		fi
 	else
 		oks=0
+		up=0
 		fails=$((fails + 1))
 		if [ "$mode" = normal ]; then
 			if [ "$boot" = 1 ]; then
@@ -3411,6 +3553,87 @@ __HP_GUARD__
   sh -n "$WORK/hp_guard.sh" || fail 'hp_guard.sh 语法预检失败'
   cp "$WORK/hp_guard.sh" "$HP_SCRIPT/hp_guard.sh"
   chmod 0755 "$HP_SCRIPT/hp_guard.sh"
+  cat > "$HP_SCRIPT/hp_tunnel_health.uc" <<'__HP_TUN_HEALTH__'
+#!/usr/bin/ucode
+/* HP_EP_PICK：从 Clash API 读隧道节点的测速结果，记到 /etc/homeproxy/tunnel-health.json（只在状态变化时写）。
+ * 输出给 hp_guard.sh：  LOG <文字>    以及主节点组全部测不通且还有没试过的隧道节点时  ROTATE */
+'use strict';
+import { readfile, writefile, popen } from 'fs';
+
+const RUN_DIR = '/var/run/homeproxy', HFILE = '/etc/homeproxy/tunnel-health.json';
+function rjson(p) { try { const j = json(readfile(p) || ''); return (type(j) === 'object') ? j : null; } catch (e) { return null; } }
+
+const st = rjson(RUN_DIR + '/hp-tunnels.json');
+const cfg = rjson(RUN_DIR + '/hiddify-core-c.json');
+if (!st || !cfg)
+	exit(0);
+const api = (cfg.experimental && cfg.experimental.clash_api) || {};
+if (!api.external_controller)
+	exit(0);
+const secret = '' + (api.secret || '');
+if (match(secret, /['\\]/))
+	exit(0);
+const fh = popen(sprintf("wget -q -t 1 -T 5 -O - %s 'http://%s/proxies' 2>/dev/null",
+	length(secret) ? sprintf("--header 'Authorization: Bearer %s'", secret) : '', api.external_controller), 'r');
+if (!fh)
+	exit(0);
+const body = fh.read('all');
+fh.close();
+let px;
+try { px = json(body); } catch (e) { exit(0); }
+px = (type(px) === 'object') ? px.proxies : null;
+if (type(px) !== 'object')
+	exit(0);
+
+function alive(p) {
+	const h = (type(p) === 'object') ? p.history : null;
+	return (type(h) === 'array' && length(h) && +h[length(h) - 1].delay > 0) ? +h[length(h) - 1].delay : 0;
+}
+
+const health = rjson(HFILE) || {};
+const now = time();
+let changed = false;
+for (let tag, id in st.tags) {
+	if (type(px[tag]) !== 'object')
+		continue;
+	const d = alive(px[tag]);
+	const old = health[id] || {};
+	if (d) {
+		const dd = (+old.d || 0) - d;
+		if (old.s !== 'good' || dd > 300 || dd < -300) {
+			if (old.s !== 'good')
+				print(sprintf('LOG 隧道节点「%s」测得通（%d ms），以后优先启用。\n', tag, d));
+			health[id] = { s: 'good', d: d, t: now };
+			changed = true;
+		}
+	} else if (old.s !== 'bad' || now - (+old.t || 0) > 86400) {
+		print(sprintf('LOG 隧道节点「%s」测不通，下次生成配置时排到最后、换别的节点。\n', tag));
+		health[id] = { s: 'bad', t: now };
+		changed = true;
+	}
+}
+if (changed) {
+	/* 删掉已经不存在的节点记录，文件不会越积越大 */
+	const ids = {};
+	const u = popen("uci -q show homeproxy | sed -n 's/^homeproxy\\.\\([^.=]*\\)=node$/\\1/p'", 'r');
+	if (u) { for (let l in split(u.read('all'), '\n')) if (length(l)) ids[l] = true; u.close(); }
+	if (length(ids))
+		for (let id in keys(health)) if (!ids[id]) delete health[id];
+	writefile(HFILE + '.tmp', sprintf('%J', health)) && system(sprintf("mv '%s.tmp' '%s'", HFILE, HFILE));
+}
+
+/* 主节点组：全部成员都测不通（外网本来就不通）且还有没试过的隧道节点 → 让 guard 换一批 */
+const mo = px['main-out'];
+if (type(mo) === 'object' && type(mo.all) === 'array' && length(mo.all) && (+st.spare['主节点自动测速组'] || +st.spare['主节点故障转移组'] || +st.spare['主节点负载均衡组'])) {
+	let any = false;
+	for (let m in mo.all)
+		if (alive(px[m])) { any = true; break; }
+	if (!any)
+		print('ROTATE\n');
+}
+__HP_TUN_HEALTH__
+  chmod 0755 "$HP_SCRIPT/hp_tunnel_health.uc"
+  hp_init_fast
   [ -f "$HP_INITD" ] || return 0
   grep -Fq 'HP_FAILOPEN' "$HP_INITD" && return 0
   _t="$WORK/initd-guard.$$"
@@ -5072,7 +5295,7 @@ off() {
   rm -f "$UI_INIT" "$SCHED_INIT" "$RESOURCE/homeproxy-urltest-selector.js" "$RESOURCE/homeproxy-node-extras.js" "$RESOURCE/homeproxy-fastdeps.js" "$CUSTOM/homeproxy-fastdeps.js"
   rm -f "$HP_SCRIPT/update_subscription_one.sh" "$HP_SCRIPT/start_subscription_update.sh" \
 "$HP_SCRIPT/subscription_update_status.sh" "$HP_SCRIPT/update_subscription_schedule.sh" "$HP_SCRIPT/subscription_update_worker.sh"
-  rm -f "$CUSTOM/homeproxy-urltest-selector.js" "$CUSTOM/homeproxy-node-extras.js" "$PERSIST" "$HP_SCRIPT/hp_guard.sh"
+  rm -f "$CUSTOM/homeproxy-urltest-selector.js" "$CUSTOM/homeproxy-node-extras.js" "$PERSIST" "$HP_SCRIPT/hp_guard.sh" "$HP_SCRIPT/hp_tunnel_health.uc"
   rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || true
   rm -rf /tmp/luci-modulecache 2>/dev/null || true
   # HP_CACHE_BUST：LuCI 给界面 JS 加的 ?v= 缓存键取自软件包数据库的修改时间；热修复不改软件包，

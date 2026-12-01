@@ -73,10 +73,10 @@ ucode -e '
   printf("TUNSEL=%d\n", selTun);
   printf("MAINNODE=%s\n", g("main_node") || "nil");
 ' 2>&1 | tee /tmp/hp-net.uci | grep -v '^TUNSEL=\|^MAINNODE='
-if grep -q HP_EP_CAP2 /etc/homeproxy/scripts/generate_client.uc 2>/dev/null; then
-  echo "  [✓] 已装隧道节点限流（HP_EP_CAP2，每组最多 3 个）"
+if grep -q 'HP_EP_PICK end' /etc/homeproxy/scripts/generate_client.uc 2>/dev/null; then
+  echo "  [✓] 已装隧道节点智能挑选（HP_EP_PICK：去重 + 按测速记录，每组最多 3 个）"
 else
-  echo "  [✗] 还没装新版隧道节点限流（HP_EP_CAP2）——请先装新版 homeproxy-ui-layer.sh：sh /tmp/hp-check.sh fix"
+  echo "  [✗] 还没装新版隧道节点挑选（HP_EP_PICK）——请先装新版 homeproxy-ui-layer.sh：sh /tmp/hp-check.sh fix"
 fi
 
 echo
@@ -87,8 +87,13 @@ if [ ! -f "$CFG" ] && [ -f /etc/homeproxy/scripts/generate_client.uc ]; then
   echo "  服务没在运行，临时生成一份配置来分析（不会启动服务）..."
   mkdir -p "$RUN"
   T0=$(date +%s)
+  # 临时生成会往日志 / 隧道映射文件里写东西：先存一份，生成完放回去，免得误导
+  cp -p "$RUN/homeproxy.log" /tmp/hp-net.log.bak 2>/dev/null
+  cp -p "$RUN/hp-tunnels.json" /tmp/hp-net.tun.bak 2>/dev/null
   ( cd /etc/homeproxy/scripts && ucode -S generate_client.uc >/dev/null 2>/tmp/hp-net.gen.err )
   T1=$(date +%s)
+  [ -f /tmp/hp-net.log.bak ] && cat /tmp/hp-net.log.bak > "$RUN/homeproxy.log" && rm -f /tmp/hp-net.log.bak
+  if [ -f /tmp/hp-net.tun.bak ]; then mv /tmp/hp-net.tun.bak "$RUN/hp-tunnels.json"; else rm -f "$RUN/hp-tunnels.json"; fi
   echo "  生成配置用时：$((T1 - T0)) 秒（每次启动 / 重启都要先花这个时间）"
   [ -s /tmp/hp-net.gen.err ] && tail -n 3 /tmp/hp-net.gen.err | cut -c1-200 | sed 's/^/  生成器输出：/'
   GEN_TMP=1
@@ -138,7 +143,24 @@ API=$(sed -n 's/^CLASH_API=//p' /tmp/hp-net.cfg 2>/dev/null)
 
 echo
 echo "【4】服务启动耗时（最近几次）"
-grep -E '\[DAEMON\] (Service stopped|hiddify-core .* started|Reloading)|隧道节点|主节点是|\[GUARD\]' $RUN/homeproxy.log 2>/dev/null | tail -n 12 | sed 's/^/  /'
+grep -E '\[DAEMON\] (Service stopped|hiddify-core .* started|Reloading)|隧道节点|主节点是|启动耗时|\[GUARD\]' $RUN/homeproxy.log 2>/dev/null | tail -n 14 | sed 's/^/  /'
+if [ -s /etc/homeproxy/tunnel-health.json ] && command -v ucode >/dev/null 2>&1; then
+  echo "  隧道节点测速记录（/etc/homeproxy/tunnel-health.json）："
+  ucode -e '
+    import { readfile } from "fs"; import { cursor } from "uci";
+    const u = cursor(); u.load("homeproxy");
+    let h = {}; try { h = json(readfile("/etc/homeproxy/tunnel-health.json")) || {}; } catch (e) {}
+    let on = {}; try { on = (json(readfile("/var/run/homeproxy/hp-tunnels.json")) || {}).tags || {}; } catch (e) {}
+    let act = {}; for (let t, id in on) act[id] = true;
+    let g = 0, b = 0;
+    for (let id, r in h) {
+      if (r.s === "good") g++; else b++;
+      const lb = u.get("homeproxy", id, "label") || id;
+      printf("      %s %-28s %s%s\n", r.s === "good" ? "✓" : "✗", lb, r.s === "good" ? (r.d + " ms") : "测不通", act[id] ? "  ← 当前启用" : "");
+    }
+    printf("      合计：测得通 %d 个，测不通 %d 个\n", g, b);
+  ' 2>/dev/null | head -n 25
+fi
 GPID=$(cat $RUN/hp-guard.pid 2>/dev/null)
 if [ -n "$GPID" ] && [ -d /proc/$GPID ]; then
   if [ -d $RUN/failopen ]; then
@@ -195,7 +217,7 @@ if [ "$TUN" -gt 3 ]; then
   echo "  处理：装新版界面层（每组最多启用 3 个隧道节点，可用 uci set homeproxy.config.hp_tunnel_cap=N 调整），"
   echo "        或在「客户端设置」的订阅组卡片里取消 MASQUE 订阅组，只手动挑几个 MASQUE 节点；然后保存并应用。"
 fi
-if [ "$TUN" -le 3 ] && [ "$TUNSEL" -gt 3 ] && ! grep -q HP_EP_CAP2 /etc/homeproxy/scripts/generate_client.uc 2>/dev/null; then
+if [ "$TUN" -le 3 ] && [ "$TUNSEL" -gt 3 ] && ! grep -q 'HP_EP_PICK end' /etc/homeproxy/scripts/generate_client.uc 2>/dev/null; then
   BAD=1
   echo "✗ 自动测速组按卡片选进了 $TUNSEL 个 MASQUE/WARP 隧道节点，且还没装限流：启动后会同时跑 $TUNSEL 条隧道，把路由器拖垮。"
   echo "  处理：sh /tmp/hp-check.sh fix（装新版并重启），或先在卡片里取消 MASQUE 订阅组。"
