@@ -167,11 +167,12 @@ full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay �
 | 点启动 / 重启后 HomeProxy“一直停住”，日志没任何提示 | 主节点是「禁用」(nil) 时原版启动脚本直接 return 1，不写日志 | `HP_NIL_LOG`：启动脚本写一行“主节点是「禁用」，客户端不启动…”；`hp-net.sh` 也会直接指出 |
 | HomeProxy 显示运行中但全屋断网（国内也打不开） | 绕过大陆只在核心正常时有效：DNS 被转给 hiddify-core、LAN 53 端口被劫持到核心；核心卡死 / 崩溃 / 启动慢时国内域名也解析不了 | `HP_FAILOPEN`：`hp_guard.sh` 每 10 秒直接问核心 DNS 一个国内域名；连续 3 次没答（启动阶段 1 次）就撤掉 fw4 接管规则和 dnsmasq 转发 → 等于临时停用，国内照常、外网不通；连续 2 次正常自动切回。日志 `[GUARD]`；`uci set homeproxy.config.hp_failopen=0` 关闭 |
 | 隧道节点限流是“盲选前 3 个”，选中的可能不通、跳过的反而能用 | 生成器不知道哪个节点能用 | `HP_EP_PICK`：先去掉完全相同的重复节点；按 `/etc/homeproxy/tunnel-health.json` 排序——测得通（延迟低优先）→ 没测过 → 测不通（24 小时后重新给机会）。`hp_guard.sh` 在核心正常 3 分钟后每分钟从 Clash API 记录测速结果（状态变化才写闪存）；主节点组全部测不通且还有没试过的隧道节点时，自动换一批重启（最多 15 分钟一次，`hp_tunnel_rotate=0` 关闭） |
+| 只测启用的 3 个，跳过的从没测过；出口在中国的 WARP 也被选上 | 核心只能测配置里的节点 | `HP_TUN_SCAN`：每天 04:00（cron `#hp-tunscan`）`hp_tunnel_scan.sh` 先停 HomeProxy（核心 80MB，内存放不下两个；国内直连照常），把所有在用组里的隧道节点去重后每批 4 个起临时核心，经各自本地端口请求 `https://1.1.1.1/cdn-cgi/trace`，记录延迟和出口国家（`loc=`）；出口 CN 的排除 7 天，测不通的不再占名额，然后启动 HomeProxy，每组启用测得通且最快的 3 个。名字带 (CN)/[CN]/🇨🇳 的隧道节点一律排除。手动：`sh /etc/homeproxy/scripts/hp_tunnel_scan.sh now`；关闭：`hp_tunnel_scan=0` |
 | 一次重启要好几分钟 | 原版每次启动加载 3 次核心（parse 检查、运行、查版本），低内存机器上很慢 | `HP_START_TIME`：配置和核心没变时跳过 parse、版本号缓存；日志记录「启动耗时 N 秒：生成配置 / 配置检查 / DNS·路由·进程 / 防火墙」 |
 
 无头 Chromium 实测 2067 个节点（模拟器里的 rpcd）：节点页主线程总阻塞 4.6s→2.3s，最长单次 2.8s→1.8s；加订阅地址 1.35s→0.38s；打字无卡顿。
 
-热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `d4c88f7996c2d88b5fcb9ced5576b3b0639c81738f9e16a44066bdc998f493b5`
+热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `4410fd1886a5fb950990b55e0e6d9fbedf029c5b7aa16d9d076a554595689a8f`
 
 ## 注意
 - **内存是瓶颈**：只有 256 MB。规则集多、连接多时注意 `free -m`，zram-swap 已包含在出厂包里。

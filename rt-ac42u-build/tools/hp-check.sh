@@ -2,7 +2,7 @@
 # HomeProxy 界面层检查脚本（RT-AC42U / Kwrt）
 # 用法：  sh /tmp/hp-check.sh          只检查，不改任何东西
 #         sh /tmp/hp-check.sh fix      检查 + 修复：若 /tmp/homeproxy-ui-layer.sh 是新版就安装它，并刷新浏览器缓存键
-EXPECT_SHA='d4c88f7996c2d88b5fcb9ced5576b3b0639c81738f9e16a44066bdc998f493b5'
+EXPECT_SHA='4410fd1886a5fb950990b55e0e6d9fbedf029c5b7aa16d9d076a554595689a8f'
 LAYER=/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh
 TMPL=/tmp/homeproxy-ui-layer.sh
 CL=/www/luci-static/custom-layer
@@ -54,7 +54,9 @@ chk "$CL/homeproxy-fastdeps.js"            'display: flow-root' '超长订阅地
 chk "$CL/homeproxy-fastdeps.js"            HP_RAINBOW         '面板：彩色线框（多色）'
 chk "$CL/homeproxy-fastdeps.js"            HP_NEON3D          '面板：标题胶囊 / 输入框彩线 / 极光青可读'
 chk "$CL/homeproxy-fastdeps.js"            hp-oneline-css     '面板：统一单线贴边、去掉多余外框、文字不重影'
-chk "$S/generate_client.uc"                'HP_EP_PICK end'   '防断网：每组最多 3 个隧道节点，去重后按测速记录挑（不是盲选前 3 个）'
+chk "$S/generate_client.uc"                'HP_EP_PICK2 end'  '防断网：每组最多 3 个隧道节点，去重、排除出口在中国 / 名字带 CN 的，按测速挑最快'
+chk "$S/hp_tunnel_scan.sh"                 HP_TUN_SCAN        '每天凌晨 4 点全部隧道节点分批实测，换上测得通且最快的'
+chk /etc/crontabs/root                     '#hp-tunscan'      '每日测速计划任务（凌晨 4 点）'
 chk "$S/hp_tunnel_health.uc"               HP_EP_PICK         '隧道节点测速记录 + 全部不通时自动换一批'
 chk /etc/init.d/homeproxy                  HP_START_TIME      '启动提速（配置没变不重复检查）+ 日志记录启动耗时'
 chk /etc/init.d/homeproxy                  HP_NIL_LOG         '主节点为「禁用」时日志说明原因（不再“一直停住”没提示）'
