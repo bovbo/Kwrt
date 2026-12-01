@@ -15,6 +15,7 @@ PERSIST='/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh'
 SCHED_INIT='/etc/init.d/homeproxy-subscription-scheduler'
 UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
+HP_INITD='/etc/init.d/homeproxy'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
@@ -757,7 +758,7 @@ function buildUI(data, ad) {
 
   const stats = el('div', 'hp-us-stats');
   details.appendChild(stats);
-  /* HP_EP_CAP：已选的 MASQUE / WARP / WireGuard 隧道节点太多时提示（生成配置时每组只启用前 6 个） */
+  /* HP_EP_CAP：已选的 MASQUE / WARP / WireGuard 隧道节点太多时提示（生成配置时每组只启用前 3 个） */
   const tunWarn = el('div', 'hp-us-tunwarn', '');
   tunWarn.style.cssText = 'display:none;margin:8px 0 2px;padding:7px 12px;border:2px solid #f5a524;border-radius:12px;background:rgba(245,165,36,.12);font-weight:600;line-height:1.5';
   details.appendChild(tunWarn);
@@ -855,8 +856,8 @@ function buildUI(data, ad) {
     btnClear.disabled = !sel.length;
     stats.textContent = ad.stats();
     const tun = sel.filter((id) => { const t = (nodeOf(id) || {}).type; return t === 'masque' || t === 'wireguard'; }).length;
-    if (tun > 6) {
-      tunWarn.textContent = '⚠ 已选 ' + tun + ' 个 MASQUE / WARP / WireGuard 隧道节点：生成配置时只启用前 6 个，其余 ' + (tun - 6) + ' 个跳过。每个隧道节点都会常驻一条连接，放太多会让路由器卡死、国内外全部断网。';
+    if (tun > 3) {
+      tunWarn.textContent = '⚠ 已选 ' + tun + ' 个 MASQUE / WARP / WireGuard 隧道节点：生成配置时只启用前 3 个，其余 ' + (tun - 3) + ' 个跳过。每个隧道节点都会常驻一条连接（RT-AC42U 只有 256MB 内存），放太多会让路由器卡死、国内外全部断网。';
       tunWarn.style.display = '';
     } else tunWarn.style.display = 'none';
   }
@@ -3207,12 +3208,13 @@ __HP_MASQUE_SHARE__
     mq_ins "$N" after "function parseShareLink[(][[:space:]]*uri,[[:space:]]*features[[:space:]]*[)][[:space:]]*[{]" "$WORK/masque-ui-share.js" || say '警告：MASQUE 节点页“导入分享链接”入口未找到，masque:// 请用订阅导入'
   fi
   cat > "$WORK/ep-cap.txt" <<'__HP_EP_CAP__'
-/* HP_EP_CAP：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
+/* HP_EP_CAP2：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
  * 测速组 / 分流节点组里放几十上百个，会把路由器 CPU / 内存拖垮：服务显示“运行中”，但 DNS 和所有连接都超时（国内外全断）。
- * 每个组超过上限只启用前 N 个（默认 6；homeproxy.config.hp_tunnel_cap 可改，0 = 不限），并写进 HomeProxy 日志。 */
+ * 每个组超过上限只启用前 N 个（默认 3：RT-AC42U 只有 256MB 内存；homeproxy.config.hp_tunnel_cap 可改，0 = 不限），并写进 HomeProxy 日志。
+ * 只处理真正在用的组（主节点没选这个组时不动、不写日志）。 */
 const hp_ep_cap_max = (() => {
 	const v = uci.get(uciconfig, ucimain, 'hp_tunnel_cap');
-	return (v != null && match('' + v, /^[0-9]+$/)) ? +v : 6;
+	return (v != null && match('' + v, /^[0-9]+$/)) ? +v : 3;
 })();
 const hp_ep_cap_seen = {};
 function hp_ep_cap_log(msg) {
@@ -3248,9 +3250,13 @@ function hp_ep_cap(list, where) {
 	}
 	return out;
 }
-main_urltest_nodes = hp_ep_cap(main_urltest_nodes, '主节点自动测速组');
-main_fallback_nodes = hp_ep_cap(main_fallback_nodes, '主节点故障转移组');
-main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
+if (main_node === 'urltest')
+	main_urltest_nodes = hp_ep_cap(main_urltest_nodes, '主节点自动测速组');
+else if (main_node === 'fallback')
+	main_fallback_nodes = hp_ep_cap(main_fallback_nodes, '主节点故障转移组');
+else if (main_node === 'balancer')
+	main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
+/* HP_EP_CAP2 end */
 
 __HP_EP_CAP__
   cat > "$WORK/ep-cap-vnl.txt" <<'__HP_EP_CAP_VNL__'
@@ -3260,18 +3266,45 @@ function valid_node_list(list) {
 }
 
 __HP_EP_CAP_VNL__
-  if ! grep -Fq 'HP_EP_CAP' "$G"; then
+  # 旧版 HP_EP_CAP（默认 6、不管组是否在用都处理）→ 换成 HP_EP_CAP2
+  if grep -Fq 'function hp_vnl_raw(list)' "$G" && ! grep -Fq 'HP_EP_CAP2' "$G"; then
+    _t="$WORK/epcap-old.$$"
+    awk '
+      !skip && index($0, "/* HP_EP_CAP：MASQUE / WARP / WireGuard") == 1 { skip = 1; found = 1; next }
+      skip { if (index($0, "main_balancer_nodes = hp_ep_cap(main_balancer_nodes")) { skip = 2 } ; if (skip == 2 && $0 == "") { skip = 0 } ; next }
+      { print }
+      END { if (!found || skip) exit 49 }' "$G" > "$_t" || { rm -f "$_t"; fail 'HP_EP_CAP：旧版限流代码块没找全，无法升级'; }
+    cat "$_t" > "$G"; rm -f "$_t"
+    insert_before_file "$G" '/* Main outbounds */' "$WORK/ep-cap.txt" || fail 'HP_EP_CAP：主节点组锚点不匹配'
+  fi
+  if ! grep -Fq 'function hp_vnl_raw(list)' "$G"; then
     replace_once "$G" "const main_fallback_nodes = normalizeList(" "let main_fallback_nodes = normalizeList(" || fail 'HP_EP_CAP：故障转移列表锚点不匹配'
     replace_once "$G" "const main_balancer_nodes = normalizeList(" "let main_balancer_nodes = normalizeList(" || fail 'HP_EP_CAP：负载均衡列表锚点不匹配'
     insert_before_file "$G" '/* Main outbounds */' "$WORK/ep-cap.txt" || fail 'HP_EP_CAP：主节点组锚点不匹配'
     replace_once "$G" "function valid_node_list(list) {" "function hp_vnl_raw(list) {" || fail 'HP_EP_CAP：分流节点组锚点不匹配'
     insert_before_file "$G" 'function app_rule_label(cfg) {' "$WORK/ep-cap-vnl.txt" || fail 'HP_EP_CAP：分流节点组插入锚点不匹配'
   fi
-  grep -Fq 'hp_ep_cap(hp_vnl_raw(list)' "$G" || fail 'HP_EP_CAP：生成器校验失败'
+  grep -Fq 'hp_ep_cap(hp_vnl_raw(list)' "$G" && grep -Fq 'HP_EP_CAP2 end' "$G" || fail 'HP_EP_CAP：生成器校验失败'
   grep -Fq 'hp_node_is_endpoint(main_node_cfg)' "$G" || fail 'MASQUE：生成器校验失败'
   grep -Fq 'hp_mq_expand(parsed_ok ? parsed : null, nodes)' "$U" || fail 'MASQUE：订阅解析校验失败'
   grep -Fq "o.value('masque'" "$N" || fail 'MASQUE：节点页校验失败'
   say 'MASQUE：订阅/导入识别（masque://、Xray、Throne/sing-box JSON）+ 生成 masque 出站 / warp 端点 [已接入]'
+}
+
+# HP_NIL_LOG：主节点是「禁用」(nil) 时，原版启动脚本直接 return 1，日志里什么都没有，看起来就是“点了启动却一直停住”。
+hp_init_nil_log() {
+  [ -f "$HP_INITD" ] || return 0
+  grep -Fq 'HP_NIL_LOG' "$HP_INITD" && return 0
+  _t="$WORK/initd.$$"
+  awk '
+    { print }
+    !done && index($0, "if [ \"$outbound_node\" = \"nil\" ] && [ \"$server_enabled\" = \"0\" ] && [ \"$tailscale_enabled\" = \"0\" ]; then") {
+      ind = $0; sub(/[^\t ].*$/, "", ind)
+      print ind "\tlog \"主节点是「禁用」，HomeProxy 客户端不启动：请到「客户端设置」把主节点选回 自动测速 或某个节点，再保存并应用。\"  # HP_NIL_LOG"
+      done = 1
+    }
+    END { if (!done) exit 50 }' "$HP_INITD" > "$_t" || { rm -f "$_t"; say '警告：启动脚本里没找到主节点为空的判断，未加“主节点禁用”日志'; return 0; }
+  cat "$_t" > "$HP_INITD"; rm -f "$_t"
 }
 
 subscription_layer_extend() {
@@ -4652,6 +4685,7 @@ install() {
 
   subscription_layer_extend
   masque_layer_extend
+  hp_init_nil_log
   # Preflight all patched files before replacing any live source.
   grep -Fq "'require homeproxy-theme';" "$WORK/client.js" || fail 'client.js 主题依赖校验失败'
   grep -Fq "'require homeproxy-theme';" "$WORK/node.js" || fail 'node.js 主题依赖校验失败'

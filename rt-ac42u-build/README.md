@@ -162,12 +162,13 @@ full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay �
 | 面板要彩色线框 + 3D 立体，每处颜色不同 | — | 保留 bovbo 的 `HP_RAINBOW`（双色线框）与 `HP_DYNLIST_WRAP`（点击展开）；`HP_NEON3D` 补 3D 文字、标题线框、输入框彩线、极光青可读性。修正 HP_DYNLIST_WRAP 在隐藏标签页里量到 left=0 导致限宽 1472px 仍溢出：跳过隐藏列表、切标签重算、`min(100%, …)` |
 | 装了热修复“什么都没变” | LuCI 的 `?v=` 缓存键 = 软件包数据库修改时间，热修复不改软件包 → 浏览器一直用旧 JS | `HP_CACHE_BUST`：安装后 `touch` 软件包数据库；另附 `hotfix/hp-check.sh` 逐项检查 / 一键修复 |
 | 双线 / 三线框、多余外框、文字重影 | HP_RAINBOW 的线框是 彩线+白缝+彩线 三层 box-shadow；标签栏 / 状态行外面还套了框；3D 文字用多层硬偏移阴影 | `HP_ONELINE`：胶囊 / 卡片 / 按钮 / 徽标 / 面包屑 / 页面标签统一 2px 单线贴边（各自颜色，实心按钮用同色系深一档）；去掉标签栏和状态行外框；文字只留一层柔和阴影；状态页分区标题改紧凑胶囊；极光青下日志标题可读 |
-| 显示“运行中”但国内外全断、仪表盘白屏 | 订阅组整组进测速池后，几十上百个 MASQUE/WARP 节点全部生成为常驻端点（每个一条 QUIC 连接 + 一套用户态网络栈），RT-AC42U 被拖垮，DNS 和连接全部超时 | `HP_EP_CAP`：生成配置时每个测速 / 故障转移 / 负载均衡组最多启用 6 个隧道节点（`uci set homeproxy.config.hp_tunnel_cap=N`，0 = 不限），超出写入日志；卡片选择器里选多了会黄框提示；`tools/hp-net.sh` 断网诊断 |
+| 显示“运行中”但国内外全断、仪表盘白屏 | 订阅组整组进测速池后，几十上百个 MASQUE/WARP 节点全部生成为常驻端点（每个一条 QUIC 连接 + 一套用户态网络栈），RT-AC42U 被拖垮，DNS 和连接全部超时 | `HP_EP_CAP`：生成配置时每个在用的测速 / 故障转移 / 负载均衡组最多启用 3 个隧道节点（HP_EP_CAP2；RT-AC42U 只有 256MB 内存）（`uci set homeproxy.config.hp_tunnel_cap=N`，0 = 不限），超出写入日志；卡片选择器里选多了会黄框提示；`tools/hp-net.sh` 断网诊断 |
 | 面包屑当前页胶囊外多一块白方块 | 主题给外层按钮的悬停 / 展开状态刷白底 | 外层按钮背景透明 |
+| 点启动 / 重启后 HomeProxy“一直停住”，日志没任何提示 | 主节点是「禁用」(nil) 时原版启动脚本直接 return 1，不写日志 | `HP_NIL_LOG`：启动脚本写一行“主节点是「禁用」，客户端不启动…”；`hp-net.sh` 也会直接指出 |
 
 无头 Chromium 实测 2067 个节点（模拟器里的 rpcd）：节点页主线程总阻塞 4.6s→2.3s，最长单次 2.8s→1.8s；加订阅地址 1.35s→0.38s；打字无卡顿。
 
-热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `65a0bd9de899ac84c0ee4c658d42cc357e00eb4d500c92a71adb44b58570e6f4`
+热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `b77b379ce40ae9dd58cc6af5f1fb4fbb67da1e95f4d728ef099d14d52f1bd65b`
 
 ## 注意
 - **内存是瓶颈**：只有 256 MB。规则集多、连接多时注意 `free -m`，zram-swap 已包含在出厂包里。
