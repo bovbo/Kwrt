@@ -858,7 +858,7 @@ function buildUI(data, ad) {
     stats.textContent = ad.stats();
     const tun = sel.filter((id) => { const t = (nodeOf(id) || {}).type; return t === 'masque' || t === 'wireguard'; }).length;
     if (tun > 3) {
-      tunWarn.textContent = '⚠ 已选 ' + tun + ' 个 MASQUE / WARP / WireGuard 隧道节点：每个在用的节点组只启用 3 个（RT-AC42U 只有 256MB 内存，每个隧道都常驻一条连接）。不是盲选：先去掉完全重复的，名字带 (CN) 或实测出口在中国的直接排除，再按测速挑最快的；每天凌晨 4 点把全部隧道节点分批实测一遍并换上测得通且最快的（测速期间约十几分钟外网暂停、国内照常）。';
+      tunWarn.textContent = '⚠ 已选 ' + tun + ' 个 MASQUE / WARP / WireGuard 隧道节点：每个在用的节点组只启用 3 个（RT-AC42U 只有 256MB 内存，每个隧道都常驻一条连接）。不是盲选：先去掉完全重复的，名字带 (CN) 或实测出口在中国的直接排除，再按测速挑最快的；每天凌晨 4 点把全部隧道节点分批实测一遍（HomeProxy 照常运行），组合变了才重启换上测得通且最快的。';
       tunWarn.style.display = '';
     } else tunWarn.style.display = 'none';
   }
@@ -3668,6 +3668,7 @@ __HP_TUN_HEALTH__
 #!/usr/bin/ucode
 /* HP_TUN_SCAN：每日隧道节点全量测速的辅助脚本
  *   plan  <工作目录> <每批个数>  从 gen.json / tunnels.json 拆出每批的小配置 bN.json + bN.map（端口\tid\t名称）
+ *   diff  <工作目录>             比较新算出的启用组合和正在用的：输出 SAME 或 CHANGED 旧 → 新
  *   apply <工作目录>             把 results（id\t状态\t毫秒\t出口国家）写进 /etc/homeproxy/tunnel-health.json，
  *                               完全相同（只是名字不同）的重复节点一起更新；输出一行汇总 */
 'use strict';
@@ -3779,12 +3780,24 @@ if (cmd === 'apply') {
 		total, length(good), ncn, nbad, length(top) ? join('；', top) : '无');
 	exit(0);
 }
+
+if (cmd === 'diff') {
+	const nw = rjson(W + '/tunnels.json'), cur = rjson('/var/run/homeproxy/hp-tunnels.json');
+	if (!nw || type(nw.tags) !== 'object') { print('ERR\n'); exit(0); }
+	const a = sort(keys((cur && cur.tags) || {})), b = sort(keys(nw.tags));
+	if (join('\n', a) === join('\n', b))
+		print('SAME\n');
+	else
+		printf('CHANGED %s → %s\n', length(a) ? join('、', a) : '无', length(b) ? join('、', b) : '无');
+	exit(0);
+}
 __HP_TUN_SCAN_UC__
   cat > "$WORK/hp_tunnel_scan.sh" <<'__HP_TUN_SCAN_SH__'
 #!/bin/sh
 # HP_TUN_SCAN：每天凌晨把所有候选 MASQUE / WARP / WireGuard 隧道节点分批实测一遍（含出口国家），
-# 出口在中国的排除，测得通的按延迟排序，然后重启 HomeProxy，让每组启用最快的几个。
-# hiddify-core 有 80MB，路由器内存放不下两个核心，所以测速期间先停 HomeProxy（国内直连照常，外网暂停十来分钟）。
+# 出口在中国的排除，测得通的按延迟排序；每组该启用的组合变了才重启 HomeProxy，没变就不动。
+# 测速期间 HomeProxy 照常运行：另起一个只装几个待测节点的小核心（程序文件和正在跑的核心共用内存，
+# 额外占的只是它自己的运行内存，用 GOMEMLIMIT 压住）；可用内存不够就等、再不够就停止测速，绝不挤掉正在跑的核心。
 # 关闭：uci set homeproxy.config.hp_tunnel_scan=0 && uci commit homeproxy
 # 手动跑：sh /etc/homeproxy/scripts/hp_tunnel_scan.sh now
 RUN_DIR='/var/run/homeproxy'
@@ -3821,7 +3834,9 @@ sed -e "s#^const uci = cursor();#const uci = cursor('$W/conf');#" \
     /etc/homeproxy/scripts/generate_client.uc > "$W/gen.uc"
 log '开始每日隧道节点测速：先生成全部候选节点…'
 ucode -S -L /etc/homeproxy/scripts "$W/gen.uc" >/dev/null 2>"$W/gen.err"
-B=$(uci -q get homeproxy.config.hp_tunnel_scan_batch); B=${B:-4}
+B=$(uci -q get homeproxy.config.hp_tunnel_scan_batch); B=${B:-3}
+MINMEM=$(uci -q get homeproxy.config.hp_tunnel_scan_minmem); MINMEM=${MINMEM:-40}
+mem() { awk '/^MemAvailable:/{print int($2 / 1024)}' /proc/meminfo; }
 NB=$(ucode -S "$UC" plan "$W" "$B" 2>>"$W/gen.err")
 if [ -z "$NB" ] || [ "$NB" = 0 ]; then
 	log "没有可测的隧道节点（生成失败或组里没有隧道节点）。$(tail -n 1 "$W/gen.err" 2>/dev/null | cut -c1-150)"
@@ -3831,14 +3846,18 @@ TOTAL=$(ls "$W"/b*.map | grep -v "_" | xargs cat | wc -l)
 
 WAS=
 pidof hiddify-core >/dev/null 2>&1 && WAS=1
-log "共 $TOTAL 个不重复的隧道节点，分 $NB 批测（每批 $B 个）。测速期间停 HomeProxy：国内照常，外网暂停。"
-[ -n "$WAS" ] && /etc/init.d/homeproxy stop >/dev/null 2>&1
+log "共 $TOTAL 个不重复的隧道节点，分 $NB 批测（每批 $B 个）；HomeProxy 照常运行，可用内存 $(mem) MB。"
 T0=$(date +%s)
 : > "$W/results"
 # 起一个临时核心测一份配置（几个节点各占一个本地端口，同时测）；核心起不来返回 1
 test_cfg() {
-	"$PROG" srun --config "$1.json" > "$W/core.log" 2>&1 &
+	GOMEMLIMIT=32MiB GOGC=50 "$PROG" srun --config "$1.json" > "$W/core.log" 2>&1 &
 	CORE=$!
+	# 看着内存：可用内存掉到 15MB 以下立刻杀掉测速核心，保护正在跑的 HomeProxy
+	( c=$CORE; while kill -0 "$c" 2>/dev/null; do
+		[ "$(mem)" -lt 15 ] && { kill "$c" 2>/dev/null; : > "$W/lowmem"; break; }
+		sleep 1
+	done ) >/dev/null 2>&1 &
 	first=$(head -n 1 "$1.map" | cut -f1)
 	k=0
 	while :; do
@@ -3879,6 +3898,12 @@ mark_bad() {
 }
 i=1
 while [ "$i" -le "$NB" ]; do
+	k=0
+	while [ "$(mem)" -lt "$MINMEM" ] && [ "$k" -lt 60 ]; do sleep 5; k=$((k + 5)); done
+	if [ "$(mem)" -lt "$MINMEM" ] || [ -f "$W/lowmem" ]; then
+		log "可用内存只有 $(mem) MB（要 ${MINMEM} MB 以上才测，hp_tunnel_scan_minmem 可调），为了不挤掉正在跑的 HomeProxy，剩下 $((NB - i + 1)) 批今天不测。"
+		break
+	fi
 	if ! test_cfg "$W/b$i"; then
 		if [ -f "$W/b${i}_0.json" ]; then
 			j=0
@@ -3895,9 +3920,21 @@ done
 [ -s "$W/fatal" ] && log "有 $(wc -l < "$W/fatal") 份配置核心直接拒绝启动（节点参数有问题，记为测不通）：$(head -n 2 "$W/fatal" | tr '\n' ' ')"
 SUM=$(ucode -S "$UC" apply "$W" 2>&1 | tail -n 1)
 log "测速完成，用时 $(( $(date +%s) - T0 )) 秒。$SUM"
+# 按新的测速记录重新算一遍每组该启用哪几个，和正在用的比较：变了才重启
 if [ -n "$WAS" ]; then
-	log '重启 HomeProxy，按新的测速结果启用每组最快的隧道节点。'
-	/etc/init.d/homeproxy start >/dev/null 2>&1
+	uci -q -c "$W/conf" delete homeproxy.config.hp_scan_all
+	uci -q -c "$W/conf" commit homeproxy
+	rm -f "$W/tunnels.json"
+	ucode -S -L /etc/homeproxy/scripts "$W/gen.uc" >/dev/null 2>>"$W/gen.err"
+	CH=$(ucode -S "$UC" diff "$W" 2>/dev/null | tail -n 1)
+	case "$CH" in
+	SAME*) log '每组启用的隧道节点没变，不重启。' ;;
+	CHANGED*)
+		log "启用的隧道节点要换：${CH#CHANGED }。重启 HomeProxy（国内照常，外网约几分钟后恢复）。"
+		/etc/init.d/homeproxy restart >/dev/null 2>&1
+		;;
+	*) log '没能比较新旧组合，保持现状不重启。' ;;
+	esac
 fi
 __HP_TUN_SCAN_SH__
   sh -n "$WORK/hp_tunnel_scan.sh" || fail 'hp_tunnel_scan.sh 语法预检失败'
