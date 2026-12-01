@@ -236,6 +236,12 @@ deps = [d.lstrip('+') for d in m.group(1).split() if d.startswith('+')]
 src, n = re.subn(r'^(\s*)DEPENDS:=.*$', r'\1DEPENDS:=$(GO_ARCH_DEPENDS)', src, count=1, flags=re.M)
 if n != 1: sys.exit('hiddify-core Makefile: DEPENDS 替换失败')
 tags = {'full': None, 'slim': slim, 'slim_tailscale': slim + ',with_tailscale'}[profile]
+if tags is None:
+    # 规则 4：XiaoHaiSly 的标签原样保留，只去掉 Naive 和 OpenVPN（MASQUE 必须保留）
+    cur = re.search(r'^GO_PKG_TAGS:=(.*)$', src, re.M)
+    if not cur: sys.exit('hiddify-core Makefile: 找不到 GO_PKG_TAGS')
+    tags = ','.join(t for t in cur.group(1).strip().split(',') if t and 'naive' not in t and 'openvpn' not in t)
+if 'with_masque' not in tags.split(','): sys.exit('hiddify-core 标签里没有 with_masque，拒绝编译')
 if tags:
     src, n = re.subn(r'^GO_PKG_TAGS:=.*$', 'GO_PKG_TAGS:=' + tags, src, count=1, flags=re.M)
     if n != 1: sys.exit('hiddify-core Makefile: GO_PKG_TAGS 替换失败')
@@ -551,6 +557,16 @@ fi
 # 永久在线：会话 2147483 秒（rpcd 计时器上限，约 24.8 天，每次打开 LuCI 都会重新计时）
 # + 持久 Cookie（Kwrt 的 LuCI 自带，persistent_cookies 不为 0 时 Max-Age=2147483647）
 # + 会话保存在 /etc/rpcd/sessions（见 /etc/init.d/ac42u-rpcd-sessions），重启/rpcd 重载/保留配置升级后不用重新登录
+# 订阅多、节点多时 LuCI 会并发很多 /ubus/ 请求：uhttpd 默认只允许 3 个同时处理、脚本 60 秒超时，
+# 排队/超时会被中途掐断（ERR_INCOMPLETE_CHUNKED_ENCODING / XHR aborted）。调大并发和超时。
+uci -q set uhttpd.main.max_requests='16'
+uci -q set uhttpd.main.max_connections='100'
+uci -q set uhttpd.main.script_timeout='300'
+uci -q set uhttpd.main.network_timeout='60'
+uci -q set uhttpd.main.http_keepalive='20'
+uci -q commit uhttpd
+uci -q get rpcd.@rpcd[0] >/dev/null 2>&1 && { uci -q set rpcd.@rpcd[0].timeout='120'; uci -q commit rpcd; }
+
 uci -q set luci.sauth.sessiontime='2147483'
 uci -q set luci.main.persistent_cookies='1'
 uci -q commit luci

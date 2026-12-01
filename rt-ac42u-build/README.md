@@ -117,7 +117,7 @@ full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay �
 ## 可调参数（环境变量，一般不用动）
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `HIDDIFY_PROFILE` | `full` | `full`=XiaoHaiSly Makefile 原样；`slim`/`slim_tailscale` 只适合内存不够的本地测试 |
+| `HIDDIFY_PROFILE` | `full` | `full`=XiaoHaiSly Makefile 标签去掉 Naive/OpenVPN；`slim`/`slim_tailscale` 只适合内存不够的本地测试 |
 | `HP_DASHBOARD` | `full` | `full`/`slim`（去掉 5.7 MB emoji 字体）/`none` |
 | `HP_REF` / `PACKAGES_GOLANG_REF` | 固定提交 | 升级 HomeProxy / Go 时修改 |
 | `EXPECTED_KERNEL` | `6.12.118` | Kwrt 升级内核后修改 |
@@ -134,8 +134,18 @@ full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay �
 - 界面在无头 Chromium 里用模拟的 HomeProxy 页面结构截图核对过两套配色（不是真机 LuCI）。
 - **没有上机测试过**。
 
+## 2026-12-01 修复（分支 ac42u-fix）
+| 问题 | 原因 | 修复 |
+|---|---|---|
+| 节点页“正在载入视图…”卡死、浏览器提示页面无响应 | LuCI 表单联动检查每个选项都 querySelectorAll 整个页面，O(节点×选项×DOM)；原版 HomeProxy 就有（965 节点卡 118 秒） | `homeproxy-fastdeps.js`：检查期间建索引查表。实测 325 节点 9.5s→0.7s，965 节点 118s→1.4s，1925 节点 2.9s |
+| 点击后弹回页头 | 保存/应用后表单整体重画、或整页刷新，页面高度归零 | 重画前锁高度、画完回到原位置；刷新前记位置、载入后恢复 |
+| “更新 N 个订阅”一直转圈 / 只更新此订阅 0 个节点 | 请求被掐断时队列锁残留，Worker 永远等锁；Worker 被杀后状态永远是 running；连点重复入队 | 订阅队列 V3：残留锁 15 秒自动回收、Worker PID 校验、中断自动标记失败/自动重新拉起、防连点、单订阅 7 分钟/全部 30 分钟超时 |
+| `/ubus/ ERR_INCOMPLETE_CHUNKED_ENCODING`、`XHR request aborted` | 开机服务每次重装并重启 rpcd；uhttpd 默认 3 并发、60 秒超时 | 开机已就绪即跳过；uhttpd 16 并发/300 秒，rpcd 120 秒 |
+| MASQUE 订阅 `No valid node found (json, lines: 0)` | XiaoHaiSly HomeProxy 没有 MASQUE 节点类型，JSON 订阅只认数组/SIP008 | 新增 MASQUE 节点：识别 `masque://`、Xray JSON（`protocol: masque`）、Throne/sing-box JSON（`endpoints` 里 `type: masque`）；生成时 WARP 网段 → `warp` 端点（mode=masque），其他 → `masque` 出站 |
+| 规则 4 | 之前 full 标签原样 | 去掉 `with_openvpn`（XiaoHaiSly 标签里本来没有 Naive），缺 `with_masque` 直接构建失败 |
+
 ## 注意
 - **内存是瓶颈**：只有 256 MB。规则集多、连接多时注意 `free -m`，zram-swap 已包含在出厂包里。
 - 仓库如果是公开的，`custom/router-defaults/wireless` 里的 Wi-Fi 密码和 `network` 里的 DUID 别人也能看到。这是你要求内置的，这里只是提醒一下。
-- 界面层开机自检服务每次启动都会重新执行 `install` 并重启一次 rpcd（这是你脚本原本的行为，固件里保持不变）；会话已持久化，所以不会掉线。
+- 界面层开机自检服务：界面层、加速模块、订阅队列 V3、MASQUE 都已就绪时直接跳过，**不再每次开机重装、重启 rpcd**；只有 HomeProxy 被升级覆盖时才自动补装。
 - Kwrt 源里也有一个 `luci-app-homeproxy`（sing-box 版，版本号 `27.x`）。opkg 认为 XiaoHaiSly 版的 `20261123` 更高，`opkg upgrade` 不会把它替换掉。
