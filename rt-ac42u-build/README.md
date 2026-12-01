@@ -160,10 +160,11 @@ full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay �
 | 保存/保存并应用后「URLTest 节点」变回原始列表，刷新才好 | 卡片选择器只在首次 attach 时建一次，LuCI 保存后重画表单把它冲掉，MutationObserver 重扫又特意跳过 main_urltest_nodes | `HP_POOL_REBUILD`：重扫时发现未接管的原始行就重建 |
 | 超长订阅地址把页面撑到几千像素宽 | 主题把 `.cbi-section-node-tabbed` 设成 `display:table`，表格按内容扩宽，`max-width` 无效 | 改 `display:flow-root`；地址单行省略，点击展开 / 再点收回 |
 | 面板要彩色线框 + 3D 立体，每处颜色不同 | — | 保留 bovbo 的 `HP_RAINBOW`（双色线框）与 `HP_DYNLIST_WRAP`（点击展开）；`HP_NEON3D` 补 3D 文字、标题线框、输入框彩线、极光青可读性。修正 HP_DYNLIST_WRAP 在隐藏标签页里量到 left=0 导致限宽 1472px 仍溢出：跳过隐藏列表、切标签重算、`min(100%, …)` |
+| 装了热修复“什么都没变” | LuCI 的 `?v=` 缓存键 = 软件包数据库修改时间，热修复不改软件包 → 浏览器一直用旧 JS | `HP_CACHE_BUST`：安装后 `touch` 软件包数据库；另附 `hotfix/hp-check.sh` 逐项检查 / 一键修复 |
 
 无头 Chromium 实测 2067 个节点（模拟器里的 rpcd）：节点页主线程总阻塞 4.6s→2.3s，最长单次 2.8s→1.8s；加订阅地址 1.35s→0.38s；打字无卡顿。
 
-热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `5dfd4c082984fbb764a3eef3af9a29c00ae5bed855b662b49c9d734f13f7a326`
+热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `38ef91680d6704bc0a39c0a492f7d6c3cf3c9f6c9247b0f17c9c227a7bd7079d`
 
 ## 注意
 - **内存是瓶颈**：只有 256 MB。规则集多、连接多时注意 `free -m`，zram-swap 已包含在出厂包里。

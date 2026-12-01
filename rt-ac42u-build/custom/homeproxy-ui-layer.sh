@@ -4681,10 +4681,13 @@ UI_INIT_EOF
   chmod 0755 "$PERSIST" 2>/dev/null || true
   rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || true
   rm -rf /tmp/luci-modulecache 2>/dev/null || true
+  # HP_CACHE_BUST：LuCI 给界面 JS 加的 ?v= 缓存键取自软件包数据库的修改时间；热修复不改软件包，
+  # 浏览器就会继续用旧 JS（看起来“什么都没变”）。碰一下数据库时间戳，让浏览器重新下载。
+  for HP_DB in /lib/apk/db/installed /usr/lib/opkg/status; do [ -f "$HP_DB" ] && touch -c "$HP_DB" 2>/dev/null && break; done
   rm -rf "$WORK"
   say '完整功能集成完成：界面扩展、URLTest 订阅稳定抽样、单订阅后台更新、分组调度、批量节点管理，以及 Clash API 读取超时修复。'
   say '未创建 UI 轮询 cron；自动更新只按每个订阅设置的小时/星期生成 cron。'
-  say '没有重启 HomeProxy/Hiddify-Core；请退出 LuCI 重新登录并按浏览器 Ctrl+F5；首次配置请进入“客户端设置”，主节点选 自动测速 / 故障转移 / 负载均衡 即可看到卡片选择器。'
+  say '没有重启 HomeProxy/Hiddify-Core；已刷新浏览器缓存键（重新打开 LuCI 页面即可加载新界面，不必 Ctrl+F5）；首次配置请进入“客户端设置”，主节点选 自动测速 / 故障转移 / 负载均衡 即可看到卡片选择器。'
 }
 
 status() {
@@ -4744,6 +4747,9 @@ ui_fix() {
   chmod 0755 "$PERSIST"
   rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || true
   rm -rf /tmp/luci-modulecache 2>/dev/null || true
+  # HP_CACHE_BUST：LuCI 给界面 JS 加的 ?v= 缓存键取自软件包数据库的修改时间；热修复不改软件包，
+  # 浏览器就会继续用旧 JS（看起来“什么都没变”）。碰一下数据库时间戳，让浏览器重新下载。
+  for HP_DB in /lib/apk/db/installed /usr/lib/opkg/status; do [ -f "$HP_DB" ] && touch -c "$HP_DB" 2>/dev/null && break; done
   rm -rf "$WORK"
   say '主题高对比修正与节点页性能优化已更新。'
   say '未修改 UCI 节点/订阅配置，未重启 rpcd、HomeProxy 或 Hiddify-Core。'
@@ -4783,6 +4789,9 @@ off() {
   rm -f "$CUSTOM/homeproxy-urltest-selector.js" "$CUSTOM/homeproxy-node-extras.js" "$PERSIST"
   rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || true
   rm -rf /tmp/luci-modulecache 2>/dev/null || true
+  # HP_CACHE_BUST：LuCI 给界面 JS 加的 ?v= 缓存键取自软件包数据库的修改时间；热修复不改软件包，
+  # 浏览器就会继续用旧 JS（看起来“什么都没变”）。碰一下数据库时间戳，让浏览器重新下载。
+  for HP_DB in /lib/apk/db/installed /usr/lib/opkg/status; do [ -f "$HP_DB" ] && touch -c "$HP_DB" 2>/dev/null && break; done
   say '功能扩展已关闭并回滚到安装前代码；基础 homeproxy-theme.js 主题文件未删除。'
 }
 
