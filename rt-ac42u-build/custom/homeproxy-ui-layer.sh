@@ -138,6 +138,88 @@ if (!M.__hpFastDepsV2) {
 		const sp = ev.target && ev.target.closest && ev.target.closest('.cbi-dynlist>.item>span');
 		if (sp && !sp.title && sp.scrollWidth > sp.clientWidth) sp.title = sp.textContent;
 	}, { passive: true });
+	/* HP_DYNLIST_WRAP：超长订阅地址默认单行省略，点一下换行显示全文，再点收回。
+	 * 限宽按“视口右边缘 - 列表左边缘”算成像素：主题给的 max-width:100% 是相对父元素，父元素自己被撑宽就失效。 */
+	if (!document.getElementById('hp-dlwrap-css')) {
+		const st2 = document.createElement('style');
+		st2.id = 'hp-dlwrap-css';
+		st2.textContent = [
+			'html body #view .cbi-dynlist{max-width:var(--hp-dlmax,calc(100vw - 340px)) !important;min-width:0 !important}',
+			'html body #view .cbi-dynlist>.item{max-width:var(--hp-dlmax,calc(100vw - 340px)) !important;min-width:0 !important}',
+			'html body #view .cbi-dynlist>.item>span{display:block !important;flex:0 1 auto !important;min-width:0 !important;max-width:100% !important;overflow:hidden !important;text-overflow:ellipsis !important;white-space:nowrap !important;cursor:pointer}',
+			'html body #view .cbi-dynlist>.item.hp-wrap{border-radius:16px !important;height:auto !important}',
+			'html body #view .cbi-dynlist>.item.hp-wrap>span{white-space:normal !important;word-break:break-all !important;overflow-wrap:anywhere !important;text-overflow:clip !important;line-height:1.45}',
+			'html body #view .cbi-dynlist>.add-item{max-width:var(--hp-dlmax,calc(100vw - 340px)) !important;min-width:0 !important}',
+			'html body #view .cbi-dynlist>.add-item>input{min-width:0 !important;text-overflow:ellipsis}'
+		].join('\n');
+		(document.head || document.documentElement).appendChild(st2);
+	}
+	const hpClampDyn = () => {
+		const vw = document.documentElement.clientWidth || window.innerWidth || 0;
+		if (!vw) return;
+		document.querySelectorAll('#view .cbi-dynlist').forEach((dl) => {
+			const left = dl.getBoundingClientRect().left + (window.scrollX || 0) - (document.documentElement.scrollLeft || 0);
+			const max = Math.max(180, Math.floor(vw - Math.max(0, left) - 28));
+			if (dl.__hpMax !== max) { dl.__hpMax = max; dl.style.setProperty('--hp-dlmax', max + 'px'); }
+		});
+	};
+	let hpClampQ = false;
+	const hpClampSoon = () => { if (hpClampQ) return; hpClampQ = true; requestAnimationFrame(() => { hpClampQ = false; try { hpClampDyn(); } catch (e) {} }); };
+	window.addEventListener('resize', hpClampSoon, { passive: true });
+	document.addEventListener('cbi-dynlist-change', hpClampSoon, true);
+	const hpWatchView = () => {
+		const v = document.getElementById('view');
+		if (!v || v.__hpDlWatch || !window.MutationObserver) return;
+		v.__hpDlWatch = true;
+		new MutationObserver(hpClampSoon).observe(v, { childList: true, subtree: true });
+		hpClampSoon();
+	};
+	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hpWatchView); else hpWatchView();
+	setTimeout(hpWatchView, 800);
+	document.addEventListener('click', (ev) => {
+		const it = ev.target && ev.target.closest && ev.target.closest('#view .cbi-dynlist>.item');
+		const sp = it && it.querySelector(':scope>span');
+		if (!sp) return;
+		/* 右侧 ✕ 区域交给原版删除 */
+		const aw = parseFloat(getComputedStyle(it, '::after').width) || 44;
+		if (it.getBoundingClientRect().right - ev.clientX <= aw) return;
+		if (!it.classList.contains('hp-wrap') && sp.scrollWidth <= sp.clientWidth + 1) return;
+		it.classList.toggle('hp-wrap');
+	}, true);
+	/* HP_RAINBOW：面板上没选中的文字块都套多色 3D 线框（选中的保持原样：标签页当前项、已选订阅组卡片）。 */
+	if (!document.getElementById('hp-rainbow-css')) {
+		const st3 = document.createElement('style');
+		st3.id = 'hp-rainbow-css';
+		const pal = [ [ '#ff4d6d', '#ffb703' ], [ '#06d6a0', '#4cc9f0' ], [ '#7b2ff7', '#f72585' ], [ '#fb5607', '#ffbe0b' ],
+			[ '#3a86ff', '#8338ec' ], [ '#2ec4b6', '#e71d36' ], [ '#ff006e', '#3a86ff' ], [ '#80ed99', '#ff9f1c' ] ];
+		const ring = 'box-shadow:0 0 0 2px var(--hpa),0 0 0 4px rgba(255,255,255,.85),0 0 0 6px var(--hpb),0 9px 16px -7px rgba(0,0,0,.45),inset 0 2px 1px rgba(255,255,255,.8),inset 0 -3px 6px rgba(0,0,0,.16) !important';
+		const rows = [];
+		const P = 'html body #maincontent #view ';
+		const tabs = 'html body #maincontent .cbi-tabmenu>li:not(.cbi-tab):not(.active)>a,html body #maincontent ul.tabs>li:not(.active):not(.selected)>a';
+		const targets = [
+			P + '.cbi-map-descr', P + '#service_status', P + '#service_status span[style*="font-size:0.9em"]',
+			P + '.cbi-value-title', P + '.hp-us summary', P + '.hp-us .hp-us-help', P + '.hp-us-group:not(.on)', tabs
+		];
+		rows.push(targets.join(',') + '{' + ring + ';transition:box-shadow .2s,transform .2s}');
+		rows.push(P + '.cbi-map-descr{--hpa:' + pal[0][0] + ';--hpb:' + pal[0][1] + ';border-radius:14px !important;padding:6px 14px !important;display:inline-block !important}');
+		rows.push(P + '#service_status{--hpa:' + pal[1][0] + ';--hpb:' + pal[1][1] + '}');
+		rows.push(P + '#service_status span[style*="font-size:0.9em"]{--hpa:' + pal[3][0] + ';--hpb:' + pal[3][1] + ';display:inline-block;margin-top:8px;padding:3px 12px;border-radius:999px}');
+		rows.push(P + '.cbi-value-title{align-self:center;padding:4px 12px !important;margin-right:14px !important;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.9),rgba(228,240,252,.75)) !important}');
+		rows.push(P + '.hp-us summary{--hpa:' + pal[4][0] + ';--hpb:' + pal[4][1] + ';border-radius:999px !important}');
+		rows.push(P + '.hp-us .hp-us-help{--hpa:' + pal[5][0] + ';--hpb:' + pal[5][1] + ';border-radius:999px !important}');
+		rows.push(tabs + '{border-radius:999px !important}');
+		rows.push('html body #maincontent .cbi-tabmenu,html body #maincontent ul.tabs{gap:14px 12px !important;padding:9px 11px !important}');
+		for (let i = 0; i < pal.length; i++) {
+			const v = '--hpa:' + pal[i][0] + ';--hpb:' + pal[i][1];
+			const n = ':nth-child(' + pal.length + 'n+' + (i + 1) + ')';
+			rows.push('html body #maincontent .cbi-tabmenu>li' + n + '>a,html body #maincontent ul.tabs>li' + n + '>a{' + v + '}');
+			rows.push(P + '.hp-us-group' + n + '{' + v + '}');
+			rows.push(P + '.cbi-value' + n + ' > .cbi-value-title{' + v + '}');
+		}
+		rows.push(P + '.hp-us-group:not(.on):hover,' + tabs.split(',').map((x) => x.replace('>a', ':hover>a')).join(',') + '{transform:translateY(-2px)}');
+		st3.textContent = rows.join('\n');
+		(document.head || document.documentElement).appendChild(st3);
+	}
 }
 
 /* HP_SAVE_INDEX：保存时 map.parse() 对每个节点×选项调用 formvalue()/isActive()，每次都搜索整页 DOM；同步阶段复用索引。 */
