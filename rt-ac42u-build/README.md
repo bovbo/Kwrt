@@ -161,10 +161,11 @@ full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay �
 | 超长订阅地址把页面撑到几千像素宽 | 主题把 `.cbi-section-node-tabbed` 设成 `display:table`，表格按内容扩宽，`max-width` 无效 | 改 `display:flow-root`；地址单行省略，点击展开 / 再点收回 |
 | 面板要彩色线框 + 3D 立体，每处颜色不同 | — | 保留 bovbo 的 `HP_RAINBOW`（双色线框）与 `HP_DYNLIST_WRAP`（点击展开）；`HP_NEON3D` 补 3D 文字、标题线框、输入框彩线、极光青可读性。修正 HP_DYNLIST_WRAP 在隐藏标签页里量到 left=0 导致限宽 1472px 仍溢出：跳过隐藏列表、切标签重算、`min(100%, …)` |
 | 装了热修复“什么都没变” | LuCI 的 `?v=` 缓存键 = 软件包数据库修改时间，热修复不改软件包 → 浏览器一直用旧 JS | `HP_CACHE_BUST`：安装后 `touch` 软件包数据库；另附 `hotfix/hp-check.sh` 逐项检查 / 一键修复 |
+| 双线 / 三线框、多余外框、文字重影 | HP_RAINBOW 的线框是 彩线+白缝+彩线 三层 box-shadow；标签栏 / 状态行外面还套了框；3D 文字用多层硬偏移阴影 | `HP_ONELINE`：胶囊 / 卡片 / 按钮 / 徽标 / 面包屑 / 页面标签统一 2px 单线贴边（各自颜色，实心按钮用同色系深一档）；去掉标签栏和状态行外框；文字只留一层柔和阴影；状态页分区标题改紧凑胶囊；极光青下日志标题可读 |
 
 无头 Chromium 实测 2067 个节点（模拟器里的 rpcd）：节点页主线程总阻塞 4.6s→2.3s，最长单次 2.8s→1.8s；加订阅地址 1.35s→0.38s；打字无卡顿。
 
-热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `38ef91680d6704bc0a39c0a492f7d6c3cf3c9f6c9247b0f17c9c227a7bd7079d`
+热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `7c7d78d9cfa08c4e8abfc21aac2966284c210ceba449bfdfba91cec244a0bdc3`
 
 ## 注意
 - **内存是瓶颈**：只有 256 MB。规则集多、连接多时注意 `free -m`，zram-swap 已包含在出厂包里。

@@ -149,13 +149,14 @@ html body #maincontent #view .cbi-value:nth-child(8n+6) { --hc: var(--n6); }
 html body #maincontent #view .cbi-value:nth-child(8n+7) { --hc: var(--n7); }
 html body #maincontent #view .cbi-value:nth-child(8n+8) { --hc: var(--n8); }
 
-/* 页面标题 / 分区标题：与 HP_RAINBOW 同款双色 3D 线框 */
+/* 页面标题 / 分区标题：单线贴边胶囊（HP_ONELINE） */
 html body #maincontent #view > .cbi-map > h2,
 html body #maincontent #view .cbi-section > h3,
 html body #maincontent #view .cbi-section > legend {
   display: inline-block !important; padding: 4px 18px !important; border-radius: 16px !important; margin: 0 0 12px !important;
   background: linear-gradient(180deg, rgba(255,255,255,.95), rgba(228,240,252,.78)) !important;
-  box-shadow: 0 0 0 2px var(--hpa), 0 0 0 4px rgba(255,255,255,.85), 0 0 0 6px var(--hpb), 0 9px 16px -7px rgba(0,0,0,.45), inset 0 2px 1px rgba(255,255,255,.8), inset 0 -3px 6px rgba(0,0,0,.16) !important;
+  border: 2px solid var(--hpa) !important; min-height: 0 !important; height: auto !important; line-height: 1.35 !important;
+  box-shadow: 0 6px 14px -9px rgba(0,0,0,.45) !important;
 }
 html body #maincontent #view > .cbi-map > h2 { --hpa: #3a86ff; --hpb: #06d6a0; }
 html body #maincontent #view .cbi-section > h3, html body #maincontent #view .cbi-section > legend { --hpa: #7b2ff7; --hpb: #4cc9f0; }
@@ -168,7 +169,7 @@ html body #maincontent #view .cbi-value-field input[type=number],
 html body #maincontent #view .cbi-value-field textarea,
 html body #maincontent #view .cbi-value-field .cbi-dropdown:not(.cbi-button) {
   border: 2px solid color-mix(in srgb, var(--hc, #3b9cff) 75%, #fff) !important;
-  box-shadow: inset 0 2px 4px rgba(25,95,190,.14), 0 0 0 3px color-mix(in srgb, var(--hc, #3b9cff) 12%, transparent) !important;
+  box-shadow: inset 0 2px 4px rgba(25,95,190,.14) !important;
 }
 html body #maincontent #view .cbi-dynlist > .item {
   border: 2px solid color-mix(in srgb, var(--hc, #3b9cff) 70%, #fff) !important;
@@ -186,7 +187,7 @@ html body #maincontent #view .hp-us-node:nth-child(4n+4) { border-color: color-m
 /* 3D 立体文字（冰川蓝：白色高光 + 深色投影） */
 html body #maincontent #view > .cbi-map > h2 {
   color: #0b2a4a !important;
-  text-shadow: 0 1px 0 #fff, 0 2px 0 #d3e6f8, 0 3px 0 #b9d6f1, 0 4px 0 #a2c6ea, 0 6px 8px rgba(10,40,90,.35) !important;
+  text-shadow: 0 2px 6px rgba(10,40,90,.25) !important;
 }
 html body #maincontent #view .cbi-map-descr, html body #maincontent #view .cbi-value-title,
 html body #maincontent .cbi-tabmenu > li:not(.cbi-tab) > a,
@@ -194,12 +195,12 @@ html body #maincontent #view .hp-us summary, html body #maincontent #view .hp-us
 html body #maincontent #view .hp-us-group:not(.on) .hp-us-group-sub, html body #maincontent #view .cbi-section > h3,
 html body #maincontent #view .cbi-section > legend, html body #maincontent #view .hp-us-pane h4,
 html body #maincontent #view #service_status span[style*="font-size:0.9em"] {
-  text-shadow: 0 1px 0 #fff, 0 2px 0 rgba(255,255,255,.55), 0 3px 4px rgba(12,45,95,.30) !important;
+  text-shadow: 0 1px 2px rgba(12,45,95,.18) !important;
 }
-html body #maincontent #view .cbi-value-description { text-shadow: 0 1px 0 rgba(255,255,255,.85), 0 2px 3px rgba(12,45,95,.16) !important; }
+html body #maincontent #view .cbi-value-description { text-shadow: none !important; }
 html body #maincontent .cbi-tabmenu > li.cbi-tab > a,
 html body #maincontent #view .hp-us-group.on, html body #maincontent #view .hp-us-group.on *, html body #maincontent #view .hp-us-help {
-  text-shadow: 0 1px 0 rgba(0,40,100,.35), 0 2px 4px rgba(0,30,80,.40) !important;
+  text-shadow: 0 1px 2px rgba(0,30,80,.30) !important;
 }
 
 /* 极光青（深色底）：浅色胶囊会和浅色文字糊在一起，改成深色玻璃 + 浅色字 + 彩色光晕 */
@@ -216,10 +217,10 @@ html body #maincontent #view .hp-us-group.on, html body #maincontent #view .hp-u
 :root[data-hp-mode="teal"] body #maincontent #view .cbi-section > legend, :root[data-hp-mode="teal"] body #maincontent #view .hp-us-pane h4,
 :root[data-hp-mode="teal"] body #maincontent #view .cbi-value-description,
 :root[data-hp-mode="teal"] body #maincontent #view #service_status span[style*="font-size:0.9em"] {
-  text-shadow: 0 1px 0 rgba(0,0,0,.6), 0 2px 3px rgba(0,0,0,.45), 0 0 8px color-mix(in srgb, var(--hc, #12bfc4) 45%, transparent) !important;
+  text-shadow: 0 1px 2px rgba(0,0,0,.40) !important;
 }
 :root[data-hp-mode="teal"] body #maincontent #view .cbi-value-title { color: #eafffb !important; -webkit-text-fill-color: #eafffb !important; }
-:root[data-hp-mode="teal"] body #maincontent #view > .cbi-map > h2 { color: #eafffb !important; text-shadow: 0 1px 0 #0a3d3a, 0 2px 0 #08312f, 0 3px 0 #062624, 0 0 14px color-mix(in srgb, var(--n6) 70%, transparent) !important; }
+:root[data-hp-mode="teal"] body #maincontent #view > .cbi-map > h2 { color: #eafffb !important; text-shadow: 0 2px 8px rgba(0,0,0,.45) !important; }
 
 /* 超长订阅地址的根因：分区容器是 display:table，会按内容扩宽（max-width 对表格无效） */
 html body #maincontent #view .cbi-section-node, html body #maincontent #view .cbi-section-node-tabbed { display: flow-root !important; width: auto !important; max-width: 100% !important; min-width: 0 !important; box-sizing: border-box; }
@@ -288,12 +289,13 @@ html body #maincontent #view .cbi-section-node > div, html body #maincontent #vi
 		st3.id = 'hp-rainbow-css';
 		const pal = [ [ '#ff4d6d', '#ffb703' ], [ '#06d6a0', '#4cc9f0' ], [ '#7b2ff7', '#f72585' ], [ '#fb5607', '#ffbe0b' ],
 			[ '#3a86ff', '#8338ec' ], [ '#2ec4b6', '#e71d36' ], [ '#ff006e', '#3a86ff' ], [ '#80ed99', '#ff9f1c' ] ];
-		const ring = 'box-shadow:0 0 0 2px var(--hpa),0 0 0 4px rgba(255,255,255,.85),0 0 0 6px var(--hpb),0 9px 16px -7px rgba(0,0,0,.45),inset 0 2px 1px rgba(255,255,255,.8),inset 0 -3px 6px rgba(0,0,0,.16) !important';
+		/* HP_ONELINE：单线贴边（不再是 彩线 + 白缝 + 彩线 的三层框） */
+		const ring = 'border:2px solid var(--hpa) !important;box-shadow:0 6px 14px -9px rgba(0,0,0,.45) !important';
 		const rows = [];
 		const P = 'html body #maincontent #view ';
 		const tabs = 'html body #maincontent .cbi-tabmenu>li:not(.cbi-tab):not(.active)>a,html body #maincontent ul.tabs>li:not(.active):not(.selected)>a';
 		const targets = [
-			P + '.cbi-map-descr', P + '#service_status', P + '#service_status span[style*="font-size:0.9em"]',
+			P + '.cbi-map-descr', P + '#service_status span[style*="font-size:0.9em"]',
 			P + '.cbi-value-title', P + '.hp-us summary', P + '.hp-us .hp-us-help', P + '.hp-us-group:not(.on)', tabs
 		];
 		rows.push(targets.join(',') + '{' + ring + ';transition:box-shadow .2s,transform .2s}');
@@ -315,6 +317,46 @@ html body #maincontent #view .cbi-section-node > div, html body #maincontent #vi
 		rows.push(P + '.hp-us-group:not(.on):hover,' + tabs.split(',').map((x) => x.replace('>a', ':hover>a')).join(',') + '{transform:translateY(-2px)}');
 		st3.textContent = rows.join('\n');
 		(document.head || document.documentElement).appendChild(st3);
+	}
+	/* HP_ONELINE：所有胶囊 / 卡片 / 按钮 / 徽标统一单线贴边；去掉多余外框；文字不叠影 */
+	if (!document.getElementById('hp-oneline-css')) {
+		const st4 = document.createElement('style');
+		st4.id = 'hp-oneline-css';
+		const C = [ '#3a86ff', '#ff4d6d', '#06d6a0', '#f5a524', '#7b2ff7', '#12bfc4', '#ff7a45', '#e0409a' ];
+		const P = 'html body #maincontent #view ';
+		const r = [
+			/* 二级标签栏（路由设置 / DNS 设置…）外面的大框去掉 */
+			'html body #maincontent #view ul.cbi-tabmenu{background:none !important;border:0 !important;box-shadow:none !important;padding:4px 2px !important;backdrop-filter:none !important}',
+			/* 状态行（运行中 + 切换开关）外面的长方框去掉 */
+			P + '#service_status{box-shadow:none !important;border:0 !important;outline:0 !important}',
+			/* 选中的订阅组卡片 / 选中的标签：同样单线，不叠光圈 */
+			P + '.hp-us-group.on{border:2px solid #1f7ae0 !important}',
+			'html body #maincontent .cbi-tabmenu>li.cbi-tab>a{border:2px solid #4f5bd5 !important}',
+			/* 状态页分区标题（连接检查 / 资源管理）：紧凑胶囊 */
+			P + '.cbi-section>h3:not([name]){display:inline-block !important;width:auto !important}',
+			/* 按钮：单线贴边，颜色跟所在行 */
+			P + '.cbi-button,html body #maincontent .cbi-page-actions .cbi-button{border:2px solid color-mix(in srgb,var(--hb,var(--hc,#3a86ff)) 85%,#000) !important}',
+			P + '.cbi-button-negative,' + P + '.cbi-button-remove,' + P + '.cbi-button-reset,html body #maincontent .cbi-page-actions .cbi-button-reset{--hb:#e5484d}',
+			'html body #maincontent .cbi-page-actions .cbi-button-save,html body #maincontent .cbi-page-actions .cbi-button-apply,html body #maincontent .cbi-page-actions .cbi-dropdown{--hb:#1f7ae0}',
+			/* 状态页徽标（未检查 / 版本号）：单线贴边 */
+			P + 'output strong[style*="color:green"]{border:2px solid #12a150 !important}',
+			P + 'output strong[style*="color:gray"]{border:2px solid #8aa0b8 !important}',
+			P + 'output strong[style*="color:red"]{border:2px solid #e5484d !important}',
+			/* 顶部面包屑 / 页面标签（主题用内联样式画的胶囊）：用贴边描边盖住原来的白边 */
+			'html body .vt-crumbs [data-hpc],html body .vt-pagetabs [data-hpc]{outline:2px solid var(--ho,#3a86ff) !important;outline-offset:-1px !important}',
+			'html body .vt-crumbs [data-hpc="a"],html body .vt-pagetabs [data-hpc="a"]{--ho:#1668c7}',
+			/* 实心按钮（蓝 / 红）用同色系深一档的线，不配撞色 */
+			P + '.hp-us .cbi-button-action{--hb:#1f7ae0}',
+			P + '.hp-us .cbi-button-negative{--hb:#e5484d}',
+			/* 极光青下日志标题看不清 */
+			':root[data-hp-mode="teal"] body #maincontent #view h3[name]{color:#eafffb !important;-webkit-text-fill-color:#eafffb !important;text-shadow:0 1px 2px rgba(0,0,0,.4) !important}'
+		];
+		for (let i = 0; i < 4; i++) {
+			r.push('html body .vt-pagetabs>a[data-hpc="i"]:nth-of-type(4n+' + (i + 1) + '),html body .vt-crumbs>a[data-hpc="i"]:nth-of-type(4n+' + (i + 1) + '){--ho:' + C[i + 1] + '}');
+			r.push(P + 'h3[name] .cbi-button:nth-of-type(4n+' + (i + 1) + '),' + P + '.hp-us .cbi-button:not(.cbi-button-action):not(.cbi-button-negative):nth-of-type(4n+' + (i + 1) + '){--hb:' + C[(i * 2 + 1) % 8] + '}');
+		}
+		st4.textContent = r.join('\n');
+		(document.head || document.documentElement).appendChild(st4);
 	}
 }
 

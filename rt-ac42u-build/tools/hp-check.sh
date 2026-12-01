@@ -2,7 +2,7 @@
 # HomeProxy 界面层检查脚本（RT-AC42U / Kwrt）
 # 用法：  sh /tmp/hp-check.sh          只检查，不改任何东西
 #         sh /tmp/hp-check.sh fix      检查 + 修复：若 /tmp/homeproxy-ui-layer.sh 是新版就安装它，并刷新浏览器缓存键
-EXPECT_SHA='38ef91680d6704bc0a39c0a492f7d6c3cf3c9f6c9247b0f17c9c227a7bd7079d'
+EXPECT_SHA='7c7d78d9cfa08c4e8abfc21aac2966284c210ceba449bfdfba91cec244a0bdc3'
 LAYER=/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh
 TMPL=/tmp/homeproxy-ui-layer.sh
 CL=/www/luci-static/custom-layer
@@ -51,8 +51,9 @@ chk "$V/node.js"                           '移除全部订阅的节点' '订阅
 chk "$CL/homeproxy-urltest-selector.js"    HP_POOL_REBUILD    '保存后「URLTest 节点」不再变回原始列表'
 chk "$CL/homeproxy-fastdeps.js"            HP_DYNLIST_WRAP    '超长订阅地址：单行省略，点击展开'
 chk "$CL/homeproxy-fastdeps.js"            'display: flow-root' '超长订阅地址：不再撑出屏幕（根因修复）'
-chk "$CL/homeproxy-fastdeps.js"            HP_RAINBOW         '面板：双色 3D 线框'
-chk "$CL/homeproxy-fastdeps.js"            HP_NEON3D          '面板：3D 文字 / 标题线框 / 输入框彩线 / 极光青可读'
+chk "$CL/homeproxy-fastdeps.js"            HP_RAINBOW         '面板：彩色线框（多色）'
+chk "$CL/homeproxy-fastdeps.js"            HP_NEON3D          '面板：标题胶囊 / 输入框彩线 / 极光青可读'
+chk "$CL/homeproxy-fastdeps.js"            hp-oneline-css     '面板：统一单线贴边、去掉多余外框、文字不重影'
 chk "$CL/homeproxy-fastdeps.js"            HP_BG_APPLY        '保存并应用：后台应用，可切走'
 chk "$V/client.js"                         "'require homeproxy-fastdeps'" '客户端页加载了界面层模块'
 chk "$V/node.js"                           "'require homeproxy-fastdeps'" '节点页加载了界面层模块'
