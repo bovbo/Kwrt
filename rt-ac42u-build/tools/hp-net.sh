@@ -138,7 +138,19 @@ API=$(sed -n 's/^CLASH_API=//p' /tmp/hp-net.cfg 2>/dev/null)
 
 echo
 echo "【4】服务启动耗时（最近几次）"
-grep -E '\[DAEMON\] (Service stopped|hiddify-core .* started|Reloading)|隧道节点' $RUN/homeproxy.log 2>/dev/null | tail -n 10 | sed 's/^/  /'
+grep -E '\[DAEMON\] (Service stopped|hiddify-core .* started|Reloading)|隧道节点|主节点是|\[GUARD\]' $RUN/homeproxy.log 2>/dev/null | tail -n 12 | sed 's/^/  /'
+GPID=$(cat $RUN/hp-guard.pid 2>/dev/null)
+if [ -n "$GPID" ] && [ -d /proc/$GPID ]; then
+  if [ -d $RUN/failopen ]; then
+    FO=1; echo "  直连保护：正在生效（核心没响应，已暂时撤掉接管：国内正常、外网不通），已持续 $(( $(date +%s) - $(cat $RUN/failopen/since 2>/dev/null || date +%s) )) 秒"
+  else
+    echo "  直连保护：在运行，核心正常（处于代理状态）"
+  fi
+elif grep -q HP_FAILOPEN /etc/init.d/homeproxy 2>/dev/null; then
+  echo "  直连保护：已安装，当前没在运行（HomeProxy 没启动，或 hp_failopen=0）"
+else
+  echo "  直连保护：没安装（请装新版界面层）"
+fi
 
 echo
 echo "【5】连通性"
@@ -166,6 +178,10 @@ echo
 echo "================ 结论 ================"
 LOAD1=$(cut -d' ' -f1 /proc/loadavg | cut -d. -f1)
 BAD=0
+if [ "$FO" = 1 ]; then
+  BAD=1
+  echo "! 直连保护正在生效：hiddify-core 的 DNS 没响应，所以暂时只有国内能上。看上面【1】的内存 / 负载和【6】核心日志找原因。"
+fi
 if [ "$MAINNODE" = nil ]; then
   BAD=1
   echo "✗ 主节点是「禁用」(nil)：HomeProxy 客户端根本不会启动（点启动 / 重启也是马上停住，日志里原来什么都不写）。"

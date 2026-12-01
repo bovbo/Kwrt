@@ -3307,6 +3307,141 @@ hp_init_nil_log() {
   cat "$_t" > "$HP_INITD"; rm -f "$_t"
 }
 
+# HP_FAILOPEN：hiddify-core 卡死 / 崩溃 / 启动慢时自动撤掉防火墙接管和 DNS 转发，国内不断网（只是外网不通）。
+hp_init_guard() {
+  cat > "$WORK/hp_guard.sh" <<'__HP_GUARD__'
+#!/bin/sh
+# HP_FAILOPEN：HomeProxy 直连保护（国内不断网）
+# 每 10 秒直接问 hiddify-core 的 DNS 一个国内域名（随机 baidu.com 子域名，绕开缓存）。
+# 核心卡死 / 崩溃 / 启动太慢时连续答不上 → 暂时撤掉 HomeProxy 的防火墙接管和 DNS 转发，
+# 全屋回到“没开 HomeProxy”的状态：国内照常上网，只有外网不通；核心恢复后自动切回代理。
+# 节点不通但核心正常时不会触发（国内域名走国内 DNS、国内 IP 直连，本来就不受影响）。
+DNSMASQ_DIR="$1"
+RUN_DIR='/var/run/homeproxy'
+LOG="$RUN_DIR/homeproxy.log"
+ST="$RUN_DIR/failopen"
+PORT=$(uci -q get homeproxy.infra.dns_port); PORT=${PORT:-5333}
+FAILN=3
+OKN=2
+
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') [GUARD] $*" >> "$LOG"; }
+
+echo $$ > "$RUN_DIR/hp-guard.pid"
+N=0
+
+probe() {
+	N=$((N + 1))
+	out="$RUN_DIR/hp-guard.probe"
+	nslookup "hpchk$(date +%s)$$$N.baidu.com" "127.0.0.1:$PORT" > "$out" 2>&1 &
+	p=$!
+	( sleep 4; kill "$p" 2>/dev/null ) >/dev/null 2>&1 &
+	k=$!
+	wait "$p" 2>/dev/null
+	kill "$k" 2>/dev/null
+	grep -q 'NXDOMAIN\|^Name:' "$out" 2>/dev/null
+}
+
+stopping() { [ -e "$RUN_DIR/hp-guard.stop" ] || [ ! -e "$RUN_DIR/hiddify-core-c.json" ]; }
+
+failopen() {
+	stopping && return 1
+	mkdir -p "$ST"
+	if [ -s "$RUN_DIR/fw4_post.nft" ]; then
+		cp "$RUN_DIR/fw4_post.nft" "$ST/fw4_post.nft" && : > "$RUN_DIR/fw4_post.nft"
+	fi
+	for f in redirect-dns.conf proxy_list.conf; do
+		[ -e "$DNSMASQ_DIR/$f" ] && mv "$DNSMASQ_DIR/$f" "$ST/$f"
+	done
+	date +%s > "$ST/since"
+	fw4 reload >/dev/null 2>&1
+	/etc/init.d/dnsmasq restart >/dev/null 2>&1
+	log "$1 → 已切到直连保护：国内照常上网，外网暂时不通；核心恢复后自动切回代理。"
+}
+
+restore() {
+	stopping && { rm -rf "$ST"; return 1; }
+	[ -s "$ST/fw4_post.nft" ] && cat "$ST/fw4_post.nft" > "$RUN_DIR/fw4_post.nft"
+	if [ -d "$DNSMASQ_DIR" ]; then
+		for f in redirect-dns.conf proxy_list.conf; do
+			[ -e "$ST/$f" ] && mv "$ST/$f" "$DNSMASQ_DIR/$f"
+		done
+	fi
+	s=$(cat "$ST/since" 2>/dev/null); rm -rf "$ST"
+	fw4 reload >/dev/null 2>&1
+	/etc/init.d/dnsmasq restart >/dev/null 2>&1
+	if [ -n "$s" ]; then
+		log "hiddify-core 恢复响应 → 已切回代理（直连保护持续 $(( $(date +%s) - s )) 秒）。"
+	else
+		log "hiddify-core 恢复响应 → 已切回代理。"
+	fi
+}
+
+mode=normal
+[ -d "$ST" ] && mode=failopen
+boot=1
+fails=0
+oks=0
+sleep 3
+while :; do
+	if stopping; then
+		sleep 5
+		continue
+	fi
+	if probe; then
+		fails=0
+		oks=$((oks + 1))
+		boot=0
+		if [ "$mode" = failopen ] && [ "$oks" -ge "$OKN" ]; then
+			restore && mode=normal
+		fi
+	else
+		oks=0
+		fails=$((fails + 1))
+		if [ "$mode" = normal ]; then
+			if [ "$boot" = 1 ]; then
+				failopen 'hiddify-core 启动中，DNS 还没就绪' && mode=failopen
+			elif [ "$fails" -ge "$FAILN" ]; then
+				failopen "hiddify-core 的 DNS 连续 $fails 次无响应（核心卡住 / 崩溃 / 内存不足）" && mode=failopen
+			fi
+		fi
+	fi
+	if [ "$mode" = failopen ]; then sleep 5; else sleep 10; fi
+done
+__HP_GUARD__
+  sh -n "$WORK/hp_guard.sh" || fail 'hp_guard.sh 语法预检失败'
+  cp "$WORK/hp_guard.sh" "$HP_SCRIPT/hp_guard.sh"
+  chmod 0755 "$HP_SCRIPT/hp_guard.sh"
+  [ -f "$HP_INITD" ] || return 0
+  grep -Fq 'HP_FAILOPEN' "$HP_INITD" && return 0
+  _t="$WORK/initd-guard.$$"
+  awk '
+    !a && $0 == "start_service() {" { print; getline; print; print "\trm -rf \"$RUN_DIR/hp-guard.stop\" \"$RUN_DIR/failopen\"  # HP_FAILOPEN"; a = 1; next }
+    !b && $0 == "\tprocd_open_instance \"log-cleaner\"" {
+      print "\t# HP_FAILOPEN：直连保护（核心卡死 / 崩溃 / 启动慢时国内不断网）；uci set homeproxy.config.hp_failopen=0 可关闭"
+      print "\tlocal hp_failopen"
+      print "\tconfig_get_bool hp_failopen \"config\" \"hp_failopen\" \"1\""
+      print "\tif [ \"$outbound_node\" != \"nil\" ] && [ \"$hp_failopen\" = \"1\" ] && [ -x \"$HP_DIR/scripts/hp_guard.sh\" ]; then"
+      print "\t\tprocd_open_instance \"hp-guard\""
+      print "\t\tprocd_set_param command \"$HP_DIR/scripts/hp_guard.sh\" \"$DNSMASQ_DIR\""
+      print "\t\tprocd_set_param respawn"
+      print "\t\tprocd_close_instance"
+      print "\tfi"
+      print ""
+      b = 1
+    }
+    !c && $0 == "stop_service() {" {
+      print
+      print "\t# HP_FAILOPEN：先让直连保护停手，避免它在停止过程中把规则写回去"
+      print "\tmkdir -p \"$RUN_DIR\"; touch \"$RUN_DIR/hp-guard.stop\""
+      print "\t[ -s \"$RUN_DIR/hp-guard.pid\" ] && kill \"$(cat \"$RUN_DIR/hp-guard.pid\")\" 2>\"/dev/null\""
+      print "\trm -rf \"$RUN_DIR/failopen\" \"$RUN_DIR/hp-guard.pid\" \"$RUN_DIR/hp-guard.probe\""
+      c = 1; next
+    }
+    { print }
+    END { if (!a || !b || !c) exit 51 }' "$HP_INITD" > "$_t" || { rm -f "$_t"; say '警告：启动脚本锚点不匹配，未装直连保护（HP_FAILOPEN）'; return 0; }
+  cat "$_t" > "$HP_INITD"; rm -f "$_t"
+}
+
 subscription_layer_extend() {
   if [ -d /var/run/homeproxy/subscription-update.lock ] || [ -d /var/run/homeproxy/subscription-update.worker.lock ] || [ -s /var/run/homeproxy/subscription-update.queue ]; then
     # HP_STALE_QUEUE_HEAL: a lock/queue without any live updater process is stale (it blocks every later update forever).
@@ -4686,6 +4821,7 @@ install() {
   subscription_layer_extend
   masque_layer_extend
   hp_init_nil_log
+  hp_init_guard
   # Preflight all patched files before replacing any live source.
   grep -Fq "'require homeproxy-theme';" "$WORK/client.js" || fail 'client.js 主题依赖校验失败'
   grep -Fq "'require homeproxy-theme';" "$WORK/node.js" || fail 'node.js 主题依赖校验失败'
@@ -4936,7 +5072,7 @@ off() {
   rm -f "$UI_INIT" "$SCHED_INIT" "$RESOURCE/homeproxy-urltest-selector.js" "$RESOURCE/homeproxy-node-extras.js" "$RESOURCE/homeproxy-fastdeps.js" "$CUSTOM/homeproxy-fastdeps.js"
   rm -f "$HP_SCRIPT/update_subscription_one.sh" "$HP_SCRIPT/start_subscription_update.sh" \
 "$HP_SCRIPT/subscription_update_status.sh" "$HP_SCRIPT/update_subscription_schedule.sh" "$HP_SCRIPT/subscription_update_worker.sh"
-  rm -f "$CUSTOM/homeproxy-urltest-selector.js" "$CUSTOM/homeproxy-node-extras.js" "$PERSIST"
+  rm -f "$CUSTOM/homeproxy-urltest-selector.js" "$CUSTOM/homeproxy-node-extras.js" "$PERSIST" "$HP_SCRIPT/hp_guard.sh"
   rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || true
   rm -rf /tmp/luci-modulecache 2>/dev/null || true
   # HP_CACHE_BUST：LuCI 给界面 JS 加的 ?v= 缓存键取自软件包数据库的修改时间；热修复不改软件包，

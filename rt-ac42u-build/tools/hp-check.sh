@@ -2,7 +2,7 @@
 # HomeProxy 界面层检查脚本（RT-AC42U / Kwrt）
 # 用法：  sh /tmp/hp-check.sh          只检查，不改任何东西
 #         sh /tmp/hp-check.sh fix      检查 + 修复：若 /tmp/homeproxy-ui-layer.sh 是新版就安装它，并刷新浏览器缓存键
-EXPECT_SHA='b77b379ce40ae9dd58cc6af5f1fb4fbb67da1e95f4d728ef099d14d52f1bd65b'
+EXPECT_SHA='773a228e4dbfd1d352dc97f9b92ad05bcd45dcaf1e931dee473fb878b6554cd5'
 LAYER=/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh
 TMPL=/tmp/homeproxy-ui-layer.sh
 CL=/www/luci-static/custom-layer
@@ -56,6 +56,8 @@ chk "$CL/homeproxy-fastdeps.js"            HP_NEON3D          '面板：标题�
 chk "$CL/homeproxy-fastdeps.js"            hp-oneline-css     '面板：统一单线贴边、去掉多余外框、文字不重影'
 chk "$S/generate_client.uc"                HP_EP_CAP2         '防断网：每组最多启用 3 个 MASQUE/WARP 隧道节点'
 chk /etc/init.d/homeproxy                  HP_NIL_LOG         '主节点为「禁用」时日志说明原因（不再“一直停住”没提示）'
+chk /etc/init.d/homeproxy                  HP_FAILOPEN        '直连保护：核心卡死 / 崩溃 / 启动慢时国内不断网'
+chk "$S/hp_guard.sh"                       HP_FAILOPEN        '直连保护脚本 hp_guard.sh'
 chk "$CL/homeproxy-fastdeps.js"            HP_BG_APPLY        '保存并应用：后台应用，可切走'
 chk "$V/client.js"                         "'require homeproxy-fastdeps'" '客户端页加载了界面层模块'
 chk "$V/node.js"                           "'require homeproxy-fastdeps'" '节点页加载了界面层模块'

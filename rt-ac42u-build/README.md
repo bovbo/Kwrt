@@ -165,10 +165,11 @@ full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay �
 | 显示“运行中”但国内外全断、仪表盘白屏 | 订阅组整组进测速池后，几十上百个 MASQUE/WARP 节点全部生成为常驻端点（每个一条 QUIC 连接 + 一套用户态网络栈），RT-AC42U 被拖垮，DNS 和连接全部超时 | `HP_EP_CAP`：生成配置时每个在用的测速 / 故障转移 / 负载均衡组最多启用 3 个隧道节点（HP_EP_CAP2；RT-AC42U 只有 256MB 内存）（`uci set homeproxy.config.hp_tunnel_cap=N`，0 = 不限），超出写入日志；卡片选择器里选多了会黄框提示；`tools/hp-net.sh` 断网诊断 |
 | 面包屑当前页胶囊外多一块白方块 | 主题给外层按钮的悬停 / 展开状态刷白底 | 外层按钮背景透明 |
 | 点启动 / 重启后 HomeProxy“一直停住”，日志没任何提示 | 主节点是「禁用」(nil) 时原版启动脚本直接 return 1，不写日志 | `HP_NIL_LOG`：启动脚本写一行“主节点是「禁用」，客户端不启动…”；`hp-net.sh` 也会直接指出 |
+| HomeProxy 显示运行中但全屋断网（国内也打不开） | 绕过大陆只在核心正常时有效：DNS 被转给 hiddify-core、LAN 53 端口被劫持到核心；核心卡死 / 崩溃 / 启动慢时国内域名也解析不了 | `HP_FAILOPEN`：`hp_guard.sh` 每 10 秒直接问核心 DNS 一个国内域名；连续 3 次没答（启动阶段 1 次）就撤掉 fw4 接管规则和 dnsmasq 转发 → 等于临时停用，国内照常、外网不通；连续 2 次正常自动切回。日志 `[GUARD]`；`uci set homeproxy.config.hp_failopen=0` 关闭 |
 
 无头 Chromium 实测 2067 个节点（模拟器里的 rpcd）：节点页主线程总阻塞 4.6s→2.3s，最长单次 2.8s→1.8s；加订阅地址 1.35s→0.38s；打字无卡顿。
 
-热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `b77b379ce40ae9dd58cc6af5f1fb4fbb67da1e95f4d728ef099d14d52f1bd65b`
+热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `773a228e4dbfd1d352dc97f9b92ad05bcd45dcaf1e931dee473fb878b6554cd5`
 
 ## 注意
 - **内存是瓶颈**：只有 256 MB。规则集多、连接多时注意 `free -m`，zram-swap 已包含在出厂包里。
