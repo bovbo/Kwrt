@@ -1090,8 +1090,13 @@ function hpHumanize(line) {
   }
   if ((m = line.match(/^(\d+) nodes added, (\d+) removed, (\d+) modified/))) return '新增 ' + m[1] + '，删除 ' + m[2] + '，修改 ' + m[3];
   if (/no valid node found/i.test(line)) return '没有拿到可用节点，原有节点已保留';
+  if (/^Update failed; no valid subscription node was fetched/.test(line)) return '没有拿到可用节点，原有节点已保留，HomeProxy 未重启';
   if (/^Successfully updated subscriptions/.test(line)) return '订阅更新完成';
+  if (/restart deferred/.test(line)) return '节点已保存；队列里的订阅全部更新完后统一重启一次 HomeProxy（只断一次网，配置没变就不重启）';
+  if (/^Restarting service once/.test(line)) return '正在统一重启 HomeProxy（全部订阅只重启这一次）…';
+  if (/^HomeProxy restarted after subscription updates/.test(line)) return 'HomeProxy 已统一重启';
   if (/^Restarting service/.test(line)) return '正在重启 HomeProxy…';
+  if (/do not affect the running configuration/.test(line)) return '订阅变化没有影响正在使用的配置，HomeProxy 未重启（没有断网）';
   if ((m = line.match(/^Direct fetch failed .*retrying/))) return '直连失败，1.5 秒后重试…';
   if ((m = line.match(/^Direct retry failed .*local mixed proxy/))) return '直连重试失败，改走本地代理…';
   if ((m = line.match(/^Adding node: (.*)\.$/))) return '新增节点：' + m[1];
@@ -1289,6 +1294,10 @@ function hpProgressNote(title, anchor) {
   });
   return Object.assign(note, {
     log: () => hpReadLastLogLine(note.skip),
+    info: (text) => {
+      toast.update(title + '：' + text, 'info');
+      hpSetInline(inline, text, 'info');
+    },
     set: (state, extra) => {
       const sec = Math.round((Date.now() - t0) / 1000);
       const t = state + '（已用 ' + sec + ' 秒）' + (extra ? ' — ' + hpHumanize(extra) : '');
@@ -1409,12 +1418,42 @@ function startAllUpdate() {
     return waitForUpdate('all', note);
   }).then((out) => {
     const summary = String(out || '').split('\n').slice(1).filter(Boolean).join('\n');
+    if (note && /restart deferred/.test(String(out || ''))) { hpFollowRestart(note, out); return out; }
     if (note) note.done('完成。' + (summary ? '\n' + summary : ''), 'done', true);
     return out;
   }, (err) => {
     if (note) note.done('失败：' + hpErrText(err));
     throw err;
   });
+}
+
+/* HP_DEFER_RESTART: one clear result line from the updater log ("成功：获取…新增…删除…修改…"). */
+function hpResultLine(raw) {
+  const t = String(raw || '');
+  let fetched = 0, total = 0, any = false;
+  t.replace(/Successfully fetched (\d+) nodes of total (\d+)/g, (_m, a, b) => { fetched += +a; total += +b; any = true; return ''; });
+  const c = t.match(/(\d+) nodes added, (\d+) removed(?:, (\d+) modified)?/);
+  if (!c) return '✅ 更新成功';
+  return '✅ 更新成功：' + (any ? '获取 ' + fetched + ' 个节点（原始 ' + total + ' 条），' : '') +
+    '新增 ' + c[1] + '，删除 ' + c[2] + '，修改 ' + (c[3] || 0);
+}
+
+/* After a queued subscription finishes: show its result at once, then follow the single batch restart. */
+function hpFollowRestart(note, raw) {
+  let n = 0;
+  const res = hpResultLine(raw);
+  const poll = () => fs.exec('/etc/homeproxy/scripts/subscription_update_status.sh', [ 'restart' ]).then((r) => {
+    const lines = String(r.stdout || '').trim().split('\n');
+    const st = lines.shift() || '';
+    const msg = lines.join(' ');
+    if (st === 'queued' || st === 'running') {
+      note.info(res + '\n' + (st === 'queued' ? '⏳ 节点已保存，等队列里其余订阅完成后统一重启一次（没断网）' : '🔄 ' + (msg || '正在统一重启 HomeProxy…')));
+      if (n++ < 600) return setTimeout(poll, 3000);
+      return note.done(res + '\n统一重启状态等待超时；后台仍会继续。');
+    }
+    note.done(res + '\n' + (msg || '已应用'), 'done', true);
+  }).catch(() => { if (n++ < 600) setTimeout(poll, 4000); else note.done(res + '\n读取统一重启状态失败'); });
+  poll();
 }
 
 function watchUpdate(hash, title, note) {
@@ -1432,10 +1471,12 @@ function watchUpdate(hash, title, note) {
         return;
       }
       if (state === 'done') {
-        const summary = lines.filter(Boolean).map((l) => l.replace(/^.*\[SUBSCRIBE\]\s*/, '')).slice(-4).join('\n');
+        if (/restart deferred/.test(output)) return hpFollowRestart(note, output);
+        if (/nodes added/.test(output)) return note.done(hpResultLine(output) + '\n节点没有变化，HomeProxy 未重启（没有断网）', 'done', false);
+        const summary = lines.filter(Boolean).map((l) => l.replace(/^.*\[SUBSCRIBE\]\s*/, '')).filter((l) => !/^Skipping /.test(l)).slice(-4).join('\n');
         note.done('完成。' + (summary ? '\n' + summary : ''), 'done', true);
       } else if (state === 'error') {
-        note.done('失败：' + lines.map((l) => l.replace(/^.*\[SUBSCRIBE\]\s*/, '')).filter(Boolean).slice(-3).join('\n'), 'error');
+        note.done('❌ 更新失败（原有节点已保留，HomeProxy 未重启）：' + lines.map((l) => l.replace(/^.*\[SUBSCRIBE\]\s*/, '')).filter((l) => l && !/^Skipping /.test(l)).slice(-3).join('\n'), 'error');
       } else if (state === 'busy') {
         note.done('另一个订阅正在更新，请稍后再试。', 'error');
       } else if (attempts++ < 180) {
@@ -3123,6 +3164,12 @@ __HP_NODE_DIFF__
       replace_literal_count "$WORK/homeproxy.uc" "$HP_OLD" "$HP_NEW" "$(grep -Fo -- "$HP_OLD" "$WORK/homeproxy.uc" | wc -l | tr -d ' ')" || fail 'homeproxy.uc 的 wget 重试次数替换失败'
     fi
   done
+  if ! grep -Fq 'HP_DEFER_RESTART' "$WORK/update_subscriptions.uc"; then
+    HP_RS_N=$(grep -Fo "log('Restarting service...');" "$WORK/update_subscriptions.uc" | wc -l | tr -d ' ')
+    [ "$HP_RS_N" -ge 1 ] || fail '订阅更新器找不到重启提示锚点'
+    replace_literal_count "$WORK/update_subscriptions.uc" "log('Restarting service...');" "log((getenv('HP_DEFER_RESTART') === '1') ? 'Changes saved; HomeProxy restart deferred until all queued subscription updates finish.' : 'Restarting service...'); /* HP_DEFER_RESTART */" "$HP_RS_N" || fail '订阅更新器重启提示锚点不匹配'
+    replace_once "$WORK/update_subscriptions.uc" "return system([ '/etc/init.d/homeproxy', action ]);" "if (getenv('HP_DEFER_RESTART') === '1') { if (action === 'start') { const hpf = open(RUN_DIR + '/subscription-update.restart-pending', 'w'); if (hpf) { hpf.write('' + time()); hpf.close(); } } return 0; } return system([ '/etc/init.d/homeproxy', action ]);" || fail '订阅更新器重启动作锚点不匹配'
+  fi
   if grep -Fq -- '--timeout=30 ${target}' "$WORK/update_subscriptions.uc"; then
     replace_once "$WORK/update_subscriptions.uc" '--timeout=30 ${target}' '--timeout=30 --tries=1 ${target}' || fail '订阅更新器代理 wget 重试次数替换失败'
   fi
@@ -3298,7 +3345,7 @@ fi
 RC=$?
 [ "$RC" != 124 ] && [ "$RC" != 137 ] || echo "FATAL ERROR: 订阅更新超过 15 分钟，已强制终止（多半是网络/DNS 卡住）。" >> "$OUT"
 rm -f "$MARKER"
-SUMMARY=$(tail -n +$((BEFORE_LINES + 1)) "$RUN_DIR/homeproxy.log" 2>/dev/null | grep -E 'Successfully fetched|No valid node found|Failed to fetch|Adding node:|Removing node:|modified|Successfully updated|FATAL ERROR|Failed to update|Skipping duplicate endpoint|Skipping endpoint already owned' | tail -n 16)
+SUMMARY=$(tail -n +$((BEFORE_LINES + 1)) "$RUN_DIR/homeproxy.log" 2>/dev/null | grep -E 'Successfully fetched|No valid node found|Failed to fetch|Adding node:|Removing node:|modified|Successfully updated|FATAL ERROR|Failed to update|Skipping duplicate endpoint|Skipping endpoint already owned|restart deferred' | tail -n 16)
 if [ "$RC" -eq 0 ] && ! printf '%s\n' "$SUMMARY" | grep -Eq 'FATAL ERROR|Failed to update subscriptions'; then
   { printf 'done\n'; printf '%s\n' "$SUMMARY"; } > "$STATUS"
 else
@@ -3357,6 +3404,20 @@ while :; do
     sed '1d' "$QUEUE" > "$TMP"
     mv "$TMP" "$QUEUE"
   fi
+  if [ -z "$HASH" ] && [ -f "$RUN_DIR/subscription-update.restart-pending" ]; then
+    # HP_DEFER_RESTART：队列里的订阅都更新完了才统一重启一次 HomeProxy（原来每个订阅各重启一次、各断一次网）。
+    rmdir "$QLOCK" 2>/dev/null || true
+    if [ -z "${HP_SETTLED:-}" ]; then
+      HP_SETTLED=1
+      sleep 8   # 连续点了好几个订阅时，让后面的也排进来，合并成一次重启
+      continue
+    fi
+    printf 'restart\n' > "$ACTIVE"
+    /bin/sh /etc/homeproxy/scripts/hp_deferred_restart.sh
+    rm -f "$ACTIVE"
+    HP_SETTLED=''
+    continue
+  fi
   if [ -z "$HASH" ]; then
     # 队列空：持有队列锁时先注销自己，再放锁，避免和新入队的请求错过。
     rm -f "$PIDF" "$ACTIVE"
@@ -3366,18 +3427,20 @@ while :; do
     exit 0
   fi
   printf '%s\n' "$HASH" > "$ACTIVE"
+  HP_SETTLED=''
   rmdir "$QLOCK" 2>/dev/null || true
 
   STATUS="$RUN_DIR/subscription-update-$HASH.status"
   if [ "$HASH" = all ]; then LIMIT=1800; else LIMIT=420; fi
-  if command -v timeout >/dev/null 2>&1; then
-    timeout "$LIMIT" /bin/sh "$ONE" "$HASH"
-    RC=$?
-  else
-    /bin/sh "$ONE" "$HASH"
-    RC=$?
-  fi
-  if [ "$RC" = 124 ] || [ "$RC" = 143 ]; then
+  # 纯 sh 看门狗代替 busybox timeout：timeout 会让 rpcd 的 file exec 一直等到任务结束，
+  # 首次点击“更新”时启动请求会 30 秒超时（页面显示「启动失败：请求超时」）。
+  HP_DEFER_RESTART=1 /bin/sh "$ONE" "$HASH" </dev/null &
+  JP=$!
+  ( i=0; while [ "$i" -lt "$LIMIT" ] && kill -0 "$JP" 2>/dev/null; do sleep 3; i=$((i + 3)); done
+    if kill -0 "$JP" 2>/dev/null; then kill -TERM "$JP" 2>/dev/null; sleep 5; kill -KILL "$JP" 2>/dev/null; fi ) >/dev/null 2>&1 </dev/null &
+  wait "$JP"
+  RC=$?
+  if [ "$RC" = 124 ] || [ "$RC" = 143 ] || [ "$RC" = 137 ]; then
     printf 'error\n订阅更新超过 %s 秒仍未完成，已中止。请检查订阅地址或网络后重试。\n' "$LIMIT" > "$STATUS"
     rm -f "$RUN_DIR/subscription-update-target"
   elif [ "$(sed -n '1p' "$STATUS" 2>/dev/null)" = running ]; then
@@ -3474,7 +3537,7 @@ __HP_START_UPDATE__
 #!/bin/sh
 # HP_STATUS_V3
 HASH="$1"
-case "$HASH" in all) ;; *) echo "$HASH" | grep -Eq '^[0-9a-f]{32}$' || exit 2 ;; esac
+case "$HASH" in all|restart) ;; *) echo "$HASH" | grep -Eq '^[0-9a-f]{32}$' || exit 2 ;; esac
 RUN_DIR=/var/run/homeproxy
 STATUS="$RUN_DIR/subscription-update-$HASH.status"
 QUEUE="$RUN_DIR/subscription-update.queue"
@@ -3492,6 +3555,28 @@ worker_alive() {
   tr '\000' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'subscription_update_worker' || return 1
   return 0
 }
+if [ "$HASH" = restart ]; then
+  # HP_DEFER_RESTART：队列结束后统一重启的状态（queued = 等其余订阅完成，running = 正在重启）
+  RS="$RUN_DIR/subscription-update-restart.status"
+  if [ -f "$RUN_DIR/subscription-update.restart-pending" ]; then
+    if ! worker_alive && [ "$(( $(date +%s) - $(date -r "$RUN_DIR/subscription-update.restart-pending" +%s 2>/dev/null || date +%s) ))" -ge 20 ] && [ -x "$WORKER" ]; then
+      # 待重启标记还在但 Worker 已不在（被系统结束）：重新拉起，由它完成统一重启
+      if command -v setsid >/dev/null 2>&1; then setsid /bin/sh "$WORKER" >/dev/null 2>&1 </dev/null &
+      else ( trap '' HUP; exec /bin/sh "$WORKER" ) >/dev/null 2>&1 </dev/null & fi
+    fi
+    printf 'queued\n等队列里其余订阅更新完成后统一重启一次\n'
+  elif [ -f "$RS" ]; then
+    if [ "$(sed -n '1p' "$RS")" = running ] && ! grep -q '^restart$' "$RUN_DIR/subscription-update.active" 2>/dev/null &&
+       [ "$(( $(date +%s) - $(date -r "$RS" +%s 2>/dev/null || date +%s) ))" -ge 600 ]; then
+      printf 'done\n重启状态已过期\n'
+    else
+      cat "$RS"
+    fi
+  else
+    echo idle
+  fi
+  exit 0
+fi
 if [ ! -f "$STATUS" ]; then
   if worker_alive && grep -Fxq "$HASH" "$QUEUE" 2>/dev/null; then echo queued; else echo idle; fi
   exit 0
@@ -3555,6 +3640,38 @@ if ! cmp -s "$CRON" "$TMP"; then cp "$TMP" "$CRON"; /etc/init.d/cron restart >/d
 rm -f "$TMP" "$NEW" "$SHOW"
 __HP_UPDATE_SCHEDULE__
 
+  cat > "$WORK/hp_deferred_restart.sh" <<'__HP_DEFERRED_RESTART__'
+#!/bin/sh
+# HP_DEFER_RESTART: one HomeProxy restart after a batch of subscription updates.
+# If the regenerated client config is byte-identical to the running one (changed nodes are not
+# used by the main node / groups / rules), HomeProxy is not restarted at all: no network drop.
+RUN_DIR=/var/run/homeproxy
+PENDING="$RUN_DIR/subscription-update.restart-pending"
+LOG="$RUN_DIR/homeproxy.log"
+C="$RUN_DIR/hiddify-core-c.json"
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') [SUBSCRIBE] $*" >> "$LOG"; }
+RS="$RUN_DIR/subscription-update-restart.status"
+[ -f "$PENDING" ] || exit 0
+printf 'running\n正在统一应用订阅变更…\n' > "$RS"
+rm -f "$PENDING"
+if ubus call service list '{"name":"homeproxy"}' 2>/dev/null | grep -q '"running": true' && [ -s "$C" ]; then
+  cp -p "$C" "$C.hp-prev"
+  if ucode -S /etc/homeproxy/scripts/generate_client.uc 2>>"$LOG" && [ -s "$C" ] && cmp -s "$C" "$C.hp-prev"; then
+    rm -f "$C.hp-prev"
+    log 'Subscription changes do not affect the running configuration; HomeProxy was not restarted.'
+    printf 'done\n订阅变化没有影响正在使用的配置，HomeProxy 未重启（没有断网）\n' > "$RS"
+    exit 0
+  fi
+  rm -f "$C.hp-prev"
+fi
+log 'Restarting service once for all queued subscription updates...'
+printf 'running\n正在统一重启 HomeProxy（全部订阅只重启这一次）…\n' > "$RS"
+/etc/init.d/homeproxy stop
+/etc/init.d/homeproxy start
+log 'HomeProxy restarted after subscription updates.'
+printf 'done\n全部订阅已更新，HomeProxy 已统一重启一次\n' > "$RS"
+__HP_DEFERRED_RESTART__
+  chmod 0755 "$WORK/hp_deferred_restart.sh"
   chmod 0755 "$WORK/update_subscription_one.sh" "$WORK/subscription_update_worker.sh" \
     "$WORK/start_subscription_update.sh" "$WORK/subscription_update_status.sh" "$WORK/update_subscription_schedule.sh"
 
@@ -3886,7 +4003,7 @@ __HP_SS_PARSER_DISPATCH__
     fi
     rm -f "$WORK/update_subscriptions.ucb" "$WORK/ucode-preflight.log"
   fi
-  for shfile in update_subscription_one.sh subscription_update_worker.sh start_subscription_update.sh subscription_update_status.sh update_subscription_schedule.sh; do
+  for shfile in update_subscription_one.sh subscription_update_worker.sh start_subscription_update.sh subscription_update_status.sh update_subscription_schedule.sh hp_deferred_restart.sh; do
     sh -n "$WORK/$shfile" || fail "$shfile shell 语法预检失败；未提交原版文件"
   done
 }
@@ -4115,6 +4232,10 @@ install() {
   if ! grep -Fq 'hpNodeExtras.addSubscriptionControls(s, subinfo);' "$WORK/node.js"; then
     insert_before_regex "$WORK/node.js" "o[[:space:]]*=[[:space:]]*s\.taboption\([[:space:]]*'subscription',[[:space:]]*form\.Button,[[:space:]]*'_remove_subscriptions'" 'hpNodeExtras.addSubscriptionControls(s, subinfo);' || fail 'node.js 的订阅设置插入点不匹配'
   fi
+  # 原版“移除 N 个节点”按钮删的是【所有订阅】的节点，却紧挨在最后一个订阅下面，容易误以为只删这个订阅。
+  if grep -Fq "_('Remove %s nodes').format(subnodes.length)" "$WORK/node.js"; then
+    replace_once "$WORK/node.js" "_('Remove %s nodes').format(subnodes.length)" "'移除全部订阅的节点（所有订阅合计 %s 个）'.format(subnodes.length)" || fail 'node.js 移除全部订阅节点按钮文字替换失败'
+  fi
   if ! grep -Fq "fs.exec_direct('/etc/homeproxy/scripts/update_subscriptions.uc')" "$WORK/node.js"; then :; else
     replace_once "$WORK/node.js" "fs.exec_direct('/etc/homeproxy/scripts/update_subscriptions.uc')" 'hpNodeExtras.startAllUpdate()' || fail 'node.js 的总订阅更新入口不匹配'
   fi
@@ -4127,7 +4248,9 @@ install() {
   elif grep -Fq 'const url = new URL(suburl);' "$WORK/node.js"; then
     replace_once "$WORK/node.js" 'const url = new URL(suburl);' 'let url; try { url = new URL(suburl); } catch (e) { continue; }' || fail 'node.js 订阅 URL 容错替换失败'
   fi
-  if grep -Fq "subinfo.push({'hash':urlhash,'title':title});" "$WORK/node.js"; then
+  if grep -Fq "subinfo.some((i)=>i.hash===urlhash)" "$WORK/node.js" || grep -Fq "subinfo.some((i) => i.hash === urlhash)" "$WORK/node.js"; then
+    :  # 已去重（重复安装时不要再叠加一层判断）
+  elif grep -Fq "subinfo.push({'hash':urlhash,'title':title});" "$WORK/node.js"; then
     replace_once "$WORK/node.js" "subinfo.push({'hash':urlhash,'title':title});" "if(!subinfo.some((i)=>i.hash===urlhash))subinfo.push({'hash':urlhash,'title':title});" || fail 'node.js 重复订阅去重替换失败'
   elif grep -Fq "subinfo.push({ 'hash': urlhash, 'title': title });" "$WORK/node.js"; then
     replace_once "$WORK/node.js" "subinfo.push({ 'hash': urlhash, 'title': title });" "if (!subinfo.some((i) => i.hash === urlhash)) subinfo.push({ 'hash': urlhash, 'title': title });" || fail 'node.js 重复订阅去重替换失败'
@@ -4308,6 +4431,8 @@ __HP_CORE_VERSION_CACHED__
   cp "$WORK/start_subscription_update.sh" "$HP_SCRIPT/start_subscription_update.sh"
   cp "$WORK/subscription_update_status.sh" "$HP_SCRIPT/subscription_update_status.sh"
   cp "$WORK/subscription_update_worker.sh" "$HP_SCRIPT/subscription_update_worker.sh"
+  cp "$WORK/hp_deferred_restart.sh" "$HP_SCRIPT/hp_deferred_restart.sh"
+  chmod 0755 "$HP_SCRIPT/hp_deferred_restart.sh"
   cp "$WORK/update_subscription_schedule.sh" "$HP_SCRIPT/update_subscription_schedule.sh"
   chmod 0755 "$HP_SCRIPT"/update_subscription_one.sh "$HP_SCRIPT"/start_subscription_update.sh \
     "$HP_SCRIPT"/subscription_update_status.sh "$HP_SCRIPT"/update_subscription_schedule.sh
