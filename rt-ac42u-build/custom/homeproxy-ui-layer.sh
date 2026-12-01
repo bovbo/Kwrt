@@ -345,6 +345,9 @@ html body #maincontent #view .cbi-section-node > div, html body #maincontent #vi
 			/* 顶部面包屑 / 页面标签（主题用内联样式画的胶囊）：用贴边描边盖住原来的白边 */
 			'html body .vt-crumbs [data-hpc],html body .vt-pagetabs [data-hpc]{outline:2px solid var(--ho,#3a86ff) !important;outline-offset:-1px !important}',
 			'html body .vt-crumbs [data-hpc="a"],html body .vt-pagetabs [data-hpc="a"]{--ho:#1668c7}',
+			/* 面包屑当前页按钮：悬停 / 点开下拉时主题会给外层按钮刷一块白底（胶囊外面多出一个白方块） */
+			'html body .vt-crumbs .vt-crumb-current,html body .vt-crumbs .vt-crumb-current:hover,html body .vt-crumbs .vt-crumb-current:focus,html body .vt-crumbs .vt-crumb-current:focus-visible,html body .vt-crumbs .vt-crumb-current:active,html body .vt-crumbs .vt-crumb-current[aria-expanded="true"]{background:transparent !important;box-shadow:none !important;outline:0 !important}',
+			'html body .vt-crumbs .vt-crumb-current:hover>[data-hpc],html body .vt-crumbs .vt-crumb-current[aria-expanded="true"]>[data-hpc]{filter:brightness(1.08)}',
 			/* 实心按钮（蓝 / 红）用同色系深一档的线，不配撞色 */
 			P + '.hp-us .cbi-button-action{--hb:#1f7ae0}',
 			P + '.hp-us .cbi-button-negative{--hb:#e5484d}',
@@ -754,6 +757,10 @@ function buildUI(data, ad) {
 
   const stats = el('div', 'hp-us-stats');
   details.appendChild(stats);
+  /* HP_EP_CAP：已选的 MASQUE / WARP / WireGuard 隧道节点太多时提示（生成配置时每组只启用前 6 个） */
+  const tunWarn = el('div', 'hp-us-tunwarn', '');
+  tunWarn.style.cssText = 'display:none;margin:8px 0 2px;padding:7px 12px;border:2px solid #f5a524;border-radius:12px;background:rgba(245,165,36,.12);font-weight:600;line-height:1.5';
+  details.appendChild(tunWarn);
   details.appendChild(el('div', 'hp-us-foot', ad.foot));
   root.appendChild(details);
 
@@ -847,6 +854,11 @@ function buildUI(data, ad) {
     btnDel.disabled = !rightAll.length;
     btnClear.disabled = !sel.length;
     stats.textContent = ad.stats();
+    const tun = sel.filter((id) => { const t = (nodeOf(id) || {}).type; return t === 'masque' || t === 'wireguard'; }).length;
+    if (tun > 6) {
+      tunWarn.textContent = '⚠ 已选 ' + tun + ' 个 MASQUE / WARP / WireGuard 隧道节点：生成配置时只启用前 6 个，其余 ' + (tun - 6) + ' 个跳过。每个隧道节点都会常驻一条连接，放太多会让路由器卡死、国内外全部断网。';
+      tunWarn.style.display = '';
+    } else tunWarn.style.display = 'none';
   }
 
   ad.rerender = render;
@@ -3194,6 +3206,68 @@ __HP_MASQUE_SHARE__
     sed -i -E "s#o\.depends\(\{[[:space:]]*'type':[[:space:]]*'direct',[[:space:]]*'!reverse':[[:space:]]*true[[:space:]]*\}\);#o.depends({'type': /^(direct|masque)\$/, '!reverse': true});#g" "$N" || fail 'MASQUE：地址/端口依赖替换失败'
     mq_ins "$N" after "function parseShareLink[(][[:space:]]*uri,[[:space:]]*features[[:space:]]*[)][[:space:]]*[{]" "$WORK/masque-ui-share.js" || say '警告：MASQUE 节点页“导入分享链接”入口未找到，masque:// 请用订阅导入'
   fi
+  cat > "$WORK/ep-cap.txt" <<'__HP_EP_CAP__'
+/* HP_EP_CAP：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
+ * 测速组 / 分流节点组里放几十上百个，会把路由器 CPU / 内存拖垮：服务显示“运行中”，但 DNS 和所有连接都超时（国内外全断）。
+ * 每个组超过上限只启用前 N 个（默认 6；homeproxy.config.hp_tunnel_cap 可改，0 = 不限），并写进 HomeProxy 日志。 */
+const hp_ep_cap_max = (() => {
+	const v = uci.get(uciconfig, ucimain, 'hp_tunnel_cap');
+	return (v != null && match('' + v, /^[0-9]+$/)) ? +v : 6;
+})();
+const hp_ep_cap_seen = {};
+function hp_ep_cap_log(msg) {
+	try {
+		const t = localtime();
+		const fh = require('fs').open(RUN_DIR + '/homeproxy.log', 'a');
+		if (fh) {
+			fh.write(sprintf('%04d-%02d-%02d %02d:%02d:%02d [DAEMON] %s\n', t.year, t.mon, t.mday, t.hour, t.min, t.sec, msg));
+			fh.close();
+		}
+	} catch (e) {}
+	warn('homeproxy: ' + msg + '\n');
+}
+function hp_ep_cap(list, where) {
+	if (!hp_ep_cap_max || type(list) !== 'array')
+		return list;
+	let out = [], kept = 0, dropped = 0;
+	for (let id in list) {
+		const cfg = uci.get_all(uciconfig, id) || {};
+		if (cfg.type === 'masque' || cfg.type === 'wireguard') {
+			if (kept >= hp_ep_cap_max) {
+				dropped++;
+				continue;
+			}
+			kept++;
+		}
+		push(out, id);
+	}
+	if (dropped && !hp_ep_cap_seen[where]) {
+		hp_ep_cap_seen[where] = true;
+		hp_ep_cap_log(sprintf('%s：有 %d 个 MASQUE/WARP/WireGuard 隧道节点，只启用前 %d 个，跳过 %d 个（太多会拖垮路由器、导致全部断网；上限 hp_tunnel_cap=%d）。',
+			where, kept + dropped, kept, dropped, hp_ep_cap_max));
+	}
+	return out;
+}
+main_urltest_nodes = hp_ep_cap(main_urltest_nodes, '主节点自动测速组');
+main_fallback_nodes = hp_ep_cap(main_fallback_nodes, '主节点故障转移组');
+main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
+
+__HP_EP_CAP__
+  cat > "$WORK/ep-cap-vnl.txt" <<'__HP_EP_CAP_VNL__'
+/* HP_EP_CAP：分流规则的测速 / 故障转移 / 负载均衡组同样限制隧道节点数量 */
+function valid_node_list(list) {
+	return hp_ep_cap(hp_vnl_raw(list), '分流规则节点组');
+}
+
+__HP_EP_CAP_VNL__
+  if ! grep -Fq 'HP_EP_CAP' "$G"; then
+    replace_once "$G" "const main_fallback_nodes = normalizeList(" "let main_fallback_nodes = normalizeList(" || fail 'HP_EP_CAP：故障转移列表锚点不匹配'
+    replace_once "$G" "const main_balancer_nodes = normalizeList(" "let main_balancer_nodes = normalizeList(" || fail 'HP_EP_CAP：负载均衡列表锚点不匹配'
+    insert_before_file "$G" '/* Main outbounds */' "$WORK/ep-cap.txt" || fail 'HP_EP_CAP：主节点组锚点不匹配'
+    replace_once "$G" "function valid_node_list(list) {" "function hp_vnl_raw(list) {" || fail 'HP_EP_CAP：分流节点组锚点不匹配'
+    insert_before_file "$G" 'function app_rule_label(cfg) {' "$WORK/ep-cap-vnl.txt" || fail 'HP_EP_CAP：分流节点组插入锚点不匹配'
+  fi
+  grep -Fq 'hp_ep_cap(hp_vnl_raw(list)' "$G" || fail 'HP_EP_CAP：生成器校验失败'
   grep -Fq 'hp_node_is_endpoint(main_node_cfg)' "$G" || fail 'MASQUE：生成器校验失败'
   grep -Fq 'hp_mq_expand(parsed_ok ? parsed : null, nodes)' "$U" || fail 'MASQUE：订阅解析校验失败'
   grep -Fq "o.value('masque'" "$N" || fail 'MASQUE：节点页校验失败'

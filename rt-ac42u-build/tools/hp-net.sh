@@ -1,0 +1,123 @@
+#!/bin/sh
+# HomeProxy 断网诊断：显示“运行中”但国内外全断时，找出原因。
+# 用法：sh /tmp/hp-net.sh            只检查，不改任何东西（结果同时存到 /tmp/hp-net.txt）
+#       sh /tmp/hp-net.sh stop       临时停掉 HomeProxy，先恢复国内直连上网
+RUN=/var/run/homeproxy
+CFG=$RUN/hiddify-core-c.json
+OUT=/tmp/hp-net.txt
+
+if [ "$1" = stop ]; then
+  /etc/init.d/homeproxy stop
+  echo "已停止 HomeProxy：国内网站应恢复（国外需要代理，暂时上不了）。修好后执行 /etc/init.d/homeproxy start"
+  exit 0
+fi
+
+main() {
+echo "================ HomeProxy 断网诊断 $(date '+%F %T') ================"
+
+echo
+echo "【1】路由器负载 / 内存"
+echo "  负载：$(cut -d' ' -f1-3 /proc/loadavg)（4 核，持续 >4 表示 CPU 被占满）"
+MA=$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo)
+MT=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)
+echo "  内存：可用 ${MA:-?} MB / 共 ${MT:-?} MB"
+PID=$(pidof hiddify-core 2>/dev/null | awk '{print $1}')
+if [ -n "$PID" ]; then
+  RSS=$(awk '/^VmRSS:/{print int($2/1024)}' /proc/$PID/status 2>/dev/null)
+  THR=$(awk '/^Threads:/{print $2}' /proc/$PID/status 2>/dev/null)
+  CPU=$(top -bn1 2>/dev/null | awk -v p="$PID" '$1==p{for(i=1;i<=NF;i++) if($i ~ /%$/){c=$i} print c; exit}')
+  echo "  hiddify-core：PID $PID，内存 ${RSS:-?} MB，线程 ${THR:-?}，CPU ${CPU:-?}"
+else
+  echo "  hiddify-core：没有在运行"
+fi
+OOM=$( (logread 2>/dev/null; dmesg 2>/dev/null) | grep -iE 'out of memory|oom-kill|killed process' | tail -n 3)
+[ -n "$OOM" ] && { echo "  [!] 发生过内存不足杀进程："; echo "$OOM" | sed 's/^/      /'; }
+
+echo
+echo "【2】生成的核心配置（$CFG）"
+if [ -f "$CFG" ] && command -v ucode >/dev/null 2>&1; then
+  ucode -e '
+    import { readfile } from "fs";
+    let c = json(readfile(ARGV[0]));
+    let cnt = (list) => { let m = {}; for (let o in (list || [])) m[o.type] = (m[o.type] || 0) + 1; return m; };
+    const ob = c.outbounds || [], ep = c.endpoints || [];
+    printf("  出站 %d 个：%J\n", length(ob), cnt(ob));
+    printf("  端点 %d 个：%J\n", length(ep), cnt(ep));
+    let tun = {}, scan = 0, v6 = 0;
+    for (let o in ep) {
+      tun[o.tag] = true;
+      if (o.scanner && o.scanner.enabled !== false) scan++;
+      if (o.type === "warp" && o.scanner == null) scan++;
+      const d = (o.masque && o.masque.device) || o.device || {};
+      if (d.endpoint_v6 || index(o.server || "", ":") >= 0) v6++;
+    }
+    for (let o in ob) if (o.type === "masque" || o.type === "wireguard") tun[o.tag] = true;
+    printf("  常驻隧道（MASQUE/WARP/WireGuard）共 %d 个；其中开了端点扫描 %d 个，IPv6 端点 %d 个\n", length(keys(tun)), scan, v6);
+    for (let g in ob) {
+      if (!(g.type in { urltest: 1, fallback: 1, balancer: 1, selector: 1 })) continue;
+      let n = 0;
+      for (let t in (g.outbounds || [])) if (tun[t]) n++;
+      printf("  组 %-22s %-8s 成员 %3d 个，其中隧道 %3d 个\n", g.tag, g.type, length(g.outbounds || []), n);
+    }
+    let nomark = [];
+    for (let o in ob) if (o.type in { direct: 1, vless: 1, vmess: 1, trojan: 1, shadowsocks: 1, hysteria2: 1, tuic: 1 } && o.routing_mark == null) push(nomark, o.tag);
+    if (c.route && c.route.default_mark == null && length(nomark))
+      printf("  [!] 有 %d 个出站没有 routing_mark（可能回环）：%s\n", length(nomark), join(", ", slice(nomark, 0, 5)));
+    for (let s in ((c.dns || {}).servers || []))
+      printf("  DNS %-18s %-6s %s %s\n", s.tag || "", s.type || "", s.server || s.address || "", s.detour ? ("经 " + s.detour) : "");
+    const api = (c.experimental || {}).clash_api || {};
+    if (api.external_controller) printf("CLASH_API=%s\n", api.external_controller);
+    printf("TUNNELS=%d\n", length(keys(tun)));
+  ' "$CFG" 2>&1 | tee /tmp/hp-net.cfg | grep -v '^CLASH_API=\|^TUNNELS='
+else
+  echo "  找不到配置文件或 ucode"
+fi
+TUN=$(sed -n 's/^TUNNELS=//p' /tmp/hp-net.cfg 2>/dev/null); TUN=${TUN:-0}
+API=$(sed -n 's/^CLASH_API=//p' /tmp/hp-net.cfg 2>/dev/null)
+
+echo
+echo "【3】服务启动耗时（最近几次）"
+grep -E '\[DAEMON\] (Service stopped|hiddify-core .* started|Reloading)|隧道节点' $RUN/homeproxy.log 2>/dev/null | tail -n 6 | sed 's/^/  /'
+
+echo
+echo "【4】连通性"
+t_dns() { nslookup "$1" "$2" 2>/dev/null | awk '/^Name:/{f=1} f&&/^Address/{print $NF; exit}'; }
+for s in 127.0.0.1 223.5.5.5; do
+  R=$(t_dns www.baidu.com $s); echo "  DNS www.baidu.com @ $s → ${R:-失败/超时}"
+done
+R=$(t_dns www.google.com 127.0.0.1); echo "  DNS www.google.com @ 127.0.0.1 → ${R:-失败/超时}"
+for u in http://www.baidu.com http://www.gstatic.com/generate_204; do
+  if wget -q -T 6 -O /dev/null "$u" 2>/dev/null; then echo "  路由器访问 $u → 通"; else echo "  路由器访问 $u → 不通"; fi
+done
+if [ -n "$API" ]; then
+  if wget -q -T 5 -O /dev/null "http://$(echo "$API" | sed 's/^0\.0\.0\.0/127.0.0.1/;s/^\[::\]/127.0.0.1/')/version" 2>/dev/null; then
+    echo "  仪表盘接口 $API → 有响应"
+  else
+    echo "  仪表盘接口 $API → 无响应（核心卡住时仪表盘会白屏）"
+  fi
+fi
+
+echo
+echo "【5】核心日志最后 8 行"
+tail -n 8 $RUN/hiddify-core-c.log 2>/dev/null | cut -c1-220 | sed 's/^/  /'
+
+echo
+echo "================ 结论 ================"
+LOAD1=$(cut -d' ' -f1 /proc/loadavg | cut -d. -f1)
+BAD=0
+if [ "$TUN" -gt 6 ]; then
+  BAD=1
+  echo "✗ 配置里有 $TUN 个 MASQUE/WARP/WireGuard 隧道节点，服务启动后全部同时常驻（每个一条 QUIC 连接 + 一套用户态网络栈），"
+  echo "  RT-AC42U 扛不住：服务显示“运行中”，但 DNS 和所有连接都超时，国内外全断，仪表盘白屏。"
+  echo "  处理：装新版界面层（每组最多启用 6 个隧道节点，可用 uci set homeproxy.config.hp_tunnel_cap=N 调整），"
+  echo "        或在「客户端设置」的订阅组卡片里取消 MASQUE 订阅组，只手动挑几个 MASQUE 节点；然后保存并应用。"
+fi
+if [ -n "$MA" ] && [ "$MA" -lt 25 ]; then BAD=1; echo "✗ 可用内存只剩 ${MA} MB，核心在内存不足里挣扎。"; fi
+if [ -n "$LOAD1" ] && [ "$LOAD1" -ge 6 ]; then BAD=1; echo "✗ CPU 负载 $LOAD1，长期占满。"; fi
+if [ "$BAD" = 0 ]; then
+  echo "没发现隧道节点过多 / 内存 / CPU 问题。请把上面全部输出（或 /tmp/hp-net.txt）发给我继续查。"
+fi
+echo "临时恢复国内上网：sh $0 stop"
+}
+
+main 2>&1 | tee "$OUT"

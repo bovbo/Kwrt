@@ -2,7 +2,7 @@
 # HomeProxy 界面层检查脚本（RT-AC42U / Kwrt）
 # 用法：  sh /tmp/hp-check.sh          只检查，不改任何东西
 #         sh /tmp/hp-check.sh fix      检查 + 修复：若 /tmp/homeproxy-ui-layer.sh 是新版就安装它，并刷新浏览器缓存键
-EXPECT_SHA='7c7d78d9cfa08c4e8abfc21aac2966284c210ceba449bfdfba91cec244a0bdc3'
+EXPECT_SHA='65a0bd9de899ac84c0ee4c658d42cc357e00eb4d500c92a71adb44b58570e6f4'
 LAYER=/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh
 TMPL=/tmp/homeproxy-ui-layer.sh
 CL=/www/luci-static/custom-layer
@@ -54,6 +54,7 @@ chk "$CL/homeproxy-fastdeps.js"            'display: flow-root' '超长订阅地
 chk "$CL/homeproxy-fastdeps.js"            HP_RAINBOW         '面板：彩色线框（多色）'
 chk "$CL/homeproxy-fastdeps.js"            HP_NEON3D          '面板：标题胶囊 / 输入框彩线 / 极光青可读'
 chk "$CL/homeproxy-fastdeps.js"            hp-oneline-css     '面板：统一单线贴边、去掉多余外框、文字不重影'
+chk "$S/generate_client.uc"                HP_EP_CAP          '防断网：每组最多启用 6 个 MASQUE/WARP 隧道节点'
 chk "$CL/homeproxy-fastdeps.js"            HP_BG_APPLY        '保存并应用：后台应用，可切走'
 chk "$V/client.js"                         "'require homeproxy-fastdeps'" '客户端页加载了界面层模块'
 chk "$V/node.js"                           "'require homeproxy-fastdeps'" '节点页加载了界面层模块'
@@ -94,6 +95,12 @@ if [ "${1:-}" = fix ]; then
     if [ -f "$TMPL" ] && [ "$(sha "$TMPL")" = "$EXPECT_SHA" ]; then
       echo "  安装 $TMPL → $LAYER ..."
       cp "$TMPL" "$LAYER" && chmod 755 "$LAYER" && "$LAYER" install 2>&1 | tail -n 5 | sed 's/^/    /'
+      # 生成配置的修复（HP_EP_CAP 等）要重新生成核心配置才生效
+      if pidof hiddify-core >/dev/null 2>&1 || /etc/init.d/homeproxy enabled 2>/dev/null; then
+        echo "  重启 HomeProxy，让新的生成配置生效（节点多时约 1–2 分钟）..."
+        /etc/init.d/homeproxy restart >/dev/null 2>&1
+        echo "  HomeProxy 已重启。"
+      fi
     else
       echo "  [✗] 有修复没装上，但 /tmp/homeproxy-ui-layer.sh 不存在或不是最新版；请先把最新的 homeproxy-ui-layer.sh 传到 /tmp/ 再运行：sh $0 fix"
     fi
