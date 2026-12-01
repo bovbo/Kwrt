@@ -134,9 +134,102 @@ if (!M.__hpFastDepsV2) {
 		].join('\n');
 		(document.head || document.documentElement).appendChild(st);
 	}
+	/* HP_NEON3D：与 HP_RAINBOW 互补（3D 文字 / 标题 / 输入框彩线 / 极光青可读性 / 超长地址根因）；点击展开交给 HP_DYNLIST_WRAP */
+	if (!document.getElementById('hp-neon3d-css')) {
+		const stN = document.createElement('style');
+		stN.id = 'hp-neon3d-css';
+		stN.textContent = `/* HP_NEON3D（与 HP_RAINBOW 互补）：HP_RAINBOW 负责双色线框；这里补 3D 立体文字、标题、输入框/列表彩线、极光青可读性、超长地址根因 */
+html body #maincontent #view { --n1:#1fc48a; --n2:#3b9cff; --n3:#a26bff; --n4:#ff5f86; --n5:#f5a524; --n6:#12bfc4; --n7:#ff7a45; --n8:#6f7dff; }
+html body #maincontent #view .cbi-value:nth-child(8n+1) { --hc: var(--n2); }
+html body #maincontent #view .cbi-value:nth-child(8n+2) { --hc: var(--n3); }
+html body #maincontent #view .cbi-value:nth-child(8n+3) { --hc: var(--n1); }
+html body #maincontent #view .cbi-value:nth-child(8n+4) { --hc: var(--n5); }
+html body #maincontent #view .cbi-value:nth-child(8n+5) { --hc: var(--n4); }
+html body #maincontent #view .cbi-value:nth-child(8n+6) { --hc: var(--n6); }
+html body #maincontent #view .cbi-value:nth-child(8n+7) { --hc: var(--n7); }
+html body #maincontent #view .cbi-value:nth-child(8n+8) { --hc: var(--n8); }
+
+/* 页面标题 / 分区标题：与 HP_RAINBOW 同款双色 3D 线框 */
+html body #maincontent #view > .cbi-map > h2,
+html body #maincontent #view .cbi-section > h3,
+html body #maincontent #view .cbi-section > legend {
+  display: inline-block !important; padding: 4px 18px !important; border-radius: 16px !important; margin: 0 0 12px !important;
+  background: linear-gradient(180deg, rgba(255,255,255,.95), rgba(228,240,252,.78)) !important;
+  box-shadow: 0 0 0 2px var(--hpa), 0 0 0 4px rgba(255,255,255,.85), 0 0 0 6px var(--hpb), 0 9px 16px -7px rgba(0,0,0,.45), inset 0 2px 1px rgba(255,255,255,.8), inset 0 -3px 6px rgba(0,0,0,.16) !important;
+}
+html body #maincontent #view > .cbi-map > h2 { --hpa: #3a86ff; --hpb: #06d6a0; }
+html body #maincontent #view .cbi-section > h3, html body #maincontent #view .cbi-section > legend { --hpa: #7b2ff7; --hpb: #4cc9f0; }
+
+/* 输入框 / 下拉框 / 列表项：所在行的颜色单线包边（不加大面积光晕，节点多时也不卡） */
+html body #maincontent #view .cbi-value-field select,
+html body #maincontent #view .cbi-value-field input[type=text],
+html body #maincontent #view .cbi-value-field input[type=password],
+html body #maincontent #view .cbi-value-field input[type=number],
+html body #maincontent #view .cbi-value-field textarea,
+html body #maincontent #view .cbi-value-field .cbi-dropdown:not(.cbi-button) {
+  border: 2px solid color-mix(in srgb, var(--hc, #3b9cff) 75%, #fff) !important;
+  box-shadow: inset 0 2px 4px rgba(25,95,190,.14), 0 0 0 3px color-mix(in srgb, var(--hc, #3b9cff) 12%, transparent) !important;
+}
+html body #maincontent #view .cbi-dynlist > .item {
+  border: 2px solid color-mix(in srgb, var(--hc, #3b9cff) 70%, #fff) !important;
+  box-shadow: inset 0 2px 1px rgba(255,255,255,.9), 0 4px 10px -6px rgba(10,50,110,.4) !important;
+}
+html body #maincontent #view .cbi-dynlist > .item:nth-child(4n+2) { border-color: color-mix(in srgb, var(--n3) 70%, #fff) !important; }
+html body #maincontent #view .cbi-dynlist > .item:nth-child(4n+3) { border-color: color-mix(in srgb, var(--n1) 70%, #fff) !important; }
+html body #maincontent #view .cbi-dynlist > .item:nth-child(4n+4) { border-color: color-mix(in srgb, var(--n5) 70%, #fff) !important; }
+html body #maincontent #view .cbi-value-description { border-left: 3px solid var(--hc, #3b9cff) !important; padding: 2px 0 2px 9px !important; }
+html body #maincontent #view .hp-us-node { border: 1.5px solid color-mix(in srgb, var(--n2) 45%, #fff) !important; }
+html body #maincontent #view .hp-us-node:nth-child(4n+2) { border-color: color-mix(in srgb, var(--n3) 45%, #fff) !important; }
+html body #maincontent #view .hp-us-node:nth-child(4n+3) { border-color: color-mix(in srgb, var(--n1) 45%, #fff) !important; }
+html body #maincontent #view .hp-us-node:nth-child(4n+4) { border-color: color-mix(in srgb, var(--n5) 45%, #fff) !important; }
+
+/* 3D 立体文字（冰川蓝：白色高光 + 深色投影） */
+html body #maincontent #view > .cbi-map > h2 {
+  color: #0b2a4a !important;
+  text-shadow: 0 1px 0 #fff, 0 2px 0 #d3e6f8, 0 3px 0 #b9d6f1, 0 4px 0 #a2c6ea, 0 6px 8px rgba(10,40,90,.35) !important;
+}
+html body #maincontent #view .cbi-map-descr, html body #maincontent #view .cbi-value-title,
+html body #maincontent .cbi-tabmenu > li:not(.cbi-tab) > a,
+html body #maincontent #view .hp-us summary, html body #maincontent #view .hp-us-group:not(.on) .hp-us-group-name,
+html body #maincontent #view .hp-us-group:not(.on) .hp-us-group-sub, html body #maincontent #view .cbi-section > h3,
+html body #maincontent #view .cbi-section > legend, html body #maincontent #view .hp-us-pane h4,
+html body #maincontent #view #service_status span[style*="font-size:0.9em"] {
+  text-shadow: 0 1px 0 #fff, 0 2px 0 rgba(255,255,255,.55), 0 3px 4px rgba(12,45,95,.30) !important;
+}
+html body #maincontent #view .cbi-value-description { text-shadow: 0 1px 0 rgba(255,255,255,.85), 0 2px 3px rgba(12,45,95,.16) !important; }
+html body #maincontent .cbi-tabmenu > li.cbi-tab > a,
+html body #maincontent #view .hp-us-group.on, html body #maincontent #view .hp-us-group.on *, html body #maincontent #view .hp-us-help {
+  text-shadow: 0 1px 0 rgba(0,40,100,.35), 0 2px 4px rgba(0,30,80,.40) !important;
+}
+
+/* 极光青（深色底）：浅色胶囊会和浅色文字糊在一起，改成深色玻璃 + 浅色字 + 彩色光晕 */
+:root[data-hp-mode="teal"] body #maincontent #view > .cbi-map > h2,
+:root[data-hp-mode="teal"] body #maincontent #view .cbi-value-title,
+:root[data-hp-mode="teal"] body #maincontent #view .cbi-section > h3,
+:root[data-hp-mode="teal"] body #maincontent #view .cbi-section > legend {
+  background: linear-gradient(180deg, rgba(255,255,255,.16) 0%, rgba(255,255,255,.05) 60%, rgba(0,0,0,.12) 100%) !important;
+}
+:root[data-hp-mode="teal"] body #maincontent #view .cbi-map-descr, :root[data-hp-mode="teal"] body #maincontent #view .cbi-value-title,
+:root[data-hp-mode="teal"] body #maincontent .cbi-tabmenu > li:not(.cbi-tab) > a,
+:root[data-hp-mode="teal"] body #maincontent #view .hp-us summary, :root[data-hp-mode="teal"] body #maincontent #view .hp-us summary *,
+:root[data-hp-mode="teal"] body #maincontent #view .hp-us-group:not(.on) *, :root[data-hp-mode="teal"] body #maincontent #view .cbi-section > h3,
+:root[data-hp-mode="teal"] body #maincontent #view .cbi-section > legend, :root[data-hp-mode="teal"] body #maincontent #view .hp-us-pane h4,
+:root[data-hp-mode="teal"] body #maincontent #view .cbi-value-description,
+:root[data-hp-mode="teal"] body #maincontent #view #service_status span[style*="font-size:0.9em"] {
+  text-shadow: 0 1px 0 rgba(0,0,0,.6), 0 2px 3px rgba(0,0,0,.45), 0 0 8px color-mix(in srgb, var(--hc, #12bfc4) 45%, transparent) !important;
+}
+:root[data-hp-mode="teal"] body #maincontent #view .cbi-value-title { color: #eafffb !important; -webkit-text-fill-color: #eafffb !important; }
+:root[data-hp-mode="teal"] body #maincontent #view > .cbi-map > h2 { color: #eafffb !important; text-shadow: 0 1px 0 #0a3d3a, 0 2px 0 #08312f, 0 3px 0 #062624, 0 0 14px color-mix(in srgb, var(--n6) 70%, transparent) !important; }
+
+/* 超长订阅地址的根因：分区容器是 display:table，会按内容扩宽（max-width 对表格无效） */
+html body #maincontent #view .cbi-section-node, html body #maincontent #view .cbi-section-node-tabbed { display: flow-root !important; width: auto !important; max-width: 100% !important; min-width: 0 !important; box-sizing: border-box; }
+html body #maincontent #view .cbi-section-node > div, html body #maincontent #view .cbi-section-node [data-tab] { min-width: 0 !important; max-width: 100% !important; }
+`;
+		(document.head || document.documentElement).appendChild(stN);
+	}
 	document.addEventListener('mouseover', (ev) => {
 		const sp = ev.target && ev.target.closest && ev.target.closest('.cbi-dynlist>.item>span');
-		if (sp && !sp.title && sp.scrollWidth > sp.clientWidth) sp.title = sp.textContent;
+		if (sp && !sp.title && sp.scrollWidth > sp.clientWidth) sp.title = '点击展开全文';
 	}, { passive: true });
 	/* HP_DYNLIST_WRAP：超长订阅地址默认单行省略，点一下换行显示全文，再点收回。
 	 * 限宽按“视口右边缘 - 列表左边缘”算成像素：主题给的 max-width:100% 是相对父元素，父元素自己被撑宽就失效。 */
@@ -144,12 +237,12 @@ if (!M.__hpFastDepsV2) {
 		const st2 = document.createElement('style');
 		st2.id = 'hp-dlwrap-css';
 		st2.textContent = [
-			'html body #view .cbi-dynlist{max-width:var(--hp-dlmax,calc(100vw - 340px)) !important;min-width:0 !important}',
-			'html body #view .cbi-dynlist>.item{max-width:var(--hp-dlmax,calc(100vw - 340px)) !important;min-width:0 !important}',
+			'html body #view .cbi-dynlist{max-width:min(100%, var(--hp-dlmax,calc(100vw - 340px))) !important;min-width:0 !important}',
+			'html body #view .cbi-dynlist>.item{max-width:min(100%, var(--hp-dlmax,calc(100vw - 340px))) !important;min-width:0 !important}',
 			'html body #view .cbi-dynlist>.item>span{display:block !important;flex:0 1 auto !important;min-width:0 !important;max-width:100% !important;overflow:hidden !important;text-overflow:ellipsis !important;white-space:nowrap !important;cursor:pointer}',
 			'html body #view .cbi-dynlist>.item.hp-wrap{border-radius:16px !important;height:auto !important}',
 			'html body #view .cbi-dynlist>.item.hp-wrap>span{white-space:normal !important;word-break:break-all !important;overflow-wrap:anywhere !important;text-overflow:clip !important;line-height:1.45}',
-			'html body #view .cbi-dynlist>.add-item{max-width:var(--hp-dlmax,calc(100vw - 340px)) !important;min-width:0 !important}',
+			'html body #view .cbi-dynlist>.add-item{max-width:min(100%, var(--hp-dlmax,calc(100vw - 340px))) !important;min-width:0 !important}',
 			'html body #view .cbi-dynlist>.add-item>input{min-width:0 !important;text-overflow:ellipsis}'
 		].join('\n');
 		(document.head || document.documentElement).appendChild(st2);
@@ -158,6 +251,8 @@ if (!M.__hpFastDepsV2) {
 		const vw = document.documentElement.clientWidth || window.innerWidth || 0;
 		if (!vw) return;
 		document.querySelectorAll('#view .cbi-dynlist').forEach((dl) => {
+			/* 隐藏标签页里的列表量不到位置（left=0），先跳过，切到该标签时再算 */
+			if (!dl.offsetParent || !dl.getBoundingClientRect().width) return;
 			const left = dl.getBoundingClientRect().left + (window.scrollX || 0) - (document.documentElement.scrollLeft || 0);
 			const max = Math.max(180, Math.floor(vw - Math.max(0, left) - 28));
 			if (dl.__hpMax !== max) { dl.__hpMax = max; dl.style.setProperty('--hp-dlmax', max + 'px'); }
@@ -166,6 +261,7 @@ if (!M.__hpFastDepsV2) {
 	let hpClampQ = false;
 	const hpClampSoon = () => { if (hpClampQ) return; hpClampQ = true; requestAnimationFrame(() => { hpClampQ = false; try { hpClampDyn(); } catch (e) {} }); };
 	window.addEventListener('resize', hpClampSoon, { passive: true });
+	document.addEventListener('click', (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.cbi-tabmenu')) setTimeout(hpClampSoon, 50); }, true);
 	document.addEventListener('cbi-dynlist-change', hpClampSoon, true);
 	const hpWatchView = () => {
 		const v = document.getElementById('view');
@@ -964,6 +1060,11 @@ function showErr(cv, e) {
 
 function scan() {
   if (typeof ST.hashFn !== 'function') return;
+  try {
+    buildPool(ST.root && ST.root.isConnected ? ST.root : document);
+  } catch (e) {
+    console.error('[homeproxy-ui] 自动测速选择器（重建）', e);
+  }
   const found = new Set();
   [ ST.root, document ].forEach((scope) => {
     if (scope && scope.querySelectorAll) scope.querySelectorAll('.cbi-value').forEach((cv) => found.add(cv));
@@ -995,7 +1096,15 @@ function scheduleScan() {
 }
 
 function buildPool(root) {
-  if (root.querySelector('.hp-urltest-selector')) return;
+  /* HP_POOL_REBUILD: 保存/应用后 LuCI 会重画整张表单，原始“URLTest 节点”行会重新出现；
+     只要还有未接管的原始行就重建卡片选择器（之前只在首次 attach 时建一次，要刷新页面才恢复）。 */
+  const rawRow = (() => {
+    const l = root.querySelector('#cbi-homeproxy-config-main_urltest_nodes') || root.querySelector('[data-name="main_urltest_nodes"]') || root.querySelector('[id*="main_urltest_nodes"]');
+    return l ? (l.closest('.cbi-value') || l.parentElement) : null;
+  })();
+  if (!rawRow || rawRow.getAttribute('data-hp-picker')) return;
+  if (ST.pool && ST.pool.isConnected) ST.pool.remove();
+  root.querySelectorAll('.hp-urltest-selector').forEach((n) => n.remove());
   const oldList = root.querySelector('#cbi-homeproxy-config-main_urltest_nodes') ||
     root.querySelector('[data-name="main_urltest_nodes"]') ||
     root.querySelector('[id*="main_urltest_nodes"]');

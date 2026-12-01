@@ -157,10 +157,13 @@ full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay �
 | 超长订阅地址/密钥把页面横向撑宽 | 几百字符没有空格，不换行 | 单行省略号，鼠标悬停显示全文 |
 | 「保存并应用」后切到别的标签页，5～10 分钟回来还在“正在应用” | 原版是带回滚的应用：页面要在 90 秒内不停发确认，浏览器把后台标签节流/冻结后确认发不出去，回来卡住，甚至改动被回滚；应用完还要整页重载（节点多时很慢） | `HP_BG_APPLY`：只改了 homeproxy 配置时由路由器端直接应用（不依赖页面确认），遮罩立即关闭，右下角提示后台进度，切回标签立即刷新状态，不再整页重载；改了网络等其他配置仍走原版安全流程。保存阶段复用索引（`HP_SAVE_INDEX`） |
 | 更新订阅会断网：几十个订阅排队就重启几十次，每次约 1 分 40 秒；提示框停在“正在重启 HomeProxy…”看不到成功/失败 | 每个订阅跑完 `update_subscriptions.uc` 都会 stop/start 一次 | `HP_DEFER_RESTART`：队列 Worker 运行时只写 `restart-pending` 标记；队列清空（再等 8 秒合并连点）后 `hp_deferred_restart.sh` 先重新生成配置，和运行中一致就不重启，否则只重启一次。提示框立即显示 ✅/❌ 结果，再跟踪统一重启。另：Worker 改用纯 sh 看门狗（busybox `timeout` 会让 rpcd file exec 一直挂着）；“移除 N 个节点”改名为“移除全部订阅的节点” |
+| 保存/保存并应用后「URLTest 节点」变回原始列表，刷新才好 | 卡片选择器只在首次 attach 时建一次，LuCI 保存后重画表单把它冲掉，MutationObserver 重扫又特意跳过 main_urltest_nodes | `HP_POOL_REBUILD`：重扫时发现未接管的原始行就重建 |
+| 超长订阅地址把页面撑到几千像素宽 | 主题把 `.cbi-section-node-tabbed` 设成 `display:table`，表格按内容扩宽，`max-width` 无效 | 改 `display:flow-root`；地址单行省略，点击展开 / 再点收回 |
+| 面板要彩色线框 + 3D 立体，每处颜色不同 | — | 保留 bovbo 的 `HP_RAINBOW`（双色线框）与 `HP_DYNLIST_WRAP`（点击展开）；`HP_NEON3D` 补 3D 文字、标题线框、输入框彩线、极光青可读性。修正 HP_DYNLIST_WRAP 在隐藏标签页里量到 left=0 导致限宽 1472px 仍溢出：跳过隐藏列表、切标签重算、`min(100%, …)` |
 
 无头 Chromium 实测 2067 个节点（模拟器里的 rpcd）：节点页主线程总阻塞 4.6s→2.3s，最长单次 2.8s→1.8s；加订阅地址 1.35s→0.38s；打字无卡顿。
 
-热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `a3c25153005d562555f76d4b270eac3c91c83ceb833eef614570246ed41e63c1`
+热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `5dfd4c082984fbb764a3eef3af9a29c00ae5bed855b662b49c9d734f13f7a326`
 
 ## 注意
 - **内存是瓶颈**：只有 256 MB。规则集多、连接多时注意 `free -m`，zram-swap 已包含在出厂包里。
