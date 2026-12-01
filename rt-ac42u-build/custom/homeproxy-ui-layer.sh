@@ -22,6 +22,88 @@ say() { printf '[homeproxy-ui] %s\n' "$*"; }
 fail() { say "错误：$*" >&2; rm -rf "$WORK"; exit 1; }
 
 write_payloads() {
+  cat > "$WORK/homeproxy-fastdeps.js" <<'__HP_PAYLOAD_HOMEPROXY_FASTDEPS_JS__'
+'use strict';
+'require baseclass';
+'require form';
+
+/* HomeProxy 加速补丁：LuCI 表单联动检查时，每个选项都会 querySelectorAll 整个页面，
+ * 节点多时是 O(节点×选项×DOM) 的卡死。这里在一次 checkDepends 期间建立索引，查表代替搜索。 */
+const M = form.Map.prototype;
+if (!M.__hpFastDeps) {
+	M.__hpFastDeps = true;
+	const origFind = M.findElements, origCheck = M.checkDepends;
+	const ATTRS = { 'data-field': 1, 'data-section-id': 1, 'id': 1 };
+
+	M.findElements = function(...args) {
+		const idx = this.__hpIdx;
+		if (idx && args.length == 2 && ATTRS[args[0]] && (args[0] != 'id' || String(args[1]).indexOf('cbid.') == 0))
+			return idx[args[0]].get(String(args[1])) || [];
+		return origFind.apply(this, args);
+	};
+
+	M.checkDepends = function(ev, n) {
+		if (this.__hpIdx || !this.root || typeof this.root.querySelectorAll != 'function')
+			return origCheck.call(this, ev, n);
+		const idx = { 'data-field': new Map(), 'data-section-id': new Map(), 'id': new Map() };
+		this.root.querySelectorAll('[data-field],[data-section-id],[id^="cbid."]').forEach((el) => {
+			for (const a in ATTRS) {
+				const v = el.getAttribute(a);
+				if (v == null) continue;
+				const list = idx[a].get(v);
+				if (list) list.push(el); else idx[a].set(v, [ el ]);
+			}
+		});
+		this.__hpIdx = idx;
+		try { return origCheck.call(this, ev, n); }
+		finally { this.__hpIdx = null; }
+	};
+}
+
+/* 点击跟随：表单重画（保存/应用/切换后 renderContents）和整页刷新（应用配置、更新订阅后 reload）
+ * 都会把页面高度清零，滚动位置跳回页头。这里重画前锁住高度、画完回到原位置；刷新前记下位置，载入后恢复。 */
+if (!M.__hpKeepScroll) {
+	M.__hpKeepScroll = true;
+	const se = () => document.scrollingElement || document.documentElement;
+	const origRC = M.renderContents;
+	M.renderContents = function() {
+		const live = this.root && this.root.isConnected;
+		const y = live ? se().scrollTop : 0;
+		const h = live ? se().scrollHeight : 0;
+		if (live && y > 0) document.body.style.minHeight = h + 'px';
+		return origRC.apply(this, arguments).then((node) => {
+			if (live && y > 0) {
+				requestAnimationFrame(() => {
+					se().scrollTop = y;
+					document.body.style.minHeight = '';
+					se().scrollTop = Math.min(y, se().scrollHeight);
+				});
+			}
+			return node;
+		}, (err) => { document.body.style.minHeight = ''; throw err; });
+	};
+
+	const KEY = 'hp-scroll:' + location.pathname;
+	const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify({ y: se().scrollTop, t: Date.now() })); } catch (e) {} };
+	window.addEventListener('beforeunload', save);
+	window.addEventListener('pagehide', save);
+	let saved = null;
+	try { saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); sessionStorage.removeItem(KEY); } catch (e) {}
+	if (saved && saved.y > 0 && Date.now() - saved.t < 180000) {
+		try { history.scrollRestoration = 'manual'; } catch (e) {}
+		let tries = 0;
+		const restore = () => {
+			const ready = !document.querySelector('#view .spinning') && document.querySelector('#view .cbi-map');
+			if (ready && se().scrollHeight >= saved.y + window.innerHeight * 0.5) { se().scrollTop = saved.y; return; }
+			if (ready && tries > 20) { se().scrollTop = saved.y; return; }
+			if (++tries < 150) setTimeout(restore, 100);
+		};
+		setTimeout(restore, 50);
+	}
+}
+
+return baseclass.extend({});
+__HP_PAYLOAD_HOMEPROXY_FASTDEPS_JS__
   cat > "$WORK/homeproxy-urltest-selector.js" <<'__HP_PAYLOAD_HOMEPROXY_URLTEST_SELECTOR_JS__'
 'use strict';
 'require baseclass';
@@ -680,398 +762,6 @@ __HP_PAYLOAD_HOMEPROXY_URLTEST_SELECTOR_JS__
 'require uci';
 'require ui';
 'require dom';
-'require rpc';
-
-/* HP_IMPORT_SUB_FIX_V1 HP_IMPORT_SUB_FIX_V2: import share links / subscription update robustness */
-const hpCallUciCommit = rpc.declare({ object: 'uci', method: 'commit', params: [ 'config' ], reject: true });
-let hpCurrentMap = null;
-const HP_NOTICE_KEY = 'hp-node-notice';
-
-function hpErrText(err) {
-  if (!err) return '未知错误';
-  if (typeof err === 'string') return err;
-  return err.message || String(err);
-}
-
-/* Persist pending UI edits (e.g. a just-typed subscription URL) and commit them, because the
-   background updater only reads the committed /etc/config/homeproxy. Only the options of the
-   subscription section are parsed: map.save() would parse and re-render every node grid, which
-   froze the browser for tens of seconds with a few hundred nodes. */
-function hpParseSubscriptionOptions() {
-  const map = hpCurrentMap;
-  if (!map || !Array.isArray(map.children)) return Promise.resolve();
-  const sec = map.children.filter((c) => c && c.section === 'subscription')[0];
-  if (!sec || !Array.isArray(sec.children)) return Promise.resolve();
-  const tasks = [];
-  for (const opt of sec.children) {
-    if (!opt || opt.subsection || opt instanceof form.Button || typeof opt.parse !== 'function') continue;
-    try { tasks.push(Promise.resolve(opt.parse('subscription'))); } catch (e) { tasks.push(Promise.reject(e)); }
-  }
-  return Promise.all(tasks);
-}
-
-function hpCommitConfig() {
-  return hpParseSubscriptionOptions().catch((err) => {
-    throw new Error('页面上有字段未通过校验（比如订阅地址格式不对），请先修正：' + hpErrText(err));
-  }).then(() => uci.save()).then(() => hpCallUciCommit('homeproxy')).catch((err) => {
-    if (err && /未通过校验/.test(err.message || '')) throw err;
-    throw new Error('写入配置失败：' + hpErrText(err));
-  }).then(() => L.resolveDefault(fs.exec('/etc/homeproxy/scripts/update_subscription_schedule.sh'), null)).then(() => {
-    try { return Promise.resolve(ui.changes.init()).catch(() => null); } catch (e) { return null; }
-  });
-}
-
-/* Toasts pinned to the bottom-right of the viewport: visible wherever the page is scrolled. */
-function hpToastBox() {
-  let box = document.getElementById('hp-toast-box');
-  if (!box) {
-    box = E('div', { id: 'hp-toast-box', style: 'position:fixed;right:18px;bottom:18px;z-index:30000;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(480px,calc(100vw - 36px));max-height:70vh;overflow:auto;pointer-events:none' });
-    document.body.appendChild(box);
-  }
-  /* Stay above the sticky 保存/应用/复位 bar so it remains clickable. */
-  const bar = document.querySelector('.cbi-page-actions');
-  if (bar) {
-    const r = bar.getBoundingClientRect();
-    const fixed = /fixed|sticky/.test(getComputedStyle(bar).position) && r.top < window.innerHeight && r.bottom > 0;
-    box.style.bottom = (fixed ? Math.max(18, Math.round(window.innerHeight - r.top) + 10) : 18) + 'px';
-  }
-  return box;
-}
-
-const HP_TOAST_COLORS = { info: '#1a73e8', done: '#1e8e3e', error: '#d93025' };
-
-function hpNotify(content, kind, timeout) {
-  const text = (content && content.textContent != null) ? content.textContent : String(content == null ? '' : content);
-  if (!kind) kind = /失败|错误|超时|无法/.test(text) ? 'error' : 'info';
-  const body = E('div', { style: 'flex:1;min-width:0;white-space:pre-wrap;word-break:break-word' }, [ content ]);
-  const toast = E('div', { class: 'hp-toast', style: 'pointer-events:auto;display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:12px;box-shadow:0 8px 28px rgba(0,40,90,.28);background:rgba(255,255,255,.98);color:#0b2545;font-size:13px;line-height:1.55;font-weight:600;border-left:5px solid ' + HP_TOAST_COLORS[kind] });
-  const close = E('button', { type: 'button', title: '关闭', style: 'flex:none;border:0;background:transparent;font-size:18px;line-height:1;cursor:pointer;color:#5f6b7a;padding:0 2px', click: () => toast.remove() }, '×');
-  toast.appendChild(body);
-  toast.appendChild(close);
-  hpToastBox().appendChild(toast);
-  if (timeout === undefined) timeout = kind === 'error' ? 0 : 12000;
-  let timer = timeout ? setTimeout(() => toast.remove(), timeout) : null;
-  return {
-    toast,
-    update(newContent, newKind, newTimeout) {
-      body.textContent = '';
-      body.appendChild(typeof newContent === 'string' ? document.createTextNode(newContent) : newContent);
-      if (newKind) toast.style.borderLeftColor = HP_TOAST_COLORS[newKind] || HP_TOAST_COLORS.info;
-      if (timer) { clearTimeout(timer); timer = null; }
-      if (newTimeout) timer = setTimeout(() => toast.remove(), newTimeout);
-    }
-  };
-}
-
-/* Status line directly under the button that was clicked. */
-function hpInline(btn) {
-  if (!btn || !btn.closest) return null;
-  const field = btn.closest('.cbi-value-field') || btn.parentNode;
-  if (!field) return null;
-  let line = field.querySelector('.hp-inline-status');
-  if (!line) {
-    line = E('div', { class: 'hp-inline-status', style: 'margin-top:6px;font-size:13px;font-weight:700;white-space:pre-wrap;word-break:break-word' });
-    field.appendChild(line);
-  }
-  return line;
-}
-
-/* Turn updater log lines into short Chinese explanations. */
-function hpHumanize(line) {
-  line = String(line || '').replace(/^.*\[SUBSCRIBE\]\s*/, '').trim();
-  if (!line) return '';
-  let m = line.match(/^(.*?)Failed to fetch resources from (\S+):\s+(.*)$/);
-  if (m) m = [ m[0], m[2], m[3], m[1] ];
-  if (m) {
-    let host = m[1];
-    try { host = new URL(m[1]).hostname; } catch (e) { }
-    const d = m[2];
-    let why = '连接失败';
-    if (/exit status 4\b/.test(d)) why = '直连不通（网络/DNS 被阻断或超时）';
-    else if (/exit status 5\b/.test(d)) why = 'SSL 证书校验失败';
-    else if (/exit status 8\b/.test(d)) why = '服务器返回错误（地址失效或需要 token）';
-    else if (/exit status 6\b/.test(d)) why = '需要认证';
-    if (/127\.0\.0\.1:5330|over proxy 127\.0\.0\.1/.test(d)) why += '；走本地代理也失败（HomeProxy 未运行或代理节点不可用）';
-    return (m[3] || '') + '拉取失败 ' + host + '：' + why;
-  }
-  if ((m = line.match(/^Successfully fetched (\d+) nodes of total (\d+) from (\S+?)\.?$/))) {
-    let host = m[3];
-    try { host = new URL(m[3]).hostname; } catch (e) { }
-    return '已获取 ' + host + '：' + m[1] + ' 个节点（原始 ' + m[2] + ' 条）';
-  }
-  if ((m = line.match(/^(\d+) nodes added, (\d+) removed, (\d+) modified/))) return '新增 ' + m[1] + '，删除 ' + m[2] + '，修改 ' + m[3];
-  if (/no valid node found/i.test(line)) return '没有拿到可用节点，原有节点已保留';
-  if (/^Successfully updated subscriptions/.test(line)) return '订阅更新完成';
-  if (/^Restarting service/.test(line)) return '正在重启 HomeProxy…';
-  if ((m = line.match(/^Direct fetch failed .*retrying/))) return '直连失败，1.5 秒后重试…';
-  if ((m = line.match(/^Direct retry failed .*local mixed proxy/))) return '直连重试失败，改走本地代理…';
-  if ((m = line.match(/^Adding node: (.*)\.$/))) return '新增节点：' + m[1];
-  if ((m = line.match(/^Removing node: (.*)\.$/))) return '移除节点：' + m[1];
-  if ((m = line.match(/^Skipping duplicate endpoint.*: (.*)\.$/))) return '跳过重复节点：' + m[1];
-  if ((m = line.match(/^Skipping blacklist node: (.*)\.$/))) return '按关键词过滤：' + m[1];
-  if ((m = line.match(/^Skipping endpoint already owned by another subscription: (.*?)\.?$/))) return '与其他订阅重复，跳过：' + m[1];
-  return line;
-}
-
-function hpHumanizeAll(text) {
-  return String(text || '').split('\n').map(hpHumanize).filter(Boolean)
-    .filter((v, i, a) => a.indexOf(v) === i).join('\n');
-}
-
-function hpSetInline(line, text, kind) {
-  if (!line) return;
-  line.textContent = text;
-  line.style.color = HP_TOAST_COLORS[kind] || HP_TOAST_COLORS.info;
-}
-
-function hpQueueNotice(text) {
-  try { sessionStorage.setItem(HP_NOTICE_KEY, text); } catch (e) { }
-}
-
-function hpShowQueuedNotice() {
-  let text = null;
-  try { text = sessionStorage.getItem(HP_NOTICE_KEY); sessionStorage.removeItem(HP_NOTICE_KEY); } catch (e) { }
-  if (text)
-    hpNotify(text, /失败|无法解析/.test(text) ? 'error' : 'done', 20000);
-}
-
-/* Split pasted text into share links: one per line, several per line separated by
-   whitespace, or a base64-encoded subscription blob. Raw spaces inside a #label are kept. */
-function hpSplitLinks(text) {
-  const raw = String(text || '').replace(/^\uFEFF/, '').trim();
-  if (!raw) return [];
-  const scheme = /[a-z][a-z0-9+.-]*:\/\//i;
-  let lines = raw.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean);
-  if (!lines.some((l) => scheme.test(l))) {
-    try {
-      let b = raw.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
-      while (b.length % 4) b += '=';
-      const bin = atob(b);
-      const decoded = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-      if (scheme.test(decoded))
-        lines = decoded.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean);
-    } catch (e) { }
-  }
-  const out = [];
-  for (const line of lines)
-    for (const part of line.split(/\s+(?=[a-z][a-z0-9+.-]*:\/\/)/i))
-      if (part.trim()) out.push(part.trim());
-  return out.filter((v, i, a) => a.indexOf(v) === i);
-}
-
-/* A literal '%' or broken escape in the #label made decodeURIComponent() throw and
-   silently abort the whole import in the original handler. */
-function hpSanitizeLink(link) {
-  const i = link.indexOf('#');
-  if (i < 0) return link;
-  const frag = link.slice(i + 1);
-  try { decodeURIComponent(frag); return link; } catch (e) { }
-  return link.slice(0, i + 1) + encodeURIComponent(frag);
-}
-
-function hpNodeKey(c) {
-  return [ c.type, c.address, c.port, c.uuid || c.password || '', c.ws_path || c.http_path || c.grpc_servicename || '',
-    c.ws_host || c.httpupgrade_host || '', c.tls_sni || '' ].map((v) => Array.isArray(v) ? v.join(',') : (v == null ? '' : String(v))).join('|');
-}
-
-/* HP_MASQUE_SUPPORT: masque:// share links (same forms as the subscription updater). */
-function hpParseMasqueLink(link, features) {
-  if (features && features.with_masque === false) throw new Error('hiddify-core 未启用 MASQUE');
-  let body = link.slice(9), label = null, query = '', key = null;
-  let i = body.indexOf('#');
-  if (i >= 0) { label = decodeURIComponent(body.slice(i + 1).replace(/\+/g, ' ')); body = body.slice(0, i); }
-  i = body.indexOf('?');
-  if (i >= 0) { query = body.slice(i + 1); body = body.slice(0, i); }
-  body = body.replace(/\/+$/, '');
-  i = body.lastIndexOf('@');
-  if (i > 0) { key = decodeURIComponent(body.slice(0, i)); body = body.slice(i + 1); }
-  const p = {};
-  query.split('&').forEach((kv) => {
-    if (!kv) return;
-    const e = kv.indexOf('=');
-    try { p[e >= 0 ? kv.slice(0, e) : kv] = e >= 0 ? decodeURIComponent(kv.slice(e + 1)) : ''; } catch (err) { p[kv.slice(0, e)] = kv.slice(e + 1); }
-  });
-  const one = (...n) => { for (const k of n) if (p[k]) return p[k]; return null; };
-  const hostport = (v) => {
-    const m = v.match(/^\[([^\]]+)\](?::(\d+))?$/) || v.match(/^([^:]+)(?::(\d+))?$/);
-    return m ? [ m[1], m[2] || '443' ] : [ v, '443' ];
-  };
-  let [ host, port ] = hostport(body);
-  const endpoint = one('endpoint', 'endpoint6');
-  if (endpoint && (!key || !/[.:]/.test(host))) [ host, port ] = hostport(endpoint);
-  const fixKey = (v) => v ? v.trim().replace(/ /g, '+') : null;
-  const cfg = {
-    label: label, type: 'masque', address: host, port: port,
-    masque_private_key: fixKey(key || one('privateKey', 'private_key', 'key')),
-    masque_peer_public_key: fixKey(one('publicKey', 'peer', 'public_key', 'endpoint_public_key')),
-    masque_sni: one('sni', 'server_name', 'masque_sni'),
-    masque_vhttp: null,
-    masque_insecure: (p.insecure === '1' || p.insecure === 'true') ? '1' : null,
-    masque_mtu: one('mtu')
-  };
-  const v = (one('transport', 'vhttp') || ((p.h2 === '1' || p.h2 === 'true') ? 'h2' : '')).toLowerCase();
-  if ([ 'h2', 'h3', 'auto' ].includes(v)) cfg.masque_vhttp = v;
-  [ one('addr', 'ipv4'), one('addr6', 'ipv6_addr'), one('address', 'ip') ].forEach((list) => {
-    String(list || '').split(/[ ,]+/).forEach((a) => {
-      a = a.split('/')[0].trim();
-      if (!a) return;
-      if (a.includes(':')) { if (!cfg.masque_ipv6) cfg.masque_ipv6 = a; }
-      else if (!cfg.masque_ipv4) cfg.masque_ipv4 = a;
-    });
-  });
-  if (!cfg.masque_ipv4 && !cfg.masque_ipv6) cfg.masque_ipv4 = '172.16.0.2';
-  if (!cfg.masque_private_key) throw new Error('masque 链接缺少设备私钥');
-  if (!host) throw new Error('masque 链接缺少端点地址');
-  return cfg;
-}
-
-function installLinkImport(ss, config, features, parseShareLink, md5) {
-  ss.handleLinkImport = function() {
-    const textarea = new ui.Textarea('', { rows: 10, placeholder: 'vless://…  vmess://…  ss://…  trojan://…  hysteria2://…（每行一条，也可粘贴 base64 订阅内容）' });
-    const status = E('div', { class: 'hp-import-status', style: 'margin:.6em 0;white-space:pre-wrap;font-weight:600' });
-    const setStatus = (text, bad) => {
-      status.textContent = text || '';
-      status.style.color = bad ? '#d93025' : '';
-    };
-    let busy = false;
-
-    const doImport = () => {
-      if (busy) return;
-      const links = hpSplitLinks(textarea.getValue());
-      if (!links.length) {
-        setStatus('没有输入内容。', true);
-        return;
-      }
-      busy = true;
-      setStatus('正在解析 ' + links.length + ' 条链接…');
-      const allowInsecure = uci.get(config, 'subscription', 'allow_insecure');
-      const packetEncoding = uci.get(config, 'subscription', 'packet_encoding');
-      const existingKeys = new Set();
-      uci.sections(config, 'node', (n) => existingKeys.add(hpNodeKey(n)));
-      let added = 0, duplicate = 0;
-      const failed = [];
-
-      links.forEach((link, idx) => {
-        let cfg = null;
-        try {
-          cfg = /^masque:\/\//i.test(link) ? hpParseMasqueLink(hpSanitizeLink(link), features) : parseShareLink(hpSanitizeLink(link), features);
-        } catch (e) {
-          failed.push('#' + (idx + 1) + ' ' + link.slice(0, 48) + '…：' + hpErrText(e));
-          return;
-        }
-        if (!cfg) {
-          failed.push('#' + (idx + 1) + ' ' + link.slice(0, 48) + '…：不支持的协议或格式');
-          return;
-        }
-        if (!cfg.label) cfg.label = (cfg.address || 'node') + ':' + (cfg.port || '');
-        if (cfg.tls === '1' && allowInsecure === '1') cfg.tls_insecure = '1';
-        if ([ 'vless', 'vmess' ].includes(cfg.type)) cfg.packet_encoding = packetEncoding;
-        const key = hpNodeKey(cfg);
-        if (existingKeys.has(key)) { duplicate++; return; }
-        /* Same label used to overwrite an existing node (md5(label) collision): suffix it instead. */
-        const base = cfg.label;
-        let n = 2, sid = md5(cfg.label);
-        while (uci.get(config, sid)) {
-          cfg.label = base + ' (' + (n++) + ')';
-          sid = md5(cfg.label);
-        }
-        sid = uci.add(config, 'node', sid);
-        Object.keys(cfg).forEach((k) => {
-          if (cfg[k] != null && cfg[k] !== '') uci.set(config, sid, k, cfg[k]);
-        });
-        existingKeys.add(key);
-        added++;
-      });
-
-      const summary = '新增 ' + added + ' 个节点' + (duplicate ? '，跳过重复 ' + duplicate + ' 个' : '') +
-        (failed.length ? '，无法解析 ' + failed.length + ' 条' : '') + '（共 ' + links.length + ' 条）。';
-      const failText = failed.length ? '\n' + failed.slice(0, 8).join('\n') + (failed.length > 8 ? '\n…' : '') : '';
-      if (!added) {
-        busy = false;
-        setStatus((duplicate && !failed.length ? '这些节点都已存在，没有新增。' : '没有可导入的节点：') + summary + failText, !duplicate || failed.length);
-        return;
-      }
-      setStatus(summary + '\n正在保存到路由器…');
-      return hpCommitConfig(false).then(() => {
-        setStatus(summary + '\n已保存，正在刷新页面…');
-        hpQueueNotice('导入分享链接：' + summary + failText);
-        location.reload();
-      }).catch((err) => {
-        busy = false;
-        console.error('[homeproxy-ui] import', err);
-        setStatus('导入失败：' + hpErrText(err) + '\n' + summary + failText, true);
-      });
-    };
-
-    ui.showModal(_('Import share links'), [
-      E('p', _('Support Hysteria, Shadowsocks, Trojan, v2rayN (VMess), and XTLS (VLESS) online configuration delivery standard.')),
-      textarea.render(),
-      status,
-      E('div', { class: 'right' }, [
-        E('button', { class: 'btn', click: ui.hideModal }, [ _('Cancel') ]), ' ',
-        E('button', { class: 'btn cbi-button-action', click: ui.createHandlerFn(this, doImport) }, [ _('Import') ])
-      ])
-    ]);
-  };
-}
-
-function hpReadLastLogLine(skip) {
-  return L.resolveDefault(fs.read('/var/run/homeproxy/homeproxy.log'), '').then((log) => {
-    const lines = String(log || '').trim().split('\n').slice(skip || 0).filter((l) => l.indexOf('[SUBSCRIBE]') >= 0);
-    return lines.length ? lines[lines.length - 1].replace(/^.*\[SUBSCRIBE\]\s*/, '') : '';
-  });
-}
-
-const HP_ACTIVE_NOTES = {};
-
-/* Returns true (and flashes the existing toast) when this job is already running. */
-function hpAlreadyRunning(title) {
-  const n = HP_ACTIVE_NOTES[title];
-  if (!n || !n.toast.toast.isConnected) return false;
-  const el = n.toast.toast;
-  el.animate && el.animate([ { transform: 'scale(1)' }, { transform: 'scale(1.04)' }, { transform: 'scale(1)' } ], { duration: 350 });
-  if (!el.parentNode) hpToastBox().appendChild(el);
-  return true;
-}
-
-function hpReloadButton() {
-  return E('button', { type: 'button', class: 'btn cbi-button cbi-button-apply', style: 'margin-top:6px', click: () => location.reload() }, '刷新页面查看新节点');
-}
-
-function hpProgressNote(title, anchor) {
-  const toast = hpNotify(title + '：正在保存并提交…', 'info', 0);
-  const inline = hpInline(anchor);
-  hpSetInline(inline, '正在保存并提交…', 'info');
-  const t0 = Date.now();
-  const note = { skip: 0, toast };
-  HP_ACTIVE_NOTES[title] = note;
-  if (anchor && anchor.classList) anchor.classList.add('spinning');
-  L.resolveDefault(fs.read('/var/run/homeproxy/homeproxy.log'), '').then((log) => {
-    note.skip = String(log || '').trim().split('\n').length;
-  });
-  return Object.assign(note, {
-    log: () => hpReadLastLogLine(note.skip),
-    set: (state, extra) => {
-      const sec = Math.round((Date.now() - t0) / 1000);
-      const t = state + '（已用 ' + sec + ' 秒）' + (extra ? ' — ' + hpHumanize(extra) : '');
-      toast.update(title + '：' + t, 'info');
-      hpSetInline(inline, t, 'info');
-    },
-    done: (text, kind, offerReload) => {
-      kind = kind || (/失败|超时/.test(text) ? 'error' : 'done');
-      text = hpHumanizeAll(text);
-      if (HP_ACTIVE_NOTES[title] === note) delete HP_ACTIVE_NOTES[title];
-      if (anchor && anchor.classList) anchor.classList.remove('spinning');
-      if (offerReload) {
-        toast.update(E('div', {}, [ E('div', {}, title + '：' + text), hpReloadButton() ]), kind, 0);
-        if (inline) { hpSetInline(inline, text, kind); inline.appendChild(E('div', {}, hpReloadButton())); }
-      } else {
-        toast.update(title + '：' + text, kind, kind === 'error' ? 0 : 15000);
-        hpSetInline(inline, text, kind);
-      }
-    }
-  });
-}
 
 function addSubscriptionControls(section, subinfo) {
   window.__hpSubInfo = (subinfo || []).map((i) => ({ hash: i.hash, title: i.title }));
@@ -1086,19 +776,24 @@ function addSubscriptionControls(section, subinfo) {
       });
       return '只更新此订阅（当前 ' + count + ' 个节点）';
     };
-    update.onclick = function(ev) {
-      const anchor = (ev && (ev.currentTarget || ev.target)) || document.activeElement;
-      if (hpAlreadyRunning('订阅「' + info.title + '」')) return;
-      const note = hpProgressNote('订阅「' + info.title + '」', anchor);
-      return hpCommitConfig().then(() =>
-        fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ info.hash ])).then((res) => {
+    update.onclick = function() {
+      const busy = (window.__hpSubBusy = window.__hpSubBusy || {});
+      if (busy[info.hash]) {
+        ui.addNotification(null, E('p', '「' + info.title + '」已经在后台队列里，完成后会通知结果，不用重复点击。'));
+        return;
+      }
+      busy[info.hash] = true;
+      return fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ info.hash ]).then((res) => {
         if (res.code !== 0) {
-          note.done('启动失败：' + (res.stderr || res.stdout || '未知错误'), 'error');
+          delete busy[info.hash];
+          ui.addNotification(null, E('p', '启动订阅更新失败：' + (res.stderr || res.stdout || '未知错误')));
           return;
         }
-        watchUpdate(info.hash, info.title, note);
+        ui.addNotification(null, E('p', '已加入后台更新队列：「' + info.title + '」更新；页面可继续操作，完成后会单独通知结果。'));
+        watchUpdate(info.hash, info.title);
       }).catch((err) => {
-        note.done('启动失败：' + hpErrText(err), 'error');
+        delete busy[info.hash];
+        ui.addNotification(null, E('p', '启动订阅更新失败：' + err));
       });
     };
 
@@ -1136,74 +831,73 @@ function addSubscriptionControls(section, subinfo) {
   }
 }
 
-function waitForUpdate(hash, note) {
+function waitForUpdate(hash) {
   return new Promise((resolve, reject) => {
     let attempts = 0;
     const poll = () => fs.exec_direct('/etc/homeproxy/scripts/subscription_update_status.sh', [ hash ]).then((res) => {
       const output = String(res.stdout || '').trim();
       const state = output.split('\n')[0] || '';
-      if (state === 'running' || state === 'queued' || state === 'idle') {
-        if (note) note.log().then((l) => note.set(state === 'queued' ? '排队中' : '更新中', l));
+      if (state === 'running' || state === 'queued') {
         if (attempts++ < 900) return setTimeout(poll, 2000);
-        return reject(new Error('订阅更新状态等待超时（后台任务可能仍在运行）'));
+        return reject(new Error('订阅更新状态等待超时'));
       }
       if (state === 'done') return resolve(output);
       if (state === 'busy') return reject(new Error('另一个订阅正在更新'));
       if (state === 'error') return reject(new Error(output.split('\n').slice(1).join(' ')));
       if (attempts++ >= 900) return reject(new Error('订阅更新状态等待超时'));
       setTimeout(poll, 2000);
-    }).catch(reject);
+    }).catch((err) => {
+      /* 单次读取失败（rpcd 繁忙/连接被断）不终止等待 */
+      if (attempts++ < 900) return setTimeout(poll, 3000);
+      reject(err);
+    });
     setTimeout(poll, 1200);
   });
 }
 
 function startAllUpdate() {
-  if (hpAlreadyRunning('更新全部订阅')) return Promise.resolve();
-  const note = hpProgressNote('更新全部订阅', document.activeElement);
-  return hpCommitConfig().then(() => {
-    return fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ 'all' ]);
-  }).then((res) => {
+  return fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ 'all' ]).then((res) => {
     if (res.code !== 0) throw new Error(res.stderr || res.stdout || '无法启动后台更新');
-    return waitForUpdate('all', note);
-  }).then((out) => {
-    const summary = String(out || '').split('\n').slice(1).filter(Boolean).join('\n');
-    if (note) note.done('完成。' + (summary ? '\n' + summary : ''), 'done', true);
-    return out;
-  }, (err) => {
-    if (note) note.done('失败：' + hpErrText(err));
-    throw err;
+    return waitForUpdate('all');
   });
 }
 
-function watchUpdate(hash, title, note) {
+function watchUpdate(hash, title) {
   let attempts = 0;
-  note = note || hpProgressNote('订阅「' + title + '」');
+  const release = () => { if (window.__hpSubBusy) delete window.__hpSubBusy[hash]; };
   const poll = () => {
     fs.exec_direct('/etc/homeproxy/scripts/subscription_update_status.sh', [ hash ]).then((res) => {
       const output = String(res.stdout || '').trim();
       const lines = output.split('\n');
       const state = lines.shift() || '';
       if (state === 'running' || state === 'idle' || state === 'queued') {
-        note.log().then((l) => note.set(state === 'queued' ? '排队中' : '更新中', l));
         if (attempts++ < 450) setTimeout(poll, 2000);
-        else note.done('状态等待超时；后台任务可能仍在运行。');
+        else { release(); ui.addNotification(null, E('p', '订阅更新状态等待超时；后台任务可能仍在运行。')); }
         return;
       }
       if (state === 'done') {
-        const summary = lines.filter(Boolean).map((l) => l.replace(/^.*\[SUBSCRIBE\]\s*/, '')).slice(-4).join('\n');
-        note.done('完成。' + (summary ? '\n' + summary : ''), 'done', true);
+        release();
+        const summary = lines.filter(Boolean).join('\n');
+        const box = E('div', {}, [
+          E('p', {}, '订阅「' + title + '」更新完成。'),
+          summary ? E('pre', { style: 'white-space:pre-wrap;max-height:14em;overflow:auto' }, summary) : ''
+        ]);
+        ui.addNotification(null, box);
+        setTimeout(() => location.reload(), 1500);
       } else if (state === 'error') {
-        note.done('失败：' + lines.map((l) => l.replace(/^.*\[SUBSCRIBE\]\s*/, '')).filter(Boolean).slice(-3).join('\n'), 'error');
+        release();
+        ui.addNotification(null, E('p', '订阅「' + title + '」更新失败：' + lines.join(' ')));
       } else if (state === 'busy') {
-        note.done('另一个订阅正在更新，请稍后再试。', 'error');
+        release();
+        ui.addNotification(null, E('p', '另一个订阅正在更新，请稍后再试。'));
       } else if (attempts++ < 180) {
         setTimeout(poll, 2000);
       } else {
-        note.done('订阅更新状态等待超时；后台任务可能仍在运行。', 'error');
+        ui.addNotification(null, E('p', '订阅更新状态等待超时；后台任务可能仍在运行。'));
       }
     }).catch((err) => {
       if (attempts++ < 180) setTimeout(poll, 2000);
-      else note.done('读取订阅更新状态失败：' + err, 'error');
+      else { release(); ui.addNotification(null, E('p', '读取订阅更新状态失败：' + err)); }
     });
   };
   setTimeout(poll, 1200);
@@ -1452,7 +1146,7 @@ function attachBatchSelector(root, config, map) {
     if (!ids.length || !confirm('确定删除选中的 ' + ids.length + ' 个节点？')) return;
     for (const id of ids) uci.remove(config, id);
     map.save(null, true).then(() => ui.changes.apply(true)).catch((err) => {
-      hpNotify(E('p', '批量删除失败：' + err));
+      ui.addNotification(null, E('p', '批量删除失败：' + err));
     });
   }, 'cbi-button-reset');
   bar.appendChild(count);
@@ -1464,8 +1158,6 @@ function attachBatchSelector(root, config, map) {
 
 function attach(root, config, map) {
   if (!root) return;
-  if (map) hpCurrentMap = map;
-  hpShowQueuedNotice();
   if (map && !map._hpSubscriptionSchedulerWrapped) {
     const originalSave = map.save;
     map.save = function(cb, silent) {
@@ -1502,12 +1194,13 @@ function attach(root, config, map) {
       }
       busy = false;
     };
-    new MutationObserver(run).observe(document.body, { childList: true, subtree: true });
+    let queued = false;
+    new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; run(); }); }).observe(document.body, { childList: true, subtree: true });
   }
   attachBatchSelector(root, config, map);
 }
 
-return baseclass.extend({ addSubscriptionControls, attach, startAllUpdate, installLinkImport });
+return baseclass.extend({ addSubscriptionControls, attach, startAllUpdate });
 __HP_PAYLOAD_HOMEPROXY_NODE_EXTRAS_JS__
   cat > "$WORK/generator-insert.txt" <<'__HP_PAYLOAD_GENERATOR_INSERT_TXT__'
 const hp_selector_enabled = uci.get(uciconfig, ucimain, 'hp_urltest_selector_enabled') === '1';
@@ -1613,14 +1306,8 @@ if [ "$HASH" = all ]; then
 else
   printf '%s\n' "$HASH" > "$MARKER"
 fi
-# HP_UPDATE_WATCHDOG: a hung fetch/restart must not block the queue forever.
-if command -v timeout >/dev/null 2>&1; then
-  timeout -k 10 900 /etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
-else
-  /etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
-fi
+/etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
 RC=$?
-[ "$RC" != 124 ] && [ "$RC" != 137 ] || echo "FATAL ERROR: 订阅更新超过 15 分钟，已强制终止（多半是网络/DNS 卡住）。" >> "$OUT"
 SUMMARY=$(tail -n +$((BEFORE_LINES + 1)) "$RUN_DIR/homeproxy.log" 2>/dev/null | grep -E 'Successfully fetched|No valid node found|Failed to fetch|Adding node:|Removing node:|Successfully updated|FATAL ERROR|Failed to update' | tail -n 12)
 if [ "$RC" -eq 0 ] && ! printf '%s\n' "$SUMMARY" | grep -Eq 'FATAL ERROR|Failed to update subscriptions'; then
   {
@@ -1638,7 +1325,7 @@ exit "$RC"
 __HP_PAYLOAD_UPDATE_SUBSCRIPTION_ONE_SH__
   cat > "$WORK/start_subscription_update.sh" <<'__HP_PAYLOAD_START_SUBSCRIPTION_UPDATE_SH__'
 #!/bin/sh
-# HP_WORKER_LAUNCHER_V2
+# HP_WORKER_LAUNCHER_V3
 HASH="${1:-}"
 case "$HASH" in
   all) ;;
@@ -1648,49 +1335,62 @@ RUN_DIR=/var/run/homeproxy
 QUEUE="$RUN_DIR/subscription-update.queue"
 QLOCK="$RUN_DIR/subscription-update.queue.lock"
 WLOCK="$RUN_DIR/subscription-update.worker.lock"
+PIDF="$RUN_DIR/subscription-update.worker.pid"
 ACTIVE="$RUN_DIR/subscription-update.active"
 WORKER=/etc/homeproxy/scripts/subscription_update_worker.sh
 STATUS="$RUN_DIR/subscription-update-$HASH.status"
 mkdir -p "$RUN_DIR"
 
-LOCK_TRIES=0
-while ! mkdir "$QLOCK" 2>/dev/null; do
-  LOCK_TRIES=$((LOCK_TRIES + 1))
-  if [ "$LOCK_TRIES" -ge 3 ]; then
-    printf 'error\n等待订阅队列锁超时，任务未入队。\n' > "$STATUS"
-    echo queue-lock-timeout >&2
-    exit 1
-  fi
-  sleep 1
-done
+age_of() {
+  now=$(date +%s)
+  m=$(date -r "$1" +%s 2>/dev/null || echo "$now")
+  echo $((now - m))
+}
+worker_alive() {
+  p=$(cat "$PIDF" 2>/dev/null || true)
+  [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
+  grep -q '^State:[[:space:]]*Z' "/proc/$p/status" 2>/dev/null && return 1
+  tr '\000' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'subscription_update_worker' || return 1
+  return 0
+}
+# 队列锁：请求被浏览器/rpcd 中途掐断时锁会残留，超过 15 秒视为残留直接回收。
+take_qlock() {
+  i=0
+  while ! mkdir "$QLOCK" 2>/dev/null; do
+    if [ -d "$QLOCK" ] && [ "$(age_of "$QLOCK")" -ge 15 ]; then
+      rmdir "$QLOCK" 2>/dev/null || true
+      continue
+    fi
+    i=$((i + 1))
+    [ "$i" -ge 10 ] && return 1
+    sleep 1
+  done
+  return 0
+}
+
+if ! take_qlock; then
+  printf 'error\n等待订阅队列锁超时，任务未入队，请重试。\n' > "$STATUS"
+  echo queue-lock-timeout >&2
+  exit 1
+fi
 
 CURRENT=$(sed -n '1p' "$STATUS" 2>/dev/null || true)
 ACTIVE_HASH=$(cat "$ACTIVE" 2>/dev/null || true)
-if [ "$CURRENT" = running ] && [ "$ACTIVE_HASH" = "$HASH" ]; then
+if [ "$CURRENT" = running ] && [ "$ACTIVE_HASH" = "$HASH" ] && worker_alive; then
   rmdir "$QLOCK" 2>/dev/null || true
   echo running
   exit 0
 fi
-if [ "$CURRENT" = queued ] && { grep -Fxq "$HASH" "$QUEUE" 2>/dev/null || [ "$ACTIVE_HASH" = "$HASH" ]; }; then
-  rmdir "$QLOCK" 2>/dev/null || true
-  QUEUE_EXISTING=1
+if grep -Fxq "$HASH" "$QUEUE" 2>/dev/null; then
+  # 已在队列里：不重复入队（防止连点产生重复任务）
+  [ "$CURRENT" = queued ] || printf 'queued\n任务已排队，前面的订阅完成后自动执行。\n' > "$STATUS"
 else
   printf '%s\n' "$HASH" >> "$QUEUE"
   printf 'queued\n任务已排队，前面的订阅完成后自动执行。\n' > "$STATUS"
-  rmdir "$QLOCK" 2>/dev/null || true
-  QUEUE_EXISTING=0
 fi
+rmdir "$QLOCK" 2>/dev/null || true
 
-worker_running() {
-  ps w 2>/dev/null | grep -F '/etc/homeproxy/scripts/subscription_update_worker.sh' | grep -v grep >/dev/null 2>&1
-}
-
-# Reclaim a stale, empty worker lock only when no Worker process exists.
-if [ -d "$WLOCK" ] && ! worker_running; then
-  rmdir "$WLOCK" 2>/dev/null || true
-fi
-
-if [ ! -d "$WLOCK" ] && ! worker_running; then
+if ! worker_alive; then
   [ -x "$WORKER" ] || {
     printf 'error\n后台 Worker 文件不存在或不可执行。\n' > "$STATUS"
     echo worker-missing >&2
@@ -1701,40 +1401,52 @@ if [ ! -d "$WLOCK" ] && ! worker_running; then
   else
     ( trap '' HUP; exec /bin/sh "$WORKER" ) >/dev/null 2>&1 </dev/null &
   fi
-  WORKER_PID=$!
-  # Keep the CGI request short; verify the worker hand-off, not subscription completion.
-  sleep 1
-  CURRENT_AFTER=$(sed -n '1p' "$STATUS" 2>/dev/null || true)
-  if ! kill -0 "$WORKER_PID" 2>/dev/null && ! worker_running &&
-     [ ! -d "$WLOCK" ] && [ "$CURRENT_AFTER" = queued ] && [ -s "$QUEUE" ]; then
-    printf 'error\n后台 Worker 启动失败；任务仍保留在队列中。\n' > "$STATUS"
-    echo worker-start-failed >&2
-    exit 1
-  fi
 fi
-
-if [ "$QUEUE_EXISTING" = 1 ]; then
-  echo queued
-else
-  echo queued
-fi
+echo queued
 exit 0
 __HP_PAYLOAD_START_SUBSCRIPTION_UPDATE_SH__
   cat > "$WORK/subscription_update_status.sh" <<'__HP_PAYLOAD_SUBSCRIPTION_UPDATE_STATUS_SH__'
 #!/bin/sh
+# HP_STATUS_V3
 HASH="$1"
-case "$HASH" in
-  all) ;;
-  * ) echo "$HASH" | grep -Eq '^[0-9a-f]{32}$' || exit 2 ;;
-esac
-STATUS="/var/run/homeproxy/subscription-update-$HASH.status"
-if [ -f "$STATUS" ]; then
-  cat "$STATUS"
-elif [ -d /var/run/homeproxy/subscription-update.lock ]; then
-  echo running
-else
-  echo idle
+case "$HASH" in all) ;; *) echo "$HASH" | grep -Eq '^[0-9a-f]{32}$' || exit 2 ;; esac
+RUN_DIR=/var/run/homeproxy
+STATUS="$RUN_DIR/subscription-update-$HASH.status"
+QUEUE="$RUN_DIR/subscription-update.queue"
+PIDF="$RUN_DIR/subscription-update.worker.pid"
+WORKER=/etc/homeproxy/scripts/subscription_update_worker.sh
+age_of() {
+  now=$(date +%s)
+  m=$(date -r "$1" +%s 2>/dev/null || echo "$now")
+  echo $((now - m))
+}
+worker_alive() {
+  p=$(cat "$PIDF" 2>/dev/null || true)
+  [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
+  grep -q '^State:[[:space:]]*Z' "/proc/$p/status" 2>/dev/null && return 1
+  tr '\000' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'subscription_update_worker' || return 1
+  return 0
+}
+if [ ! -f "$STATUS" ]; then
+  if worker_alive && grep -Fxq "$HASH" "$QUEUE" 2>/dev/null; then echo queued; else echo idle; fi
+  exit 0
 fi
+S=$(sed -n '1p' "$STATUS")
+if { [ "$S" = running ] || [ "$S" = queued ]; } && ! worker_alive && [ "$(age_of "$STATUS")" -ge 8 ]; then
+  if [ "$S" = queued ] && grep -Fxq "$HASH" "$QUEUE" 2>/dev/null && [ -x "$WORKER" ]; then
+    # 排队任务没有 Worker 在跑（例如被系统结束），自动重新拉起
+    if command -v setsid >/dev/null 2>&1; then
+      setsid /bin/sh "$WORKER" >/dev/null 2>&1 </dev/null &
+    else
+      ( trap '' HUP; exec /bin/sh "$WORKER" ) >/dev/null 2>&1 </dev/null &
+    fi
+  elif [ "$S" = running ]; then
+    printf 'error\n后台更新进程已意外结束（可能被系统结束或重启了服务），请重试。\n' > "$STATUS"
+  else
+    printf 'error\n任务已不在队列中，请重新点击更新。\n' > "$STATUS"
+  fi
+fi
+cat "$STATUS"
 __HP_PAYLOAD_SUBSCRIPTION_UPDATE_STATUS_SH__
   cat > "$WORK/update_subscription_schedule.sh" <<'__HP_PAYLOAD_UPDATE_SUBSCRIPTION_SCHEDULE_SH__'
 #!/bin/sh
@@ -2086,19 +1798,581 @@ patch_exec_acl() {
   say 'rpcd 白名单已加入订阅更新脚本的执行权限；请退出 LuCI 重新登录后生效'
 }
 
+# MASQUE：XiaoHaiSly HomeProxy 没有 MASQUE 节点类型，hiddify-core 有（with_masque）。
+# 订阅（masque:// / Xray JSON / Throne·sing-box JSON）→ 节点；生成配置时转成 masque 出站或 warp 端点。
+masque_layer_extend() {
+  cat > "$WORK/masque-helper.uc" <<'__HP_MASQUE_HELPER__'
+/* HP MASQUE helper start: masque:// 链接 / sing-box JSON → hiddify-core 出站或 WARP 端点（照 hiddify ray2sing MasqueLinkSingbox 移植） */
+const hp_mq_endpoint_types = { 'wireguard': true, 'warp': true, 'tailscale': true, 'masque-client': true, 'awg': true, 'amneziawg': true };
+
+function hp_mq_unesc(s) {
+	return replace(s || '', /%([0-9A-Fa-f]{2})/g, (m, h) => chr(hex(h)));
+}
+
+function hp_mq_bool(v, def) {
+	v = lc(trim(v || ''));
+	if (v in { 'true': 1, '1': 1, 'yes': 1, 'on': 1 }) return true;
+	if (v in { 'false': 1, '0': 1, 'no': 1, 'off': 1 }) return false;
+	return def;
+}
+
+function hp_mq_int(v) {
+	const n = int(trim(v || ''));
+	return (type(n) === 'int' && n > 0) ? n : null;
+}
+
+/* Go badoption.Duration：纯数字按秒，否则原样（如 5s、1m） */
+function hp_mq_dur(v) {
+	v = trim(v || '');
+	if (!length(v)) return null;
+	if (match(v, /^[0-9]+(\.[0-9]+)?$/)) return (+v > 0) ? v + 's' : null;
+	return v;
+}
+
+function hp_mq_list(v) {
+	let out = [];
+	for (let i in split(v || '', ','))
+		if (length(trim(i))) push(out, trim(i));
+	return length(out) ? out : null;
+}
+
+function hp_mq_is6(e) {
+	e = e || '';
+	return (substr(e, 0, 1) === '[') || (match(e, /^[0-9A-Fa-f:.]+$/) && match(e, /:.*:/)) ? true : false;
+}
+
+function hp_mq_ip4_int(a) {
+	const m = match(a, /^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$/);
+	if (!m) return null;
+	return ((+m[1]) * 16777216) + ((+m[2]) * 65536) + ((+m[3]) * 256) + (+m[4]);
+}
+
+/* cloudflare.IsWARPHost：WARP 网段，或 *.cloudflareclient.com */
+function hp_mq_is_warp_host(host) {
+	host = lc(trim(host || ''));
+	if (!length(host)) return false;
+	let m = match(host, /^\[([^\]]+)\](:[0-9]+)?$/);
+	if (m) host = m[1];
+	else if (!hp_mq_is6(host)) {
+		m = match(host, /^([^:]+):[0-9]+$/);
+		if (m) host = m[1];
+	}
+	const v4 = hp_mq_ip4_int(host);
+	if (v4 !== null) {
+		for (let p in [ ['162.159.192.0', 21], ['188.114.96.0', 20], ['8.6.112.0', 24], ['8.34.70.0', 24], ['8.34.146.0', 24],
+		                ['8.35.211.0', 24], ['8.39.125.0', 24], ['8.39.204.0', 24], ['8.39.214.0', 24], ['8.47.69.0', 24] ]) {
+			const size = 2 ** (32 - p[1]), base = hp_mq_ip4_int(p[0]);
+			if (v4 >= base && v4 < base + size) return true;
+		}
+		return false;
+	}
+	if (hp_mq_is6(host)) {
+		for (let p in [ '2606:4700:100:', '2606:4700:d0:', '2606:4700:102:', '2606:4700:103:', '2606:4700:104:' ])
+			if (substr(host, 0, length(p)) === p) return true;
+		return false;
+	}
+	host = replace(host, /\.$/, '');
+	return host === 'cloudflareclient.com' || substr(host, -21) === '.cloudflareclient.com';
+}
+
+/* 去掉空值，等同 Go 的 omitempty */
+function hp_mq_clean(v) {
+	if (type(v) === 'object') {
+		let o = {};
+		for (let k in v) {
+			const c = hp_mq_clean(v[k]);
+			if (c === null || c === '' || (type(c) === 'array' && !length(c)) || (type(c) === 'object' && !length(keys(c))))
+				continue;
+			o[k] = c;
+		}
+		return o;
+	}
+	if (type(v) === 'array')
+		return map(v, (e) => hp_mq_clean(e));
+	return v;
+}
+
+function hp_masque_link(link, tag) {
+	link = trim(link || '');
+	if (lc(substr(link, 0, 9)) !== 'masque://') return null;
+
+	let rest = substr(link, 9), name = '', query = '';
+	let i = index(rest, '#');
+	if (i >= 0) { name = hp_mq_unesc(substr(rest, i + 1)); rest = substr(rest, 0, i); }
+	i = index(rest, '?');
+	if (i >= 0) { query = substr(rest, i + 1); rest = substr(rest, 0, i); }
+	rest = replace(rest, /\/+$/, '');
+
+	let p = {};
+	for (let kv in split(query, '&')) {
+		if (!length(kv)) continue;
+		const j = index(kv, '=');
+		const k = lc(replace(trim(hp_mq_unesc(j < 0 ? kv : substr(kv, 0, j))), /[_-]/g, ''));
+		const v = hp_mq_unesc(j < 0 ? '' : substr(kv, j + 1));
+		p[k] = (k in p) ? p[k] + ',' + v : v;
+	}
+	const param = function(...ks) {
+		for (let k in ks) {
+			k = lc(replace(k, /[_-]/g, ''));
+			if (k in p) return p[k];
+		}
+		return '';
+	};
+
+	let key = '', is_key_link = false, user = '', hostport = rest;
+	const at = rindex(rest, '@');
+	if (at > 0) {
+		if (param('key', 'private_key') === '') { key = trim(hp_mq_unesc(substr(rest, 0, at))); is_key_link = true; }
+		else user = hp_mq_unesc(substr(rest, 0, at));
+		hostport = substr(rest, at + 1);
+	} else if (at === 0)
+		hostport = substr(rest, 1);
+
+	let host = hostport, port = 443, m = match(hostport, /^\[([^\]]+)\](:([0-9]+))?$/);
+	if (m) { host = m[1]; if (m[3]) port = +m[3]; }
+	else if (!hp_mq_is6(hostport)) {
+		m = match(hostport, /^([^:]*):([0-9]+)$/);
+		if (m) { host = m[1]; port = +m[2]; }
+	}
+
+	const host_is_addr = (hp_mq_ip4_int(host) !== null) || hp_mq_is6(host) || index(host, '.') >= 0;
+	const host_is_endpoint = !is_key_link && user === '' && param('endpoint', 'endpoint6') === '' && host_is_addr;
+	let id = user;
+	if (id === '' && !is_key_link && !host_is_endpoint) id = host;
+
+	let device = {
+		id: id,
+		private_key: param('key', 'private_key'),
+		endpoint_public_key: param('peer', 'endpoint_public_key', 'public_key'),
+		ipv4: param('addr', 'ipv4'),
+		ipv6: param('addr6', 'ipv6_addr'),
+		endpoint_h2_v4: param('cfdef', 'endpoint_h2'),
+		license: param('license')
+	};
+	for (let e in [ param('endpoint'), param('endpoint6') ]) {
+		if (!length(e)) continue;
+		if (hp_mq_is6(e)) device.endpoint_v6 = e; else device.endpoint_v4 = e;
+	}
+	if (length(device.endpoint_h2_v4) && hp_mq_is6(device.endpoint_h2_v4)) {
+		device.endpoint_h2_v6 = device.endpoint_h2_v4;
+		device.endpoint_h2_v4 = '';
+	}
+
+	let insecure = hp_mq_bool(param('insecure', 'masque_insecure'), false);
+	if (is_key_link || host_is_endpoint) {
+		if (is_key_link) device.private_key = key;
+		const ep = hp_mq_is6(host) ? ('[' + host + ']:' + port) : (host + ':' + port);
+		if (hp_mq_is6(host)) device.endpoint_v6 = ep; else device.endpoint_v4 = ep;
+		for (let a in (hp_mq_list(param('address', 'ip')) || [])) {
+			a = replace(a, /\/[0-9]+$/, '');
+			if (hp_mq_ip4_int(a) !== null && !length(device.ipv4)) device.ipv4 = a;
+			else if (hp_mq_is6(a) && !length(device.ipv6)) device.ipv6 = a;
+		}
+		if (!length(device.ipv4) && !length(device.ipv6)) device.ipv4 = '172.16.0.2';
+		if (is_key_link) insecure = hp_mq_bool(param('insecure', 'allow_insecure'), true);
+		name = replace(name, /\+/g, ' ');
+	}
+
+	let tls = {
+		insecure: insecure,
+		cipher_suites: hp_mq_list(param('cipher_suites')),
+		curve_preferences: hp_mq_list(param('curve_preferences')),
+		certificate_public_key_sha256: hp_mq_list(param('pin', 'pinned_peer_public_key_sha256', 'certificate_public_key_sha256')),
+		fragment: (param('split') !== '' || param('packets') !== '' || hp_mq_bool(param('fragment'), false)) ? true : null,
+		fragment_fallback_delay: hp_mq_dur(param('fragment_fallback_delay')),
+		record_fragment: hp_mq_bool(param('record_fragment'), false) || null,
+		kernel_tx: hp_mq_bool(param('kernel_tx'), false) || null,
+		kernel_rx: hp_mq_bool(param('kernel_rx'), false) || null
+	};
+	const ech = replace(param('ech', 'ech_config_list'), / /g, '+');
+	if (length(ech)) tls.ech = { enabled: true, config: [ ech ] };
+
+	let vhttp = lc(param('vhttp', 'transport'));
+	if (!length(vhttp) && hp_mq_bool(param('h2'), false)) vhttp = 'h2';
+	if (!(vhttp in { 'h2': 1, 'h3': 1, 'auto': 1 })) vhttp = null;
+
+	const scanner = {
+		enabled: hp_mq_bool(param('scanner', 'scan'), true),
+		count: hp_mq_int(param('scan_count')),
+		concurrency: hp_mq_int(param('scan_concurrency')),
+		max_rtt: hp_mq_dur(param('max_rtt', 'scan_max_rtt')),
+		timeout: hp_mq_dur(param('scan_timeout'))
+	};
+	const server_name = param('sni', 'masque_sni', 'server_name');
+	const common = {
+		use_ipv6: hp_mq_bool(param('ipv6', 'use_ipv6', 'masque_ipv6'), false) || null,
+		udp_keepalive_period: hp_mq_dur(param('udp_keepalive_period', 'keepalive', 'keep_alive_period')),
+		udp_initial_packet_size: hp_mq_int(param('udp_initial_packet_size')),
+		reconnect_delay: hp_mq_dur(param('reconnect_delay')),
+		vhttp: vhttp,
+		server_name: server_name
+	};
+
+	let is_warp = !length(server_name) || hp_mq_is_warp_host(server_name);
+	for (let e in [ device.endpoint_v4, device.endpoint_v6, device.endpoint_h2_v4, device.endpoint_h2_v6 ])
+		if (length(e) && hp_mq_is_warp_host(e)) is_warp = true;
+
+	let out;
+	if (is_warp) {
+		/* WARP 的 MASQUE：warp 端点 mode=masque（能自动注册/更换设备） */
+		out = {
+			type: 'warp', tag: tag || name || 'MASQUE',
+			unique_identifier: length(id) ? id : null,
+			mode: 'masque',
+			mtu: hp_mq_int(param('mtu')) || 1280,
+			udp_timeout: hp_mq_dur(param('udp_timeout')),
+			scanner: scanner,
+			profile: { license: device.license },
+			masque: { enabled: true, tls: tls, use_ipv6: common.use_ipv6, udp_keepalive_period: common.udp_keepalive_period,
+			          udp_initial_packet_size: common.udp_initial_packet_size, reconnect_delay: common.reconnect_delay,
+			          vhttp: common.vhttp, server_name: common.server_name }
+		};
+		if (length(device.private_key))
+			out.masque.device = device;
+		else if (!scanner.enabled) {
+			for (let e in [ device.endpoint_v4, device.endpoint_v6, device.endpoint_h2_v4, device.endpoint_h2_v6 ]) {
+				if (!length(e)) continue;
+				let mm = match(e, /^\[?([^\]]+?)\]?:([0-9]+)$/);
+				if (mm && !(hp_mq_is6(e) && substr(e, 0, 1) !== '[')) { out.server = mm[1]; out.server_port = +mm[2]; }
+				else { out.server = replace(e, /^\[|\]$/g, ''); out.server_port = 443; }
+				break;
+			}
+		}
+	} else {
+		if (!length(device.private_key)) {
+			warn('homeproxy: masque link to a non-WARP server has no device key, ignoring it.\n');
+			return null;
+		}
+		out = { type: 'masque', tag: tag || name || 'MASQUE', device: device, tls: tls,
+		        udp_timeout: hp_mq_dur(param('udp_timeout')), mtu: hp_mq_int(param('mtu')),
+		        unique_identifier: length(id) ? id : null, scanner: scanner };
+		for (let k in common) out[k] = common[k];
+	}
+	return hp_mq_clean(out);
+}
+
+/* 兼容旧版 HP_MASQUE_SUPPORT 的结构化字段（masque_private_key / masque_peer_public_key / masque_sni …）：拼成 masque:// 链接再统一转换 */
+function hp_mq_fields_link(node) {
+	const esc = (v) => replace(replace(replace(replace(replace(replace('' + v, '%', '%25'), '&', '%26'), '#', '%23'), '=', '%3D'), '?', '%3F'), ' ', '%20');
+	const host = node.address || '';
+	const q = [ 'key=' + esc(node.masque_private_key), 'scanner=0' ];
+	const add = (k, v) => { if (v != null && length('' + v)) push(q, k + '=' + esc(v)); };
+	add('peer', node.masque_peer_public_key);
+	add('addr', node.masque_ipv4);
+	add('addr6', node.masque_ipv6);
+	add('sni', node.masque_sni);
+	add('vhttp', node.masque_vhttp);
+	add('mtu', node.masque_mtu);
+	if (node.masque_insecure === '1') add('insecure', '1');
+	return 'masque://' + (hp_mq_is6(host) ? '[' + host + ']' : host) + ':' + (node.port || '443') + '?' + join('&', q);
+}
+
+/* 节点 → 出站/端点对象；masque_json 原样透传（订阅里的 sing-box JSON），masque_link 现场转换 */
+function hp_masque_node(node, tag) {
+	let obj = null;
+	if (length(node.masque_json)) {
+		try { obj = json(node.masque_json); } catch (e) { obj = null; }
+		if (type(obj) !== 'object') {
+			warn(`homeproxy: node ${node['.name']} has an invalid MASQUE JSON, ignoring it.\n`);
+			return null;
+		}
+	} else if (length(node.masque_link))
+		obj = hp_masque_link(node.masque_link, tag);
+	else if (length(node.masque_private_key))
+		obj = hp_masque_link(hp_mq_fields_link(node), tag);
+	if (type(obj) !== 'object') {
+		/* 无效节点：给一个连不通的出站，流量失败而不是绕过代理直连 */
+		warn(`homeproxy: MASQUE node ${node['.name']} could not be converted, it will not pass traffic.\n`);
+		return { type: 'socks', tag: tag, server: '127.0.0.1', server_port: 9 };
+	}
+	obj.tag = tag;
+	if (obj.detour === '') delete obj.detour;
+	if (obj.routing_mark == null && length(self_mark))
+		obj.routing_mark = int(self_mark);
+	return obj;
+}
+
+function hp_node_is_endpoint(node) {
+	if (type(node) !== 'object') return false;
+	if (node.type === 'wireguard') return true;
+	if (node.type !== 'masque') return false;
+	const o = hp_masque_node(node, 'probe');
+	/* 只看类型，不改动 node */
+	return (type(o) === 'object' && hp_mq_endpoint_types[o.type]) ? true : false;
+}
+/* HP MASQUE helper end */
+__HP_MASQUE_HELPER__
+  cat > "$WORK/masque-subparse.uc" <<'__HP_MASQUE_SUBPARSE__'
+/* HP MASQUE subscription start */
+const hp_mq_sub_types = { 'masque': true, 'warp': true, 'masque-client': true };
+function hp_masque_from_link(link) {
+	let name = '';
+	const h = index(link, '#');
+	if (h >= 0) name = urldecode(replace(substr(link, h + 1), /\+/g, ' '));
+	let body = split(split(substr(link, 9), '#')[0], '?')[0];
+	const at = rindex(body, '@');
+	if (at >= 0) body = substr(body, at + 1);
+	body = replace(body, /\/+$/, '');
+	let m = match(body, /^\[([^\]]+)\](:([0-9]+))?$/) || match(body, /^([^:\/]+)(:([0-9]+))?$/);
+	return {
+		label: length(name) ? name : (m ? m[1] : 'MASQUE'),
+		type: 'masque',
+		address: m ? m[1] : null,
+		port: (m && m[3]) ? m[3] : '443',
+		masque_link: link
+	};
+}
+function hp_masque_from_object(o) {
+	let c = {};
+	for (let k in o)
+		if (k !== 'nodetype' && k !== 'hp_label') c[k] = o[k];
+	const dev = (type(c.masque) === 'object' && type(c.masque.device) === 'object') ? c.masque.device :
+		((type(c.device) === 'object') ? c.device : {});
+	let addr = c.server, port = c.server_port;
+	if (!addr) {
+		const e = dev.endpoint_v4 || dev.endpoint_v6 || '';
+		const m = match(e, /^\[?([^\]]*?)\]?:([0-9]+)$/);
+		if (m) { addr = m[1]; port = m[2]; }
+		else if (length(e)) addr = e;
+	}
+	return {
+		label: o.hp_label || c.tag || 'MASQUE',
+		type: 'masque',
+		address: addr || null,
+		port: port ? ('' + port) : '443',
+		masque_json: sprintf('%J', c)
+	};
+}
+/* Xray 格式的 MASQUE 出站 → 等价 masque:// 链接（生成配置时再转成 hiddify-core 的 warp/masque） */
+function hp_mq_from_xray(o) {
+	if (type(o) !== 'object' || o.protocol !== 'masque') return null;
+	const st = (type(o.settings) === 'object') ? o.settings : {};
+	const ss = (type(o.streamSettings) === 'object') ? o.streamSettings : {};
+	const ms = (type(ss.masqueSettings) === 'object') ? ss.masqueSettings : {};
+	const w = (type(ms.warp) === 'object') ? ms.warp : ms;
+	const tls = (type(ss.tlsSettings) === 'object') ? ss.tlsSettings : {};
+	let host = st.address || st.server || '', port = st.port || st.server_port || 443;
+	if (type(st.servers) === 'array' && type(st.servers[0]) === 'object') {
+		host = host || st.servers[0].address;
+		port = st.servers[0].port || port;
+	}
+	if (!length(host)) return null;
+	const enc = (v) => urlencode('' + v);
+	let q = [];
+	const pk = w.privateKey || w.private_key || w.secretKey;
+	if (length(pk)) push(q, 'privateKey=' + enc(pk));
+	const pub = w.publicKey || w.public_key || w.peerPublicKey;
+	if (length(pub)) push(q, 'publicKey=' + enc(pub));
+	let addrs = w.address || w.addresses || w.localAddress;
+	if (type(addrs) === 'string') addrs = split(addrs, ',');
+	if (type(addrs) === 'array' && length(addrs)) push(q, 'ip=' + enc(join(',', addrs)));
+	if (length(w.id || w.deviceId)) push(q, 'id_hint=' + enc(w.id || w.deviceId));
+	if (length(w.license)) push(q, 'license=' + enc(w.license));
+	let sni = tls.serverName || tls.server_name || '';
+	sni = replace(sni, /^\[([^\]]+)\]\(.*\)$/, '$1');
+	if (length(sni)) push(q, 'sni=' + enc(sni));
+	const alpn = (type(tls.alpn) === 'array') ? tls.alpn : [];
+	if (length(alpn) === 1 && (alpn[0] === 'h3' || alpn[0] === 'h2')) push(q, 'transport=' + alpn[0]);
+	if (tls.allowInsecure === true || tls.insecure === true) push(q, 'insecure=1');
+	if (length(tls.pinnedPeerCertificatePublicKeySha256 || tls.pinnedPeerPublicKeySha256))
+		push(q, 'pin=' + enc(tls.pinnedPeerCertificatePublicKeySha256 || tls.pinnedPeerPublicKeySha256));
+	if (w.mtu || ms.mtu) push(q, 'mtu=' + enc(w.mtu || ms.mtu));
+	push(q, 'scanner=0');
+	if (w.keepAlive || ms.keepAlive) push(q, 'keepalive=' + enc(w.keepAlive || ms.keepAlive));
+	const h = (index(host, ':') >= 0 && substr(host, 0, 1) !== '[') ? ('[' + host + ']') : host;
+	return 'masque://' + h + ':' + port + '?' + join('&', q) + '#' + enc(o.tag || ('MASQUE ' + host + ':' + port));
+}
+/* Throne / NekoBox 风格的 sing-box masque 端点（private_key/peer_public_key/http_version 写在顶层）→ masque:// 链接 */
+function hp_mq_from_throne(o) {
+	if (type(o) !== 'object' || o.type !== 'masque' || type(o.device) === 'object') return null;
+	if (!length(o.server) || !(length(o.private_key) || length(o.peer_public_key))) return null;
+	const enc = (v) => urlencode('' + v);
+	let q = [];
+	if (length(o.private_key)) push(q, 'privateKey=' + enc(o.private_key));
+	if (length(o.peer_public_key)) push(q, 'publicKey=' + enc(o.peer_public_key));
+	let addrs = o.address || o.local_address;
+	if (type(addrs) === 'string') addrs = split(addrs, ',');
+	if (type(addrs) === 'array' && length(addrs)) push(q, 'ip=' + enc(join(',', addrs)));
+	const tls = (type(o.tls) === 'object') ? o.tls : {};
+	if (length(tls.server_name)) push(q, 'sni=' + enc(tls.server_name));
+	if (tls.insecure === true) push(q, 'insecure=1');
+	const hv = '' + (o.http_version ?? '');
+	push(q, 'transport=' + ((hv === '2' || lc(hv) === 'h2') ? 'h2' : 'h3'));
+	if (o.mtu) push(q, 'mtu=' + enc(o.mtu));
+	/* 订阅给的是指定 IP:端口，关掉端点扫描，保证每个节点真的走自己的端点 */
+	push(q, 'scanner=0');
+	if (o.udp_keepalive_period || o.keepalive) push(q, 'keepalive=' + enc(o.udp_keepalive_period || o.keepalive));
+	const host = o.server, port = o.server_port || 443;
+	const h = (index(host, ':') >= 0 && substr(host, 0, 1) !== '[') ? ('[' + host + ']') : host;
+	return 'masque://' + h + ':' + port + '?' + join('&', q) + '#' + enc(o.tag || ('MASQUE ' + host + ':' + port));
+}
+/* JSON 订阅：完整配置（outbounds/endpoints）或配置数组里挑出 MASQUE/WARP 对象 */
+function hp_mq_expand(parsed, nodes) {
+	let out = [];
+	const take = function(item, prefix) {
+		const xl = hp_mq_from_xray(item) || hp_mq_from_throne(item);
+		if (xl) {
+			push(out, { nodetype: 'hp_masque_link', link: xl, hp_label: (length(prefix) ? prefix + ' ' : '') + (item.tag || '') });
+			return true;
+		}
+		if (type(item) === 'object' && hp_mq_sub_types[item.type]) {
+			item.nodetype = 'hp_singbox';
+			if (length(prefix) && length(item.tag)) item.hp_label = prefix + ' ' + item.tag;
+			else if (length(prefix)) item.hp_label = prefix;
+			push(out, item);
+			return true;
+		}
+		return false;
+	};
+	const from_config = function(cfg, prefix) {
+		let n = 0;
+		for (let list in [ cfg.outbounds, cfg.endpoints ])
+			if (type(list) === 'array')
+				for (let item in list)
+					if (take(item, prefix)) n++;
+		return n;
+	};
+	if (type(parsed) === 'object')
+		from_config(parsed, null);
+	else if (type(parsed) === 'array') {
+		for (let item in parsed) {
+			if (type(item) !== 'object') continue;
+			if (!take(item, null) && (type(item.outbounds) === 'array' || type(item.endpoints) === 'array'))
+				from_config(item, item.remarks || item.tag || null);
+		}
+	}
+	if (!length(out)) return nodes;
+	let rest = [];
+	for (let n in nodes)
+		if (!(type(n) === 'object' && (n.nodetype === 'hp_singbox' || n.nodetype === 'hp_masque_link')))
+			if (!(type(n) === 'object' && (type(n.outbounds) === 'array' || hp_mq_sub_types[n.type] || n.protocol === 'masque')))
+				push(rest, n);
+	for (let n in out) push(rest, n);
+	return rest;
+}
+/* HP MASQUE subscription end */
+__HP_MASQUE_SUBPARSE__
+  cat > "$WORK/masque-gen-hook.txt" <<'__HP_MASQUE_HOOK__'
+	/* HP MASQUE hook */
+	if (type(node) === 'object' && node.type === 'masque')
+		return hp_masque_node(node, node_out_tag(node['.name']));
+__HP_MASQUE_HOOK__
+  cat > "$WORK/masque-ui-options.js" <<'__HP_MASQUE_UI__'
+	/* HP MASQUE options */
+	o = s.option(form.TextValue, 'masque_link', _('MASQUE 链接'),
+		_('masque:// 分享链接（与下方 JSON 二选一）。WARP 的 MASQUE 会生成 warp 端点（mode=masque，可自动注册设备）；自建 MASQUE 服务器需要链接里带设备私钥。'));
+	o.depends('type', 'masque');
+	o.rows = 3;
+	o.monospace = true;
+	o.modalonly = true;
+	o.validate = function(section_id, value) {
+		if (!value) return true;
+		return /^masque:\/\//i.test(value.trim()) ? true : _('需要以 masque:// 开头');
+	};
+
+	o = s.option(form.TextValue, 'masque_json', _('MASQUE 出站 JSON'),
+		_('hiddify-core 的 masque 出站 / warp 端点 / masque-client 端点 JSON，订阅导入时自动填写；tag 会自动替换，可留空改用上面的链接。'));
+	o.depends('type', 'masque');
+	o.rows = 8;
+	o.monospace = true;
+	o.modalonly = true;
+	o.validate = function(section_id, value) {
+		if (!value) {
+			const link = this.section.formvalue(section_id, 'masque_link');
+			if (link && link.trim()) return true;
+			let pk = null;
+			try { pk = this.section.formvalue(section_id, 'masque_private_key'); } catch (e) { pk = null; }
+			return (pk && String(pk).trim()) ? true : _('请填写 MASQUE 链接或 JSON 其中之一');
+		}
+		try {
+			const j = JSON.parse(value);
+			return (j && typeof j === 'object' && !Array.isArray(j) && j.type) ? true : _('需要一个带 type 字段的 JSON 对象');
+		} catch (e) {
+			return _('JSON 格式错误：') + e.message;
+		}
+	};
+__HP_MASQUE_UI__
+  cat > "$WORK/masque-ui-share.js" <<'__HP_MASQUE_SHARE__'
+	/* HP MASQUE share link */
+	if (typeof uri === 'string' && /^masque:\/\//i.test(uri.trim())) {
+		const link = uri.trim();
+		let name = '', body = link.slice(9);
+		const hi = body.indexOf('#');
+		if (hi >= 0) {
+			try { name = decodeURIComponent(body.slice(hi + 1).replace(/\+/g, ' ')); } catch (e) { name = body.slice(hi + 1); }
+			body = body.slice(0, hi);
+		}
+		body = body.split('?')[0].replace(/\/+$/, '');
+		if (body.lastIndexOf('@') >= 0) body = body.slice(body.lastIndexOf('@') + 1);
+		const m = body.match(/^\[([^\]]+)\](?::(\d+))?$/) || body.match(/^([^:\/]+)(?::(\d+))?$/);
+		return {
+			label: name || (m ? m[1] : 'MASQUE'),
+			type: 'masque',
+			address: m ? m[1] : null,
+			port: (m && m[2]) ? m[2] : '443',
+			masque_link: link
+		};
+	}
+__HP_MASQUE_SHARE__
+  printf '%s\n' "	if (type(uri) === 'string' && match(trim(uri), /^masque:\/\//i))" "		return hp_masque_from_link(trim(uri));" > "$WORK/masque-parse-string.txt"
+  printf '%s\n' "		else if (uri.nodetype === 'hp_singbox') {" "			config = hp_masque_from_object(uri);" "		}" "		else if (uri.nodetype === 'hp_masque_link') {" "			config = hp_masque_from_link(uri.link);" "			if (length(uri.hp_label)) config.label = uri.hp_label;" "		}" > "$WORK/masque-parse-object.txt"
+  printf '%s\n' "		/* HP MASQUE json */" "		nodes = hp_mq_expand(parsed_ok ? parsed : null, nodes);" > "$WORK/masque-expand.txt"
+
+  # 兼容：原版锚点，或旧版 HP_MASQUE_SUPPORT 已改写过的锚点（"|| X.type === 'masque'"），二者任一匹配即可
+  mq_rep() { replace_once "$1" "$2" "$4" 2>/dev/null || replace_once "$1" "$3" "$4"; }
+  # 按正则插入片段文件（兼容压缩/未压缩的 LuCI JS）：mq_ins FILE before|after ERE SNIPPET
+  mq_ins() {
+    _t="$WORK/mq-ins.$$"
+    awk -v mode="$2" -v pattern="$3" -v snippet="$4" '
+      {
+        if (!done && match($0, pattern)) {
+          cut = (mode == "after") ? RSTART + RLENGTH : RSTART
+          pre = substr($0, 1, cut - 1); rest = substr($0, cut)
+          if (length(pre)) print pre
+          while ((getline line < snippet) > 0) print line
+          close(snippet)
+          if (length(rest)) print rest
+          done = 1
+        } else print
+      }
+      END { if (!done) exit 48 }' "$1" > "$_t" || { rm -f "$_t"; return 1; }
+    cat "$_t" > "$1"; rm -f "$_t"
+  }
+  G="$WORK/generate_client.uc"; U="$WORK/update_subscriptions.uc"; N="$WORK/node.js"
+  if ! grep -Fq 'HP MASQUE helper start' "$G"; then
+    insert_before_file "$G" 'function generate_endpoint(node) {' "$WORK/masque-helper.uc" || fail 'MASQUE：生成器插入锚点不匹配'
+    insert_after_file "$G" 'function generate_endpoint(node) {' "$WORK/masque-gen-hook.txt" || fail 'MASQUE：端点生成锚点不匹配'
+    insert_after_file "$G" 'function generate_outbound(node) {' "$WORK/masque-gen-hook.txt" || fail 'MASQUE：出站生成锚点不匹配'
+    mq_rep "$G" "if (main_node_cfg.type === 'wireguard') {" "if (main_node_cfg.type === 'wireguard' || main_node_cfg.type === 'masque') {" "if (hp_node_is_endpoint(main_node_cfg)) {" || fail 'MASQUE：主节点端点判断锚点不匹配'
+    mq_rep "$G" "if (group_node.type === 'wireguard') {" "if (group_node.type === 'wireguard' || group_node.type === 'masque') {" "if (hp_node_is_endpoint(group_node)) {" || fail 'MASQUE：节点组端点判断锚点不匹配'
+    mq_rep "$G" "if (cfg.type === 'wireguard')" "if (cfg.type === 'wireguard' || cfg.type === 'masque')" "if (hp_node_is_endpoint(cfg))" || fail 'MASQUE：分流节点端点判断锚点不匹配'
+  fi
+  if ! grep -Fq 'HP MASQUE subscription start' "$U"; then
+    insert_before_file "$U" 'function parse_uri(uri) {' "$WORK/masque-subparse.uc" || fail 'MASQUE：订阅解析插入锚点不匹配'
+    insert_after_file "$U" 'function parse_uri(uri) {' "$WORK/masque-parse-string.txt" || fail 'MASQUE：订阅链接解析锚点不匹配'
+    insert_before_file "$U" "		else if (uri.v == '2') {" "$WORK/masque-parse-object.txt" || fail 'MASQUE：订阅 JSON 对象解析锚点不匹配'
+    insert_before_file "$U" '/* SIP008 JSON entries need a marker understood by parse_uri(). */' "$WORK/masque-expand.txt" || fail 'MASQUE：订阅 JSON 展开锚点不匹配'
+    replace_once "$U" "hp_core_value(config.hysteria_obfs_password)" "hp_core_value(config.hysteria_obfs_password), hp_core_value(config.masque_link), hp_core_value(config.masque_json)" || fail 'MASQUE：去重指纹锚点不匹配'
+    replace_once "$U" "(vless|vmess|trojan|ss|shadowsocks|" "(masque|vless|vmess|trojan|ss|shadowsocks|" || fail 'MASQUE：订阅链接识别锚点不匹配'
+  fi
+  if ! grep -Fq 'HP MASQUE options' "$N"; then
+    if ! grep -Fq "o.value('masque'" "$N"; then
+      printf '%s\n' "o.value('masque', 'MASQUE');" > "$WORK/masque-ui-value.js"
+      mq_ins "$N" before "o[.]value[(][[:space:]]*'vless',[[:space:]]*_[(]'VLESS'[)][)];" "$WORK/masque-ui-value.js" || fail 'MASQUE：节点类型锚点不匹配'
+    fi
+    mq_ins "$N" before "o[[:space:]]*=[[:space:]]*s[.]option[(][[:space:]]*form[.]Value,[[:space:]]*'address',[[:space:]]*_[(]'Address'[)][)];" "$WORK/masque-ui-options.js" || fail 'MASQUE：节点选项锚点不匹配'
+    sed -i -E "s#o\.depends\(\{[[:space:]]*'type':[[:space:]]*'direct',[[:space:]]*'!reverse':[[:space:]]*true[[:space:]]*\}\);#o.depends({'type': /^(direct|masque)\$/, '!reverse': true});#g" "$N" || fail 'MASQUE：地址/端口依赖替换失败'
+    mq_ins "$N" after "function parseShareLink[(][[:space:]]*uri,[[:space:]]*features[[:space:]]*[)][[:space:]]*[{]" "$WORK/masque-ui-share.js" || say '警告：MASQUE 节点页“导入分享链接”入口未找到，masque:// 请用订阅导入'
+  fi
+  grep -Fq 'hp_node_is_endpoint(main_node_cfg)' "$G" || fail 'MASQUE：生成器校验失败'
+  grep -Fq 'hp_mq_expand(parsed_ok ? parsed : null, nodes)' "$U" || fail 'MASQUE：订阅解析校验失败'
+  grep -Fq "o.value('masque'" "$N" || fail 'MASQUE：节点页校验失败'
+  say 'MASQUE：订阅/导入识别（masque://、Xray、Throne/sing-box JSON）+ 生成 masque 出站 / warp 端点 [已接入]'
+}
+
 subscription_layer_extend() {
   if [ -d /var/run/homeproxy/subscription-update.lock ] || [ -d /var/run/homeproxy/subscription-update.worker.lock ] || [ -s /var/run/homeproxy/subscription-update.queue ]; then
-    # HP_STALE_QUEUE_HEAL: a lock/queue without any live updater process is stale (it blocks every later update forever).
-    if ps w 2>/dev/null | grep -E 'subscription_update_worker\.sh|update_subscription_one\.sh|update_subscriptions\.uc' | grep -v grep >/dev/null 2>&1; then
-      fail '订阅更新任务正在运行；等它结束（或执行：kill $(ps w | grep -E "subscription_update_worker|update_subscription_one|update_subscriptions.uc" | grep -v grep | awk "{print \$1}")）后再安装'
-    fi
-    say '发现残留的订阅更新锁/队列（没有任何更新进程在运行），已自动清理'
-    rm -rf /var/run/homeproxy/subscription-update.lock /var/run/homeproxy/subscription-update.worker.lock /var/run/homeproxy/subscription-update.queue.lock
-    rm -f /var/run/homeproxy/subscription-update.queue /var/run/homeproxy/subscription-update.active
-    for st in /var/run/homeproxy/subscription-update-*.status; do
-      [ -f "$st" ] || continue
-      case "$(sed -n '1p' "$st")" in queued|running) printf 'error\n上次任务异常中断，已清理；请重新点更新。\n' > "$st" ;; esac
-    done
+    fail '订阅更新任务正在运行或排队；请等队列清空后再安装维护层升级'
   fi
   cat > "$WORK/wget-result-insert.txt" <<'__HP_WGET_RESULT__'
 /* Return wget body and exit status separately; keep the original wGET API intact. */
@@ -2109,7 +2383,7 @@ export function wGETResult(url, ua, timeout) {
 		ua = 'Wget/1.21 (HomeProxy, like v2rayN)';
 	if (!timeout || int(timeout) < 1)
 		timeout = 10;
-	const output = executeCommand(`/usr/bin/wget -qO- --user-agent ${shellQuote(ua)} --timeout=${int(timeout)} --tries=1 ${shellQuote(url)}`);
+	const output = executeCommand(`/usr/bin/wget -qO- --user-agent ${shellQuote(ua)} --timeout=${int(timeout)} ${shellQuote(url)}`);
 	if (!output)
 		return { content: null, error: 'wget execution failed' };
 	if (output.exitcode !== 0)
@@ -2137,7 +2411,7 @@ function fetch_via_local_proxy(url, ua) {
 				return { content: trim(output.stdout), error: null };
 		}
 	} else {
-		output = executeCommand(`http_proxy=http://127.0.0.1:5330 https_proxy=http://127.0.0.1:5330 /usr/bin/wget -qO- --user-agent ${agent} --timeout=30 --tries=1 ${target}`);
+		output = executeCommand(`http_proxy=http://127.0.0.1:5330 https_proxy=http://127.0.0.1:5330 /usr/bin/wget -qO- --user-agent ${agent} --timeout=30 ${target}`);
 		if (output && output.exitcode === 0 && !output.binary && !isEmpty(output.stdout))
 			return { content: trim(output.stdout), error: null };
 	}
@@ -2275,17 +2549,6 @@ __HP_NODE_DIFF__
     insert_before_file "$WORK/homeproxy.uc" '/* Utilities end */' "$WORK/wget-result-insert.txt" || fail 'homeproxy.uc 的 Utilities end 锚点不匹配'
   fi
 
-  # HP_WGET_TRIES1: GNU wget retries 20 times by default, so one unreachable subscription
-  # blocked the whole queue for ~9 minutes per attempt. One try, bounded by --timeout.
-  for HP_OLD in '--timeout=${int(timeout)} ${shellQuote(url)}' '--timeout=10 ${shellQuote(url)}'; do
-    if grep -Fq -- "$HP_OLD" "$WORK/homeproxy.uc"; then
-      HP_NEW=$(printf '%s' "$HP_OLD" | sed 's/ \${shellQuote(url)}$/ --tries=1 ${shellQuote(url)}/')
-      replace_literal_count "$WORK/homeproxy.uc" "$HP_OLD" "$HP_NEW" "$(grep -Fo -- "$HP_OLD" "$WORK/homeproxy.uc" | wc -l | tr -d ' ')" || fail 'homeproxy.uc 的 wget 重试次数替换失败'
-    fi
-  done
-  if grep -Fq -- '--timeout=30 ${target}' "$WORK/update_subscriptions.uc"; then
-    replace_once "$WORK/update_subscriptions.uc" '--timeout=30 ${target}' '--timeout=30 --tries=1 ${target}' || fail '订阅更新器代理 wget 重试次数替换失败'
-  fi
   # Extend only the imports actually used by the updater; retain its original parser and feature query.
   if grep -Fq 'wGET, decodeBase64Str, getTime, isEmpty, parseURL,' "$WORK/update_subscriptions.uc"; then
     replace_once "$WORK/update_subscriptions.uc" 'wGET, decodeBase64Str, getTime, isEmpty, parseURL,' 'wGETResult, decodeBase64Str, getTime, isEmpty, parseURL,' || fail '订阅更新器下载函数导入替换失败'
@@ -2432,7 +2695,7 @@ __HP_UPDATER_TAIL__
   fi
   # Do not force a page reload after the first queued job; later queued jobs may still be running.
   if grep -Fq 'setTimeout(() => location.reload(), 1500);' "$WORK/homeproxy-node-extras.js"; then
-    replace_once "$WORK/homeproxy-node-extras.js" 'setTimeout(() => location.reload(), 1500);' "/* reload skipped: later queued jobs may still be running */" || fail '后台更新自动刷新语句替换失败'
+    replace_once "$WORK/homeproxy-node-extras.js" 'setTimeout(() => location.reload(), 1500);' "ui.addNotification(null, E('p', '节点数据已更新；查看最新节点时请手动刷新本页。'));" || fail '后台更新自动刷新语句替换失败'
   fi
 
   # Serialized job queue: fast successive clicks on three subscriptions are queued, never reported as a false busy failure.
@@ -2449,14 +2712,8 @@ printf 'running\n' > "$STATUS"
 BEFORE_LINES=$(wc -l < "$RUN_DIR/homeproxy.log" 2>/dev/null || echo 0)
 : > "$OUT"
 if [ "$HASH" = all ]; then rm -f "$MARKER"; else printf '%s\n' "$HASH" > "$MARKER"; fi
-# HP_UPDATE_WATCHDOG: a hung fetch/restart must not block the queue forever.
-if command -v timeout >/dev/null 2>&1; then
-  timeout -k 10 900 /etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
-else
-  /etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
-fi
+/etc/homeproxy/scripts/update_subscriptions.uc >> "$OUT" 2>&1
 RC=$?
-[ "$RC" != 124 ] && [ "$RC" != 137 ] || echo "FATAL ERROR: 订阅更新超过 15 分钟，已强制终止（多半是网络/DNS 卡住）。" >> "$OUT"
 rm -f "$MARKER"
 SUMMARY=$(tail -n +$((BEFORE_LINES + 1)) "$RUN_DIR/homeproxy.log" 2>/dev/null | grep -E 'Successfully fetched|No valid node found|Failed to fetch|Adding node:|Removing node:|modified|Successfully updated|FATAL ERROR|Failed to update|Skipping duplicate endpoint|Skipping endpoint already owned' | tail -n 16)
 if [ "$RC" -eq 0 ] && ! printf '%s\n' "$SUMMARY" | grep -Eq 'FATAL ERROR|Failed to update subscriptions'; then
@@ -2469,36 +2726,87 @@ __HP_UPDATE_ONE__
 
   cat > "$WORK/subscription_update_worker.sh" <<'__HP_UPDATE_WORKER__'
 #!/bin/sh
+# HP_WORKER_V3
 RUN_DIR=/var/run/homeproxy
 QUEUE="$RUN_DIR/subscription-update.queue"
 QLOCK="$RUN_DIR/subscription-update.queue.lock"
 WLOCK="$RUN_DIR/subscription-update.worker.lock"
+PIDF="$RUN_DIR/subscription-update.worker.pid"
 ACTIVE="$RUN_DIR/subscription-update.active"
 TMP="$RUN_DIR/subscription-update.queue.tmp"
+ONE=/etc/homeproxy/scripts/update_subscription_one.sh
 mkdir -p "$RUN_DIR"
-# Exactly one worker drains the queue; queued clicks are never discarded.
-while ! mkdir "$WLOCK" 2>/dev/null; do sleep 1; done
-cleanup() { rm -f "$ACTIVE" "$TMP"; rmdir "$WLOCK" 2>/dev/null || true; }
-trap cleanup EXIT HUP INT TERM
+
+age_of() {
+  now=$(date +%s)
+  m=$(date -r "$1" +%s 2>/dev/null || echo "$now")
+  echo $((now - m))
+}
+take_qlock() {
+  while ! mkdir "$QLOCK" 2>/dev/null; do
+    if [ -d "$QLOCK" ] && [ "$(age_of "$QLOCK")" -ge 15 ]; then
+      rmdir "$QLOCK" 2>/dev/null || true
+      continue
+    fi
+    sleep 1
+  done
+}
+
+# 只允许一个 Worker：锁里记录 PID，PID 已死就回收锁。
+if ! mkdir "$WLOCK" 2>/dev/null; then
+  OLD=$(cat "$PIDF" 2>/dev/null || true)
+  if [ -n "$OLD" ] && [ -d "/proc/$OLD" ] && ! grep -q '^State:[[:space:]]*Z' "/proc/$OLD/status" 2>/dev/null &&
+     tr '\000' ' ' < "/proc/$OLD/cmdline" 2>/dev/null | grep -q 'subscription_update_worker'; then exit 0; fi
+  if [ -z "$OLD" ] && [ "$(age_of "$WLOCK")" -lt 10 ]; then exit 0; fi
+  rm -rf "$WLOCK"
+  mkdir "$WLOCK" 2>/dev/null || exit 0
+fi
+echo $$ > "$PIDF"
+cleanup() { rm -f "$ACTIVE" "$TMP"; [ "$(cat "$PIDF" 2>/dev/null)" != "$$" ] || rm -f "$PIDF"; rmdir "$WLOCK" 2>/dev/null || true; }
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
 while :; do
-  while ! mkdir "$QLOCK" 2>/dev/null; do sleep 1; done
+  take_qlock
   HASH=''
   if [ -s "$QUEUE" ]; then
     HASH=$(sed -n '1p' "$QUEUE")
     sed '1d' "$QUEUE" > "$TMP"
     mv "$TMP" "$QUEUE"
-    [ -z "$HASH" ] || printf '%s\n' "$HASH" > "$ACTIVE"
   fi
+  if [ -z "$HASH" ]; then
+    # 队列空：持有队列锁时先注销自己，再放锁，避免和新入队的请求错过。
+    rm -f "$PIDF" "$ACTIVE"
+    rmdir "$WLOCK" 2>/dev/null || true
+    rmdir "$QLOCK" 2>/dev/null || true
+    trap - EXIT
+    exit 0
+  fi
+  printf '%s\n' "$HASH" > "$ACTIVE"
   rmdir "$QLOCK" 2>/dev/null || true
-  [ -n "$HASH" ] || break
-  /etc/homeproxy/scripts/update_subscription_one.sh "$HASH"
+
+  STATUS="$RUN_DIR/subscription-update-$HASH.status"
+  if [ "$HASH" = all ]; then LIMIT=1800; else LIMIT=420; fi
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$LIMIT" /bin/sh "$ONE" "$HASH"
+    RC=$?
+  else
+    /bin/sh "$ONE" "$HASH"
+    RC=$?
+  fi
+  if [ "$RC" = 124 ] || [ "$RC" = 143 ]; then
+    printf 'error\n订阅更新超过 %s 秒仍未完成，已中止。请检查订阅地址或网络后重试。\n' "$LIMIT" > "$STATUS"
+    rm -f "$RUN_DIR/subscription-update-target"
+  elif [ "$(sed -n '1p' "$STATUS" 2>/dev/null)" = running ]; then
+    printf 'error\n订阅更新进程异常退出（返回码 %s）。\n' "$RC" > "$STATUS"
+  fi
   rm -f "$ACTIVE"
 done
 __HP_UPDATE_WORKER__
 
   cat > "$WORK/start_subscription_update.sh" <<'__HP_START_UPDATE__'
 #!/bin/sh
-# HP_WORKER_LAUNCHER_V2
+# HP_WORKER_LAUNCHER_V3
 HASH="${1:-}"
 case "$HASH" in
   all) ;;
@@ -2508,49 +2816,62 @@ RUN_DIR=/var/run/homeproxy
 QUEUE="$RUN_DIR/subscription-update.queue"
 QLOCK="$RUN_DIR/subscription-update.queue.lock"
 WLOCK="$RUN_DIR/subscription-update.worker.lock"
+PIDF="$RUN_DIR/subscription-update.worker.pid"
 ACTIVE="$RUN_DIR/subscription-update.active"
 WORKER=/etc/homeproxy/scripts/subscription_update_worker.sh
 STATUS="$RUN_DIR/subscription-update-$HASH.status"
 mkdir -p "$RUN_DIR"
 
-LOCK_TRIES=0
-while ! mkdir "$QLOCK" 2>/dev/null; do
-  LOCK_TRIES=$((LOCK_TRIES + 1))
-  if [ "$LOCK_TRIES" -ge 3 ]; then
-    printf 'error\n等待订阅队列锁超时，任务未入队。\n' > "$STATUS"
-    echo queue-lock-timeout >&2
-    exit 1
-  fi
-  sleep 1
-done
+age_of() {
+  now=$(date +%s)
+  m=$(date -r "$1" +%s 2>/dev/null || echo "$now")
+  echo $((now - m))
+}
+worker_alive() {
+  p=$(cat "$PIDF" 2>/dev/null || true)
+  [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
+  grep -q '^State:[[:space:]]*Z' "/proc/$p/status" 2>/dev/null && return 1
+  tr '\000' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'subscription_update_worker' || return 1
+  return 0
+}
+# 队列锁：请求被浏览器/rpcd 中途掐断时锁会残留，超过 15 秒视为残留直接回收。
+take_qlock() {
+  i=0
+  while ! mkdir "$QLOCK" 2>/dev/null; do
+    if [ -d "$QLOCK" ] && [ "$(age_of "$QLOCK")" -ge 15 ]; then
+      rmdir "$QLOCK" 2>/dev/null || true
+      continue
+    fi
+    i=$((i + 1))
+    [ "$i" -ge 10 ] && return 1
+    sleep 1
+  done
+  return 0
+}
+
+if ! take_qlock; then
+  printf 'error\n等待订阅队列锁超时，任务未入队，请重试。\n' > "$STATUS"
+  echo queue-lock-timeout >&2
+  exit 1
+fi
 
 CURRENT=$(sed -n '1p' "$STATUS" 2>/dev/null || true)
 ACTIVE_HASH=$(cat "$ACTIVE" 2>/dev/null || true)
-if [ "$CURRENT" = running ] && [ "$ACTIVE_HASH" = "$HASH" ]; then
+if [ "$CURRENT" = running ] && [ "$ACTIVE_HASH" = "$HASH" ] && worker_alive; then
   rmdir "$QLOCK" 2>/dev/null || true
   echo running
   exit 0
 fi
-if [ "$CURRENT" = queued ] && { grep -Fxq "$HASH" "$QUEUE" 2>/dev/null || [ "$ACTIVE_HASH" = "$HASH" ]; }; then
-  rmdir "$QLOCK" 2>/dev/null || true
-  QUEUE_EXISTING=1
+if grep -Fxq "$HASH" "$QUEUE" 2>/dev/null; then
+  # 已在队列里：不重复入队（防止连点产生重复任务）
+  [ "$CURRENT" = queued ] || printf 'queued\n任务已排队，前面的订阅完成后自动执行。\n' > "$STATUS"
 else
   printf '%s\n' "$HASH" >> "$QUEUE"
   printf 'queued\n任务已排队，前面的订阅完成后自动执行。\n' > "$STATUS"
-  rmdir "$QLOCK" 2>/dev/null || true
-  QUEUE_EXISTING=0
 fi
+rmdir "$QLOCK" 2>/dev/null || true
 
-worker_running() {
-  ps w 2>/dev/null | grep -F '/etc/homeproxy/scripts/subscription_update_worker.sh' | grep -v grep >/dev/null 2>&1
-}
-
-# Reclaim a stale, empty worker lock only when no Worker process exists.
-if [ -d "$WLOCK" ] && ! worker_running; then
-  rmdir "$WLOCK" 2>/dev/null || true
-fi
-
-if [ ! -d "$WLOCK" ] && ! worker_running; then
+if ! worker_alive; then
   [ -x "$WORKER" ] || {
     printf 'error\n后台 Worker 文件不存在或不可执行。\n' > "$STATUS"
     echo worker-missing >&2
@@ -2561,32 +2882,53 @@ if [ ! -d "$WLOCK" ] && ! worker_running; then
   else
     ( trap '' HUP; exec /bin/sh "$WORKER" ) >/dev/null 2>&1 </dev/null &
   fi
-  WORKER_PID=$!
-  # Keep the CGI request short; verify the worker hand-off, not subscription completion.
-  sleep 1
-  CURRENT_AFTER=$(sed -n '1p' "$STATUS" 2>/dev/null || true)
-  if ! kill -0 "$WORKER_PID" 2>/dev/null && ! worker_running &&
-     [ ! -d "$WLOCK" ] && [ "$CURRENT_AFTER" = queued ] && [ -s "$QUEUE" ]; then
-    printf 'error\n后台 Worker 启动失败；任务仍保留在队列中。\n' > "$STATUS"
-    echo worker-start-failed >&2
-    exit 1
-  fi
 fi
-
-if [ "$QUEUE_EXISTING" = 1 ]; then
-  echo queued
-else
-  echo queued
-fi
+echo queued
 exit 0
 __HP_START_UPDATE__
 
   cat > "$WORK/subscription_update_status.sh" <<'__HP_UPDATE_STATUS__'
 #!/bin/sh
+# HP_STATUS_V3
 HASH="$1"
 case "$HASH" in all) ;; *) echo "$HASH" | grep -Eq '^[0-9a-f]{32}$' || exit 2 ;; esac
-STATUS="/var/run/homeproxy/subscription-update-$HASH.status"
-if [ -f "$STATUS" ]; then cat "$STATUS"; elif [ -d /var/run/homeproxy/subscription-update.worker.lock ]; then echo running; else echo idle; fi
+RUN_DIR=/var/run/homeproxy
+STATUS="$RUN_DIR/subscription-update-$HASH.status"
+QUEUE="$RUN_DIR/subscription-update.queue"
+PIDF="$RUN_DIR/subscription-update.worker.pid"
+WORKER=/etc/homeproxy/scripts/subscription_update_worker.sh
+age_of() {
+  now=$(date +%s)
+  m=$(date -r "$1" +%s 2>/dev/null || echo "$now")
+  echo $((now - m))
+}
+worker_alive() {
+  p=$(cat "$PIDF" 2>/dev/null || true)
+  [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
+  grep -q '^State:[[:space:]]*Z' "/proc/$p/status" 2>/dev/null && return 1
+  tr '\000' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'subscription_update_worker' || return 1
+  return 0
+}
+if [ ! -f "$STATUS" ]; then
+  if worker_alive && grep -Fxq "$HASH" "$QUEUE" 2>/dev/null; then echo queued; else echo idle; fi
+  exit 0
+fi
+S=$(sed -n '1p' "$STATUS")
+if { [ "$S" = running ] || [ "$S" = queued ]; } && ! worker_alive && [ "$(age_of "$STATUS")" -ge 8 ]; then
+  if [ "$S" = queued ] && grep -Fxq "$HASH" "$QUEUE" 2>/dev/null && [ -x "$WORKER" ]; then
+    # 排队任务没有 Worker 在跑（例如被系统结束），自动重新拉起
+    if command -v setsid >/dev/null 2>&1; then
+      setsid /bin/sh "$WORKER" >/dev/null 2>&1 </dev/null &
+    else
+      ( trap '' HUP; exec /bin/sh "$WORKER" ) >/dev/null 2>&1 </dev/null &
+    fi
+  elif [ "$S" = running ]; then
+    printf 'error\n后台更新进程已意外结束（可能被系统结束或重启了服务），请重试。\n' > "$STATUS"
+  else
+    printf 'error\n任务已不在队列中，请重新点击更新。\n' > "$STATUS"
+  fi
+fi
+cat "$STATUS"
 __HP_UPDATE_STATUS__
 
   cat > "$WORK/update_subscription_schedule.sh" <<'__HP_UPDATE_SCHEDULE__'
@@ -3164,6 +3506,12 @@ install() {
       replace_once "$WORK/$page" "'require view';" "'require view';'require homeproxy-theme';" || fail "$page 的 LuCI 主题依赖锚点不匹配"
     fi
   done
+  # 节点多时 LuCI 表单联动检查是 O(节点×选项×DOM)，挂接索引加速 + 点击/刷新后保持滚动位置。
+  for page in client.js node.js server.js status.js; do
+    if ! grep -Fq "'require homeproxy-fastdeps';" "$WORK/$page"; then
+      replace_once "$WORK/$page" "'require homeproxy-theme';" "'require homeproxy-theme';'require homeproxy-fastdeps';" || fail "$page 的加速模块锚点不匹配"
+    fi
+  done
 
   # Client page: add one self-contained dual-pane URLTest pool UI.
   if ! grep -Fq 'HP ipv4-only domain list UI' "$WORK/client.js"; then
@@ -3186,29 +3534,6 @@ install() {
   fi
   if ! grep -Fq "fs.exec_direct('/etc/homeproxy/scripts/update_subscriptions.uc')" "$WORK/node.js"; then :; else
     replace_once "$WORK/node.js" "fs.exec_direct('/etc/homeproxy/scripts/update_subscriptions.uc')" 'hpNodeExtras.startAllUpdate()' || fail 'node.js 的总订阅更新入口不匹配'
-  fi
-  # Part 4: replace the silent-failing share-link importer; tolerate duplicate / invalid subscription URLs.
-  if ! grep -Fq 'hpNodeExtras.installLinkImport(' "$WORK/node.js"; then
-    insert_before_regex "$WORK/node.js" "ss\.renderSectionAdd[[:space:]]*=[[:space:]]*function" 'hpNodeExtras.installLinkImport(ss, data[0], features, parseShareLink, hp.calcStringMD5);' || fail 'node.js 的导入分享链接接管点不匹配'
-  fi
-  if grep -Fq 'const url=new URL(suburl);' "$WORK/node.js"; then
-    replace_once "$WORK/node.js" 'const url=new URL(suburl);' 'let url;try{url=new URL(suburl);}catch(e){continue;}' || fail 'node.js 订阅 URL 容错替换失败'
-  elif grep -Fq 'const url = new URL(suburl);' "$WORK/node.js"; then
-    replace_once "$WORK/node.js" 'const url = new URL(suburl);' 'let url; try { url = new URL(suburl); } catch (e) { continue; }' || fail 'node.js 订阅 URL 容错替换失败'
-  fi
-  if grep -Fq "subinfo.push({'hash':urlhash,'title':title});" "$WORK/node.js"; then
-    replace_once "$WORK/node.js" "subinfo.push({'hash':urlhash,'title':title});" "if(!subinfo.some((i)=>i.hash===urlhash))subinfo.push({'hash':urlhash,'title':title});" || fail 'node.js 重复订阅去重替换失败'
-  elif grep -Fq "subinfo.push({ 'hash': urlhash, 'title': title });" "$WORK/node.js"; then
-    replace_once "$WORK/node.js" "subinfo.push({ 'hash': urlhash, 'title': title });" "if (!subinfo.some((i) => i.hash === urlhash)) subinfo.push({ 'hash': urlhash, 'title': title });" || fail 'node.js 重复订阅去重替换失败'
-  fi
-  # Update-all failure: the toast already shows the error; map.reset() re-rendered every grid (page freeze).
-  HP_ALL_RELOAD_OLD="hpNodeExtras.startAllUpdate().then((res)=>{return location.reload();})"
-  if grep -Fq -- "$HP_ALL_RELOAD_OLD" "$WORK/node.js"; then
-    replace_once "$WORK/node.js" "$HP_ALL_RELOAD_OLD" "hpNodeExtras.startAllUpdate().then((res)=>{})" || fail 'node.js 更新全部订阅后的刷新替换失败'
-  fi
-  HP_ALL_CATCH_OLD="catch((err)=>{ui.addNotification(null,E('p',_('An error occurred during updating subscriptions: %s').format(err)));return this.map.reset();});"
-  if grep -Fq -- "$HP_ALL_CATCH_OLD" "$WORK/node.js"; then
-    replace_once "$WORK/node.js" "$HP_ALL_CATCH_OLD" "catch((err)=>{console.error('[homeproxy-ui] update all',err);});" || fail 'node.js 更新全部订阅的错误处理替换失败'
   fi
   if ! grep -Fq 'hpNodeExtras.attach(root, data[0], m);' "$WORK/node.js"; then
     replace_once "$WORK/node.js" 'return m.render();' 'return m.render().then((root) => { hpNodeExtras.attach(root, data[0], m); return root; });' || fail 'node.js 的页面 render 锚点不匹配'
@@ -3290,364 +3615,22 @@ install() {
   fi
 
   subscription_layer_extend
+  masque_layer_extend
   # Preflight all patched files before replacing any live source.
   grep -Fq "'require homeproxy-theme';" "$WORK/client.js" || fail 'client.js 主题依赖校验失败'
   grep -Fq "'require homeproxy-theme';" "$WORK/node.js" || fail 'node.js 主题依赖校验失败'
   grep -Fq "'require homeproxy-theme';" "$WORK/server.js" || fail 'server.js 主题依赖校验失败'
   grep -Fq "'require homeproxy-theme';" "$WORK/status.js" || fail 'status.js 主题依赖校验失败'
+  grep -Fq "'require homeproxy-fastdeps';" "$WORK/node.js" || fail 'node.js 加速模块校验失败'
   grep -Fq 'hpUrltestSelector.attach(node, data[0], m, proxy_nodes, hp.calcStringMD5)' "$WORK/client.js" || fail 'client.js 校验失败'
   grep -Fq 'hpNodeExtras.addSubscriptionControls(s, subinfo);' "$WORK/node.js" || fail 'node.js 订阅控件校验失败'
   grep -Fq 'hpNodeExtras.attach(root, data[0], m);' "$WORK/node.js" || fail 'node.js 批量节点控件校验失败'
-  grep -Fq 'hpNodeExtras.installLinkImport(' "$WORK/node.js" || fail 'node.js 导入分享链接接管校验失败'
   grep -Fq 'hp_selector_enabled' "$WORK/generate_client.uc" || fail '生成器抽样逻辑校验失败'
   grep -Fq 'HP ipv4-only DNS rules' "$WORK/generate_client.uc" || fail '生成器代理 IPv4 域名规则校验失败'
   grep -Fq 'HP ipv4-only route rules' "$WORK/generate_client.uc" || fail '生成器直连 IPv4 域名规则校验失败'
   [ "$(grep -Fc 'proxy_ipv4_domain_list' "$WORK/luci.homeproxy")" -ge 2 ] || fail 'RPC 代理 IPv4 域名白名单校验失败'
   grep -Fq 'all_subscription_urls' "$WORK/update_subscriptions.uc" || fail '单订阅更新过滤校验失败'
   grep -Fq 'update_subscriptions.uc' "$WORK/update_crond.sh" && fail '全局定时任务仍会更新全部订阅，拒绝安装'
-
-  # HP_CORE_FEATURES_CACHE: core_get_features ran `hiddify-core version` inside rpcd on every
-  # client/node page load. With the ~100 MB binary on squashfs this blocks the single-threaded
-  # rpcd for tens of seconds, so LuCI requests die (XHR aborted / ERR_INCOMPLETE_CHUNKED_ENCODING).
-  # Serve a cached result keyed by the binary's size/mtime; refresh it in the background.
-  cat > "$WORK/core_version_cached.sh" <<'__HP_CORE_VERSION_CACHED__'
-#!/bin/sh
-PROG=/usr/bin/hiddify-core
-C=/etc/homeproxy/.core-version.cache
-L=/var/run/homeproxy/core-version.lock
-K=$(ls -lL "$PROG" 2>/dev/null | awk '{print $5"-"$6"-"$7"-"$8}')
-if [ -s "$C" ] && [ "$(sed -n 1p "$C")" = "key $K" ]; then
-  sed 1d "$C"
-  exit 0
-fi
-mkdir -p /var/run/homeproxy
-[ -d "$L" ] && [ -n "$(find "$L" -maxdepth 0 -mmin +10 2>/dev/null)" ] && rmdir "$L" 2>/dev/null
-if [ -x "$PROG" ] && mkdir "$L" 2>/dev/null; then
-  ( "$PROG" version > "$C.tmp" 2>/dev/null && grep -q 'version' "$C.tmp" &&
-      { echo "key $K"; cat "$C.tmp"; } > "$C.new" && mv "$C.new" "$C"
-    rm -f "$C.tmp" "$C.new"; rmdir "$L" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
-fi
-[ "${1:-}" = wait ] && { while [ -d "$L" ]; do sleep 1; done; [ -s "$C" ] && sed 1d "$C"; exit 0; }
-# A stale result (older binary) is better than blocking rpcd.
-[ -s "$C" ] && sed 1d "$C"
-exit 0
-__HP_CORE_VERSION_CACHED__
-  HP_FEAT_OLD='const fd = popen(`${PROG} version`);'
-  HP_FEAT_NEW="const fd = popen('/etc/homeproxy/scripts/core_version_cached.sh');"
-  if grep -Fq -- "$HP_FEAT_OLD" "$WORK/luci.homeproxy"; then
-    replace_once "$WORK/luci.homeproxy" "$HP_FEAT_OLD" "$HP_FEAT_NEW" || fail 'luci.homeproxy 核心特性缓存补丁失败'
-  fi
-  grep -Fq "$HP_FEAT_NEW" "$WORK/luci.homeproxy" || say '警告：luci.homeproxy 未找到 core_get_features 的 hiddify-core version 调用，跳过缓存补丁'
-  cp "$WORK/core_version_cached.sh" "$HP_SCRIPT/core_version_cached.sh"
-  chmod 0755 "$HP_SCRIPT/core_version_cached.sh"
-  # Pre-warm in the background (also runs at every boot via the layer's init script).
-  "$HP_SCRIPT/core_version_cached.sh" >/dev/null 2>&1 &
-
-  # HP_MASQUE_SUPPORT: WARP MASQUE client nodes. hiddify-core is built with_masque, but HomeProxy
-  # could neither read MASQUE subscriptions (Xray JSON outbounds / masque:// links) nor generate
-  # them. Nodes become type "masque" and are emitted as hiddify `warp` endpoints in mode masque
-  # with the subscription's enrolled device (same mapping as hiddify's ray2sing).
-
-  cat > "$WORK/masque-sub-helpers.txt" <<'__HP_MASQUE_SUB_HELPERS__'
-/* HP_MASQUE_SUPPORT: WARP MASQUE nodes from Xray JSON outbounds and masque:// links. */
-function hp_masque_key(v) {
-	return isEmpty(v) ? null : replace(trim(v), / /g, '+');
-}
-
-function hp_masque_addrs(list, cfg) {
-	if (type(list) !== 'array')
-		list = split(list || '', /[ ,]+/);
-	for (let a in list) {
-		a = trim(split(trim(a || ''), '/')[0] || '');
-		if (!length(a))
-			continue;
-		if (index(a, ':') >= 0) {
-			if (!cfg.masque_ipv6)
-				cfg.masque_ipv6 = a;
-		} else if (!cfg.masque_ipv4)
-			cfg.masque_ipv4 = a;
-	}
-}
-
-function hp_masque_vhttp(v) {
-	v = lc(v || '');
-	return (v in [ 'h2', 'h3', 'auto' ]) ? v : null;
-}
-
-function hp_parse_masque_xray(o) {
-	const s = o.settings || {}, ss = o.streamSettings || {};
-	const ms = ss.masqueSettings || {};
-	const w = ms.warp || ms;
-	const t = ss.tlsSettings || {};
-	const alpn = (type(t.alpn) === 'array') ? t.alpn[0] : t.alpn;
-	const cfg = {
-		label: o.tag,
-		type: 'masque',
-		address: s.address,
-		port: s.port ? sprintf('%d', s.port) : '443',
-		masque_private_key: hp_masque_key(w.privateKey || w.private_key),
-		masque_peer_public_key: hp_masque_key(w.publicKey || w.peerPublicKey || w.endpoint_public_key),
-		masque_sni: t.serverName || null,
-		masque_vhttp: hp_masque_vhttp(alpn),
-		masque_insecure: (t.allowInsecure === true) ? '1' : null,
-		masque_mtu: (w.mtu || ms.mtu) ? sprintf('%d', w.mtu || ms.mtu) : null
-	};
-	hp_masque_addrs(w.address, cfg);
-	return cfg;
-}
-
-/*
- * masque://<key>@host:port?transport=h3&address=...           (MahsaNG)
- * masque://host:port?privateKey=&publicKey=&ip=&sni=           (most converters)
- * masque://<device id>?key=&peer=&addr=&addr6=&endpoint=&sni=  (hiddify)
- */
-function hp_parse_masque_uri(link) {
-	let body = substr(link, 9), label = null, query = '', key = null;
-	let i = index(body, '#');
-	if (i >= 0) { label = urldecode(substr(body, i + 1)); body = substr(body, 0, i); }
-	i = index(body, '?');
-	if (i >= 0) { query = substr(body, i + 1); body = substr(body, 0, i); }
-	body = replace(body, /\/+$/, '');
-	i = rindex(body, '@');
-	if (i > 0) { key = urldecode(substr(body, 0, i)); body = substr(body, i + 1); }
-	const p = {};
-	for (let kv in split(query, '&')) {
-		if (!length(kv))
-			continue;
-		const e = index(kv, '=');
-		p[e >= 0 ? substr(kv, 0, e) : kv] = (e >= 0) ? urldecode(substr(kv, e + 1)) : '';
-	}
-	const one = (...names) => { for (let n in names) if (!isEmpty(p[n])) return p[n]; return null; };
-
-	let host = body, port = '443', m;
-	if ((m = match(body, /^\[([^\]]+)\](:([0-9]+))?$/)) || (m = match(body, /^([^:]+)(:([0-9]+))?$/))) {
-		host = m[1];
-		if (m[3]) port = m[3];
-	}
-	const endpoint = one('endpoint', 'endpoint6');
-	if (endpoint && (!key || !match(host, /[.:]/))) {
-		if ((m = match(endpoint, /^\[([^\]]+)\](:([0-9]+))?$/)) || (m = match(endpoint, /^([^:]+)(:([0-9]+))?$/)) || (m = [ null, endpoint, null, null ])) {
-			host = m[1];
-			port = m[3] || '443';
-		}
-	}
-	const transport = one('transport', 'vhttp');
-	const cfg = {
-		label: label ? replace(label, /\+/g, ' ') : null,
-		type: 'masque',
-		address: host,
-		port: port,
-		masque_private_key: hp_masque_key(key || one('privateKey', 'private_key', 'key')),
-		masque_peer_public_key: hp_masque_key(one('publicKey', 'peer', 'public_key', 'endpoint_public_key')),
-		masque_sni: one('sni', 'server_name', 'masque_sni'),
-		masque_vhttp: hp_masque_vhttp(transport || ((p.h2 === '1' || p.h2 === 'true') ? 'h2' : null)),
-		masque_insecure: (p.insecure === '1' || p.insecure === 'true') ? '1' : null,
-		masque_mtu: one('mtu')
-	};
-	hp_masque_addrs(one('addr', 'ipv4') || '', cfg);
-	hp_masque_addrs(one('addr6', 'ipv6_addr') || '', cfg);
-	hp_masque_addrs(one('address', 'ip') || '', cfg);
-	return cfg;
-}
-
-function hp_masque_finish(cfg) {
-	if (isEmpty(cfg))
-		return null;
-	if (!core_features.with_masque) {
-		log(sprintf('Skipping unsupported %s node: %s.', 'masque', cfg.label || cfg.address || 'NULL'));
-		log(sprintf('Please rebuild hiddify-core with %s support!', 'MASQUE'));
-		return null;
-	}
-	if (cfg.address)
-		cfg.address = replace(cfg.address, /\[|\]/g, '');
-	if (isEmpty(cfg.masque_private_key) ||
-	    (!validation('host', cfg.address) && !validation('ip6addr', cfg.address)) || !validation('port', cfg.port)) {
-		log(sprintf('Skipping invalid %s node: %s.', 'masque', cfg.label || 'NULL'));
-		return null;
-	}
-	if (!cfg.masque_ipv4 && !cfg.masque_ipv6)
-		cfg.masque_ipv4 = '172.16.0.2';
-	if (!cfg.label)
-		cfg.label = (validation('ip6addr', cfg.address) ? `[${cfg.address}]` : cfg.address) + ':' + cfg.port;
-	return cfg;
-}
-
-function hp_xray_outbound_nodes(outbounds) {
-	const nodes = [], skipped = {};
-	for (let o in outbounds) {
-		if (type(o) !== 'object')
-			continue;
-		const proto = lc(o.protocol || '');
-		if (proto === 'masque') {
-			o.nodetype = 'xray-masque';
-			push(nodes, o);
-		} else if (!(proto in [ 'freedom', 'blackhole', 'dns', 'loopback' ]))
-			skipped[proto || 'unknown'] = (skipped[proto || 'unknown'] || 0) + 1;
-	}
-	for (let k in skipped)
-		log(sprintf('Xray JSON: %d %s outbound(s) not supported in Xray JSON form, skipped (use share links instead).', skipped[k], k));
-	return nodes;
-}
-
-__HP_MASQUE_SUB_HELPERS__
-
-  cat > "$WORK/masque-sub-dispatch.txt" <<'__HP_MASQUE_SUB_DISPATCH__'
-	if (type(uri) === 'string' && match(trim(uri), /^masque:\/\//i))
-		return hp_masque_finish(hp_parse_masque_uri(trim(uri)));
-	if (type(uri) === 'object' && uri.nodetype === 'xray-masque')
-		return hp_masque_finish(hp_parse_masque_xray(uri));
-__HP_MASQUE_SUB_DISPATCH__
-
-  cat > "$WORK/masque-gen-endpoint.txt" <<'__HP_MASQUE_GEN_ENDPOINT__'
-/* HP_MASQUE_SUPPORT: a WARP MASQUE node is a hiddify warp endpoint in masque mode that uses the
- * node's enrolled device and endpoint; the scanner stays off so the chosen endpoint is used. */
-function hp_masque_endpoint(node) {
-	const v6 = (index(node.address || '', ':') >= 0);
-	const ep = (v6 ? '[' + node.address + ']' : node.address) + ':' + (node.port || '443');
-
-	return {
-		type: 'warp',
-		tag: node_out_tag(node['.name']),
-		unique_identifier: 'hp-' + node['.name'],
-		mode: 'masque',
-		mtu: strToInt(node.masque_mtu) || 1280,
-		masque: {
-			enabled: true,
-			vhttp: node.masque_vhttp || null,
-			server_name: node.masque_sni || null,
-			use_ipv6: v6 ? true : null,
-			tls: (node.masque_insecure === '1') ? { insecure: true } : null,
-			device: {
-				private_key: node.masque_private_key,
-				endpoint_public_key: node.masque_peer_public_key || null,
-				ipv4: node.masque_ipv4 || (node.masque_ipv6 ? null : '172.16.0.2'),
-				ipv6: node.masque_ipv6 || null,
-				endpoint_v4: v6 ? null : ep,
-				endpoint_v6: v6 ? ep : null
-			}
-		}
-	};
-}
-
-__HP_MASQUE_GEN_ENDPOINT__
-
-  cat > "$WORK/masque-node-ui.txt" <<'__HP_MASQUE_NODE_UI__'
-o=s.option(form.Value,'masque_private_key','设备私钥','WARP 设备的 ECDSA 私钥（base64，即 Xray 配置里的 privateKey）。');o.password=true;o.depends('type','masque');o.rmempty=false;o.modalonly=true;o=s.option(form.Value,'masque_peer_public_key','端点公钥','即 Xray 配置里的 publicKey；留空则使用 Cloudflare MASQUE 端点的默认公钥。');o.depends('type','masque');o.modalonly=true;o=s.option(form.Value,'masque_ipv4','隧道 IPv4');o.datatype='ip4addr';o.placeholder='172.16.0.2';o.depends('type','masque');o.modalonly=true;o=s.option(form.Value,'masque_ipv6','隧道 IPv6');o.datatype='ip6addr';o.depends('type','masque');o.modalonly=true;o=s.option(form.Value,'masque_sni','TLS SNI');o.placeholder='consumer-masque.cloudflareclient.com';o.depends('type','masque');o.modalonly=true;o=s.option(form.ListValue,'masque_vhttp','HTTP 版本');o.value('','自动（HTTP/3 优先，失败回落 HTTP/2）');o.value('h3','HTTP/3');o.value('h2','HTTP/2');o.depends('type','masque');o.modalonly=true;o=s.option(form.Value,'masque_mtu','MTU');o.datatype='range(1280,9000)';o.placeholder='1280';o.depends('type','masque');o.modalonly=true;o=s.option(form.Flag,'masque_insecure','跳过证书校验');o.depends('type','masque');o.modalonly=true;
-__HP_MASQUE_NODE_UI__
-
-  # Literal anchors / texts for the MASQUE edits (files avoid any shell or awk escaping).
-  cat > "$WORK/mq-a1.txt" <<'__HP_MQ__'
-function parse_uri(uri) {
-__HP_MQ__
-  cat > "$WORK/mq-a6.txt" <<'__HP_MQ__'
-function generate_endpoint(node) {
-__HP_MQ__
-  cat > "$WORK/mq-a2.txt" <<'__HP_MQ__'
-	if (type(uri) === 'string' && match(trim(uri), /^ss:\/\//i))
-__HP_MQ__
-  cat > "$WORK/mq-a3.txt" <<'__HP_MQ__'
-				if (type(parsed.servers) === 'array')
-					nodes = parsed.servers;
-__HP_MQ__
-  cat > "$WORK/mq-t3.txt" <<'__HP_MQ__'
-				else if (type(parsed.outbounds) === 'array')
-					nodes = hp_xray_outbound_nodes(parsed.outbounds);
-__HP_MQ__
-  cat > "$WORK/mq-a4.txt" <<'__HP_MQ__'
-|socks4a?|socks5h?|http|https):
-__HP_MQ__
-  cat > "$WORK/mq-t4.txt" <<'__HP_MQ__'
-|socks4a?|socks5h?|http|https|masque):
-__HP_MQ__
-  cat > "$WORK/mq-t6.txt" <<'__HP_MQ__'
-function generate_endpoint(node) {
-	if (type(node) === 'object' && node.type === 'masque')
-		return hp_masque_endpoint(node);
-__HP_MQ__
-  cat > "$WORK/mq-a7.txt" <<'__HP_MQ__'
-if (main_node_cfg.type === 'wireguard') {
-__HP_MQ__
-  cat > "$WORK/mq-t7.txt" <<'__HP_MQ__'
-if (main_node_cfg.type === 'wireguard' || main_node_cfg.type === 'masque') {
-__HP_MQ__
-  cat > "$WORK/mq-a8.txt" <<'__HP_MQ__'
-if (group_node.type === 'wireguard') {
-__HP_MQ__
-  cat > "$WORK/mq-t8.txt" <<'__HP_MQ__'
-if (group_node.type === 'wireguard' || group_node.type === 'masque') {
-__HP_MQ__
-  cat > "$WORK/mq-a9.txt" <<'__HP_MQ__'
-if (cfg.type === 'wireguard')
-__HP_MQ__
-  cat > "$WORK/mq-t9.txt" <<'__HP_MQ__'
-if (cfg.type === 'wireguard' || cfg.type === 'masque')
-__HP_MQ__
-  cat > "$WORK/mq-a10.txt" <<'__HP_MQ__'
-o.value('wireguard',_('WireGuard'));
-__HP_MQ__
-  cat > "$WORK/mq-t10.txt" <<'__HP_MQ__'
-o.value('masque','WARP MASQUE');
-__HP_MQ__
-  cat > "$WORK/mq-a11.txt" <<'__HP_MQ__'
-o=s.option(form.Flag,'multiplex',_('Multiplex'));
-__HP_MQ__
-
-  # masque_edit FILE before|after|replace ANCHOR_FILE TEXT_FILE CHOMP
-  # Pure busybox awk (the image build runs this script with BusyBox only): the whole file is one
-  # record, the anchor must occur exactly once; CHOMP=1 drops the final newline of anchor/text.
-  masque_edit() {
-    _f="$1"; _tmp="$WORK/masque-edit.$$"
-    awk -v mode="$2" -v af="$3" -v tf="$4" -v chomp="$5" '
-      function slurp(path,   r, x) { r = ""; while ((getline x < path) > 0) r = r x; close(path); return r }
-      BEGIN { RS = "\001" }
-      { s = s $0 }
-      END {
-        a = slurp(af); t = slurp(tf)
-        if (chomp == 1) { sub(/\n$/, "", a); sub(/\n$/, "", t) }
-        if (a == "") exit 45
-        n = 0; rest = s
-        while ((p = index(rest, a)) > 0) { n++; rest = substr(rest, p + length(a)) }
-        if (n != 1) { printf "masque_edit: anchor found %d times in %s\n", n, FILENAME > "/dev/stderr"; exit 44 }
-        p = index(s, a)
-        if (mode == "before") r = t a
-        else if (mode == "after") r = a t
-        else r = t
-        printf "%s", substr(s, 1, p - 1) r substr(s, p + length(a))
-      }' "$_f" > "$_tmp" || { rm -f "$_tmp"; return 1; }
-    cat "$_tmp" > "$_f"; rm -f "$_tmp"
-  }
-  if ! grep -Fq 'HP_MASQUE_SUPPORT' "$WORK/update_subscriptions.uc"; then
-    masque_edit "$WORK/update_subscriptions.uc" before "$WORK/mq-a1.txt" "$WORK/masque-sub-helpers.txt" 0 &&
-    masque_edit "$WORK/update_subscriptions.uc" before "$WORK/mq-a2.txt" "$WORK/masque-sub-dispatch.txt" 0 &&
-    masque_edit "$WORK/update_subscriptions.uc" after "$WORK/mq-a3.txt" "$WORK/mq-t3.txt" 0 &&
-    masque_edit "$WORK/update_subscriptions.uc" replace "$WORK/mq-a4.txt" "$WORK/mq-t4.txt" 1 ||
-      fail 'update_subscriptions.uc 的 MASQUE 补丁锚点不匹配；未提交任何文件'
-  fi
-  if ! grep -Fq 'HP_MASQUE_SUPPORT' "$WORK/generate_client.uc"; then
-    masque_edit "$WORK/generate_client.uc" before "$WORK/mq-a6.txt" "$WORK/masque-gen-endpoint.txt" 0 &&
-    masque_edit "$WORK/generate_client.uc" replace "$WORK/mq-a6.txt" "$WORK/mq-t6.txt" 0 &&
-    masque_edit "$WORK/generate_client.uc" replace "$WORK/mq-a7.txt" "$WORK/mq-t7.txt" 1 &&
-    masque_edit "$WORK/generate_client.uc" replace "$WORK/mq-a8.txt" "$WORK/mq-t8.txt" 1 &&
-    masque_edit "$WORK/generate_client.uc" replace "$WORK/mq-a9.txt" "$WORK/mq-t9.txt" 1 ||
-      fail 'generate_client.uc 的 MASQUE 补丁锚点不匹配；未提交任何文件'
-  fi
-  if ! grep -Fq 'masque_private_key' "$WORK/node.js"; then
-    masque_edit "$WORK/node.js" after "$WORK/mq-a10.txt" "$WORK/mq-t10.txt" 1 &&
-    masque_edit "$WORK/node.js" before "$WORK/mq-a11.txt" "$WORK/masque-node-ui.txt" 1 ||
-      fail 'node.js 的 MASQUE 节点类型补丁锚点不匹配；未提交任何文件'
-  fi
-  if command -v ucode >/dev/null 2>&1; then
-    for f in update_subscriptions.uc generate_client.uc; do
-      if ! ucode -L "$WORK" -c -o "$WORK/$f.masque.ucb" "$WORK/$f" >"$WORK/masque-preflight.log" 2>&1; then
-        cat "$WORK/masque-preflight.log" >&2
-        fail "$f 加入 MASQUE 支持后 ucode 编译预检失败；未提交任何文件"
-      fi
-      rm -f "$WORK/$f.masque.ucb" "$WORK/masque-preflight.log"
-    done
-  fi
-  grep -Fq 'HP_MASQUE_SUPPORT' "$WORK/update_subscriptions.uc" || fail 'MASQUE 订阅解析未进入更新器'
-  grep -Fq 'hp_masque_endpoint' "$WORK/generate_client.uc" || fail 'MASQUE 端点未进入生成器'
-  grep -Fq 'masque_private_key' "$WORK/node.js" || fail 'MASQUE 节点类型未进入节点页面'
 
   # Commit patched sources only after preflight passed.
   cp -p "$WORK/client.js" "$VIEW/client.js"
@@ -3672,6 +3655,8 @@ __HP_MQ__
   cp "$WORK/homeproxy-node-extras.js" "$CUSTOM/homeproxy-node-extras.js"
   ln -sf '../custom-layer/homeproxy-urltest-selector.js' "$RESOURCE/homeproxy-urltest-selector.js"
   ln -sf '../custom-layer/homeproxy-node-extras.js' "$RESOURCE/homeproxy-node-extras.js"
+  cp "$WORK/homeproxy-fastdeps.js" "$CUSTOM/homeproxy-fastdeps.js"
+  ln -sf '../custom-layer/homeproxy-fastdeps.js' "$RESOURCE/homeproxy-fastdeps.js"
 
   # Install per-subscription update runner, status reader and schedule generator.
   cp "$WORK/update_subscription_one.sh" "$HP_SCRIPT/update_subscription_one.sh"
@@ -3699,6 +3684,18 @@ INIT_EOF
 START=98
 STOP=10
 start() {
+  V=/www/luci-static/resources/view/homeproxy
+  S=/etc/homeproxy/scripts
+  if grep -Fq "'require homeproxy-fastdeps';" "$V/node.js" 2>/dev/null &&
+     grep -Fq 'hpNodeExtras.attach' "$V/node.js" 2>/dev/null &&
+     grep -Fq "'require homeproxy-theme';" "$V/client.js" 2>/dev/null &&
+     grep -Fq 'HP_WORKER_V3' "$S/subscription_update_worker.sh" 2>/dev/null &&
+     grep -Fq 'HP MASQUE helper start' "$S/generate_client.uc" 2>/dev/null &&
+     [ -e /www/luci-static/resources/homeproxy-fastdeps.js ] &&
+     grep -Fql 'start_subscription_update.sh' /usr/share/rpcd/acl.d/*.json 2>/dev/null; then
+    echo "界面层已就绪，跳过重装（不重启 rpcd）" >/tmp/homeproxy-ui-layer.boot.log
+    return 0
+  fi
   /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh install >/tmp/homeproxy-ui-layer.boot.log 2>&1 || true
 }
 UI_INIT_EOF
@@ -3733,6 +3730,9 @@ status() {
   grep -Fq 'hpUrltestSelector.attach' "$VIEW/client.js" && echo 'client.js: 节点卡片/双栏选择器 [正常]' || echo 'client.js: [未接入]'
   grep -Fq 'hpNodeExtras.addSubscriptionControls' "$VIEW/node.js" && echo 'node.js: 单订阅更新/星期小时控件 [正常]' || echo 'node.js: [未接入]'
   grep -Fq 'hpNodeExtras.attach' "$VIEW/node.js" && echo 'node.js: 批量选择/Shift 连选 [正常]' || echo 'node.js: [未接入]'
+  grep -Fq "'require homeproxy-fastdeps';" "$VIEW/node.js" && echo 'node.js: 大量节点加速/滚动保持 [正常]' || echo 'node.js: 加速模块 [未接入]'
+  grep -Fq 'HP MASQUE helper start' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && echo 'MASQUE 节点（订阅/导入/生成）[正常]' || echo 'MASQUE 节点 [未接入]'
+  grep -Fq 'HP_WORKER_V3' "$HP_SCRIPT/subscription_update_worker.sh" 2>/dev/null && echo '订阅后台队列 V3（残留锁回收/中断检测）[正常]' || echo '订阅后台队列 [旧版]'
   grep -Fq 'hp_selector_enabled' "$HP_SCRIPT/generate_client.uc" && echo 'generate_client.uc: 订阅稳定抽样 [正常]' || echo 'generate_client.uc: [未接入]'
   grep -Fq 'proxy_ipv4_domain_list' "$HP_SCRIPT/generate_client.uc" && echo 'generate_client.uc: 代理/直连仅 IPv4 域名规则 [正常]' || echo 'generate_client.uc: IPv4 域名规则 [未接入]'
   grep -Fq 'proxy_ipv4_domain_list' "$RPC" && echo 'luci.homeproxy RPC: 仅 IPv4 域名读写白名单 [正常]' || echo 'luci.homeproxy RPC: [未接入]'
@@ -3772,6 +3772,8 @@ ui_fix() {
   ln -sf '../custom-layer/homeproxy-urltest-selector.js' "$RESOURCE/homeproxy-urltest-selector.js"
   ln -sf '../custom-layer/homeproxy-theme.js' "$RESOURCE/homeproxy-theme.js"
   ln -sf '../custom-layer/homeproxy-node-extras.js' "$RESOURCE/homeproxy-node-extras.js"
+  cp "$WORK/homeproxy-fastdeps.js" "$CUSTOM/homeproxy-fastdeps.js" || fail '写入加速模块失败。'
+  ln -sf '../custom-layer/homeproxy-fastdeps.js' "$RESOURCE/homeproxy-fastdeps.js"
   mkdir -p "$(dirname "$PERSIST")"
   cp -p "$0" "$PERSIST" || fail '同步持久化维护脚本失败。'
   chmod 0755 "$PERSIST"
@@ -3810,7 +3812,7 @@ off() {
   "$SCHED_INIT" disable >/dev/null 2>&1 || true
   "$UI_INIT" disable >/dev/null 2>&1 || true
   [ ! -x "$LEGACY_THEME_INIT" ] || "$LEGACY_THEME_INIT" disable >/dev/null 2>&1 || true
-  rm -f "$UI_INIT" "$SCHED_INIT" "$RESOURCE/homeproxy-urltest-selector.js" "$RESOURCE/homeproxy-node-extras.js"
+  rm -f "$UI_INIT" "$SCHED_INIT" "$RESOURCE/homeproxy-urltest-selector.js" "$RESOURCE/homeproxy-node-extras.js" "$RESOURCE/homeproxy-fastdeps.js" "$CUSTOM/homeproxy-fastdeps.js"
   rm -f "$HP_SCRIPT/update_subscription_one.sh" "$HP_SCRIPT/start_subscription_update.sh" \
 "$HP_SCRIPT/subscription_update_status.sh" "$HP_SCRIPT/update_subscription_schedule.sh" "$HP_SCRIPT/subscription_update_worker.sh"
   rm -f "$CUSTOM/homeproxy-urltest-selector.js" "$CUSTOM/homeproxy-node-extras.js" "$PERSIST"
