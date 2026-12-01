@@ -7,7 +7,7 @@ name: RT-AC42U Kwrt + HomeProxy + Hiddify 一体化固件
 on:
   # 推送到 ac42u-build 分支就自动构建（workflow_dispatch 只有在默认分支上有这个文件时才能手动点）
   push:
-    branches: [ ac42u-build ]
+    branches: [ ac42u-build, ac42u-fix ]
     paths:
       - 'rt-ac42u-build/**'
       - '.github/workflows/rt-ac42u-kwrt-homeproxy.yml'
