@@ -34,7 +34,59 @@ OOM=$( (logread 2>/dev/null; dmesg 2>/dev/null) | grep -iE 'out of memory|oom-ki
 [ -n "$OOM" ] && { echo "  [!] 发生过内存不足杀进程："; echo "$OOM" | sed 's/^/      /'; }
 
 echo
-echo "【2】生成的核心配置（$CFG）"
+echo "【2】节点设置（UCI）"
+ucode -e '
+  import { cursor } from "uci";
+  const u = cursor();
+  const g = (o) => u.get("homeproxy", "config", o);
+  let total = 0, tun = 0, bygrp = {}, names = {};
+  u.foreach("homeproxy", "subscription", (s) => {});
+  u.foreach("homeproxy", "node", (n) => {
+    total++;
+    const t = (n.type === "masque" || n.type === "wireguard");
+    if (t) tun++;
+    const h = n.grouphash || "(手动)";
+    if (!bygrp[h]) bygrp[h] = { n: 0, t: 0 };
+    bygrp[h].n++; if (t) bygrp[h].t++;
+  });
+  const lst = (v) => (type(v) === "array") ? v : (v ? split(v, " ") : []);
+  const sel = lst(g("hp_urltest_groups")), manual = lst(g("hp_urltest_manual_nodes")), urlt = lst(g("main_urltest_nodes"));
+  let selTun = 0, selAll = 0;
+  for (let h in sel) if (bygrp[h]) { selTun += bygrp[h].t; selAll += bygrp[h].n; }
+  for (let id in manual) { const n = u.get_all("homeproxy", id) || {}; selAll++; if (n.type === "masque" || n.type === "wireguard") selTun++; }
+  printf("  节点共 %d 个，其中 MASQUE/WARP/WireGuard 隧道节点 %d 个\n", total, tun);
+  printf("  主节点：%s；卡片选择器：%s\n", g("main_node") || "未设置", g("hp_urltest_selector_enabled") === "1" ? "开" : "关");
+  if (g("main_node") === "urltest") {
+    if (g("hp_urltest_selector_enabled") === "1")
+      printf("  自动测速组（按卡片）：选了 %d 个订阅组 + %d 个单独节点 → 约 %d 个节点，其中隧道节点 %d 个\n", length(sel), length(manual), selAll, selTun);
+    else {
+      let t = 0; for (let id in urlt) { const n = u.get_all("homeproxy", id) || {}; if (n.type === "masque" || n.type === "wireguard") t++; }
+      printf("  自动测速组：%d 个节点，其中隧道节点 %d 个\n", length(urlt), t);
+    }
+  }
+  printf("  隧道节点上限 hp_tunnel_cap：%s\n", g("hp_tunnel_cap") ?? "未设置（新版默认 6）");
+  printf("TUNSEL=%d\n", selTun);
+' 2>&1 | tee /tmp/hp-net.uci | grep -v '^TUNSEL='
+if grep -q HP_EP_CAP /etc/homeproxy/scripts/generate_client.uc 2>/dev/null; then
+  echo "  [✓] 已装隧道节点限流（HP_EP_CAP）"
+else
+  echo "  [✗] 还没装隧道节点限流（HP_EP_CAP）——请先装新版 homeproxy-ui-layer.sh：sh /tmp/hp-check.sh fix"
+fi
+
+echo
+echo "【3】生成的核心配置（$CFG）"
+GEN_TMP=
+if [ ! -f "$CFG" ] && [ -f /etc/homeproxy/scripts/generate_client.uc ]; then
+  # 服务停止时配置文件会被删掉：临时生成一份用来分析（不启动服务），分析完删除
+  echo "  服务没在运行，临时生成一份配置来分析（不会启动服务）..."
+  mkdir -p "$RUN"
+  T0=$(date +%s)
+  ( cd /etc/homeproxy/scripts && ucode -S generate_client.uc >/dev/null 2>/tmp/hp-net.gen.err )
+  T1=$(date +%s)
+  echo "  生成配置用时：$((T1 - T0)) 秒（每次启动 / 重启都要先花这个时间）"
+  [ -s /tmp/hp-net.gen.err ] && tail -n 3 /tmp/hp-net.gen.err | cut -c1-200 | sed 's/^/  生成器输出：/'
+  GEN_TMP=1
+fi
 if [ -f "$CFG" ] && command -v ucode >/dev/null 2>&1; then
   ucode -e '
     import { readfile } from "fs";
@@ -73,14 +125,16 @@ else
   echo "  找不到配置文件或 ucode"
 fi
 TUN=$(sed -n 's/^TUNNELS=//p' /tmp/hp-net.cfg 2>/dev/null); TUN=${TUN:-0}
+TUNSEL=$(sed -n 's/^TUNSEL=//p' /tmp/hp-net.uci 2>/dev/null); TUNSEL=${TUNSEL:-0}
+[ -n "$GEN_TMP" ] && ! pidof hiddify-core >/dev/null 2>&1 && rm -f "$CFG"
 API=$(sed -n 's/^CLASH_API=//p' /tmp/hp-net.cfg 2>/dev/null)
 
 echo
-echo "【3】服务启动耗时（最近几次）"
-grep -E '\[DAEMON\] (Service stopped|hiddify-core .* started|Reloading)|隧道节点' $RUN/homeproxy.log 2>/dev/null | tail -n 6 | sed 's/^/  /'
+echo "【4】服务启动耗时（最近几次）"
+grep -E '\[DAEMON\] (Service stopped|hiddify-core .* started|Reloading)|隧道节点' $RUN/homeproxy.log 2>/dev/null | tail -n 10 | sed 's/^/  /'
 
 echo
-echo "【4】连通性"
+echo "【5】连通性"
 t_dns() { nslookup "$1" "$2" 2>/dev/null | awk '/^Name:/{f=1} f&&/^Address/{print $NF; exit}'; }
 for s in 127.0.0.1 223.5.5.5; do
   R=$(t_dns www.baidu.com $s); echo "  DNS www.baidu.com @ $s → ${R:-失败/超时}"
@@ -98,7 +152,7 @@ if [ -n "$API" ]; then
 fi
 
 echo
-echo "【5】核心日志最后 8 行"
+echo "【6】核心日志最后 8 行"
 tail -n 8 $RUN/hiddify-core-c.log 2>/dev/null | cut -c1-220 | sed 's/^/  /'
 
 echo
@@ -111,6 +165,11 @@ if [ "$TUN" -gt 6 ]; then
   echo "  RT-AC42U 扛不住：服务显示“运行中”，但 DNS 和所有连接都超时，国内外全断，仪表盘白屏。"
   echo "  处理：装新版界面层（每组最多启用 6 个隧道节点，可用 uci set homeproxy.config.hp_tunnel_cap=N 调整），"
   echo "        或在「客户端设置」的订阅组卡片里取消 MASQUE 订阅组，只手动挑几个 MASQUE 节点；然后保存并应用。"
+fi
+if [ "$TUN" -le 6 ] && [ "$TUNSEL" -gt 6 ] && ! grep -q HP_EP_CAP /etc/homeproxy/scripts/generate_client.uc 2>/dev/null; then
+  BAD=1
+  echo "✗ 自动测速组按卡片选进了 $TUNSEL 个 MASQUE/WARP 隧道节点，且还没装限流：启动后会同时跑 $TUNSEL 条隧道，把路由器拖垮。"
+  echo "  处理：sh /tmp/hp-check.sh fix（装新版并重启），或先在卡片里取消 MASQUE 订阅组。"
 fi
 if [ -n "$MA" ] && [ "$MA" -lt 25 ]; then BAD=1; echo "✗ 可用内存只剩 ${MA} MB，核心在内存不足里挣扎。"; fi
 if [ -n "$LOAD1" ] && [ "$LOAD1" -ge 6 ]; then BAD=1; echo "✗ CPU 负载 $LOAD1，长期占满。"; fi
