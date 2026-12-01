@@ -3597,8 +3597,50 @@ __HP_MASQUE_NODE_UI__
       fi
       rm -f "$WORK/$f.masque.ucb" "$WORK/masque-preflight.log"
     done
+  elif command -v python3 >/dev/null 2>&1; then
+    # Image build host: same edits as masque-patch.uc (the ucode file is the reference).
+    python3 - "$WORK" <<'__HP_MASQUE_PY__' || fail 'MASQUE 支持补丁锚点不匹配；未提交任何文件'
+import sys
+W = sys.argv[1]
+def snip(n):
+    return open(W + '/' + n, encoding='utf-8').read()
+def patch(f, marker, edits):
+    p = W + '/' + f
+    s = open(p, encoding='utf-8').read()
+    if marker in s:
+        print(f + ': already patched'); return
+    for old, text, mode in edits:
+        n = s.count(old)
+        if n != 1:
+            sys.exit('masque-patch: %s: anchor found %dx: %s' % (f, n, old[:70]))
+        rep = text + old if mode == 'before' else (old + text if mode == 'after' else text)
+        s = s.replace(old, rep)
+    if marker not in s:
+        sys.exit('masque-patch: %s: marker missing after patch' % f)
+    open(p, 'w', encoding='utf-8').write(s)
+    print(f + ': patched')
+patch('update_subscriptions.uc', 'HP_MASQUE_SUPPORT', [
+    ('function parse_uri(uri) {\n', snip('masque-sub-helpers.txt'), 'before'),
+    ("\tif (type(uri) === 'string' && match(trim(uri), /^ss:\\/\\//i))\n", snip('masque-sub-dispatch.txt'), 'before'),
+    ("\t\t\t\tif (type(parsed.servers) === 'array')\n\t\t\t\t\tnodes = parsed.servers;\n",
+     "\t\t\t\telse if (type(parsed.outbounds) === 'array')\n\t\t\t\t\tnodes = hp_xray_outbound_nodes(parsed.outbounds);\n", 'after'),
+    ('|socks4a?|socks5h?|http|https):', '|socks4a?|socks5h?|http|https|masque):', 'replace'),
+])
+patch('generate_client.uc', 'HP_MASQUE_SUPPORT', [
+    ('function generate_endpoint(node) {\n', snip('masque-gen-endpoint.txt'), 'before'),
+    ('function generate_endpoint(node) {\n',
+     "function generate_endpoint(node) {\n\tif (type(node) === 'object' && node.type === 'masque')\n\t\treturn hp_masque_endpoint(node);\n", 'replace'),
+    ("if (main_node_cfg.type === 'wireguard') {", "if (main_node_cfg.type === 'wireguard' || main_node_cfg.type === 'masque') {", 'replace'),
+    ("if (group_node.type === 'wireguard') {", "if (group_node.type === 'wireguard' || group_node.type === 'masque') {", 'replace'),
+    ("if (cfg.type === 'wireguard')\n", "if (cfg.type === 'wireguard' || cfg.type === 'masque')\n", 'replace'),
+])
+patch('node.js', 'masque_private_key', [
+    ("o.value('wireguard',_('WireGuard'));", "o.value('masque','WARP MASQUE');", 'after'),
+    ("o=s.option(form.Flag,'multiplex',_('Multiplex'));", snip('masque-node-ui.txt'), 'before'),
+])
+__HP_MASQUE_PY__
   else
-    fail '缺少 ucode，无法应用 MASQUE 支持补丁'
+    fail '缺少 ucode/python3，无法应用 MASQUE 支持补丁'
   fi
   grep -Fq 'HP_MASQUE_SUPPORT' "$WORK/update_subscriptions.uc" || fail 'MASQUE 订阅解析未进入更新器'
   grep -Fq 'hp_masque_endpoint' "$WORK/generate_client.uc" || fail 'MASQUE 端点未进入生成器'
