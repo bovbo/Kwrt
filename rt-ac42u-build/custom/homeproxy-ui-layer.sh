@@ -3347,59 +3347,6 @@ __HP_CORE_VERSION_CACHED__
   # could neither read MASQUE subscriptions (Xray JSON outbounds / masque:// links) nor generate
   # them. Nodes become type "masque" and are emitted as hiddify `warp` endpoints in mode masque
   # with the subscription's enrolled device (same mapping as hiddify's ray2sing).
-  cat > "$WORK/masque-patch.uc" <<'__HP_MASQUE_PATCH__'
-'use strict';
-import { readfile, writefile } from 'fs';
-
-const W = ARGV[0];
-function die(msg) { warn('masque-patch: ' + msg + '\n'); exit(1); }
-function count(s, a) { return length(split(s, a)) - 1; }
-function snip(name) {
-	const t = readfile(W + '/' + name);
-	if (t == null) die('missing snippet ' + name);
-	return t;
-}
-/* edits: [ anchor, text, mode ] ; mode = before | after | replace */
-function patch(file, marker, edits) {
-	const p = W + '/' + file;
-	let s = readfile(p);
-	if (s == null) die('cannot read ' + file);
-	if (index(s, marker) >= 0) { print(file + ': already patched\n'); return; }
-	for (let e in edits) {
-		const n = count(s, e[0]);
-		if (n != 1) die(file + ': anchor found ' + n + 'x: ' + substr(e[0], 0, 70));
-		let rep = e[1];
-		if (e[2] === 'before') rep = e[1] + e[0];
-		else if (e[2] === 'after') rep = e[0] + e[1];
-		s = join(rep, split(s, e[0]));
-	}
-	if (index(s, marker) < 0) die(file + ': marker missing after patch');
-	writefile(p, s);
-	print(file + ': patched\n');
-}
-
-patch('update_subscriptions.uc', 'HP_MASQUE_SUPPORT', [
-	[ 'function parse_uri(uri) {\n', snip('masque-sub-helpers.txt'), 'before' ],
-	[ "\tif (type(uri) === 'string' && match(trim(uri), /^ss:\\/\\//i))\n", snip('masque-sub-dispatch.txt'), 'before' ],
-	[ "\t\t\t\tif (type(parsed.servers) === 'array')\n\t\t\t\t\tnodes = parsed.servers;\n",
-	  "\t\t\t\telse if (type(parsed.outbounds) === 'array')\n\t\t\t\t\tnodes = hp_xray_outbound_nodes(parsed.outbounds);\n", 'after' ],
-	[ '|socks4a?|socks5h?|http|https):', '|socks4a?|socks5h?|http|https|masque):', 'replace' ]
-]);
-
-patch('generate_client.uc', 'HP_MASQUE_SUPPORT', [
-	[ 'function generate_endpoint(node) {\n', snip('masque-gen-endpoint.txt'), 'before' ],
-	[ 'function generate_endpoint(node) {\n',
-	  "function generate_endpoint(node) {\n\tif (type(node) === 'object' && node.type === 'masque')\n\t\treturn hp_masque_endpoint(node);\n", 'replace' ],
-	[ "if (main_node_cfg.type === 'wireguard') {", "if (main_node_cfg.type === 'wireguard' || main_node_cfg.type === 'masque') {", 'replace' ],
-	[ "if (group_node.type === 'wireguard') {", "if (group_node.type === 'wireguard' || group_node.type === 'masque') {", 'replace' ],
-	[ "if (cfg.type === 'wireguard')\n", "if (cfg.type === 'wireguard' || cfg.type === 'masque')\n", 'replace' ]
-]);
-
-patch('node.js', 'masque_private_key', [
-	[ "o.value('wireguard',_('WireGuard'));", "o.value('masque','WARP MASQUE');", 'after' ],
-	[ "o=s.option(form.Flag,'multiplex',_('Multiplex'));", snip('masque-node-ui.txt'), 'before' ]
-]);
-__HP_MASQUE_PATCH__
 
   cat > "$WORK/masque-sub-helpers.txt" <<'__HP_MASQUE_SUB_HELPERS__'
 /* HP_MASQUE_SUPPORT: WARP MASQUE nodes from Xray JSON outbounds and masque:// links. */
@@ -3588,8 +3535,108 @@ __HP_MASQUE_GEN_ENDPOINT__
 o=s.option(form.Value,'masque_private_key','设备私钥','WARP 设备的 ECDSA 私钥（base64，即 Xray 配置里的 privateKey）。');o.password=true;o.depends('type','masque');o.rmempty=false;o.modalonly=true;o=s.option(form.Value,'masque_peer_public_key','端点公钥','即 Xray 配置里的 publicKey；留空则使用 Cloudflare MASQUE 端点的默认公钥。');o.depends('type','masque');o.modalonly=true;o=s.option(form.Value,'masque_ipv4','隧道 IPv4');o.datatype='ip4addr';o.placeholder='172.16.0.2';o.depends('type','masque');o.modalonly=true;o=s.option(form.Value,'masque_ipv6','隧道 IPv6');o.datatype='ip6addr';o.depends('type','masque');o.modalonly=true;o=s.option(form.Value,'masque_sni','TLS SNI');o.placeholder='consumer-masque.cloudflareclient.com';o.depends('type','masque');o.modalonly=true;o=s.option(form.ListValue,'masque_vhttp','HTTP 版本');o.value('','自动（HTTP/3 优先，失败回落 HTTP/2）');o.value('h3','HTTP/3');o.value('h2','HTTP/2');o.depends('type','masque');o.modalonly=true;o=s.option(form.Value,'masque_mtu','MTU');o.datatype='range(1280,9000)';o.placeholder='1280';o.depends('type','masque');o.modalonly=true;o=s.option(form.Flag,'masque_insecure','跳过证书校验');o.depends('type','masque');o.modalonly=true;
 __HP_MASQUE_NODE_UI__
 
+  # Literal anchors / texts for the MASQUE edits (files avoid any shell or awk escaping).
+  cat > "$WORK/mq-a1.txt" <<'__HP_MQ__'
+function parse_uri(uri) {
+__HP_MQ__
+  cat > "$WORK/mq-a6.txt" <<'__HP_MQ__'
+function generate_endpoint(node) {
+__HP_MQ__
+  cat > "$WORK/mq-a2.txt" <<'__HP_MQ__'
+	if (type(uri) === 'string' && match(trim(uri), /^ss:\/\//i))
+__HP_MQ__
+  cat > "$WORK/mq-a3.txt" <<'__HP_MQ__'
+				if (type(parsed.servers) === 'array')
+					nodes = parsed.servers;
+__HP_MQ__
+  cat > "$WORK/mq-t3.txt" <<'__HP_MQ__'
+				else if (type(parsed.outbounds) === 'array')
+					nodes = hp_xray_outbound_nodes(parsed.outbounds);
+__HP_MQ__
+  cat > "$WORK/mq-a4.txt" <<'__HP_MQ__'
+|socks4a?|socks5h?|http|https):
+__HP_MQ__
+  cat > "$WORK/mq-t4.txt" <<'__HP_MQ__'
+|socks4a?|socks5h?|http|https|masque):
+__HP_MQ__
+  cat > "$WORK/mq-t6.txt" <<'__HP_MQ__'
+function generate_endpoint(node) {
+	if (type(node) === 'object' && node.type === 'masque')
+		return hp_masque_endpoint(node);
+__HP_MQ__
+  cat > "$WORK/mq-a7.txt" <<'__HP_MQ__'
+if (main_node_cfg.type === 'wireguard') {
+__HP_MQ__
+  cat > "$WORK/mq-t7.txt" <<'__HP_MQ__'
+if (main_node_cfg.type === 'wireguard' || main_node_cfg.type === 'masque') {
+__HP_MQ__
+  cat > "$WORK/mq-a8.txt" <<'__HP_MQ__'
+if (group_node.type === 'wireguard') {
+__HP_MQ__
+  cat > "$WORK/mq-t8.txt" <<'__HP_MQ__'
+if (group_node.type === 'wireguard' || group_node.type === 'masque') {
+__HP_MQ__
+  cat > "$WORK/mq-a9.txt" <<'__HP_MQ__'
+if (cfg.type === 'wireguard')
+__HP_MQ__
+  cat > "$WORK/mq-t9.txt" <<'__HP_MQ__'
+if (cfg.type === 'wireguard' || cfg.type === 'masque')
+__HP_MQ__
+  cat > "$WORK/mq-a10.txt" <<'__HP_MQ__'
+o.value('wireguard',_('WireGuard'));
+__HP_MQ__
+  cat > "$WORK/mq-t10.txt" <<'__HP_MQ__'
+o.value('masque','WARP MASQUE');
+__HP_MQ__
+  cat > "$WORK/mq-a11.txt" <<'__HP_MQ__'
+o=s.option(form.Flag,'multiplex',_('Multiplex'));
+__HP_MQ__
+
+  # masque_edit FILE before|after|replace ANCHOR_FILE TEXT_FILE CHOMP
+  # Pure busybox awk (the image build runs this script with BusyBox only): the whole file is one
+  # record, the anchor must occur exactly once; CHOMP=1 drops the final newline of anchor/text.
+  masque_edit() {
+    _f="$1"; _tmp="$WORK/masque-edit.$$"
+    awk -v mode="$2" -v af="$3" -v tf="$4" -v chomp="$5" '
+      function slurp(path,   r, x) { r = ""; while ((getline x < path) > 0) r = r x; close(path); return r }
+      BEGIN { RS = "\001" }
+      { s = s $0 }
+      END {
+        a = slurp(af); t = slurp(tf)
+        if (chomp == 1) { sub(/\n$/, "", a); sub(/\n$/, "", t) }
+        if (a == "") exit 45
+        n = 0; rest = s
+        while ((p = index(rest, a)) > 0) { n++; rest = substr(rest, p + length(a)) }
+        if (n != 1) { printf "masque_edit: anchor found %d times in %s\n", n, FILENAME > "/dev/stderr"; exit 44 }
+        p = index(s, a)
+        if (mode == "before") r = t a
+        else if (mode == "after") r = a t
+        else r = t
+        printf "%s", substr(s, 1, p - 1) r substr(s, p + length(a))
+      }' "$_f" > "$_tmp" || { rm -f "$_tmp"; return 1; }
+    cat "$_tmp" > "$_f"; rm -f "$_tmp"
+  }
+  if ! grep -Fq 'HP_MASQUE_SUPPORT' "$WORK/update_subscriptions.uc"; then
+    masque_edit "$WORK/update_subscriptions.uc" before "$WORK/mq-a1.txt" "$WORK/masque-sub-helpers.txt" 0 &&
+    masque_edit "$WORK/update_subscriptions.uc" before "$WORK/mq-a2.txt" "$WORK/masque-sub-dispatch.txt" 0 &&
+    masque_edit "$WORK/update_subscriptions.uc" after "$WORK/mq-a3.txt" "$WORK/mq-t3.txt" 0 &&
+    masque_edit "$WORK/update_subscriptions.uc" replace "$WORK/mq-a4.txt" "$WORK/mq-t4.txt" 1 ||
+      fail 'update_subscriptions.uc 的 MASQUE 补丁锚点不匹配；未提交任何文件'
+  fi
+  if ! grep -Fq 'HP_MASQUE_SUPPORT' "$WORK/generate_client.uc"; then
+    masque_edit "$WORK/generate_client.uc" before "$WORK/mq-a6.txt" "$WORK/masque-gen-endpoint.txt" 0 &&
+    masque_edit "$WORK/generate_client.uc" replace "$WORK/mq-a6.txt" "$WORK/mq-t6.txt" 0 &&
+    masque_edit "$WORK/generate_client.uc" replace "$WORK/mq-a7.txt" "$WORK/mq-t7.txt" 1 &&
+    masque_edit "$WORK/generate_client.uc" replace "$WORK/mq-a8.txt" "$WORK/mq-t8.txt" 1 &&
+    masque_edit "$WORK/generate_client.uc" replace "$WORK/mq-a9.txt" "$WORK/mq-t9.txt" 1 ||
+      fail 'generate_client.uc 的 MASQUE 补丁锚点不匹配；未提交任何文件'
+  fi
+  if ! grep -Fq 'masque_private_key' "$WORK/node.js"; then
+    masque_edit "$WORK/node.js" after "$WORK/mq-a10.txt" "$WORK/mq-t10.txt" 1 &&
+    masque_edit "$WORK/node.js" before "$WORK/mq-a11.txt" "$WORK/masque-node-ui.txt" 1 ||
+      fail 'node.js 的 MASQUE 节点类型补丁锚点不匹配；未提交任何文件'
+  fi
   if command -v ucode >/dev/null 2>&1; then
-    ucode "$WORK/masque-patch.uc" "$WORK" || fail 'MASQUE 支持补丁锚点不匹配；未提交任何文件'
     for f in update_subscriptions.uc generate_client.uc; do
       if ! ucode -L "$WORK" -c -o "$WORK/$f.masque.ucb" "$WORK/$f" >"$WORK/masque-preflight.log" 2>&1; then
         cat "$WORK/masque-preflight.log" >&2
@@ -3597,50 +3644,6 @@ __HP_MASQUE_NODE_UI__
       fi
       rm -f "$WORK/$f.masque.ucb" "$WORK/masque-preflight.log"
     done
-  elif command -v python3 >/dev/null 2>&1; then
-    # Image build host: same edits as masque-patch.uc (the ucode file is the reference).
-    python3 - "$WORK" <<'__HP_MASQUE_PY__' || fail 'MASQUE 支持补丁锚点不匹配；未提交任何文件'
-import sys
-W = sys.argv[1]
-def snip(n):
-    return open(W + '/' + n, encoding='utf-8').read()
-def patch(f, marker, edits):
-    p = W + '/' + f
-    s = open(p, encoding='utf-8').read()
-    if marker in s:
-        print(f + ': already patched'); return
-    for old, text, mode in edits:
-        n = s.count(old)
-        if n != 1:
-            sys.exit('masque-patch: %s: anchor found %dx: %s' % (f, n, old[:70]))
-        rep = text + old if mode == 'before' else (old + text if mode == 'after' else text)
-        s = s.replace(old, rep)
-    if marker not in s:
-        sys.exit('masque-patch: %s: marker missing after patch' % f)
-    open(p, 'w', encoding='utf-8').write(s)
-    print(f + ': patched')
-patch('update_subscriptions.uc', 'HP_MASQUE_SUPPORT', [
-    ('function parse_uri(uri) {\n', snip('masque-sub-helpers.txt'), 'before'),
-    ("\tif (type(uri) === 'string' && match(trim(uri), /^ss:\\/\\//i))\n", snip('masque-sub-dispatch.txt'), 'before'),
-    ("\t\t\t\tif (type(parsed.servers) === 'array')\n\t\t\t\t\tnodes = parsed.servers;\n",
-     "\t\t\t\telse if (type(parsed.outbounds) === 'array')\n\t\t\t\t\tnodes = hp_xray_outbound_nodes(parsed.outbounds);\n", 'after'),
-    ('|socks4a?|socks5h?|http|https):', '|socks4a?|socks5h?|http|https|masque):', 'replace'),
-])
-patch('generate_client.uc', 'HP_MASQUE_SUPPORT', [
-    ('function generate_endpoint(node) {\n', snip('masque-gen-endpoint.txt'), 'before'),
-    ('function generate_endpoint(node) {\n',
-     "function generate_endpoint(node) {\n\tif (type(node) === 'object' && node.type === 'masque')\n\t\treturn hp_masque_endpoint(node);\n", 'replace'),
-    ("if (main_node_cfg.type === 'wireguard') {", "if (main_node_cfg.type === 'wireguard' || main_node_cfg.type === 'masque') {", 'replace'),
-    ("if (group_node.type === 'wireguard') {", "if (group_node.type === 'wireguard' || group_node.type === 'masque') {", 'replace'),
-    ("if (cfg.type === 'wireguard')\n", "if (cfg.type === 'wireguard' || cfg.type === 'masque')\n", 'replace'),
-])
-patch('node.js', 'masque_private_key', [
-    ("o.value('wireguard',_('WireGuard'));", "o.value('masque','WARP MASQUE');", 'after'),
-    ("o=s.option(form.Flag,'multiplex',_('Multiplex'));", snip('masque-node-ui.txt'), 'before'),
-])
-__HP_MASQUE_PY__
-  else
-    fail '缺少 ucode/python3，无法应用 MASQUE 支持补丁'
   fi
   grep -Fq 'HP_MASQUE_SUPPORT' "$WORK/update_subscriptions.uc" || fail 'MASQUE 订阅解析未进入更新器'
   grep -Fq 'hp_masque_endpoint' "$WORK/generate_client.uc" || fail 'MASQUE 端点未进入生成器'
