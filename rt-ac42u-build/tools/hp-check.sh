@@ -58,8 +58,11 @@ chk "$S/hp_tunnel_health.uc"               HP_EP_PICK         '隧道节点测�
 chk /etc/init.d/homeproxy                  HP_START_TIME      '启动提速（配置没变不重复检查）+ 日志记录启动耗时'
 chk /etc/init.d/homeproxy                  HP_LEAN            '极速启动：配置没变直接复用上次生成的核心配置，清理只在配置变了才跑'
 chk /etc/init.d/homeproxy                  HP_FAST_START      '极速启动：不整份读节点、启动前不跑配置检查、核心就绪才接管防火墙/DNS、配置没变的 reload 不重启'
+chk /etc/init.d/homeproxy                  HP_HOT_RELOAD      '只改节点时核心 SIGHUP 原地热重载、后台预读核心程序、核心日志本地时间'
+chk /etc/init.d/homeproxy                  HP_HOT_MEM         '可用内存不够时不冒险热重载（改完整重启），避免核心被挤掉'
+chk /etc/init.d/homeproxy                  HP_NO_CORE         '没装 hiddify-core 时日志说明怎么装（固件不内置核心）'
 chk /usr/share/rpcd/ucode/luci.homeproxy   HP_DELAY_PROBE     '当前节点：测速记录为空时立刻测一次延迟，没测到不缓存'
-chk $CL/homeproxy-fastdeps.js              HP_NODE_PILL       '当前节点蓝底胶囊（字色跟延迟）+ 延迟绿/黄/红发光空心胶囊'
+chk $CL/homeproxy-fastdeps.js              HP_NODE_PILL       '当前节点 / 延迟：空心渐变描边胶囊（#be93c5→#7bc6cc），节点字色跟延迟，延迟数字渐变加粗发光'
 chk /etc/init.d/homeproxy                  HP_NIL_LOG         '主节点为「禁用」时日志说明原因（不再“一直停住”没提示）'
 chk /etc/init.d/homeproxy                  HP_FAILOPEN        '直连保护：核心卡死 / 崩溃 / 启动慢时国内不断网'
 chk "$S/hp_guard.sh"                       HP_FAILOPEN        '直连保护脚本 hp_guard.sh'
@@ -87,7 +90,28 @@ fi
 echo
 echo "【4】HomeProxy 运行状态"
 if ubus call service list '{"name":"homeproxy"}' 2>/dev/null | grep -q '"running": true'; then echo "  HomeProxy：运行中"; else echo "  HomeProxy：未运行"; fi
-pidof hiddify-core >/dev/null 2>&1 && echo "  hiddify-core 进程：$(pidof hiddify-core)" || echo "  hiddify-core 进程：无"
+if [ ! -x /usr/bin/hiddify-core ]; then
+  echo "  [!] 没装 hiddify-core 核心程序（固件不内置）：把 hiddify-core_*_slim.ipk 传到 /tmp，运行"
+  echo "      opkg install /tmp/hiddify-core_*_slim.ipk && /etc/init.d/homeproxy restart"
+elif [ -e /rom/usr/bin/hiddify-core ] && [ ! -e /overlay/upper/usr/bin/hiddify-core ]; then
+  echo "  [!] hiddify-core 在只读区（xz 压缩），每次启动要读一两分钟；装一次 ipk 放到可写区可快到几秒"
+else
+  echo "  hiddify-core：$(/usr/bin/hiddify-core version 2>/dev/null | sed -n 's/^Tags:.*with_tailscale.*/全功能版/p;s/^Tags:.*/精简版/p' | head -n 1)（可写区，启动快）"
+fi
+MAINPID=$(ubus call service list '{"name":"homeproxy"}' 2>/dev/null | jsonfilter -q -e '@.homeproxy.instances["hiddify-core-c"].pid')
+SCANPID=$(cat /var/run/hp-tunnel-scan.lock/pid 2>/dev/null); { [ -n "$SCANPID" ] && kill -0 "$SCANPID" 2>/dev/null; } || SCANPID=
+ORPH=
+if pidof hiddify-core >/dev/null 2>&1; then
+  echo "  hiddify-core 进程："
+  for p in $(pidof hiddify-core); do
+    rss=$(awk '/^VmRSS:/{print int($2/1024)}' /proc/$p/status 2>/dev/null)
+    if grep -q '/tmp/hp-scan/' /proc/$p/cmdline 2>/dev/null; then
+      if [ -n "$SCANPID" ]; then echo "    $p 隧道测速临时核心（测速进行中）${rss}MB"; else echo "    $p [!] 测速留下的孤儿临时核心，占 ${rss}MB 内存（会拖慢核心启动；fix 会清掉）"; ORPH="$ORPH $p"; fi
+    elif [ "$p" = "$MAINPID" ] || grep -q 'hiddify-core-c.json' /proc/$p/cmdline 2>/dev/null; then echo "    $p 主核心 ${rss}MB"
+    else echo "    $p 其他：$(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-100) ${rss}MB"; fi
+  done
+else echo "  hiddify-core 进程：无"; fi
+echo "  可用内存：$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo) MB，交换已用：$(awk '/^SwapTotal:/{t=$2}/^SwapFree:/{f=$2}END{print int((t-f)/1024)}' /proc/meminfo) MB"
 R=/var/run/homeproxy
 [ -f $R/subscription-update.worker.pid ] && echo "  订阅后台 Worker：运行中（PID $(cat $R/subscription-update.worker.pid)）" || echo "  订阅后台 Worker：空闲"
 [ -s $R/subscription-update.queue ] && echo "  订阅队列：$(wc -l < $R/subscription-update.queue) 个等待中"
@@ -99,6 +123,8 @@ grep -E 'SUBSCRIBE\].*(Restart|restart|nodes added|Failed|FATAL|deferred|do not 
 if [ "${1:-}" = fix ]; then
   echo
   echo "【修复】"
+  for p in $ORPH; do kill "$p" 2>/dev/null && echo "  已清掉测速孤儿核心 PID $p"; done
+  [ -n "$ORPH" ] && [ -z "$SCANPID" ] && rm -rf /var/run/hp-tunnel-scan.lock /tmp/hp-scan
   if [ "$BAD" -gt 0 ] || [ -n "${NEWTMPL:-}" ]; then
     if [ -f "$TMPL" ]; then
       echo "  安装 $TMPL → $LAYER ..."

@@ -1,5 +1,5 @@
 # 放到 .github/workflows/ 下使用；整个 rt-ac42u-build/ 目录（build.sh + custom/）放在仓库根目录
-# 产物：Kwrt 出厂软件包 + XiaoHaiSly luci-app-homeproxy + hiddify-core v5.9.15（XiaoHaiSly 仓库 Makefile 编译，内置）
+# 产物：Kwrt 出厂软件包 + XiaoHaiSly luci-app-homeproxy（固件）+ hiddify-core v5.9.15 全功能 / 精简两个 IPK（不内置，刷机后装一个）
 #      + 我的自定义（HomeProxy 一体化界面层〔极光青 / 冰川蓝，默认冰川蓝〕、IPv6 中继、无线、root 密码、永久在线）
 #      + CF 优选 IP v11.16.5 + mcis 0.2.4-cfip5（ARMv7）
 name: RT-AC42U Kwrt + HomeProxy + Hiddify 一体化固件
@@ -52,9 +52,10 @@ jobs:
           key: ac42u-${{ hashFiles('rt-ac42u-build/build.sh') }}
           restore-keys: ac42u-
 
-      - name: Build (hiddify-core from XiaoHaiSly, full tags)
+      - name: Build (firmware without hiddify-core + hiddify-core full / slim IPK)
         env:
-          HIDDIFY_PROFILE: full
+          HIDDIFY_BUILDS: full slim
+          HIDDIFY_EMBED: none
           HP_DASHBOARD: full
         run: bash rt-ac42u-build/build.sh
 

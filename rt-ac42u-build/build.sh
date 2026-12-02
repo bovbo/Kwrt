@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 # =============================================================================
 # RT-AC42U 一体化固件：Kwrt 25.12 出厂软件包
-#                     + XiaoHaiSly/luci-app-homeproxy（含 hiddify-core v5.9.15，内置）
+#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core v5.9.15 全功能 / 精简两个 IPK，默认不内置）
 #                     + 我的自定义（HomeProxy 一体化界面层、IPv6 中继、无线、root 密码、永久在线）
 # 设备：ASUS RT-AC42U / RT-ACRH17 / RT-AC2200（ipq40xx/generic，ARMv7 Cortex-A7）
 #
 # 流程（不改 Kwrt 源码树、不重编内核）：
 #   阶段 1  sdk ：OpenWrt 25.12 SDK + openwrt/packages 固定提交里的 Go 1.27
-#                 → 用 XiaoHaiSly 仓库的 hiddify-core Makefile 编译（GOARCH=arm GOARM=7，默认 full 标签）
+#                 → 用 XiaoHaiSly 仓库的 hiddify-core Makefile 编译两遍（GOARCH=arm GOARM=7）：full 全功能标签 + slim 精简标签，
+#                   各打一个 IPK（hiddify-core_*_full.ipk / hiddify-core_*_slim.ipk）放在产物里，刷机后自己装其中一个
 #                 → 编译 luci-app-homeproxy，构建时把 custom/homeproxy-ui-layer.sh
 #                   （界面美化 + URLTest 抽样 + 单订阅更新 + Clash API 修复）直接打进 IPK
 #                 → 手工打包成 opkg IPK（25.12 SDK 默认出 APK，Kwrt 用 opkg）
 #   阶段 2  ib  ：Kwrt 官方 ImageBuilder（内核 6.12.118，kmod 与 Kwrt 在线源一致）
-#                 → 出厂软件包 + HomeProxy + hiddify-core + Vantage + custom/ 里的自定义
+#                 → 出厂软件包 + HomeProxy + Vantage + custom/ 里的自定义；默认不带 hiddify-core（HIDDIFY_EMBED=none）
+#                   原因：固件只读区是 xz 大块压缩，83MB 的核心放在里面每次启动要读一两分钟（内存紧时反复解压），
+#                   装在可写区（UBIFS）只要几秒；不内置还让固件小 20MB、可写区多 20MB
 #   阶段 3  校验：manifest、内核、镜像大小、解包 squashfs 逐项检查自定义是否到位
 #
 # 自定义文件都在 custom/ 下：
@@ -58,8 +61,10 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 : "${HIDDIFY_VERSION:=5.9.15}"
 : "${GO_BOOTSTRAP_VERSION:=go1.26.11}"                            # 只用于编译 host 端 golang 1.27
 
-# hiddify-core 功能标签：full = XiaoHaiSly Makefile 原样（默认）；slim / slim_tailscale = 本地低内存测试用
-: "${HIDDIFY_PROFILE:=full}"
+# hiddify-core 功能标签：full = XiaoHaiSly Makefile 原样（去掉 naive / openvpn）；slim = 下面这组（MASQUE/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API），
+# 去掉 Tor / Tailscale / OpenConnect / sudoku / kcp / xdrive / acme 等；slim_tailscale = slim + Tailscale
+: "${HIDDIFY_BUILDS:=full slim}"     # 编译哪几个 hiddify-core IPK
+: "${HIDDIFY_EMBED:=none}"           # 固件里内置哪一个：none（默认，刷机后装 IPK）| full | slim
 HIDDIFY_TAGS_SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_masque,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
 # HomeProxy Dashboard：full = 原样；slim = 去掉 5.7 MB emoji 字体；none = 不带
 : "${HP_DASHBOARD:=full}"
@@ -84,8 +89,8 @@ PKGS_EXTRA=(
   uhttpd uhttpd-mod-ubus luci-light
   # 默认主题 Vantage
   luci-theme-vantage luci-app-vantage luci-app-vantage-traffic
-  # XiaoHaiSly HomeProxy + hiddify-core（内置）及运行依赖
-  luci-app-homeproxy luci-i18n-homeproxy-zh-cn hiddify-core
+  # XiaoHaiSly HomeProxy 及运行依赖（hiddify-core 的运行依赖也都在这里，刷机后离线 opkg install 核心 IPK 不用联网）
+  luci-app-homeproxy luci-i18n-homeproxy-zh-cn
   firewall4 kmod-nft-tproxy kmod-nft-queue kmod-inet-diag ca-bundle flock ucode-mod-digest unzip
   # 自定义界面层要用：Kwrt 的 busybox 没有 base64（解内嵌主题）和 timeout（Clash API 3 秒超时）
   coreutils-base64 coreutils-timeout
@@ -150,7 +155,10 @@ preflight() {
   mkdir -p "$WORKDIR" "$OUTDIR" "$IPK_DIR" "$LOG_DIR"
   local free_gb; free_gb=$(df -Pk "$WORKDIR" | awk 'NR==2{print int($4/1024/1024)}')
   [ "$free_gb" -ge 20 ] || warn "可用磁盘只有 ${free_gb} GB，建议 >= 30 GB"
-  case "$HIDDIFY_PROFILE" in full|slim|slim_tailscale) ;; *) die "HIDDIFY_PROFILE 只能是 full|slim|slim_tailscale";; esac
+  local b
+  [ -n "$HIDDIFY_BUILDS" ] || die "HIDDIFY_BUILDS 不能为空"
+  for b in $HIDDIFY_BUILDS; do case "$b" in full|slim|slim_tailscale) ;; *) die "HIDDIFY_BUILDS 只能是 full / slim / slim_tailscale 的组合";; esac; done
+  case "$HIDDIFY_EMBED" in none) ;; *) in_list "$HIDDIFY_EMBED" $HIDDIFY_BUILDS || die "HIDDIFY_EMBED=$HIDDIFY_EMBED 不在 HIDDIFY_BUILDS（$HIDDIFY_BUILDS）里";; esac
   case "$HP_DASHBOARD" in full|slim|none) ;; *) die "HP_DASHBOARD 只能是 full|slim|none";; esac
   local f
   for f in "$UI_LAYER" "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless}; do
@@ -220,9 +228,9 @@ setup_sdk() {
 
   # 记录原始运行依赖（写进手工打包的 IPK），再把 SDK 里的编译依赖收窄，
   # 避免为了编译一个 Go 程序把 firewall4 / kmod 等全部编一遍。
-  python3 - "$HIDDIFY_PROFILE" "$HIDDIFY_TAGS_SLIM" "$IPK_DIR" <<'PY'
+  python3 - "$HIDDIFY_EMBED" "$IPK_DIR" <<'PY'
 import re, sys, pathlib
-profile, slim, ipkdir = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3])
+embed, ipkdir = sys.argv[1], pathlib.Path(sys.argv[2])
 
 def joined(text):  # 合并 Makefile 续行
     return re.sub(r'\\\n[ \t]*', ' ', text)
@@ -235,24 +243,19 @@ deps = [d.lstrip('+') for d in m.group(1).split() if d.startswith('+')]
 (ipkdir / 'hiddify-core.depends').write_text(', '.join(['libc'] + deps) + '\n')
 src, n = re.subn(r'^(\s*)DEPENDS:=.*$', r'\1DEPENDS:=$(GO_ARCH_DEPENDS)', src, count=1, flags=re.M)
 if n != 1: sys.exit('hiddify-core Makefile: DEPENDS 替换失败')
-tags = {'full': None, 'slim': slim, 'slim_tailscale': slim + ',with_tailscale'}[profile]
-if tags is None:
-    # 规则 4：XiaoHaiSly 的标签原样保留，只去掉 Naive 和 OpenVPN（MASQUE 必须保留）
-    cur = re.search(r'^GO_PKG_TAGS:=(.*)$', src, re.M)
-    if not cur: sys.exit('hiddify-core Makefile: 找不到 GO_PKG_TAGS')
-    tags = ','.join(t for t in cur.group(1).strip().split(',') if t and 'naive' not in t and 'openvpn' not in t)
-if 'with_masque' not in tags.split(','): sys.exit('hiddify-core 标签里没有 with_masque，拒绝编译')
-if tags:
-    src, n = re.subn(r'^GO_PKG_TAGS:=.*$', 'GO_PKG_TAGS:=' + tags, src, count=1, flags=re.M)
-    if n != 1: sys.exit('hiddify-core Makefile: GO_PKG_TAGS 替换失败')
+if not re.search(r'^GO_PKG_TAGS:=(.*)$', src, re.M): sys.exit('hiddify-core Makefile: 找不到 GO_PKG_TAGS')
 hc.write_text(src)
-print('GO_PKG_TAGS =', re.search(r'^GO_PKG_TAGS:=(.*)$', src, re.M).group(1))
+# 每个版本编译前由 set_hiddify_tags 从这份原始 Makefile 改标签
+pathlib.Path('package/hiddify-core/Makefile.hp-orig').write_text(src)
 
 hp = pathlib.Path('package/luci-app-homeproxy/Makefile')
 src = hp.read_text()
 m = re.search(r'^LUCI_DEPENDS:=(.*)$', joined(src), re.M)
 if not m: sys.exit('luci-app-homeproxy Makefile: 找不到 LUCI_DEPENDS')
 deps = [d.lstrip('+') for d in m.group(1).split() if d.startswith('+')]
+if embed == 'none':
+    # 固件不内置核心：HomeProxy 不能硬依赖 hiddify-core，否则 ImageBuilder 会把它拉进固件
+    deps = [d for d in deps if d != 'hiddify-core']
 (ipkdir / 'luci-app-homeproxy.depends').write_text(', '.join(['libc'] + deps) + '\n')
 src = re.sub(r'^LUCI_DEPENDS:=(?:.*\\\n)*.*$', 'LUCI_DEPENDS:=', src, count=1, flags=re.M)
 hp.write_text(src)
@@ -281,13 +284,33 @@ EOF
   [ "$arch" = "$ARCH_PKG" ] || die "SDK 架构是 $arch，不是 $ARCH_PKG"
 }
 
-compile_pkg() { # pkg
-  local p="$1"
-  log "编译 $p（日志：$LOG_DIR/$p.log）"
-  if ! make "package/$p/compile" -j"$JOBS" V=s >"$LOG_DIR/$p.log" 2>&1; then
-    tail -n 80 "$LOG_DIR/$p.log"
+compile_pkg() { # pkg [日志名]
+  local p="$1" l="${2:-$1}"
+  log "编译 $p（日志：$LOG_DIR/$l.log）"
+  if ! make "package/$p/compile" -j"$JOBS" V=s >"$LOG_DIR/$l.log" 2>&1; then
+    tail -n 80 "$LOG_DIR/$l.log"
     die "$p 编译失败"
   fi
+}
+
+# 按版本改 hiddify-core 的 GO_PKG_TAGS（从 setup_sdk 保存的原始 Makefile 改）
+set_hiddify_tags() { # full|slim|slim_tailscale
+  python3 - "$1" "$HIDDIFY_TAGS_SLIM" <<'PY'
+import re, sys, pathlib
+profile, slim = sys.argv[1], sys.argv[2]
+src = pathlib.Path('package/hiddify-core/Makefile.hp-orig').read_text()
+if profile == 'full':
+    # XiaoHaiSly 的标签原样保留，只去掉 Naive 和 OpenVPN（MASQUE 必须保留）
+    cur = re.search(r'^GO_PKG_TAGS:=(.*)$', src, re.M)
+    tags = ','.join(t for t in cur.group(1).strip().split(',') if t and 'naive' not in t and 'openvpn' not in t)
+else:
+    tags = slim + (',with_tailscale' if profile == 'slim_tailscale' else '')
+if 'with_masque' not in tags.split(','): sys.exit('hiddify-core 标签里没有 with_masque，拒绝编译')
+src, n = re.subn(r'^GO_PKG_TAGS:=.*$', 'GO_PKG_TAGS:=' + tags, src, count=1, flags=re.M)
+if n != 1: sys.exit('hiddify-core Makefile: GO_PKG_TAGS 替换失败')
+pathlib.Path('package/hiddify-core/Makefile').write_text(src)
+print(profile, 'GO_PKG_TAGS =', tags)
+PY
 }
 
 # 在 build_dir 找到某个包的安装目录（APK 或 IPK 模式都适用）
@@ -349,8 +372,9 @@ pack_ipk() { # srcdir out name version arch depends conffiles_file description l
   echo "打包：$(basename "$out")  ($(du -h "$out" | cut -f1))"
 }
 
-pack_hiddify_built() {
-  log "校验 hiddify-core 是 32 位 ARMv7 二进制"
+pack_hiddify_built() { # profile
+  local prof="$1"
+  log "校验 hiddify-core（$prof）是 32 位 ARMv7 二进制"
   local root bin hc_rel
   root="$(find_pkg_root hiddify-core)"
   [ -n "$root" ] && [ -x "$root/usr/bin/hiddify-core" ] || die "找不到 hiddify-core 安装目录"
@@ -363,10 +387,11 @@ pack_hiddify_built() {
 
   hc_rel="$(sed -n 's/^PKG_RELEASE:=//p' package/hiddify-core/Makefile)"
 
-  pack_ipk "$root" "$IPK_DIR/hiddify-core_${HIDDIFY_VERSION}-r${hc_rel}_${ARCH_PKG}.ipk" \
+  echo "hiddify-core $prof：$(( $(stat -c %s "$bin") / 1048576 )) MB"
+  pack_ipk "$root" "$IPK_DIR/hiddify-core_${HIDDIFY_VERSION}-r${hc_rel}_${ARCH_PKG}_${prof}.ipk" \
     hiddify-core "${HIDDIFY_VERSION}-r${hc_rel}" "$ARCH_PKG" "$(cat "$IPK_DIR/hiddify-core.depends")" \
     "$IPK_DIR/hiddify-core.conffiles" \
-    "Hiddify Core (XiaoHaiSly package, $HIDDIFY_PROFILE tags, GOARM=7)" 0
+    "Hiddify Core (XiaoHaiSly package, $prof tags, GOARM=7)" 0
 
 }
 
@@ -441,11 +466,16 @@ stage_sdk() {
   setup_go_bootstrap
   setup_sdk
   cd "$SDK_DIR"
-  compile_pkg hiddify-core
-  compile_pkg luci-app-homeproxy
   rm -f "$IPK_DIR"/*.ipk
   printf '/etc/config/hiddify-core\n/etc/hiddify-core/config.json\n' > "$IPK_DIR/hiddify-core.conffiles"
-  pack_hiddify_built
+  local prof
+  for prof in $HIDDIFY_BUILDS; do
+    set_hiddify_tags "$prof"
+    make package/hiddify-core/clean >/dev/null 2>&1 || true
+    compile_pkg hiddify-core "hiddify-core-$prof"
+    pack_hiddify_built "$prof"
+  done
+  compile_pkg luci-app-homeproxy
 
   local root hp_ver hp_rel
   hp_ver="$(sed -n 's/^PKG_VERSION:=//p' package/luci-app-homeproxy/Makefile)"
@@ -623,14 +653,23 @@ stage_ib() {
   echo "ImageBuilder 内核：$kver"
   [ "$kver" = "$EXPECTED_KERNEL" ] || die "Kwrt IB 内核是 $kver，不是 $EXPECTED_KERNEL（Kwrt 已升级内核，确认后改 EXPECTED_KERNEL）"
 
-  ls "$IPK_DIR"/luci-app-homeproxy_*.ipk "$IPK_DIR"/hiddify-core_*.ipk >/dev/null 2>&1 \
-    || die "out/ipk 里没有 luci-app-homeproxy / hiddify-core 的 IPK，先运行 STAGES=sdk"
-  cp "$IPK_DIR"/luci-app-homeproxy_*.ipk "$IPK_DIR"/hiddify-core_*.ipk packages/
+  ls "$IPK_DIR"/luci-app-homeproxy_*.ipk >/dev/null 2>&1 \
+    || die "out/ipk 里没有 luci-app-homeproxy 的 IPK，先运行 STAGES=sdk"
+  local b
+  for b in $HIDDIFY_BUILDS; do
+    ls "$IPK_DIR"/hiddify-core_*_"$b".ipk >/dev/null 2>&1 || die "out/ipk 里没有 hiddify-core_*_$b.ipk，先运行 STAGES=sdk"
+  done
+  rm -f packages/hiddify-core_*.ipk
+  cp "$IPK_DIR"/luci-app-homeproxy_*.ipk packages/
   cp "$IPK_DIR"/luci-i18n-homeproxy-zh-cn_*.ipk packages/ 2>/dev/null || true
+  # 两个核心 IPK 包名、版本相同，只放要内置的那一个进 IB，免得 opkg 随便挑
+  [ "$HIDDIFY_EMBED" = none ] || cp "$IPK_DIR"/hiddify-core_*_"$HIDDIFY_EMBED".ipk packages/
 
-  # 软件包 = 出厂清单 + 一体化额外包；IB 默认包里不在清单中的加 "-" 去掉
+  # 软件包 = 出厂清单 + 一体化额外包（+ hiddify-core 的运行依赖）；IB 默认包里不在清单中的加 "-" 去掉
   local pkgs=() p info defaults profile_pkgs removed=()
-  for p in "${PKGS_FACTORY[@]}" "${PKGS_EXTRA[@]}"; do in_list "$p" "${pkgs[@]}" || pkgs+=("$p"); done
+  local hc_deps; hc_deps="$(tr ',' ' ' < "$IPK_DIR/hiddify-core.depends" 2>/dev/null || true)"
+  for p in "${PKGS_FACTORY[@]}" "${PKGS_EXTRA[@]}" $hc_deps; do [ "$p" = libc ] || in_list "$p" "${pkgs[@]}" || pkgs+=("$p"); done
+  [ "$HIDDIFY_EMBED" = none ] || pkgs+=(hiddify-core)
   info="$(make info 2>/dev/null)"
   defaults="$(sed -n 's/^Default Packages: //p' <<<"$info")"
   profile_pkgs="$(awk -v p="$PROFILE:" '$1==p{f=1; next} f && /^ *Packages:/{sub(/^ *Packages: */, ""); print; exit}' <<<"$info")"
@@ -681,6 +720,7 @@ stage_verify() {
   done
   grep -q "^kernel - ${EXPECTED_KERNEL}" "$manifest" || { echo "内核不是 $EXPECTED_KERNEL"; fail=1; }
   grep -q '^sing-box - ' "$manifest" && { echo "装进了 sing-box（Kwrt 源里的 homeproxy 版本），不是 XiaoHaiSly 版"; fail=1; }
+  if [ "$HIDDIFY_EMBED" = none ] && grep -q '^hiddify-core - ' "$manifest"; then echo "HIDDIFY_EMBED=none 但固件里装进了 hiddify-core"; fail=1; fi
   grep -E '^(luci-app-homeproxy|hiddify-core|kernel|luci-theme-vantage) - ' "$manifest"
 
   # 解开 squashfs，逐项确认自定义真的在固件里
@@ -693,7 +733,14 @@ stage_verify() {
   # shellcheck disable=SC2034  # r 在 chk 的 eval 里使用
   r="$x/root"
   chk() { if eval "$2"; then echo "  [OK] $1"; else echo "  [缺] $1"; fail=1; fi; }
-  chk "hiddify-core 内置（ARM ELF）"             'file -L "$r/usr/bin/hiddify-core" | grep -q "ELF 32-bit.*ARM"'
+  if [ "$HIDDIFY_EMBED" = none ]; then
+    chk "hiddify-core 不内置（刷机后装 IPK，启动快）" '[ ! -e "$r/usr/bin/hiddify-core" ]'
+    for p in $HIDDIFY_BUILDS; do
+      chk "hiddify-core IPK：$p"                  'ls "$IPK_DIR"/hiddify-core_*_"$p".ipk >/dev/null 2>&1'
+    done
+  else
+    chk "hiddify-core 内置 $HIDDIFY_EMBED（ARM ELF）" 'file -L "$r/usr/bin/hiddify-core" | grep -q "ELF 32-bit.*ARM"'
+  fi
   chk "HomeProxy 一体化：主题/选择器模块"        '[ -s "$r/www/luci-static/resources/homeproxy-theme.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-urltest-selector.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-node-extras.js" ]'
   chk "HomeProxy 一体化：页面已接入"             'grep -Fq hpUrltestSelector.attach "$r/www/luci-static/resources/view/homeproxy/client.js"'
   chk "HomeProxy 一体化：开机自检服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-ui-layer >/dev/null 2>&1'
@@ -723,7 +770,8 @@ stage_verify() {
     echo "openwrt_sdk=$SDK_FILE"
     echo "homeproxy=$HP_REPO@$HP_REF"
     echo "golang_feed=$PACKAGES_REPO@$PACKAGES_GOLANG_REF"
-    echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core profile=$HIDDIFY_PROFILE embedded=1 dashboard=$HP_DASHBOARD"
+    echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
+    [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk（或 _full.ipk）传到路由器 /tmp，运行 opkg install /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
     echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
     echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.16.5)"
     echo "mcis_gz_sha256=$MCIS_GZ_SHA256 ($MCIS_VERSION)"

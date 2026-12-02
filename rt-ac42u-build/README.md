@@ -10,7 +10,7 @@
 | 包格式 | opkg IPK |
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout |
 | HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 固定提交 `1a3a937` |
-| Hiddify Core | v5.9.15 stable，**用 XiaoHaiSly 仓库里的 `hiddify-core/Makefile` 编译**（full 标签，Go 1.27），内置进 squashfs |
+| Hiddify Core | v5.9.15 stable，**用 XiaoHaiSly 仓库里的 `hiddify-core/Makefile` 编译**（Go 1.27），出两个 IPK：`_full`（全功能标签）和 `_slim`（精简标签）。**默认不内置进固件**，刷机后装其中一个（见下面「刷机后安装核心」） |
 | 自定义 | HomeProxy 一体化界面层（按理想图例：冰川蓝〔默认〕/ 极光青）、IPv6 中继、无线、root 密码 root、永久在线 |
 | CF 优选 IP | v11.16.5 插件（LuCI：服务 → CF 优选 IP）+ mcis 0.2.4-cfip5（ARMv7），开机即用 |
 
@@ -32,13 +32,13 @@ rt-ac42u-build/
 ## 流程
 ```
 阶段 1：OpenWrt 25.12.6 SDK
-  XiaoHaiSly@1a3a937 ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_5.9.15-r1_arm_cortex-a7_neon-vfpv4.ipk
+  XiaoHaiSly@1a3a937 ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_5.9.15-r1_arm_cortex-a7_neon-vfpv4_{full,slim}.ipk
                       └─ luci-app-homeproxy ──┐
   custom/homeproxy-ui-layer.sh install ───────┴──▶ luci-app-homeproxy_*_all.ipk（界面层已打进去）+ zh-cn
         （用 BusyBox ash 在暂存目录里跑你的脚本：锚点对不上就直接构建失败）
 
 阶段 2：Kwrt ImageBuilder（6.12.118）
-  出厂软件包 + HomeProxy + hiddify-core + Vantage + custom/router-defaults + 永久在线
+  出厂软件包 + HomeProxy（不含 hiddify-core）+ Vantage + custom/router-defaults + 永久在线
   + CF 优选 IP（从 cfip-install.sh 解出插件）+ /usr/bin/mcis
   make image PROFILE=asus_rt-ac42u
 
@@ -105,7 +105,16 @@ df -h /overlay; free -m
 
 ## 空间
 NAND 上的 `ubi` 分区有 124 MiB。sysupgrade 时 rootfs 卷按 squashfs 的实际大小建立，剩下的全部给 `rootfs_data`。`generic.mk` 里的 `IMAGE_SIZE`（19,960 KiB）不限制 NAND sysupgrade 镜像，脚本的上限是 `MAX_IMAGE_KIB=81920`。
-hiddify-core 放在 squashfs（xz 压缩）里，比装在 overlay（UBIFS lzo）里少占一半闪存：
+### 为什么 hiddify-core 默认不内置
+放在 squashfs（xz 压缩）里虽然只占一半闪存，但 xz 是大块压缩：读一页也要解压一整块，内存紧时读过的页被挤掉又要重新解压。
+RT-AC42U 只有 234 MB 内存，核心 83 MB，实测（2026-12-02，同一个精简版程序）：
+
+| 程序位置 | 冷启动 `hiddify-core version` | HomeProxy 核心初始化（全屋直连等待） |
+|---|---|---|
+| squashfs（固件只读区） | 47.7 秒（有核心在跑、内存紧时 4 分 21 秒） | 113–117 秒 |
+| overlay（UBIFS，可写区） | **4.0 秒** | **6–7 秒** |
+
+所以默认 `HIDDIFY_EMBED=none`：固件不带核心（小约 20 MB，可写区相应多约 20 MB），刷机后把 IPK 装进可写区。参考大小：
 
 | hiddify-core | 原始大小 | squashfs | overlay (lzo) |
 |---|---|---|---|
@@ -114,10 +123,22 @@ hiddify-core 放在 squashfs（xz 压缩）里，比装在 overlay（UBIFS lzo�
 
 full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay 估计剩约 60 MiB。
 
+## 刷机后安装核心
+产物 `ipk/` 里有两个核心：`hiddify-core_5.9.15-r1_arm_cortex-a7_neon-vfpv4_slim.ipk`（推荐，节点类型 vless / vmess / ss / anytls / MASQUE / WARP / WireGuard / Hysteria2 / TUIC / Reality 都支持）和 `_full.ipk`（全功能）。
+```sh
+# 传到 /tmp 后：
+opkg install /tmp/hiddify-core_*_slim.ipk && rm /tmp/hiddify-core_*.ipk
+/etc/init.d/homeproxy restart
+# 换另一个版本（包名、版本号相同，要加 --force-reinstall）：
+opkg install --force-reinstall /tmp/hiddify-core_*_full.ipk
+```
+没装核心时 HomeProxy 不会启动，日志写明怎么装；`sh /tmp/hp-check.sh` 也会提示。恢复出厂设置会清掉可写区，需要重新装一次。
+
 ## 可调参数（环境变量，一般不用动）
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `HIDDIFY_PROFILE` | `full` | `full`=XiaoHaiSly Makefile 标签去掉 Naive/OpenVPN；`slim`/`slim_tailscale` 只适合内存不够的本地测试 |
+| `HIDDIFY_BUILDS` | `full slim` | 编译哪几个核心 IPK：`full`=XiaoHaiSly Makefile 标签去掉 Naive/OpenVPN；`slim`=MASQUE/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API（去掉 Tor/Tailscale/OpenConnect/sudoku/kcp/xdrive/acme 等）；`slim_tailscale`=slim+Tailscale |
+| `HIDDIFY_EMBED` | `none` | 固件内置哪一个：`none`（刷机后装 IPK，启动快）/`full`/`slim`（内置，开机即用但启动要两分钟） |
 | `HP_DASHBOARD` | `full` | `full`/`slim`（去掉 5.7 MB emoji 字体）/`none` |
 | `HP_REF` / `PACKAGES_GOLANG_REF` | 固定提交 | 升级 HomeProxy / Go 时修改 |
 | `EXPECTED_KERNEL` | `6.12.118` | Kwrt 升级内核后修改 |
@@ -169,12 +190,15 @@ full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay �
 | 隧道节点限流是“盲选前 3 个”，选中的可能不通、跳过的反而能用 | 生成器不知道哪个节点能用 | `HP_EP_PICK`：先去掉完全相同的重复节点；按 `/etc/homeproxy/tunnel-health.json` 排序——测得通（延迟低优先）→ 没测过 → 测不通（24 小时后重新给机会）。`hp_guard.sh` 在核心正常 3 分钟后每分钟从 Clash API 记录测速结果（状态变化才写闪存）；主节点组全部测不通且还有没试过的隧道节点时，自动换一批重启（最多 15 分钟一次，`hp_tunnel_rotate=0` 关闭） |
 | 只测启用的 3 个，跳过的从没测过；出口在中国的 WARP 也被选上 | 核心只能测配置里的节点 | `HP_TUN_SCAN`：每天 04:00（cron `#hp-tunscan`）`hp_tunnel_scan.sh` 不停 HomeProxy：把所有在用组里的隧道节点去重后每批 3 个起一个临时小核心（程序文件与运行中的核心共享内存，`GOMEMLIMIT=32MiB`；可用内存低于 `hp_tunnel_scan_minmem`（默认 40MB）就不测，测速中掉到 15MB 立刻杀掉测速核心），经各自本地端口请求 `https://1.1.1.1/cdn-cgi/trace`，记录延迟和出口国家（`loc=`）；出口 CN 的排除 7 天，测不通的不再占名额；按新记录重算每组该启用的 3 个，和正在用的组合不同才重启 HomeProxy，相同就不动。名字带 (CN)/[CN]/🇨🇳 的隧道节点一律排除。手动：`sh /etc/homeproxy/scripts/hp_tunnel_scan.sh now`；关闭：`hp_tunnel_scan=0` |
 | 重启一次要好几分钟；装热修复要跑两次 fix | ① 启动脚本 `config_load` 把 600 多个节点整份读进 shell，一次重启读 3 遍；② 每次启动都跑节点清理和 `hiddify-core parse`（多加载一次 80MB 核心）；③ 停止 / 启动 / 直连保护切换 / 切回各重载一次防火墙和 dnsmasq（共 4 次）；④ 任何保存并应用、WAN 重连都完整重启；⑤ 安装脚本 `set -u` 下用了未定义的 `HPL_ROOT` | `HP_FAST_START`：`config_get` 改成 `uci get`；节点清理只在配置改过后跑，parse 不在启动时跑（`hp_check_config=1` 恢复），核心起不来时直连保护把核心报错写进日志；有直连保护时防火墙接管和 DNS 转发等核心 DNS 就绪后一次性生效（核心初始化期间全屋直连，重载只 2 次）；reload 先生成新配置算运行签名，没变不重启；核心软内存上限 `GOMEMLIMIT`（默认物理内存 45%，`hp_core_memlimit=0` 关）；隧道测速记录改为 5 分钟一次；`${HPL_ROOT:-}`；hp-check 不再写死 sha256、fix 后台 reload |
-| 状态栏「当前节点」常显示「测速未通过」，延迟不醒目 | 当前节点的延迟只读核心的测速记录：单节点模式核心从不测，分组刚启动 / 刚切换时记录也是空的；而且没测到的结果也缓存 4 秒 | `HP_DELAY_PROBE`：记录为空时 RPC 立刻通过 Clash API 对当前节点测一次（`cp.cloudflare.com/generate_204`，2.5 秒超时，wget 只试 1 次），单节点 / 自动测速 / 故障转移 / 负载均衡都覆盖；没测到延迟不缓存，下次 5 秒轮询马上重试。`HP_NODE_PILL`：当前节点实心蓝底胶囊，字色跟延迟一致（`:has()`）；延迟改为空心发光胶囊、数字加粗，<800ms 亮绿、<1500ms 亮黄、其余红，字色跟描边一致（两种主题分别调色） |
+| 状态栏「当前节点」常显示「测速未通过」，延迟不醒目 | 当前节点的延迟只读核心的测速记录：单节点模式核心从不测，分组刚启动 / 刚切换时记录也是空的；而且没测到的结果也缓存 4 秒 | `HP_DELAY_PROBE`：记录为空时 RPC 立刻通过 Clash API 对当前节点测一次（`cp.cloudflare.com/generate_204`，2.5 秒超时，wget 只试 1 次），单节点 / 自动测速 / 故障转移 / 负载均衡都覆盖；没测到延迟不缓存，下次 5 秒轮询马上重试。`HP_NODE_PILL`：当前节点、延迟都是空心渐变描边胶囊（`#be93c5→#7bc6cc`，遮罩挖空的伪元素描边）；节点字色跟延迟（`:has()`，<800ms 绿、<1500ms 黄、其余和测速未通过红）；延迟数字渐变色加粗 + 渐变发光描边（两种主题分别调色） |
 | 一次重启要好几分钟 | 原版每次启动加载 3 次核心（parse 检查、运行、查版本），低内存机器上很慢 | `HP_START_TIME`：配置和核心没变时跳过 parse、版本号缓存；日志记录「启动耗时 N 秒：生成配置 / 配置检查 / DNS·路由·进程 / 防火墙」 |
+| 改了节点 / 订阅也要等核心重新初始化两分多钟；核心日志是 UTC 时间 | 每次重新应用都停掉核心、重新从闪存加载 80MB 程序；固件没装时区数据库，Go 程序不认 `/etc/TZ` 的 `CST-8` | `HP_HOT_RELOAD`：运行签名里只有核心配置变了时（节点、订阅、隧道组合）发 SIGHUP 让核心原地检查并换上新配置（沙箱里挂载的是文件本身，新内容写回原 inode）；核心拒绝新配置自动改完整重启；订阅统一应用、隧道换组、凌晨测速都走 reload；启动时后台预读核心程序；直连保护启动阶段 2 秒一测并记录耗时分解。`HP_LOCALTIME`：按 `/etc/TZ` 生成最小 TZif 时区文件，以 `TZ=/var/run/homeproxy/localtime` 交给核心（沙箱里一并挂载） |
+| 核心启动慢到两分钟、热重载后核心被挤掉；延迟数字颜色看不出好坏 | 隧道测速脚本被意外杀掉时临时核心留成孤儿一直占内存；热重载期间新旧两份配置同时在内存里；延迟数字是固定渐变色 | `HP_HOT_MEM`：可用内存不够（默认核心匿名内存一半 + 40MB，`hp_hot_reload_minmem` 可调）不热重载、改完整重启。测速脚本记录 PID，残留锁 / 孤儿临时核心由下次测速、直连保护（约 30 秒一查）、`hp-check fix` 清理。延迟数字字色跟随延迟状态（绿 / 黄 / 红）。restart 时 cron 与 chown 的无关报错静音 |
+| 每次启动、改节点都要等两分钟 | hiddify-core 放在固件只读区（squashfs xz），83 MB 程序在 234 MB 内存上反复解压读取，冷启动 `version` 就要 48 秒～4 分钟 | 固件默认不内置核心（`HIDDIFY_EMBED=none`），编译 `_full` / `_slim` 两个 IPK，刷机后装进可写区（UBIFS）：核心初始化 117 秒 → 6 秒。`HP_NO_CORE`：没装核心时 HomeProxy 不启动、日志写明安装命令；隧道测速也跳过；hp-check 提示核心位置和版本 |
 
 无头 Chromium 实测 2067 个节点（模拟器里的 rpcd）：节点页主线程总阻塞 4.6s→2.3s，最长单次 2.8s→1.8s；加订阅地址 1.35s→0.38s；打字无卡顿。
 
-热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `218bea1e24417211e9515e1f5f6a6711a2e15e7121167285e6ba1ee73e20753d`
+热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `d9c18d85987146211b5a2d5faa236eb1f1d15748075449882748bdd286965261`
 
 ## 注意
 - **内存是瓶颈**：只有 256 MB。规则集多、连接多时注意 `free -m`，zram-swap 已包含在出厂包里。

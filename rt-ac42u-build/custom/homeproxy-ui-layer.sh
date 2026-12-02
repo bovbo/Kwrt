@@ -228,27 +228,40 @@ html body #maincontent #view .hp-us-group.on, html body #maincontent #view .hp-u
 html body #maincontent #view .cbi-section-node, html body #maincontent #view .cbi-section-node-tabbed { display: flow-root !important; width: auto !important; max-width: 100% !important; min-width: 0 !important; box-sizing: border-box; }
 html body #maincontent #view .cbi-section-node > div, html body #maincontent #view .cbi-section-node [data-tab] { min-width: 0 !important; max-width: 100% !important; }
 
-/* HP_NODE_PILL：当前节点 = 实心蓝底胶囊，字色跟延迟一致；延迟 = 空心发光胶囊、数字加粗（<800ms 绿 / <1500ms 黄 / 其余红，字色 = 描边色） */
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] { --hpa: #60a5fa; line-height: 1.9; }
+/* HP_NODE_PILL：当前节点 = 空心渐变描边胶囊（#be93c5→#7bc6cc），字色跟延迟一致（<800ms 绿 / <1500ms 黄 / 其余和测速未通过 红）；
+   延迟 = 同款空心渐变胶囊 + 渐变发光描边，数字加粗、字色跟延迟状态（绿 / 黄 / 红，和节点名同色）。描边用遮罩挖空的伪元素画，胶囊本身透明。 */
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] { --hpg: linear-gradient(to right, #be93c5, #7bc6cc); line-height: 2; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay), html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay {
+  position: relative; display: inline-block; isolation: isolate; vertical-align: baseline;
+  border: 0 !important; border-radius: 999px !important; background: transparent !important; box-shadow: none !important;
+}
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong::before, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)::before, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay::before, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)::after, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.6px; pointer-events: none;
+  background: var(--hpg); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)::after, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay::after { inset: -2px; padding: 3.5px; filter: blur(5px); opacity: 1; z-index: -1; }
 html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong {
-  display: inline-block; margin: 0 2px 0 4px; padding: 1px 12px; border-radius: 999px; font-weight: 700 !important;
-  background: linear-gradient(180deg, #3271ea 0%, #13409f 100%) !important; border: 1px solid #0f3487 !important;
-  color: #fff !important; -webkit-text-fill-color: #fff !important; text-shadow: 0 1px 2px rgba(0,10,50,.85), 0 0 1px rgba(0,10,50,.9) !important;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.30), 0 3px 8px -3px rgba(19,64,159,.7) !important;
+  margin: 0 2px 0 6px; padding: 1px 13px; font-weight: 700 !important; text-shadow: none !important;
 }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"], html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > .hp-nodelay {
-  display: inline-block; margin-left: 8px !important; padding: 0 10px !important; border-radius: 999px !important;
-  background: transparent !important; border: 1.5px solid currentColor !important; font-weight: 800 !important;
-  font-variant-numeric: tabular-nums; -webkit-text-fill-color: currentColor !important;
-  box-shadow: 0 0 8px -1px currentColor, inset 0 0 5px -2px currentColor !important; text-shadow: 0 0 5px rgba(255,255,255,.7) !important;
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay), html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay {
+  margin-left: 8px !important; padding: 0 11px !important; font-weight: 900 !important; letter-spacing: .2px; font-variant-numeric: tabular-nums;
+  box-shadow: -3px 0 10px -3px rgba(190,147,197,.9), 3px 0 10px -3px rgba(123,198,204,.95) !important;
 }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="16a34a"], html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="16a34a"]) > strong { color: #14d466 !important; -webkit-text-fill-color: #14d466 !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="d97706"], html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="d97706"]) > strong { color: #ffb100 !important; -webkit-text-fill-color: #ffb100 !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="dc2626"], html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > .hp-nodelay, html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="dc2626"]) > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> .hp-nodelay) > strong { color: #ff5f5f !important; -webkit-text-fill-color: #ff5f5f !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"], :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > .hp-nodelay { text-shadow: 0 0 6px currentColor !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="16a34a"], :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="16a34a"]) > strong { color: #3dff8f !important; -webkit-text-fill-color: #3dff8f !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="d97706"], :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="d97706"]) > strong { color: #ffd43b !important; -webkit-text-fill-color: #ffd43b !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="dc2626"], :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > .hp-nodelay, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="dc2626"]) > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> .hp-nodelay) > strong { color: #ff6b6b !important; -webkit-text-fill-color: #ff6b6b !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay) { background-image: none !important; text-shadow: none !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="16a34a"] { color: #12b85a !important; -webkit-text-fill-color: #12b85a !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="d97706"] { color: #e09a00 !important; -webkit-text-fill-color: #e09a00 !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="dc2626"] { color: #f04848 !important; -webkit-text-fill-color: #f04848 !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="16a34a"] { color: #3dff8f !important; -webkit-text-fill-color: #3dff8f !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="d97706"] { color: #ffd43b !important; -webkit-text-fill-color: #ffd43b !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="dc2626"] { color: #ff6b6b !important; -webkit-text-fill-color: #ff6b6b !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { text-shadow: none !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="16a34a"]) > strong { color: #12b85a !important; -webkit-text-fill-color: #12b85a !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="d97706"]) > strong { color: #e09a00 !important; -webkit-text-fill-color: #e09a00 !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="dc2626"]) > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span.hp-nodelay) > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { color: #f04848 !important; -webkit-text-fill-color: #f04848 !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="16a34a"]) > strong { color: #3dff8f !important; -webkit-text-fill-color: #3dff8f !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="d97706"]) > strong { color: #ffd43b !important; -webkit-text-fill-color: #ffd43b !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="dc2626"]) > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span.hp-nodelay) > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { color: #ff6b6b !important; -webkit-text-fill-color: #ff6b6b !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay) { text-shadow: 0 0 6px currentColor !important; }
 `;
 		(document.head || document.documentElement).appendChild(stN);
 	}
@@ -3692,6 +3705,203 @@ __HP_FS_AWK__
   rm -f "$_t"
 }
 
+# HP_HOT_RELOAD：只改了核心配置时 SIGHUP 原地热重载、后台预读核心程序、核心日志用本地时间（装在极速启动之上）
+hp_init_v20() {
+  [ -f "$HP_INITD" ] || return 0
+  grep -Fq 'HP_HOT_RELOAD' "$HP_INITD" && return 0
+  grep -Fq 'HP_FAST_START' "$HP_INITD" || return 0
+  mkdir -p "$WORK/v20"
+  cat > "$WORK/v20/h1.txt" <<'__HP_V20_H1__'
+# HP_HOT_RELOAD：启动 / 重新应用再提速——
+#  · 改了节点 / 订阅 / 隧道组合这类“只影响核心配置”的变化：不再停掉核心重新加载 80MB 程序，而是 SIGHUP 让正在跑的核心
+#    原地检查并换上新配置（坏配置会被核心拒绝、旧的继续跑，这时才走完整重启）；防火墙 / DNS 相关设置变了照旧完整重启；
+#  · 启动时在后台把核心程序预读进内存（内存够才读），程序从闪存解压加载和配置生成同时进行；
+#  · 核心日志用本地时间（固件没装时区数据库时按 /etc/TZ 生成时区文件交给核心）。
+# HP_LOCALTIME：固件没装时区数据库时 /etc/localtime 是空链接，hiddify-core（Go 程序，不认 /etc/TZ 里 CST-8 这种写法）
+# 日志就全是 UTC（+0000）。按 /etc/TZ 生成一个最小的时区文件（TZif v2，带同样的规则串，夏令时也对），
+# 用 TZ=文件路径 交给核心，日志时间和系统日志一致。
+hp_localtime_gen() {
+	local tz name rest off sign h m s n out="$RUN_DIR/localtime"
+	[ -s "/etc/localtime" ] && { rm -f "$out"; return 1; }
+	tz="$(cat "/etc/TZ" 2>"/dev/null")"
+	[ -n "$tz" ] || tz="$(uci -q get system.@system[0].timezone)"
+	case "$tz" in
+	"<"*">"*) name="${tz#<}"; name="${name%%>*}"; rest="${tz#*>}" ;;
+	[A-Za-z][A-Za-z][A-Za-z]*) name="$(echo "$tz" | sed 's/[^A-Za-z].*$//')"; rest="${tz#"$name"}" ;;
+	*) return 1 ;;
+	esac
+	off="$(echo "$rest" | sed -n 's/^\([+-]\{0,1\}[0-9]\{1,2\}\(:[0-9]\{1,2\}\)\{0,2\}\).*$/\1/p')"
+	[ -n "$name" ] && [ -n "$off" ] || return 1
+	[ -s "$out" ] && [ "$(tail -n 1 "$out" 2>"/dev/null")" = "$tz" ] && return 0
+	sign=1
+	case "$off" in -*) sign=-1; off="${off#-}" ;; +*) off="${off#+}" ;; esac
+	h="${off%%:*}"; m=0; s=0
+	case "$off" in *:*) m="${off#*:}"; case "$m" in *:*) s="${m#*:}"; m="${m%%:*}" ;; esac ;; esac
+	h="${h#0}"; m="${m#0}"; s="${s#0}"
+	n=$(( -sign * (${h:-0} * 3600 + ${m:-0} * 60 + ${s:-0}) ))
+	{
+		hp_tzif_blk "$name" "$n"
+		hp_tzif_blk "$name" "$n"
+		printf '\n%s\n' "$tz"
+	} > "$out.$$" 2>"/dev/null" && mv "$out.$$" "$out" || { rm -f "$out.$$"; return 1; }
+}
+hp_tzif_b() { printf "\\$(printf '%03o' "$1")"; }
+hp_tzif_be() { hp_tzif_b $(( ($1 >> 24) & 255 )); hp_tzif_b $(( ($1 >> 16) & 255 )); hp_tzif_b $(( ($1 >> 8) & 255 )); hp_tzif_b $(( $1 & 255 )); }
+hp_tzif_blk() {
+	local i=0
+	printf 'TZif2'
+	while [ $i -lt 15 ]; do hp_tzif_b 0; i=$((i + 1)); done
+	hp_tzif_be 0; hp_tzif_be 0; hp_tzif_be 0; hp_tzif_be 0; hp_tzif_be 1; hp_tzif_be $(( ${#1} + 1 ))
+	hp_tzif_be "$2"; hp_tzif_b 0; hp_tzif_b 0
+	printf '%s' "$1"; hp_tzif_b 0
+}
+hp_preread() {
+	local sz av
+	[ "$(uci -q get "$CONF.config.hp_preread")" != "0" ] || return 0
+	sz="$(ls -lL "$PROG" 2>"/dev/null" | awk '{ print int($5 / 1024) }')"
+	av="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
+	[ -n "$sz" ] && [ "${av:-0}" -gt $(( sz + 65536 )) ] 2>"/dev/null" || return 0
+	( cat "$PROG" >"/dev/null" 2>&1 & ) >"/dev/null" 2>&1
+}
+# 运行签名里除核心配置以外的部分（防火墙 / DNS / 定时任务相关设置 + 规则列表 + 核心程序）
+hp_sig_env() {
+	{
+		uci -q show "$CONF" | awk '
+			/^[^.]+\.[^.=]+=/ { split($0, a, "="); skip = (a[2] == "node"); if (skip) next }
+			skip { next }
+			/^[^.]+\.config\.hp_(urltest|tunnel|scan)/ { next }
+			/^[^.]+\.subscription\./ && !/^[^.]+\.subscription\.auto_update(_time)?=/ { next }
+			{ print }'
+		cat "$HP_DIR"/resources/*.txt 2>"/dev/null" | md5sum
+		ls -l "$PROG" 2>"/dev/null"
+	} | md5sum | cut -d" " -f1
+}
+hp_core_pid() {
+	ubus call service list '{"name":"homeproxy"}' 2>"/dev/null" | jsonfilter -q -e '@.homeproxy.instances["hiddify-core-c"].pid'
+}
+hp_ino() { ls -iL "$1" 2>"/dev/null" | awk '{ print $1 }'; }
+# 生成新配置前：记下正在跑的核心。核心在沙箱（ujail）里时，沙箱挂载的是启动那一刻的配置文件本身（.hp-run.json 是它的硬链接），
+# 换成新文件核心看不到，热重载时要把新内容写回这个文件
+hp_hot_prep() {
+	local pid
+	rm -f "$RUN_DIR/.hp-run.pid"
+	[ "$(uci -q get "$CONF.config.hp_hot_reload")" != "0" ] || return 0
+	[ "$(uci -q get "$CONF.server.enabled")" != "1" ] || return 0
+	[ -s "$RUN_DIR/hp-sig-env" ] || return 0
+	pid="$(hp_core_pid)"
+	[ -n "$pid" ] && [ -d "/proc/$pid" ] || return 0
+	if [ "$(readlink "/proc/$pid/ns/mnt")" != "$(readlink "/proc/1/ns/mnt")" ]; then
+		[ -f "$RUN_DIR/.hp-run.json" ] || return 0
+		[ "$(hp_ino "/proc/$pid/root$RUN_DIR/hiddify-core-c.json")" = "$(hp_ino "$RUN_DIR/.hp-run.json")" ] || return 0
+		echo "$pid jail" > "$RUN_DIR/.hp-run.pid"
+	else
+		echo "$pid host" > "$RUN_DIR/.hp-run.pid"
+	fi
+}
+# 运行签名变了：只有核心配置变了就热重载，成功返回 0；不适合热重载 / 核心拒绝新配置返回 1（调用方走完整重启）
+hp_hot_reload() {
+	local pid where new="$RUN_DIR/hiddify-core-c.json" run="$RUN_DIR/.hp-run.json" c0 c1 i=0 need av
+	read -r pid where 2>"/dev/null" < "$RUN_DIR/.hp-run.pid"
+	rm -f "$RUN_DIR/.hp-run.pid"
+	[ -n "$pid" ] && [ "$pid" = "$(hp_core_pid)" ] || return 1
+	[ "$(hp_sig_env)" = "$(cat "$RUN_DIR/hp-sig-env" 2>"/dev/null")" ] || return 1
+	# HP_HOT_MEM：热重载时核心先把新配置完整搭一遍、检查通过才换下旧的（短时间内两份）。内存不够就不冒险，改完整重启
+	need=$(uci -q get "$CONF.config.hp_hot_reload_minmem")
+	[ -n "$need" ] || need=$(awk '/^RssAnon:/ { print int($2 / 2048) + 40 }' "/proc/$pid/status" 2>"/dev/null")
+	av=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
+	if [ "${av:-0}" -lt "${need:-80}" ] 2>"/dev/null"; then
+		log "可用内存 ${av:-?}MB，不够让核心热重载（约要 ${need:-80}MB），改为完整重启。"
+		return 1
+	fi
+	if [ "$where" = "jail" ]; then
+		# 新配置要用 WireGuard / TUN / Tailscale 时核心不能在沙箱里跑，只能完整重启
+		grep -Eq '"type": "(wireguard|tun|tailscale)"' "$new" && return 1
+		[ -f "$run" ] || return 1
+		if [ "$(hp_ino "$new")" != "$(hp_ino "$run")" ]; then
+			cat "$new" > "$run" && ln -f "$run" "$new" || return 1
+		fi
+	fi
+	c0="$(logread 2>"/dev/null" | grep -c 'reload service')"
+	kill -HUP "$pid" 2>"/dev/null" || return 1
+	while [ $i -lt 6 ]; do
+		sleep 1
+		i=$((i + 1))
+		c1="$(logread 2>"/dev/null" | grep -c 'reload service')"
+		if [ "${c1:-0}" -gt "${c0:-0}" ]; then
+			log "核心拒绝了新配置（$(logread 2>"/dev/null" | grep 'reload service' | tail -n 1 | sed 's/.*reload service: //' | cut -c1-160)），改为完整重启。"
+			return 1
+		fi
+	done
+	hp_sig > "$RUN_DIR/hp-sig"
+	log "重新应用：只有节点 / 出站变了，核心原地热重载（不重新加载 80MB 程序；DNS / 防火墙不动，国内不断网，核心几秒内换上新配置）。"
+	return 0
+}
+
+
+__HP_V20_H1__
+  cat > "$WORK/v20/v20.awk" <<'__HP_V20_AWK__'
+function emit(f,   l) { while ((getline l < f) > 0) print l; close(f) }
+BEGIN { D = ENVIRON["HPF"] }
+!a && $0 == "start_service() {" { emit(D "/h1.txt"); print; a = 1; insvc = 1; next }
+insvc && !b && $0 == "\tif [ \"$outbound_node\" != \"nil\" ] || [ \"$tailscale_enabled\" = \"1\" ]; then" { print "\thp_preread"; print; b = 1; next }
+insvc && !c && $0 == "\t\t[ \"${hp_ml:-0}\" -gt 0 ] 2>\"/dev/null\" && hp_env=\"$hp_env GOMEMLIMIT=${hp_ml}MiB\"" { print; print "\t\thp_localtime_gen && hp_env=\"$hp_env TZ=$RUN_DIR/localtime\""; c = 1; next }
+insvc && c && !d && $0 == "\t\t\tprocd_add_jail_mount \"/etc/TZ\"" { print; print "\t\t\t[ ! -s \"$RUN_DIR/localtime\" ] || procd_add_jail_mount \"$RUN_DIR/localtime\""; d = 1; next }
+insvc && !e && $0 == "\t[ -s \"$RUN_DIR/hiddify-core-c.json\" ] && hp_sig > \"$RUN_DIR/hp-sig\"" { print; print "\t[ -s \"$RUN_DIR/hiddify-core-c.json\" ] && hp_sig_env > \"$RUN_DIR/hp-sig-env\" && ln -f \"$RUN_DIR/hiddify-core-c.json\" \"$RUN_DIR/.hp-run.json\""; e = 1; next }
+$0 == "stop_service() {" { insvc = 0 }
+!f && $0 == "\trm -f \"$RUN_DIR/hp-sig\"" { print; print "\trm -f \"$RUN_DIR/hp-sig-env\" \"$RUN_DIR/.hp-run.json\" \"$RUN_DIR/.hp-run.pid\""; f = 1; next }
+$0 == "reload_service() {" { inrl = 1 }
+inrl && !g && ($0 == "\t\thp_clean_any" || $0 == "\t\thp_reconcile") { print "\t\thp_hot_prep"; print; g = 1; next }
+inrl && !h0 && index($0, "log \"重新应用：运行配置没有变化，不重启（不断网）。\"") { print; h0 = 1; next }
+inrl && h0 == 1 && $0 == "\t\t\tfi" { print; print "\t\t\thp_hot_reload && return 0"; h0 = 2; next }
+inrl && $0 == "}" { inrl = 0 }
+{ print }
+END { if (!a || !b || !c || !d || !e || !f || !g || h0 != 2) { printf "missing:%s%s%s%s%s%s%s%s\n", a?"":" a", b?"":" b", c?"":" c", d?"":" d", e?"":" e", f?"":" f", g?"":" g", (h0==2)?"":" h" > "/dev/stderr"; exit 53 } }
+__HP_V20_AWK__
+  _t="$WORK/initd-v20.$$"
+  if HPF="$WORK/v20" awk -f "$WORK/v20/v20.awk" "$HP_INITD" > "$_t" 2>"$WORK/v20/err" && sh -n "$_t"; then
+    cat "$_t" > "$HP_INITD"
+  else
+    say "警告：启动脚本锚点不匹配，未装热重载 / 本地时间（HP_HOT_RELOAD）$(cat "$WORK/v20/err" 2>/dev/null)"
+  fi
+  rm -f "$_t"
+}
+
+# v21：给已装 v20 的启动脚本补上热重载内存门槛（HP_HOT_MEM）、没装核心时的提示（HP_NO_CORE），并把两句与 HomeProxy 无关的报错静音
+# （cron 自己的启动脚本 shift 报错；hiddify-core 软件包没建 hiddify-core 用户，chown 失败——核心照常以 root 在沙箱里跑）
+hp_init_v21() {
+  [ -f "$HP_INITD" ] || return 0
+  _t="$WORK/initd-v21.$$"
+  awk '
+    !m && index($0, "\t[ \"$(hp_sig_env)\" = \"$(cat \"$RUN_DIR/hp-sig-env\" 2>\"/dev/null\")\" ] || return 1") == 1 && !have {
+      print
+      print "\t# HP_HOT_MEM：热重载时核心先把新配置完整搭一遍、检查通过才换下旧的（短时间内两份）。内存不够就不冒险，改完整重启"
+      print "\tlocal need av"
+      print "\tneed=$(uci -q get \"$CONF.config.hp_hot_reload_minmem\")"
+      print "\t[ -n \"$need\" ] || need=$(awk '"'"'/^RssAnon:/ { print int($2 / 2048) + 40 }'"'"' \"/proc/$pid/status\" 2>\"/dev/null\")"
+      print "\tav=$(awk '"'"'/^MemAvailable:/ { print int($2 / 1024) }'"'"' /proc/meminfo)"
+      print "\tif [ \"${av:-0}\" -lt \"${need:-80}\" ] 2>\"/dev/null\"; then"
+      print "\t\tlog \"可用内存 ${av:-?}MB，不够让核心热重载（约要 ${need:-80}MB），改为完整重启。\""
+      print "\t\treturn 1"
+      print "\tfi"
+      m = 1; next
+    }
+    !nc && !havenc && $0 == "\trm -rf \"$RUN_DIR/hp-guard.stop\" \"$RUN_DIR/failopen\"  # HP_FAILOPEN" {
+      print
+      print "\t# HP_NO_CORE：固件不内置 hiddify-core（核心放在只读区启动要两分钟），刷机后单独装 ipk；没装时说清楚，不让 procd 反复拉起一个不存在的程序"
+      print "\tif [ ! -x \"$PROG\" ]; then"
+      print "\t\tmkdir -p \"$RUN_DIR\""
+      print "\t\tlog \"没装 hiddify-core 核心程序：把 hiddify-core_*_slim.ipk（或 _full.ipk）传到 /tmp，运行 opkg install /tmp/hiddify-core_*.ipk，再启动 HomeProxy。\""
+      print "\t\treturn 1"
+      print "\tfi"
+      nc = 1; next
+    }
+    $0 == "\tchown -R hiddify-core:hiddify-core \"$RUN_DIR\"" { print "\tchown -R hiddify-core:hiddify-core \"$RUN_DIR\" 2>\"/dev/null\""; next }
+    $0 == "\t\t\t/etc/init.d/cron restart" { print "\t\t\t/etc/init.d/cron restart >\"/dev/null\" 2>&1"; next }
+    { print }
+  ' have="$(grep -Fq 'HP_HOT_MEM' "$HP_INITD" && echo 1)" havenc="$(grep -Fq 'HP_NO_CORE' "$HP_INITD" && echo 1)" "$HP_INITD" > "$_t" && sh -n "$_t" && cat "$_t" > "$HP_INITD" || say '警告：启动脚本 v21 补丁没打上（不影响使用）'
+  rm -f "$_t"
+}
+
 # HP_FAILOPEN：hiddify-core 卡死 / 崩溃 / 启动慢时自动撤掉防火墙接管和 DNS 转发，国内不断网（只是外网不通）。
 hp_init_guard() {
   cat > "$WORK/hp_guard.sh" <<'__HP_GUARD__'
@@ -3736,6 +3946,26 @@ probe() {
 
 stopping() { [ -e "$RUN_DIR/hp-guard.stop" ] || [ ! -e "$RUN_DIR/hiddify-core-c.json" ]; }
 
+# 测速临时核心变成孤儿（测速脚本被意外杀掉）时清掉：它和正在跑的核心抢内存，核心加载会慢到两分钟
+reap_scan() {
+	sp=$(cat /var/run/hp-tunnel-scan.lock/pid 2>/dev/null)
+	[ -n "$sp" ] && kill -0 "$sp" 2>/dev/null && return 0
+	for p in $(pidof hiddify-core 2>/dev/null); do
+		grep -q '/tmp/hp-scan/' "/proc/$p/cmdline" 2>/dev/null || continue
+		kill "$p" 2>/dev/null && log "清掉测速留下的孤儿临时核心（PID $p，它一直占着内存，会拖慢核心启动）。"
+	done
+	# 测速进程已经没了但锁还在（会让以后每天的测速都“跳过”）：锁建立超过 2 分钟才清，避开刚开始测速的那一瞬间
+	[ -n "$(find /var/run/hp-tunnel-scan.lock -maxdepth 0 -mmin +2 2>/dev/null)" ] && rm -rf /var/run/hp-tunnel-scan.lock /tmp/hp-scan
+	return 0
+}
+
+# 启动计时：核心的 Clash API 端口开始监听 = 核心程序加载完、sing-box 启动完成（之后才轮到 DNS）
+api_up() {
+	ap=$(grep -o '"external_controller": *"[^"]*"' "$RUN_DIR/hiddify-core-c.json" 2>/dev/null | head -n 1 | sed 's/.*:\([0-9][0-9]*\)"$/\1/')
+	[ -n "$ap" ] || return 1
+	awk -v p=":$(printf '%04X' "$ap")" '$4 == "0A" && substr($2, length($2) - 4) == p { f = 1 } END { exit !f }' /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
 failopen() {
 	stopping && return 1
 	mkdir -p "$ST"
@@ -3754,6 +3984,7 @@ failopen() {
 restore() {
 	stopping && { rm -rf "$ST"; return 1; }
 	isboot=; [ -f "$ST/boot" ] && isboot=1
+	tnow=$(date +%s); ta=$(cat "$ST/t_api" 2>/dev/null)
 	[ -s "$ST/fw4_post.nft" ] && cat "$ST/fw4_post.nft" > "$RUN_DIR/fw4_post.nft"
 	if [ -d "$DNSMASQ_DIR" ]; then
 		for f in redirect-dns.conf proxy_list.conf; do
@@ -3764,7 +3995,15 @@ restore() {
 	fw4 reload >/dev/null 2>&1
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1
 	if [ -n "$isboot" ]; then
-		log "hiddify-core 就绪（核心初始化 $(( $(date +%s) - ${s:-$(date +%s)} )) 秒，期间全屋直连）→ 防火墙接管和 DNS 转发一次性生效，开始代理。"
+		s=${s:-$tnow}; det=
+		if [ -n "$ta" ]; then
+			det="：核心程序加载 + sing-box 启动 $((ta - s)) 秒，之后等 DNS 可用 $((tnow - ta)) 秒"
+			if [ $((ta - s)) -ge 20 ]; then det="$det（慢在核心程序本身）"; elif [ $((tnow - ta)) -ge 20 ]; then det="$det（慢在核心启动后的 DNS）"; fi
+		fi
+		cp=$(pidof hiddify-core 2>/dev/null | cut -d' ' -f1)
+		mf=; [ -n "$cp" ] && mf=$(awk '{ print $12 }' "/proc/$cp/stat" 2>/dev/null)
+		mi=$(awk '/^MemAvailable:/ { a = int($2 / 1024) } /^SwapTotal:/ { t = $2 } /^SwapFree:/ { f = $2 } END { printf "可用内存 %dMB", a; if (t) printf "，交换区已用 %dMB", (t - f) / 1024 }' /proc/meminfo)
+		log "hiddify-core 就绪（核心初始化 $((tnow - s)) 秒，期间全屋直连${det}；${mf:+核心读盘缺页 $mf 次，}$mi）→ 防火墙接管和 DNS 转发一次性生效，开始代理。"
 	elif [ -n "$s" ]; then
 		log "hiddify-core 恢复响应 → 已切回代理（直连保护持续 $(( $(date +%s) - s )) 秒）。"
 	else
@@ -3783,8 +4022,8 @@ tunnel_health() {
 			now=$(date +%s)
 			[ $((now - last)) -ge 900 ] || continue
 			echo "$now" > "$RUN_DIR/hp-rotate.last"
-			log '主节点组里的节点全部测不通（外网本来就不通），自动换下一批隧道节点并重启 HomeProxy；重启期间国内照常（uci set homeproxy.config.hp_tunnel_rotate=0 可关闭）。'
-			( sleep 2; /etc/init.d/homeproxy restart ) >/dev/null 2>&1 </dev/null &
+			log '主节点组里的节点全部测不通（外网本来就不通），自动换下一批隧道节点并重新应用 HomeProxy（核心原地热重载）；期间国内照常（uci set homeproxy.config.hp_tunnel_rotate=0 可关闭）。'
+			( sleep 2; /etc/init.d/homeproxy reload ) >/dev/null 2>&1 </dev/null &
 			;;
 		esac
 	done
@@ -3798,11 +4037,15 @@ boot=1
 fails=0
 oks=0
 sleep 3
+reap_scan
+tick=0
 while :; do
+	tick=$((tick + 1)); [ $((tick % 6)) -eq 0 ] && reap_scan
 	if stopping; then
 		sleep 5
 		continue
 	fi
+	[ -f "$ST/boot" ] && [ ! -f "$ST/t_api" ] && api_up && date +%s > "$ST/t_api"
 	if probe; then
 		fails=0
 		oks=$((oks + 1))
@@ -3836,7 +4079,8 @@ while :; do
 			log "hiddify-core 没在运行：${why:-核心日志里没有错误信息}${oom:+；内核：$oom}（排查：sh /tmp/hp-net.sh；手动检查配置：hiddify-core parse /var/run/homeproxy/hiddify-core-c.json）"
 		fi
 	fi
-	if [ "$mode" = failopen ]; then sleep 5; else sleep 10; fi
+	# 启动阶段每 2 秒问一次（核心一就绪就接管）；直连保护中 5 秒；平时 10 秒
+	if [ "$mode" = failopen ] && [ -f "$ST/boot" ]; then sleep 2; elif [ "$mode" = failopen ]; then sleep 5; else sleep 10; fi
 done
 __HP_GUARD__
   sh -n "$WORK/hp_guard.sh" || fail 'hp_guard.sh 语法预检失败'
@@ -4069,10 +4313,20 @@ mkdir -p "$RUN_DIR"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') [SCAN] $*" >> "$LOG"; [ -t 1 ] && echo "[SCAN] $*"; }
 
 [ "$(uci -q get homeproxy.config.hp_tunnel_scan)" = 0 ] && [ "$1" != now ] && exit 0
-mkdir "$LOCK" 2>/dev/null || { log '上一次测速还没结束，跳过。'; exit 0; }
+[ -x "$PROG" ] || { log '没装 hiddify-core 核心程序，不测。'; exit 0; }
+# 测速临时核心的命令行里都带 /tmp/hp-scan/；测速脚本被意外杀掉（如 SSH 断开）时它会变成孤儿一直占内存
+orphans() { for p in $(pidof hiddify-core 2>/dev/null); do grep -q '/tmp/hp-scan/' "/proc/$p/cmdline" 2>/dev/null && echo "$p"; done; }
+if ! mkdir "$LOCK" 2>/dev/null; then
+	op=$(cat "$LOCK/pid" 2>/dev/null)
+	if [ -n "$op" ] && kill -0 "$op" 2>/dev/null; then log '上一次测速还没结束，跳过。'; exit 0; fi
+	rm -rf "$LOCK"; mkdir "$LOCK" 2>/dev/null || exit 0
+	log '上一次测速没正常结束（锁还在、进程已没了），接着测。'
+fi
+echo $$ > "$LOCK/pid"
+for p in $(orphans); do kill "$p" 2>/dev/null; log "清掉上次测速留下的临时核心（PID $p）。"; done
 CORE=
 cleanup() { [ -n "$CORE" ] && kill "$CORE" 2>/dev/null; rm -rf "$W" "$LOCK"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT INT TERM HUP
 
 MAIN=$(uci -q get homeproxy.config.main_node)
 [ -z "$MAIN" ] || [ "$MAIN" = nil ] && { log '主节点是「禁用」，不测。'; exit 0; }
@@ -4189,8 +4443,8 @@ if [ -n "$WAS" ]; then
 	case "$CH" in
 	SAME*) log '每组启用的隧道节点没变，不重启。' ;;
 	CHANGED*)
-		log "启用的隧道节点要换：${CH#CHANGED }。重启 HomeProxy（国内照常，外网约几分钟后恢复）。"
-		/etc/init.d/homeproxy restart >/dev/null 2>&1
+		log "启用的隧道节点要换：${CH#CHANGED }。重新应用 HomeProxy（只换隧道节点时核心原地热重载，几秒恢复；国内照常）。"
+		/etc/init.d/homeproxy reload >/dev/null 2>&1
 		;;
 	*) log '没能比较新旧组合，保持现状不重启。' ;;
 	esac
@@ -4936,11 +5190,11 @@ if ubus call service list '{"name":"homeproxy"}' 2>/dev/null | grep -q '"running
   rm -f "$C.hp-prev"
 fi
 log 'Restarting service once for all queued subscription updates...'
-printf 'running\n正在统一重启 HomeProxy（全部订阅只重启这一次）…\n' > "$RS"
-/etc/init.d/homeproxy stop
-/etc/init.d/homeproxy start
+printf 'running\n正在统一应用订阅变更（只是节点变了就让核心原地热重载，不重启）…\n' > "$RS"
+# HP_HOT_RELOAD：走 reload——运行配置没变不重启，只有节点 / 出站变了核心原地热重载，其它变化才完整重启
+/etc/init.d/homeproxy reload
 log 'HomeProxy restarted after subscription updates.'
-printf 'done\n全部订阅已更新，HomeProxy 已统一重启一次\n' > "$RS"
+printf 'done\n全部订阅已更新并统一应用一次（只是节点变了时核心原地热重载，不断网）\n' > "$RS"
 __HP_DEFERRED_RESTART__
   chmod 0755 "$WORK/hp_deferred_restart.sh"
   chmod 0755 "$WORK/update_subscription_one.sh" "$WORK/subscription_update_worker.sh" \
@@ -5619,6 +5873,8 @@ install() {
   hp_init_nil_log
   hp_init_guard
   hp_init_fast2
+  hp_init_v20
+  hp_init_v21
   # Preflight all patched files before replacing any live source.
   grep -Fq "'require homeproxy-theme';" "$WORK/client.js" || fail 'client.js 主题依赖校验失败'
   grep -Fq "'require homeproxy-theme';" "$WORK/node.js" || fail 'node.js 主题依赖校验失败'
