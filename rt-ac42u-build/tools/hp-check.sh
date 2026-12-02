@@ -57,6 +57,9 @@ chk /etc/crontabs/root                     '#hp-tunscan'      '每日测速计�
 chk "$S/hp_tunnel_health.uc"               HP_EP_PICK         '隧道节点测速记录 + 全部不通时自动换一批'
 chk /etc/init.d/homeproxy                  HP_START_TIME      '启动提速（配置没变不重复检查）+ 日志记录启动耗时'
 chk /etc/init.d/homeproxy                  HP_LEAN            '极速启动：配置没变直接复用上次生成的核心配置，清理只在配置变了才跑'
+chk /etc/init.d/homeproxy                  HP_FAST_START      '极速启动：不整份读节点、启动前不跑配置检查、核心就绪才接管防火墙/DNS、配置没变的 reload 不重启'
+chk /usr/share/rpcd/ucode/luci.homeproxy   HP_DELAY_PROBE     '当前节点：测速记录为空时立刻测一次延迟，没测到不缓存'
+chk $CL/homeproxy-fastdeps.js              HP_NODE_PILL       '当前节点蓝底胶囊（字色跟延迟）+ 延迟绿/黄/红发光空心胶囊'
 chk /etc/init.d/homeproxy                  HP_NIL_LOG         '主节点为「禁用」时日志说明原因（不再“一直停住”没提示）'
 chk /etc/init.d/homeproxy                  HP_FAILOPEN        '直连保护：核心卡死 / 崩溃 / 启动慢时国内不断网'
 chk "$S/hp_guard.sh"                       HP_FAILOPEN        '直连保护脚本 hp_guard.sh'
@@ -99,7 +102,13 @@ if [ "${1:-}" = fix ]; then
   if [ "$BAD" -gt 0 ] || [ -n "${NEWTMPL:-}" ]; then
     if [ -f "$TMPL" ]; then
       echo "  安装 $TMPL → $LAYER ..."
-      cp "$TMPL" "$LAYER" && chmod 755 "$LAYER" && "$LAYER" install 2>&1 | tail -n 5 | sed 's/^/    /'
+      cp "$TMPL" "$LAYER" && chmod 755 "$LAYER"
+      if "$LAYER" install > /tmp/hp-check.install.log 2>&1; then
+        tail -n 4 /tmp/hp-check.install.log | sed 's/^/    /'
+      else
+        echo "  [✗] 安装中途失败（完整输出 /tmp/hp-check.install.log）："
+        tail -n 8 /tmp/hp-check.install.log | sed 's/^/    /'
+      fi
       # 只在“生成出来的核心配置真的变了”时才重启，并且放到后台：不阻塞、不断网等待
       if ubus call service list '{"name":"homeproxy"}' 2>/dev/null | grep -q '"running": true' && [ -s "$R/hiddify-core-c.json" ]; then
         (
@@ -138,6 +147,6 @@ elif [ -n "${CACHE_STALE:-}" ]; then
 else
   echo "✓ $OK 项全部已安装，缓存键也已更新。"
   echo "  浏览器里确认：打开 HomeProxy 客户端设置页，按 F12 → Console 输入下面这行回车："
-  echo "    !!document.getElementById('hp-neon3d-css') && !!document.getElementById('hp-rainbow-css')"
-  echo "  显示 true = 页面已加载新界面；false = 浏览器仍是旧页面（关掉标签页重开）。"
+  echo "    (document.getElementById('hp-neon3d-css')||{}).textContent.includes('HP_NODE_PILL')"
+  echo "  显示 true = 页面已加载最新界面；false = 浏览器仍是旧页面（关掉标签页重开）。"
 fi
