@@ -2,7 +2,6 @@
 # HomeProxy 界面层检查脚本（RT-AC42U / Kwrt）
 # 用法：  sh /tmp/hp-check.sh          只检查，不改任何东西
 #         sh /tmp/hp-check.sh fix      检查 + 修复：若 /tmp/homeproxy-ui-layer.sh 是新版就安装它，并刷新浏览器缓存键
-EXPECT_SHA='888b3307d405d57e13ab572c7be2cd97ca867aa6d572870f96d8b864c1c54f35'
 LAYER=/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh
 TMPL=/tmp/homeproxy-ui-layer.sh
 CL=/www/luci-static/custom-layer
@@ -10,6 +9,7 @@ RES=/www/luci-static/resources
 V=$RES/view/homeproxy
 S=/etc/homeproxy/scripts
 OK=0; BAD=0
+R=/var/run/homeproxy
 
 sha() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 has() { grep -Fq -- "$2" "$1" 2>/dev/null; }
@@ -28,16 +28,13 @@ echo "软件包数据库最后变动（刷机 / 装包 / 本脚本 fix）：$(hm
 echo
 echo "【1】界面层安装文件"
 if [ -f "$LAYER" ]; then
-  L_SHA=$(sha "$LAYER")
   echo "  已安装副本：$LAYER"
-  echo "    sha256 = $L_SHA"
-  if [ "$L_SHA" = "$EXPECT_SHA" ]; then echo "    → 是最新版"; else echo "    → 不是最新版（最新版 sha256 = $EXPECT_SHA）"; fi
 else
   echo "  [✗] 找不到 $LAYER（固件里没有界面层？）"; BAD=$((BAD+1))
 fi
-if [ -f "$TMPL" ]; then
-  T_SHA=$(sha "$TMPL")
-  echo "  /tmp 里的热修复文件：sha256 = $T_SHA $( [ "$T_SHA" = "$EXPECT_SHA" ] && echo '（最新版）' || echo '（不是最新版，可能下载/上传的不是最新文件）')"
+if [ -f "$TMPL" ] && [ -f "$LAYER" ]; then
+  if cmp -s "$TMPL" "$LAYER"; then echo "  /tmp 里的 homeproxy-ui-layer.sh 与已安装的相同（无需重装）"
+  else echo "  /tmp 里的 homeproxy-ui-layer.sh 和已安装的不同 → fix 时会安装它"; NEWTMPL=1; fi
 fi
 echo "  上次开机界面层日志：$(head -c 200 /tmp/homeproxy-ui-layer.boot.log 2>/dev/null | tr '\n' ' ')"
 
@@ -98,18 +95,27 @@ grep -E 'SUBSCRIBE\].*(Restart|restart|nodes added|Failed|FATAL|deferred|do not 
 if [ "${1:-}" = fix ]; then
   echo
   echo "【修复】"
-  if [ "$BAD" -gt 0 ]; then
-    if [ -f "$TMPL" ] && [ "$(sha "$TMPL")" = "$EXPECT_SHA" ]; then
+  if [ "$BAD" -gt 0 ] || [ -n "${NEWTMPL:-}" ]; then
+    if [ -f "$TMPL" ]; then
       echo "  安装 $TMPL → $LAYER ..."
       cp "$TMPL" "$LAYER" && chmod 755 "$LAYER" && "$LAYER" install 2>&1 | tail -n 5 | sed 's/^/    /'
-      # 生成配置的修复（HP_EP_CAP 等）要重新生成核心配置才生效
-      if pidof hiddify-core >/dev/null 2>&1 || /etc/init.d/homeproxy enabled 2>/dev/null; then
-        echo "  重启 HomeProxy，让新的生成配置生效（节点多时约 1–2 分钟）..."
-        /etc/init.d/homeproxy restart >/dev/null 2>&1
-        echo "  HomeProxy 已重启。"
+      # 只在“生成出来的核心配置真的变了”时才重启，并且放到后台：不阻塞、不断网等待
+      if ubus call service list '{"name":"homeproxy"}' 2>/dev/null | grep -q '"running": true' && [ -s "$R/hiddify-core-c.json" ]; then
+        (
+          cp -p "$R/hiddify-core-c.json" "$R/hiddify-core-c.json.hp-prev"
+          if ucode -S /etc/homeproxy/scripts/generate_client.uc >/dev/null 2>&1 && cmp -s "$R/hiddify-core-c.json" "$R/hiddify-core-c.json.hp-prev"; then
+            rm -f "$R/hiddify-core-c.json.hp-prev"
+            echo "$(date '+%F %T') [DAEMON] 界面层更新后配置没变，HomeProxy 未重启" >> "$R/homeproxy.log"
+          else
+            rm -f "$R/hiddify-core-c.json.hp-prev"
+            echo "$(date '+%F %T') [DAEMON] 界面层更新后配置有变，后台重启 HomeProxy" >> "$R/homeproxy.log"
+            /etc/init.d/homeproxy restart >/dev/null 2>&1
+          fi
+        ) >/dev/null 2>&1 &
+        echo "  已在后台检查配置：配置没变就不重启；变了才后台重启（国内照常，不用等）。"
       fi
     else
-      echo "  [✗] 有修复没装上，但 /tmp/homeproxy-ui-layer.sh 不存在或不是最新版；请先把最新的 homeproxy-ui-layer.sh 传到 /tmp/ 再运行：sh $0 fix"
+      echo "  [✗] 有修复没装上，但 $TMPL 不存在；请先把 homeproxy-ui-layer.sh 传到 /tmp/ 再运行：sh $0 fix"
     fi
   fi
   touch -c "$DB" 2>/dev/null && echo "  已刷新浏览器缓存键（$DB）"
@@ -124,7 +130,7 @@ echo
 echo "================ 结论 ================"
 if [ "$BAD" -gt 0 ]; then
   echo "✗ 有 $BAD 项修复没有装进路由器 → 不是“没修好”，是“没装上”。"
-  echo "  做法：把最新 homeproxy-ui-layer.sh（sha256 $EXPECT_SHA）传到 /tmp/，然后运行：sh $0 fix"
+  echo "  做法：把最新 homeproxy-ui-layer.sh 传到 /tmp/，然后运行：sh $0 fix（只需一次）"
   echo "  或者刷 Actions 最新固件（刷完再运行本脚本确认）。"
 elif [ -n "${CACHE_STALE:-}" ]; then
   echo "! 修复都装上了，但浏览器还在用旧缓存 → 运行：sh $0 fix ，然后重新打开 LuCI 页面。"

@@ -3943,7 +3943,7 @@ __HP_TUN_SCAN_SH__
   mkdir -p "${HP_CRONTAB%/*}" 2>/dev/null; touch "$HP_CRONTAB" 2>/dev/null || true
   if ! grep -Fq '#hp-tunscan' "$HP_CRONTAB" 2>/dev/null; then
     echo '0 4 * * * /bin/sh /etc/homeproxy/scripts/hp_tunnel_scan.sh #hp-tunscan' >> "$HP_CRONTAB" || say '警告：没能写入每日测速计划任务'
-    if [ -z "$HPL_ROOT" ] && [ -x /etc/init.d/cron ]; then /etc/init.d/cron restart >/dev/null 2>&1 || true; fi
+    if [ -z "${HPL_ROOT:-}" ] && [ -x /etc/init.d/cron ]; then /etc/init.d/cron restart >/dev/null 2>&1 || true; fi
   fi
   hp_init_fast
   [ -f "$HP_INITD" ] || return 0
