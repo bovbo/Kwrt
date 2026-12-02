@@ -56,6 +56,7 @@ chk "$S/hp_tunnel_scan.sh"                 HP_TUN_SCAN        '每天凌晨 4 �
 chk /etc/crontabs/root                     '#hp-tunscan'      '每日测速计划任务（凌晨 4 点）'
 chk "$S/hp_tunnel_health.uc"               HP_EP_PICK         '隧道节点测速记录 + 全部不通时自动换一批'
 chk /etc/init.d/homeproxy                  HP_START_TIME      '启动提速（配置没变不重复检查）+ 日志记录启动耗时'
+chk /etc/init.d/homeproxy                  HP_LEAN            '极速启动：配置没变直接复用上次生成的核心配置，清理只在配置变了才跑'
 chk /etc/init.d/homeproxy                  HP_NIL_LOG         '主节点为「禁用」时日志说明原因（不再“一直停住”没提示）'
 chk /etc/init.d/homeproxy                  HP_FAILOPEN        '直连保护：核心卡死 / 崩溃 / 启动慢时国内不断网'
 chk "$S/hp_guard.sh"                       HP_FAILOPEN        '直连保护脚本 hp_guard.sh'

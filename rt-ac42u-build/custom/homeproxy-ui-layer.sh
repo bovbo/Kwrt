@@ -3444,6 +3444,60 @@ hp_init_fast() {
   cat "$_t" > "$HP_INITD"; rm -f "$_t"
 }
 
+# HP_LEAN：启动路径只做必须的事。配置没变就直接复用上次生成的核心配置（几百个节点时重新生成很慢），
+# 孤儿节点清理只在配置变了才跑。诊断 / 维护手段（hp-check、hp-net、每日隧道测速）都不在启动路径上。
+hp_init_lean() {
+  [ -f "$HP_INITD" ] || return 0
+  grep -Fq 'HP_LEAN' "$HP_INITD" && return 0
+  cat > "$WORK/lean-funcs.txt" <<'__HP_LEAN_FUNCS__'
+# HP_LEAN
+hp_cfg_sum() {
+	md5sum /etc/config/homeproxy 2>"/dev/null" | cut -d" " -f1
+}
+hp_cleanup_cached() {
+	[ "$(cat "$HP_DIR/.hp-cleaned" 2>"/dev/null")" = "$(hp_cfg_sum)" ] && return 0
+	ucode -S "$HP_DIR/scripts/cleanup_urltest.uc" >>"$LOG_PATH" 2>&1
+	hp_cfg_sum > "$HP_DIR/.hp-cleaned"
+}
+hp_gen_key() {
+	{
+		md5sum /etc/config/homeproxy /etc/config/network /etc/config/dhcp "$HP_DIR"/resources/*.txt "$HP_DIR/tunnel-health.json" \
+			"$HP_DIR/scripts/generate_client.uc" "$HP_DIR/scripts/homeproxy.uc" 2>"/dev/null"
+		ubus call network.interface status '{"interface":"wan"}' 2>"/dev/null" | jsonfilter -q -e '@["dns-server"][0]'
+		ls -lL "$PROG" 2>"/dev/null" | awk '{print $5"-"$6"-"$7"-"$8}'
+		date +%j
+	} | md5sum | cut -d" " -f1
+}
+hp_generate_cached() {
+	local key cdir="$HP_DIR/cache-gen"
+	key="$(hp_gen_key)"
+	if [ -s "$cdir/c.json" ] && [ "$(cat "$cdir/key" 2>"/dev/null")" = "$key" ]; then
+		cp "$cdir/c.json" "$RUN_DIR/hiddify-core-c.json"
+		[ -s "$cdir/tunnels.json" ] && cp "$cdir/tunnels.json" "$RUN_DIR/hp-tunnels.json"
+		log "配置没变，直接复用上次生成的核心配置（跳过生成）"
+		return 0
+	fi
+	rm -f "$RUN_DIR/hiddify-core-c.json"
+	if ucode -S "$HP_DIR/scripts/generate_client.uc" 2>>"$LOG_PATH" && [ -s "$RUN_DIR/hiddify-core-c.json" ]; then
+		mkdir -p "$cdir"
+		rm -f "$cdir/key"
+		cp "$RUN_DIR/hiddify-core-c.json" "$cdir/c.json"
+		if [ -s "$RUN_DIR/hp-tunnels.json" ]; then cp "$RUN_DIR/hp-tunnels.json" "$cdir/tunnels.json"; else rm -f "$cdir/tunnels.json"; fi
+		echo "$key" > "$cdir/key"
+	fi
+}
+
+__HP_LEAN_FUNCS__
+  _t="$WORK/initd-lean.$$"
+  awk -v ff="$WORK/lean-funcs.txt" '
+    !a && $0 == "start_service() {" { while ((getline line < ff) > 0) print line; close(ff); print; a = 1; next }
+    !b && index($0, "ucode -S \"$HP_DIR/scripts/cleanup_urltest.uc\"") > 0 && index($0, "hp_cleanup") == 0 { print "\thp_cleanup_cached"; b = 1; next }
+    !c && index($0, "ucode -S \"$HP_DIR/scripts/generate_client.uc\" 2>>\"$LOG_PATH\"") == 3 { print "\t\thp_generate_cached"; c = 1; next }
+    { print }
+    END { if (!a || !b || !c) exit 53 }' "$HP_INITD" > "$_t" || { rm -f "$_t"; say '警告：启动脚本锚点不匹配，未加快速启动（HP_LEAN），仍按原流程启动'; return 0; }
+  cat "$_t" > "$HP_INITD"; rm -f "$_t"
+}
+
 # HP_FAILOPEN：hiddify-core 卡死 / 崩溃 / 启动慢时自动撤掉防火墙接管和 DNS 转发，国内不断网（只是外网不通）。
 hp_init_guard() {
   cat > "$WORK/hp_guard.sh" <<'__HP_GUARD__'
@@ -3561,7 +3615,7 @@ while :; do
 		fi
 		now=$(date +%s)
 		[ "$up" = 0 ] && up=$now
-		if [ "$mode" = normal ] && [ $((now - up)) -ge 180 ] && [ $((now - last_h)) -ge 60 ]; then
+		if [ "$mode" = normal ] && [ $((now - up)) -ge 300 ] && [ $((now - last_h)) -ge 300 ]; then
 			last_h=$now
 			tunnel_health
 		fi
@@ -3946,6 +4000,7 @@ __HP_TUN_SCAN_SH__
     if [ -z "${HPL_ROOT:-}" ] && [ -x /etc/init.d/cron ]; then /etc/init.d/cron restart >/dev/null 2>&1 || true; fi
   fi
   hp_init_fast
+  hp_init_lean
   [ -f "$HP_INITD" ] || return 0
   grep -Fq 'HP_FAILOPEN' "$HP_INITD" && return 0
   _t="$WORK/initd-guard.$$"
@@ -5469,7 +5524,7 @@ start() {
   V=/www/luci-static/resources/view/homeproxy
   S=/etc/homeproxy/scripts
   # Warm the hiddify-core version/feature cache so the client page never waits on the binary.
-  [ -x "$S/core_version_cached.sh" ] && ( "$S/core_version_cached.sh" >/dev/null 2>&1 & )
+  [ -s /etc/homeproxy/.core-version.cache ] || { [ -x "$S/core_version_cached.sh" ] && ( sleep 180; "$S/core_version_cached.sh" >/dev/null 2>&1 ) >/dev/null 2>&1 & }
   if grep -Fq "'require homeproxy-fastdeps';" "$V/node.js" 2>/dev/null &&
      grep -Fq 'HP_IMPORT_SUB_FIX_V2' /www/luci-static/custom-layer/homeproxy-node-extras.js 2>/dev/null &&
      grep -Fq 'core_version_cached.sh' /usr/share/rpcd/ucode/luci.homeproxy 2>/dev/null &&
