@@ -1,12 +1,12 @@
-# CF 优选 IP [v11.17.1-2026.12.02]
+# CF 优选 IP [v11.17.2-2026.12.02]
 
-命名格式为 **`CF 优选 IP [v主.次.修订-YYYY.MM.DD]`**，不是写死某一天。`release-version.txt` 统一维护语义版本号（本次修订升为 11.17.1），`release_meta.py` 在构建时自动取 UTC 日期，页面、菜单、日志、状态和 ZIP 文件名共用同一份元数据。已安装包保留实际构建版本，不能随浏览日期伪装成新代码。沿用 **v11.16.10 安装逻辑叠加 v11.17.0 功能**，不是替换成另一套扫描器。
+命名格式为 **`CF 优选 IP [v主.次.修订-YYYY.MM.DD]`**，不是写死某一天。`release-version.txt` 统一维护语义版本号（本次修订升为 11.17.2），`release_meta.py` 在构建时自动取 UTC 日期，页面、菜单、日志、状态和 ZIP 文件名共用同一份元数据。已安装包保留实际构建版本，不能随浏览日期伪装成新代码。沿用 **v11.16.10 安装逻辑叠加 v11.17.0 功能**，不是替换成另一套扫描器。
 
-交付文件：**`CFIP-v11.17.1-2026.12.02-no-scanner.zip`**（内含一个 LF 换行的 `cfip-install.sh`）。同目录 `.zip.sha256` 校验 ZIP；`cfip-install.sh.sha256` 校验解压后的脚本。旧文件名 `cfip-install-no-scanner.zip` 是同一构建的兼容别名，内容相同，不是另一版。
+交付文件：**`CFIP-v11.17.2-2026.12.02-no-scanner.zip`**（内含一个 LF 换行的 `cfip-install.sh`）。同目录 `.zip.sha256` 校验 ZIP；`cfip-install.sh.sha256` 校验解压后的脚本。旧文件名 `cfip-install-no-scanner.zip` 是同一构建的兼容别名，内容相同，不是另一版。
 
 > 用户已授权源码和安装包一并提交到当前分支。使用下面仓库直链下载，不依赖沙箱访问令牌，也不依赖 Release 附件上传。固定历史版本请使用对应提交 SHA 的 raw 链接。
 >
-> [下载本版 ZIP](https://github.com/bovbo/Kwrt/raw/refs/heads/arena/4c4e864e-kwrt/rt-ac42u-build/custom/cfip-no-scanner/CFIP-v11.17.1-2026.12.02-no-scanner.zip)
+> [下载本版 ZIP](https://github.com/bovbo/Kwrt/raw/refs/heads/arena/4c4e864e-kwrt/rt-ac42u-build/custom/cfip-no-scanner/CFIP-v11.17.2-2026.12.02-no-scanner.zip)
 
 ## 安装与保留范围
 
@@ -23,6 +23,14 @@ sh /tmp/cfip-install.sh
 - 不修改固件构建入口和完整包；本目录构建器只派生轻量安装产物。
 
 ## 本版合并与优化
+
+### v11.17.2：静默同步与满宽大卡片
+
+- 正常轮询不再显示“正在同步/已同步/最近同步时间”，不反复改写提示节点；只有失败时显示稳定提示，恢复后隐藏。相同状态文字不重复写入 DOM。
+- CFIP 页面独立作用域，自适应铺满侧栏右侧的内容区；不使用 100vw，不覆盖侧栏，不修改全局主题/HomeProxy。
+- 通过带 `:has(.cfip-page)` 的页面容器选择器解除主题固定最大宽度；Chrome 等支持 :has 的现代浏览器导航离开本页后自动恢复原页面宽度规则。
+- 去掉状态胶囊、渐变、指标小卡片边框和嵌套线框；运行结果/日志/设置保留简洁大卡片、纯色表头与轻量阴影。手机端保留双列摘要，宽表在表内横向滚动。
+- 不改变 mcis、测速编排或 DNS 策略。本次更新在上一版功能回归基础上新增静默轮询 DOM 变更次数与样式作用域检查；没有真实路由器浏览器截图验收。
 
 ### 1. 紧凑 LuCI 与可靠刷新
 
@@ -104,10 +112,10 @@ NODE_PATH=/path/to/node_modules node \
 # 正常构建：从 release-version.txt 取版本，日期自动采用构建时 UTC 日期
 python3 rt-ac42u-build/custom/cfip-no-scanner/build-installer.py
 # 显式指定版本/日期进行回归或复现，不编辑 UI 中的版本文字
-CFIP_VERSION=11.17.1 CFIP_BUILD_DATE=2026-12-02 \
+CFIP_VERSION=11.17.2 CFIP_BUILD_DATE=2026-12-02 \
   python3 rt-ac42u-build/custom/cfip-no-scanner/build-installer.py
 # 也支持 SOURCE_DATE_EPOCH；显式 CFIP_BUILD_DATE 优先
 python3 rt-ac42u-build/custom/cfip-no-scanner/test_release_meta.py
 ```
 
-本次产物为 v11.17.1-2026.12.02，固定本次构建日期用于复现；之后正常构建不设置日期变量即会自动更新。版本号只在功能/修复迭代时提升，不把“又打了一次包”误当成新功能版本。
+本次产物为 v11.17.2-2026.12.02，固定本次构建日期用于复现；之后正常构建不设置日期变量即会自动更新。版本号只在功能/修复迭代时提升，不把“又打了一次包”误当成新功能版本。

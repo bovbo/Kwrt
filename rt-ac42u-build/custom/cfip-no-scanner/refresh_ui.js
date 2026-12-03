@@ -1,9 +1,13 @@
+		var setRefreshNotice = function (message) {
+			message = message || '';
+			if (syncBox.textContent !== message) syncBox.textContent = message;
+			if (syncBox.hidden !== !message) syncBox.hidden = !message;
+		};
 		window.cfipLogPaused = false;
 		var refreshBusy = false;
 		var refreshNow = function () {
 			if (refreshBusy) return Promise.resolve();
 			refreshBusy = true;
-			syncBox.textContent = '正在获取日志、状态与结果…';
 			return resilientRefresh([
 				function () { return readLog(); },
 				function () { return readResult(); },
@@ -29,13 +33,11 @@
 					}
 				} else failed.push('结果');
 				drawAgo();
-				syncBox.textContent = '每 5 秒自动刷新 · 最近同步 ' + new Date().toLocaleTimeString() +
-					(failed.length ? ' · ' + failed.join('、') + '本轮未更新，下轮自动重试（无需 F5）' : ' · 已同步') +
-					(window.cfipLogPaused ? ' · 日志显示已暂停，状态与结果继续更新' : '');
-			}, function (message) { syncBox.textContent = message + '；下轮自动重试，无需 F5'; }).then(function () {
+				setRefreshNotice(failed.length ? failed.join('、') + '暂未更新，下轮自动重试；当前内容已保留，无需 F5。' : '');
+			}, function (message) { setRefreshNotice(message + '；下轮自动重试，无需 F5'); }).then(function () {
 				refreshBusy = false;
 			}, function (e) {
-				refreshBusy = false; syncBox.textContent = '刷新异常，将自动重试：' + e;
+				refreshBusy = false; setRefreshNotice('刷新异常，将自动重试：' + e);
 			});
 		};
 		poll.add(refreshNow, 5);

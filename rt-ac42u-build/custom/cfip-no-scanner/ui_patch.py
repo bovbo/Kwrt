@@ -37,10 +37,10 @@ def patch_ui_layout(s, version):
 \t\t};
 \t\tdrawLog();
 ''' + s[b:]
-    s = once(s, "\t\tvar cdBox = E('div',", "\t\tvar statusPill = E('div', { 'class': 'cfip-status-pill' });\n\t\tvar paintStatus = function (out) { stBox.textContent = parseStatus(out); statusPill.textContent = ST.start ? '● CF 优选 IP · 正在优选' : ST.enabled ? '● CF 优选 IP · 待机，定时优选已启用' : '○ CF 优选 IP · 定时优选未启用'; };\n\t\tpaintStatus(data[2] && data[2].stdout);\n\t\tvar cdBox = E('div',")
+    s = once(s, "\t\tvar cdBox = E('div',", "\t\tvar statusPill = E('div', { 'class': 'cfip-status' });\n\t\tvar paintStatus = function (out) { stBox.textContent = parseStatus(out); var statusText = ST.start ? '● CF 优选 IP · 正在优选' : ST.enabled ? '● CF 优选 IP · 待机，定时优选已启用' : '○ CF 优选 IP · 定时优选未启用'; if (statusPill.textContent !== statusText) statusPill.textContent = statusText; };\n\t\tpaintStatus(data[2] && data[2].stdout);\n\t\tvar cdBox = E('div',")
     s = once(s, '\t\t\tstBox,', "\t\t\tstatusPill,\n\t\t\tfoldSection('backend-status', '后端状态详情', '', stBox, false),")
     anchor = "\t\tvar tick = window.setInterval(function () {"
-    s = once(s, anchor, "\t\tvar syncBox = E('div', { 'class': 'cfip-sync', 'role': 'status' }, '每 5 秒自动刷新 · 等待首次同步');\n\t\tvar attachedOnce = false;\n" + anchor)
+    s = once(s, anchor, "\t\tvar syncBox = E('div', { 'class': 'cfip-sync', 'role': 'status', 'aria-live': 'polite', 'hidden': '' }, '');\n\t\tvar attachedOnce = false;\n" + anchor)
     s = once(s, "\t\t\tif (!cdBox.isConnected) { window.clearInterval(tick); return; }",
              "\t\t\tif (!cdBox.isConnected) {\n\t\t\t\tif (attachedOnce) { window.clearInterval(tick); if (refreshNow) poll.remove(refreshNow); if (onVisible) document.removeEventListener('visibilitychange', onVisible); }\n\t\t\t\treturn;\n\t\t\t}\n\t\t\tattachedOnce = true;")
     # Replace just the legacy global style node, not theme-wide page rules.
@@ -92,4 +92,7 @@ def patch_ui_layout(s, version):
     # CSV exports must preserve the same provenance as the on-screen table.
     s = once(s, 'IP,类型,机房,速度MB/s,延迟ms,TLSms,首字节ms,评分', 'IP,类型,机房,当前成绩MB/s,延迟ms,TLSms,首字节ms,评分,测速来源,mcis初筛MB/s,终测窗口秒,选择状态')
     s = once(s, "p.score == null ? '' : p.score].join(',');", "p.score == null ? '' : p.score, speedSource(p), mbpsText(p.mcis_mbps), p.steady ? p.steady.seconds : '', resultState(p)].join(',');")
+    s = once(s, "E('h3', { 'style': 'font-size:1.4em;font-weight:800;border-left:6px solid #1976d2;padding-left:.5em' }, '运行状态')", "E('h3', { 'class': 'cfip-heading' }, '运行状态')")
+    s = once(s, "E('div', { 'style': 'margin-bottom:.8em' }, [", "E('div', { 'class': 'cfip-actions' }, [")
+    s = once(s, "return E('div', {}, [panel, mapEl]);", "return E('div', { 'class': 'cfip-page' }, [panel, mapEl]);")
     return s
