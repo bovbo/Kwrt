@@ -1,6 +1,14 @@
 # CFIP 轻量安装包：已有 mcis + curl 稳态终测
 
-安装文件：[`cfip-install.sh`](cfip-install.sh)。基于 v11.16.10 安装逻辑与已整合的 v11.17.0 功能，不携带任何扫描器二进制。
+安装文件：[`cfip-install.sh`](cfip-install.sh)；直接下载包：[`cfip-install-no-scanner.zip`](cfip-install-no-scanner.zip)。基于 v11.16.10 安装逻辑与已整合的 v11.17.0 功能，不携带任何扫描器二进制。
+
+当前后端版本：`v11.16.10+v11.17.0-mcis-curl-steady-dnsfix1`。
+
+### dnsfix1 修复
+
+实机反馈：Token/Zone 检查通过后，DNS 回读报 `access to undeclared variable cf_req`。已用原生 ucode VM 在旧包上复现。根因是 `dnsread()` 定义在 `cf_req()`、`cferr()`、`acctcc()` 之前；ucode 不按 JavaScript 的函数提升规则绑定这些局部函数，编译通过也不能保证运行时引用正确。
+
+已将 DNS 回读函数移动到这三个依赖之后，并新增原生 VM 回归：旧包必须复现错误，新包实际执行 IPv4/IPv6 回读、去重、成功空数组、API 错误、无响应和缺少 Zone 分支。状态输出、开始日志与结果 JSON 统一使用同一版本常量。构建器现在同时更新 ZIP，避免 ZIP 和脚本不同步。修复不改变 DNS 写入策略、mcis 或用户配置；仍未做真实 Cloudflare API/设备端到端验收。
 
 ## 安装
 

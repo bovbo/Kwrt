@@ -7,7 +7,8 @@ import io
 from pathlib import Path
 import re
 import tarfile
-from steady_patch import patch_main, patch_ui
+import zipfile
+from steady_patch import VERSION, patch_main, patch_ui
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parent / 'cfip-install.sh'
@@ -72,10 +73,17 @@ if [ ! -x "$R/usr/bin/mcis" ]; then
     exit 1
 fi
 ''', 1)
+    result = result.replace('echo "== 安装完成（不含扫描器） =="',
+                            'echo "== 安装完成（不含扫描器） =="\necho "后端版本：' + VERSION + '"', 1)
     OUTPUT.write_text('#!/bin/sh\n' + result)
     OUTPUT.chmod(0o755)
     OUTPUT.with_name(OUTPUT.name + '.sha256').write_text(
         hashlib.sha256(OUTPUT.read_bytes()).hexdigest() + '  ' + OUTPUT.name + '\n')
+    with zipfile.ZipFile(HERE / 'cfip-install-no-scanner.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
+        info = zipfile.ZipInfo('cfip-install.sh', date_time=(2026, 12, 2, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.external_attr = 0o100755 << 16
+        archive.writestr(info, OUTPUT.read_bytes())
     print(f'{OUTPUT}: {OUTPUT.stat().st_size} bytes; {len(names) + 1} payload files')
 
 

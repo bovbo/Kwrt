@@ -15,6 +15,8 @@ import tarfile
 import tempfile
 import time
 import unittest
+import zipfile
+from steady_patch import VERSION
 
 HERE = Path(__file__).resolve().parent
 UCODE = os.environ.get('UCODE')
@@ -70,8 +72,19 @@ class PackageTests(unittest.TestCase):
     def test_package_and_reproducibility(self):
         p = HERE / 'cfip-install.sh'
         before = hashlib.sha256(p.read_bytes()).digest()
+        zip_before = (HERE / 'cfip-install-no-scanner.zip').read_bytes()
         subprocess.run(['python3', str(HERE / 'build-installer.py')], check=True)
         self.assertEqual(before, hashlib.sha256(p.read_bytes()).digest())
+        self.assertEqual(zip_before, (HERE / 'cfip-install-no-scanner.zip').read_bytes())
+        with zipfile.ZipFile(HERE / 'cfip-install-no-scanner.zip') as archive:
+            self.assertEqual(archive.namelist(), ['cfip-install.sh'])
+            self.assertEqual(archive.read('cfip-install.sh'), p.read_bytes())
+        main = self.package['usr/bin/cfip'][1].decode()
+        self.assertIn("const VERSION = '" + VERSION + "';", main)
+        self.assertIn("print('cfip-backend: ' + VERSION + '\\n');", main)
+        self.assertIn('ver: VERSION,', main)
+        self.assertIn("log('===== 开始优选（cfip ' + VERSION + '）=====');", main)
+        self.assertNotIn('cfip-backend: v11.16.8', main)
         self.assertEqual(len(self.package), 14)
         self.assertNotIn('usr/bin/mcis', self.package)
         self.assertNotIn('usr/bin/cfip-probe', self.package)
@@ -113,6 +126,56 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(cfg.read_text(), '# user settings\n')
             for name, (_, data) in self.package.items():
                 self.assertEqual((root / name).read_bytes(), data)
+
+    @unittest.skipUnless(UCODE, 'set UCODE for DNS read runtime regression')
+    def test_dnsread_runtime_success_empty_error_and_missing_zone(self):
+        original = payload(HERE.parent / 'cfip-install.sh')['usr/bin/cfip'][1].decode()
+        fixed = self.package['usr/bin/cfip'][1].decode()
+        checks = r'''
+S.zones = { 'unit.invalid': { A: {id:0, token:'test'}, zone:'test-zone' } };
+let t = { name:'unit.invalid' };
+DNS_REPLY = { success:true, result:[{content:'192.0.2.1'},{content:'192.0.2.1'},{content:'2001:db8::1'}] };
+let a = dnsread({}, t, 'v4');
+if (!a.ok || length(a.ips)!=1 || a.ips[0]!='192.0.2.1' || index(DNS_PATH,'type=A&')<0) exit(20);
+let b = dnsread({}, t, 'v6');
+if (!b.ok || length(b.ips)!=1 || b.ips[0]!='2001:db8::1' || index(DNS_PATH,'type=AAAA&')<0) exit(21);
+DNS_REPLY = { success:true, result:[] };
+let c = dnsread({}, t, 'v4');
+if (!c.ok || length(c.ips)) exit(22);
+DNS_REPLY = { success:false, errors:[{code:10000,message:'Authentication error'}] };
+let d = dnsread({}, t, 'v4');
+if (d.ok || index(d.why,'10000 Authentication error')<0) exit(23);
+DNS_REPLY = null;
+let e = dnsread({}, t, 'v6');
+if (e.ok || !length(e.why)) exit(24);
+S.zones = {};
+let f = dnsread({}, t, 'v4');
+if (f.ok || f.why!='Zone 不可用' || DNS_CALLS!=5) exit(25);
+print('DNS runtime regression: PASS');
+'''
+        def harness(source):
+            # Keep actual declaration order and real dnsread/acctcc/cferr;
+            # replace only HTTP transport with an offline fixture.
+            source = source.split("let cmd = ARGV[0] || 'status';")[0]
+            source = source.replace('const BIN   =', "let DNS_REPLY = null, DNS_PATH = '', DNS_CALLS = 0;\nconst BIN   =", 1)
+            start = source.index('function cf_req(')
+            end = source.index('function cf(C,', start)
+            stub = '''function cf_req(C, method, path, body, tmo, retry, nobreak) {
+if (C.api_token!='test' || method!='GET' || !nobreak) exit(26);
+DNS_PATH=path; DNS_CALLS++; return DNS_REPLY;
+}
+'''
+            return source[:start] + stub + source[end:] + checks
+        with tempfile.TemporaryDirectory() as td:
+            script = Path(td) / 'dns-runtime.uc'
+            script.write_text(harness(original))
+            broken = subprocess.run(vm() + [str(script)], capture_output=True, text=True)
+            self.assertNotEqual(broken.returncode, 0)
+            self.assertIn('access to undeclared variable cf_req', broken.stderr)
+            script.write_text(harness(fixed))
+            result = subprocess.run(vm() + [str(script)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('DNS runtime regression: PASS', result.stdout)
 
     @unittest.skipUnless(UCODE, 'set UCODE for native ucode compile checks')
     def test_native_compile(self):

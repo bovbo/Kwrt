@@ -2,6 +2,7 @@
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+VERSION = 'v11.16.10+v11.17.0-mcis-curl-steady-dnsfix1'
 
 
 def replace_once(text, old, new):
@@ -11,6 +12,24 @@ def replace_once(text, old, new):
 
 
 def patch_main(text):
+    # ucode function declarations are lexical, not JavaScript-style hoisted.
+    # Resolve all three dnsread dependencies before compiling its closure.
+    start = text.index('/* Cloudflare DNS 回读：')
+    end = text.index('/* 网段记忆：', start)
+    dnsread = text[start:end]
+    if dnsread.count('function dnsread(C, t, fam) {') != 1:
+        raise ValueError('Unexpected DNS read block')
+    text = text[:start] + text[end:]
+    text = replace_once(text, 'function resolvezone(C, accts, t) {',
+                        dnsread + 'function resolvezone(C, accts, t) {')
+    for dependency in ('cf_req', 'cferr', 'acctcc'):
+        if text.index('function ' + dependency + '(') > text.index('function dnsread('):
+            raise ValueError('dnsread dependency declared too late: ' + dependency)
+    text = replace_once(text, 'const BIN   =', "const VERSION = '" + VERSION + "';\n\nconst BIN   =")
+    text = replace_once(text, "print('cfip-backend: v11.16.8-2026-12-02\\n');",
+                        "print('cfip-backend: ' + VERSION + '\\n');")
+    text = replace_once(text, "log('===== 开始优选（cfip v11.17.0）=====');",
+                        "log('===== 开始优选（cfip ' + VERSION + '）=====');")
     text = replace_once(text,
         '不再内置独立探测器（功能已合并进 mcis），零 Worker 模式为默认（不发起任何 WS/Worker 请求）。',
         'mcis 唯一扫描器；curl 仅补做终选稳态下载与受控增强校验，零 Worker 为默认模式。')
@@ -34,7 +53,7 @@ def patch_main(text):
         '\t\tS.fdl = steadydeadline;\n'
         '\t\tch.pick = steady_final(C, F.name, ch.pick, F.need, steadycap);\n'
         '\t\tlet pk = colo_pick(ch.pick, ccap, length(ch.pick));')
-    text = replace_once(text, "ver: 'v11.16.10+v11.17.0-mcis',", "ver: 'v11.16.10+v11.17.0-mcis-curl-steady',")
+    text = replace_once(text, "ver: 'v11.16.10+v11.17.0-mcis',", "ver: VERSION,")
     text = replace_once(text,
         'mbps: e.mbps, ms: e.ms, tls: e.tls, ttfb: e.ttfb, tcp: e.tcp, stab: e.stab, runs: e.runs, cached: e.cached ? true : false,',
         "mbps: e.mbps, speed_source: e.speed_source || 'mcis', steady: e.steady || null, ms: e.ms, tls: e.tls, ttfb: e.ttfb, tcp: e.tcp, stab: e.stab, runs: e.runs, cached: e.cached ? true : false,")
