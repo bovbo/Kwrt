@@ -83,14 +83,22 @@ class PackageTests(unittest.TestCase):
         self.assertIn("const VERSION = '" + VERSION + "';", main)
         self.assertIn("print('cfip-backend: ' + VERSION + '\\n');", main)
         self.assertIn('ver: VERSION,', main)
-        self.assertIn("log('===== 开始优选（cfip ' + VERSION + '）=====');", main)
+        self.assertIn("log('===== 开始优选（CF 优选 IP [' + VERSION + ']）=====');", main)
         self.assertNotIn('cfip-backend: v11.16.8', main)
+        ui = self.package['www/luci-static/resources/view/cfip/main.js'][1].decode()
+        menu = self.package['usr/share/luci/menu.d/luci-app-cfip.json'][1].decode()
+        for value in [ui, menu, p.read_text()]:
+            self.assertIn('CF 优选 IP [' + VERSION + ']', value)
+        self.assertIn('used: exists(inuse, e.ip)', main)
+        self.assertNotIn('min2(16, F.need', main)
+        self.assertNotIn('min2(32, F.need', main)
+        self.assertEqual((HERE / ('CFIP-' + VERSION + '-no-scanner.zip')).read_bytes(), zip_before)
         self.assertEqual(len(self.package), 14)
         self.assertNotIn('usr/bin/mcis', self.package)
         self.assertNotIn('usr/bin/cfip-probe', self.package)
         original = payload(HERE.parent / 'cfip-install.sh')
         for name, entry in original.items():
-            if name not in ('usr/bin/mcis', 'usr/bin/cfip', 'www/luci-static/resources/view/cfip/main.js'):
+            if name not in ('usr/bin/mcis', 'usr/bin/cfip', 'www/luci-static/resources/view/cfip/main.js', 'usr/share/luci/menu.d/luci-app-cfip.json'):
                 self.assertEqual(entry, self.package[name])
         for name in ['cfip-install.sh', 'steady-curl.sh']:
             subprocess.run(['sh', '-n', str(HERE / name)], check=True)
@@ -263,6 +271,41 @@ class SteadyTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertFalse((self.root / 'curl.log').exists())
         self.assertIn('delete table inet cfip_steady_', log.read_text())
+
+    def test_batch_host_validation_caches_only_verified_pairs(self):
+        setup = r'''
+let S={fdl:time()+200}, TMP='/tmp/mock', calls=[], rows=[];
+function min2(a,b) {return a<b?a:b;}
+function log(s) {}
+function sq(s) {return s;}
+function isv6(s) {return index(s,':')>=0;}
+function writefile(p,s) {}
+function unlink(p) {}
+function probe_flags(C) {return ['-strict'];}
+function readcsv(p) {return rows;}
+function runmcis(C,args,out,err,tmo) {
+if (tmo>20) exit(30);
+push(calls,C._host);
+if (C._host=='a.invalid') rows=length(calls)==1?[{ip:'192.0.2.1',ok:'true'}]:[{ip:'192.0.2.2',ok:'true'}];
+else rows=[{ip:'192.0.2.1',ok:'true'}];
+return 0;
+}
+'''
+        checks = r'''
+let C={probe_more:['a.invalid','b.invalid']}, ents=[{ip:'192.0.2.1'},{ip:'192.0.2.2'}];
+hosts_prefetch(C,ents);
+if (length(calls)!=4 || !hosts_ok(C,ents[0]) || hosts_ok(C,ents[1]) || C._host!=null) exit(31);
+if (!S.hostdomain['192.0.2.2']['a.invalid'] || S.hostdomain['192.0.2.2']['b.invalid']) exit(32);
+hosts_prefetch(C,ents); if(length(calls)!=4) exit(33);
+S={fdl:time()-1}; hosts_prefetch(C,ents);
+if(length(calls)!=4 || hosts_ok(C,ents[0])) exit(34);
+if(!hosts_ok({probe_more:[]},ents[0])) exit(35);
+print('batch-host validation: PASS');
+'''
+        script = self.root / 'hosts.uc'
+        script.write_text(setup + (HERE / 'hosts_verify.uc').read_text() + checks)
+        r = subprocess.run(vm() + [str(script)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
     def test_final_gate_budget_latency_mode_and_ranking(self):
         # Run the actual injected function in a native VM with isolated fixtures.

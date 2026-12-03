@@ -1,8 +1,10 @@
 """Anchor-checked integration of final-only curl throughput measurement."""
 from pathlib import Path
+from runtime_patch import patch_runtime
+from ui_patch import patch_ui_layout
 
 HERE = Path(__file__).resolve().parent
-VERSION = 'v11.16.10+v11.17.0-mcis-curl-steady-dnsfix1'
+from release_meta import VERSION, DISPLAY_NAME
 
 
 def replace_once(text, old, new):
@@ -29,7 +31,7 @@ def patch_main(text):
     text = replace_once(text, "print('cfip-backend: v11.16.8-2026-12-02\\n');",
                         "print('cfip-backend: ' + VERSION + '\\n');")
     text = replace_once(text, "log('===== 开始优选（cfip v11.17.0）=====');",
-                        "log('===== 开始优选（cfip ' + VERSION + '）=====');")
+                        "log('===== 开始优选（CF 优选 IP [' + VERSION + ']）=====');")
     text = replace_once(text,
         '不再内置独立探测器（功能已合并进 mcis），零 Worker 模式为默认（不发起任何 WS/Worker 请求）。',
         'mcis 唯一扫描器；curl 仅补做终选稳态下载与受控增强校验，零 Worker 为默认模式。')
@@ -37,13 +39,13 @@ def patch_main(text):
     text = replace_once(text,
         '\t\tlet famcap = (maxdl - L.dl) * 1.0 / (nf - fi);',
         '\t\tlet steadycap = (maxdl - L.dl) * 1.0 / (nf - fi);\n'
-        '\t\t/* Reserve 40% of each family payload budget for final curl measurements. */\n'
-        '\t\tlet famcap = C._skip_speed ? steadycap : steadycap * 0.6;')
+        '\t\t/* Reserve 65% of each family payload budget for final curl measurements. */\n'
+        '\t\tlet famcap = C._skip_speed ? steadycap : steadycap * 0.35;')
     text = replace_once(text,
         '\t\tS.extdl = time() + int(share * 0.3);',
         '\t\tlet steadydeadline = S.fdl;\n'
         '\t\tif (!C._skip_speed) {\n'
-        '\t\t\tlet slots = min2(16, F.need * 2);\n'
+        '\t\t\tlet slots = F.need * 2;\n'
         '\t\t\tlet seconds = (bnum(C.speed_warmup_ms, 0, 9000, 1000) + bnum(C.speed_duration_ms, 1000, 10000, 6000)) / 1000 + 4;\n'
         '\t\t\tS.fdl -= int(min2(share * 0.4, slots * seconds + 5));\n'
         '\t\t}\n'
@@ -57,7 +59,7 @@ def patch_main(text):
     text = replace_once(text,
         'mbps: e.mbps, ms: e.ms, tls: e.tls, ttfb: e.ttfb, tcp: e.tcp, stab: e.stab, runs: e.runs, cached: e.cached ? true : false,',
         "mbps: e.mbps, speed_source: e.speed_source || 'mcis', steady: e.steady || null, ms: e.ms, tls: e.tls, ttfb: e.ttfb, tcp: e.tcp, stab: e.stab, runs: e.runs, cached: e.cached ? true : false,")
-    return text
+    return patch_runtime(text)
 
 
 def patch_ui(text):
@@ -73,4 +75,4 @@ def patch_ui(text):
     text = replace_once(text,
         "'speed_max_mb', '每个终选 IP 载荷上限（MB，含预热）'",
         "'speed_max_mb', '每个终选 IP 载荷上限（MB，含预热）', '载荷直接流式计数，不落盘。达到上限可提前结束；稳态样本不足不参与 DNS 替换。'")
-    return text
+    return patch_ui_layout(text, VERSION)

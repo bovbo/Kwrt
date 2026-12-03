@@ -8,7 +8,8 @@ from pathlib import Path
 import re
 import tarfile
 import zipfile
-from steady_patch import VERSION, patch_main, patch_ui
+from steady_patch import VERSION, DISPLAY_NAME, patch_main, patch_ui
+from release_meta import ARCHIVE_NAME, ZIP_DATE
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parent / 'cfip-install.sh'
@@ -37,6 +38,8 @@ def main():
                         data = patch_main(data.decode()).encode()
                     elif member.name == 'www/luci-static/resources/view/cfip/main.js':
                         data = patch_ui(data.decode()).encode()
+                    elif member.name == 'usr/share/luci/menu.d/luci-app-cfip.json':
+                        data = data.decode().replace('\"title\": \"CF 优选 IP\"', '\"title\": \"' + DISPLAY_NAME + '\"').encode()
                     member.size = len(data)
                     dst.addfile(member, io.BytesIO(data))
                 else:
@@ -75,15 +78,21 @@ fi
 ''', 1)
     result = result.replace('echo "== 安装完成（不含扫描器） =="',
                             'echo "== 安装完成（不含扫描器） =="\necho "后端版本：' + VERSION + '"', 1)
-    OUTPUT.write_text('#!/bin/sh\n' + result)
+    lines = result.splitlines()
+    lines[0] = '# ' + DISPLAY_NAME + ' · 不含扫描器 · 保留已有 mcis 与用户配置'
+    lines = [('echo \"== ' + DISPLAY_NAME + '（使用已有 mcis）安装 ==\"') if line.startswith('echo \"== CF 优选 IP ') else line for line in lines]
+    OUTPUT.write_text('#!/bin/sh\n' + '\n'.join(lines) + '\n')
     OUTPUT.chmod(0o755)
     OUTPUT.with_name(OUTPUT.name + '.sha256').write_text(
         hashlib.sha256(OUTPUT.read_bytes()).hexdigest() + '  ' + OUTPUT.name + '\n')
     with zipfile.ZipFile(HERE / 'cfip-install-no-scanner.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
-        info = zipfile.ZipInfo('cfip-install.sh', date_time=(2026, 12, 2, 0, 0, 0))
+        info = zipfile.ZipInfo('cfip-install.sh', date_time=ZIP_DATE)
         info.compress_type = zipfile.ZIP_DEFLATED
         info.external_attr = 0o100755 << 16
         archive.writestr(info, OUTPUT.read_bytes())
+    dated = HERE / ARCHIVE_NAME
+    dated.write_bytes((HERE / 'cfip-install-no-scanner.zip').read_bytes())
+    dated.with_suffix('.zip.sha256').write_text(hashlib.sha256(dated.read_bytes()).hexdigest() + '  ' + dated.name + '\n')
     print(f'{OUTPUT}: {OUTPUT.stat().st_size} bytes; {len(names) + 1} payload files')
 
 
