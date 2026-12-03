@@ -1,12 +1,12 @@
-# CF 优选 IP [v11.17.2-2026.12.02]
+# CF 优选 IP [v11.17.3-2026.12.02]
 
-命名格式为 **`CF 优选 IP [v主.次.修订-YYYY.MM.DD]`**，不是写死某一天。`release-version.txt` 统一维护语义版本号（本次修订升为 11.17.2），`release_meta.py` 在构建时自动取 UTC 日期，页面、菜单、日志、状态和 ZIP 文件名共用同一份元数据。已安装包保留实际构建版本，不能随浏览日期伪装成新代码。沿用 **v11.16.10 安装逻辑叠加 v11.17.0 功能**，不是替换成另一套扫描器。
+命名格式为 **`CF 优选 IP [v主.次.修订-YYYY.MM.DD]`**，不是写死某一天。`release-version.txt` 统一维护语义版本号（本次修订升为 11.17.3），`release_meta.py` 在构建时自动取 UTC 日期，页面、菜单、日志、状态和 ZIP 文件名共用同一份元数据。已安装包保留实际构建版本，不能随浏览日期伪装成新代码。沿用 **v11.16.10 安装逻辑叠加 v11.17.0 功能**，不是替换成另一套扫描器。
 
-交付文件：**`CFIP-v11.17.2-2026.12.02-no-scanner.zip`**（内含一个 LF 换行的 `cfip-install.sh`）。同目录 `.zip.sha256` 校验 ZIP；`cfip-install.sh.sha256` 校验解压后的脚本。旧文件名 `cfip-install-no-scanner.zip` 是同一构建的兼容别名，内容相同，不是另一版。
+交付文件：**`CFIP-v11.17.3-2026.12.02-no-scanner.zip`**（内含一个 LF 换行的 `cfip-install.sh`）。同目录 `.zip.sha256` 校验 ZIP；`cfip-install.sh.sha256` 校验解压后的脚本。旧文件名 `cfip-install-no-scanner.zip` 是同一构建的兼容别名，内容相同，不是另一版。
 
 > 用户已授权源码和安装包一并提交到当前分支。使用下面仓库直链下载，不依赖沙箱访问令牌，也不依赖 Release 附件上传。固定历史版本请使用对应提交 SHA 的 raw 链接。
 >
-> [下载本版 ZIP](https://github.com/bovbo/Kwrt/raw/refs/heads/arena/4c4e864e-kwrt/rt-ac42u-build/custom/cfip-no-scanner/CFIP-v11.17.2-2026.12.02-no-scanner.zip)
+> [下载本版 ZIP](https://github.com/bovbo/Kwrt/raw/refs/heads/arena/4c4e864e-kwrt/rt-ac42u-build/custom/cfip-no-scanner/CFIP-v11.17.3-2026.12.02-no-scanner.zip)
 
 ## 安装与保留范围
 
@@ -24,19 +24,25 @@ sh /tmp/cfip-install.sh
 
 ## 本版合并与优化
 
-### v11.17.2：静默同步与满宽大卡片
+### v11.17.3：完整说明、质感卡片、中文筛选与真实延迟
 
-- 正常轮询不再显示“正在同步/已同步/最近同步时间”，不反复改写提示节点；只有失败时显示稳定提示，恢复后隐藏。相同状态文字不重复写入 DOM。
-- CFIP 页面独立作用域，自适应铺满侧栏右侧的内容区；不使用 100vw，不覆盖侧栏，不修改全局主题/HomeProxy。
-- 通过带 `:has(.cfip-page)` 的页面容器选择器解除主题固定最大宽度；Chrome 等支持 :has 的现代浏览器导航离开本页后自动恢复原页面宽度规则。
-- 去掉状态胶囊、渐变、指标小卡片边框和嵌套线框；运行结果/日志/设置保留简洁大卡片、纯色表头与轻量阴影。手机端保留双列摘要，宽表在表内横向滚动。
-- 不改变 mcis、测速编排或 DNS 策略。本次更新在上一版功能回归基础上新增静默轮询 DOM 变更次数与样式作用域检查；没有真实路由器浏览器截图验收。
+- 恢复状态胶囊、多彩细边指标卡、渐变/柔影大卡和嵌套单线框，只去掉多余叠线。保留页面独立作用域、满宽、移动端和深色规则，不影响侧栏或 HomeProxy 主题。
+- 恢复时段策略、域名档案、入选/沿用、评分/测速口径、预热、备用池、额度/Worker、安全 DNS 及分页/日志等完整说明；不再自动把长说明藏进额外的展开按钮。
+- 保留正常每 5 秒静默同步，只有读取失败时显示稳定重试提示，相同内容不反复重绘。日志、结果、状态、延迟观测四路读取各自容错。
+- **中文国家/地区 + 机房复选框**：国家组支持部分勾选状态，机房可单独勾选，提供「全选内置机房 / 清空内置选择」。兼容原文本、二字国家码和 ASIA；勾选操作规范化为机房码，未知自定义代码保留。include / exclude / off 含义不变，修改后仍须保存并应用。
+- 地区表与后端现有有限静态映射一致，表示 Cloudflare 边缘机房归组，不是 IP 注册地/服务器国籍，也不是全球完整机房库。Anycast 路由会变化，未知机房不猜国家。
+- **实时观测面板**：mcis 每个阶段完成后把真实返回样本原子写入 RAM 的 `/tmp/cfip/live.json`，UI 每 5 秒只读。显示最近状态、`score_ms` 综合延迟、TCP/TLS、实测机房、该次探测域名和检测时间；不是 ICMP ping，不虚构正在进行阶段尚未返回的延迟。
+- 返回记录/通过/下载成功是 **mcis 返回记录的累计次数**，可能包含复测，也可能只拿到扫描子集，不等于总扫描 IP 数。列表每 IP 只保留最近一次样本，最多 120 个 IP；超过 90 秒标为历史，不当作当前在线。
+- **空闲低频轮测**：点击「立即轮测在用 IP」，或明确勾选「页面可见时每 30 秒尝试轮测」（默认关闭，不持久开启），复用现有 mcis 严格探测。优先用已保存的 DNS 快照，无快照地址才回退已使用/入选池；不冒充实时 DNS 回读。每批最多 8 IP、并发 2、一次握手轮次、单 IP 超时 2 秒、mcis 最多 12 秒，不下载、不写 DNS、不发 WS。默认零 Worker；自行设置 Worker 探测域名需自行核对请求额度。
+- 多个 IP 分批轮转，完整轮测周期会随数量增加；未返回记录标为未知，不直接判为离线。最近一次失败/未知不会继续展示此前通过时的延迟，旧未轮到样本保留原时间。
+- 后端还有限频、内存/CPU 检查、非零标记和 SO_MARK 自检。资源不足/限频/标记失败等跳过原因显示在最近轮测提示中，样本时间不跟随更新。标记放行失败即不探测；优选/外部测试/轮测共用原子引擎锁，轮测不与扫描并发启动，定时优选短暂等待正在结束的有界轮测。不启动新扫描器，不修改 mcis 文件。
+- 本面板的通过仅代表本次列出域名的 mcis 检测，**不授予全域名/终测合格或 DNS 入选资格**。原多域名全通过、预算保护、curl 终测和 DNS 不缩减策略不变。
 
 ### 1. 紧凑 LuCI 与可靠刷新
 
 - DNS、IP 结果、分时历史、运行历史、网络样本、网段记忆独立折叠和分页，每页 5/10/20/50 条，默认 5 条；浏览器保存每组状态，不修改路由器配置。
 - 日志显示最近 50/200/500/1000 行，默认 200 行；导出仍包含完整已读取日志。暂停日志不暂停状态和结果同步。
-- 删除失效的「全部展开/全部收起」。修正高级设置误选中 tab 标题、没有找到真正参数容器的问题；长说明可单独展开。
+- 删除失效的「全部展开/全部收起」。修正高级设置误选中 tab 标题、没有找到真正参数容器的问题；保留原说明直接显示，不额外折叠长说明。
 - 首次加载和后续轮询都设 12 秒超时；每 5 秒同步，单个接口失败不阻断其他内容，保留旧数据并显示重试提示。页面重新可见时补同步，结束后自动更新结果。若本轮因 DNS 未知而保留 last.json，页面会显示较新的 last_attempt.json 并标为未确认尝试。
 - 初筛/历史缓存、curl 终测、实际窗口、重点确认、本轮入选、DNS 记录快照分别显示。导出 CSV 同样带来源、窗口与状态。`selected` 不再冒充 DNS `used`。
 
@@ -96,13 +102,13 @@ python3 rt-ac42u-build/custom/cfip-no-scanner/build-installer.py
 UCODE=/path/to/ucode UCODE_LIB='/path/to/modules/*.so' \
   python3 rt-ac42u-build/custom/cfip-no-scanner/test_installer.py
 UCODE=/path/to/ucode UCODE_LIB='/path/to/modules/*.so' \
-  python3 rt-ac42u-build/custom/cfip-no-scanner/test_safety.py
+  python3 -m unittest discover -s rt-ac42u-build/custom/cfip-no-scanner -p 'test_*.py' -v
 # test_ui.js 需要测试端安装 jsdom@26，并传入从包中解出的 main.js：
 NODE_PATH=/path/to/node_modules node \
   rt-ac42u-build/custom/cfip-no-scanner/test_ui.js /path/to/main.js
 ```
 
-原生 ucode 离线测试 11 项 + 安全回归 4 项，另有 Node 语法检查和 jsdom DOM 集成测试。覆盖 24 名额、确认失败补位、DNS 不缩减/部分新增/删除失败/写后回读、归属分配、档案隔离与冷却，以及独立分页、异步挂载、刷新失败恢复等。
+离线 Python 测试共 23 项（含原生 ucode 编译/运行、安装包 11 项、元数据 4 项、安全 4 项、观测/轮测/互斥/地区映射 4 项），另有 Node 语法检查和 jsdom DOM 集成测试。覆盖 24 名额、确认失败补位、DNS 不缩减/部分新增/删除失败/写后回读、归属分配、档案隔离与冷却，以及独立分页、异步挂载、刷新失败恢复、无变化不重绘、中文勾选/自定义代码保留、真实样本时间/失败语义、轮测轮转/资源跳过/限频和引擎锁等。
 
 **测试使用网络/文件/防火墙桩；未在 ARMv7/OpenWrt、真实 HomeProxy/nft 和真实 Cloudflare API 上完成本版端到端验收，也没有实际改动用户 DNS。不能保证实机必然在某个时长内完成。**
 
@@ -112,10 +118,10 @@ NODE_PATH=/path/to/node_modules node \
 # 正常构建：从 release-version.txt 取版本，日期自动采用构建时 UTC 日期
 python3 rt-ac42u-build/custom/cfip-no-scanner/build-installer.py
 # 显式指定版本/日期进行回归或复现，不编辑 UI 中的版本文字
-CFIP_VERSION=11.17.2 CFIP_BUILD_DATE=2026-12-02 \
+CFIP_VERSION=11.17.3 CFIP_BUILD_DATE=2026-12-02 \
   python3 rt-ac42u-build/custom/cfip-no-scanner/build-installer.py
 # 也支持 SOURCE_DATE_EPOCH；显式 CFIP_BUILD_DATE 优先
 python3 rt-ac42u-build/custom/cfip-no-scanner/test_release_meta.py
 ```
 
-本次产物为 v11.17.2-2026.12.02，固定本次构建日期用于复现；之后正常构建不设置日期变量即会自动更新。版本号只在功能/修复迭代时提升，不把“又打了一次包”误当成新功能版本。
+本次产物为 v11.17.3-2026.12.02，固定本次构建日期用于复现；之后正常构建不设置日期变量即会自动更新。版本号只在功能/修复迭代时提升，不把“又打了一次包”误当成新功能版本。

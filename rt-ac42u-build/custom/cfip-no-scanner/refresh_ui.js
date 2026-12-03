@@ -11,7 +11,8 @@
 			return resilientRefresh([
 				function () { return readLog(); },
 				function () { return readResult(); },
-				function () { return fs.exec('/usr/bin/cfip', ['status']); }
+				function () { return fs.exec('/usr/bin/cfip', ['status']); },
+				function () { return fs.exec('/usr/bin/cfip', ['live']); }
 			], function (items) {
 				var failed = [];
 				if (items[0].ok) {
@@ -32,6 +33,10 @@
 						try { JSON.parse(next); lastTxt = next; drawRes(); } catch (e) { failed.push('结果暂不可读'); }
 					}
 				} else failed.push('结果');
+				if (items[3].ok && items[3].value && items[3].value.stdout) {
+					try { paintLive(JSON.parse(items[3].value.stdout)); } catch (e) { failed.push('延迟观测'); }
+				} else failed.push('延迟观测');
+				if (liveAuto && !document.hidden && panel.isConnected && !ST.start && !liveData.running && Date.now() - liveRequestAt >= 30000) requestLatency();
 				drawAgo();
 				setRefreshNotice(failed.length ? failed.join('、') + '暂未更新，下轮自动重试；当前内容已保留，无需 F5。' : '');
 			}, function (message) { setRefreshNotice(message + '；下轮自动重试，无需 F5'); }).then(function () {

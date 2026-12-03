@@ -57,18 +57,24 @@ const callbacks = [];
 const poll = { add(fn) { callbacks.push(fn); }, remove() {} };
 let log = Array.from({ length: 600 }, (_, i) => 'log line ' + i).join('\n');
 let jsonData, attemptData;
-let rejectStatus = false, rejectReads = false;
+let rejectStatus = false, rejectReads = false, rejectLive = false;
+let latencyCalls = 0;
+let liveFixture = {mode:'monitor', started:123, updated:124, reported:2, passed:1, download_ok:0, host:'probe.invalid', rows:[
+ {ip:'192.0.2.99',fam:'v4',state:'pass',ms:42.5,tcp_ms:10,tls_ms:21,colo:'HKG',checked:Date.now()/1000,host:'probe.invalid'},
+ {ip:'2001:db8::1',fam:'v6',state:'unknown',ms:null,checked:123,reason:'未返回样本',host:'probe.invalid'}]};
 let status = '@now=1000\n@start=900\n@enabled=1\n@hasjob=1\n@next=1200\n@sched=1';
 const fs = {
 	read(path) { if (rejectReads) return Promise.reject(Error('read unavailable')); return Promise.resolve(path.endsWith('last.json') ? JSON.stringify(jsonData) : path.endsWith('last_attempt.json') ? JSON.stringify(attemptData || {}) : log); },
 	exec(path, args) {
+		if (args[0] === 'live') return rejectLive ? Promise.reject(Error('live unavailable')) : Promise.resolve({stdout:JSON.stringify(liveFixture)});
+		if (args[0] === 'latencybg') { latencyCalls++; return Promise.resolve({stdout:'轮测已请求'}); }
 		if (args[0] === 'status') return rejectStatus ? Promise.reject(new Error('offline status')) : Promise.resolve({ stdout: status });
 		return Promise.resolve({ stdout: '0', code: 0 });
 	}
 };
 const L = { resolveDefault(p, fallback) { return Promise.resolve(p).catch(() => fallback); } };
 const ui = { addNotification() {}, createHandlerFn(ctx, fn) { return fn.bind(ctx); }, hideModal() {} };
-const api = new Function('view', 'form', 'fs', 'poll', 'ui', 'L', 'E', 'window', 'document', 'navigator', source)(
+const api = new Function('view', 'form', 'fs', 'poll', 'ui', 'L', 'E', 'window', 'document', 'navigator', source.replace('return view.extend({', 'window.testRegionPicker = regionPicker;\nreturn view.extend({'))(
 	{ extend(v) { return v; } }, form, fs, poll, ui, L, E, window, document, window.navigator);
 function fixture() {
 	const ips = Array.from({ length: 24 }, (_, i) => ({ ip: '192.0.2.' + (i + 1), fam: 'v4', score: 90 - i,
@@ -94,10 +100,12 @@ async function main() {
 	assert(notice.hidden); assert.equal(notice.textContent, '');
 	assert(document.querySelector('.cfip-page')); assert(!document.querySelector('.cfip-status-pill'));
 	const css = fsNode.readFileSync(__dirname + '/ui_style.css', 'utf8');
-	assert(!css.includes('gradient(')); assert(css.includes(':has(.cfip-page)'));
+	assert(css.includes('linear-gradient(')); assert(css.includes(':has(.cfip-page)'));
 	assert(css.includes('@media (max-width: 700px)'));
-	assert.equal(window.getComputedStyle(document.querySelector('.cfip-metric')).borderTopWidth, '0px');
-	assert.equal(window.getComputedStyle(document.querySelector('.cfip-status')).borderTopWidth, '0px');
+	assert(css.includes('border: 1px solid var(--cfip-metric-line)'));
+	assert(css.includes('.cfip-metric:nth-child(5n+2)'));
+	assert.equal(window.getComputedStyle(document.querySelector('.cfip-status')).borderTopWidth, '1px');
+	assert.equal(window.getComputedStyle(document.querySelector('.cfip-status')).borderRadius, '999px');
 	assert.equal(window.getComputedStyle(document.getElementById('test-sidebar')).width, '');
 	// Successful polling must not touch the notice or stable status text at all.
 	let flashes = [], statusChanges = [];
@@ -108,6 +116,33 @@ async function main() {
 	await callbacks[0](); await callbacks[0]();
 	assert(notice.hidden); assert.equal(flashes.length, 0); assert.equal(statusChanges.length, 0);
 	watcher.disconnect(); statusWatcher.disconnect();
+    // Real observation semantics; no unsolicited probes and no redraw for identical samples.
+    assert.equal(latencyCalls, 0);
+    assert(document.querySelector('.cfip-live').textContent.includes('42.5'));
+    assert(document.querySelector('.cfip-live').textContent.includes('未返回 / 未知'));
+    assert(document.querySelector('.cfip-live').textContent.includes('历史样本'));
+    let liveChanges=[];
+    const liveWatcher=new window.MutationObserver(r=>liveChanges.push(...r));
+    liveWatcher.observe(document.querySelector('.cfip-live'),{childList:true,subtree:true,characterData:true});
+    await callbacks[0](); assert.equal(liveChanges.length,0); liveWatcher.disconnect();
+    button('立即轮测在用 IP').click(); await Promise.resolve();
+    button('立即轮测在用 IP').click(); await Promise.resolve(); assert.equal(latencyCalls,1);
+    rejectLive=true; await callbacks[0]();
+    assert(document.querySelector('.cfip-live').textContent.includes('42.5')); assert(!notice.hidden);
+    rejectLive=false; await callbacks[0](); assert(notice.hidden);
+    // Country/colo checkbox roundtrip, alias expansion, mixed state and custom codes.
+    const regionInput=E('input',{type:'text'}); regionInput.value='JP,HKG,ZZZ';
+    const picker=window.testRegionPicker(regionInput); panel.appendChild(picker);
+    const label=(text)=>[...picker.querySelectorAll('label')].find(el=>el.textContent===text).querySelector('input');
+    assert(label('日本 JP').checked); assert(label('中国香港 HK').checked);
+    label('NRT').click(); assert(label('日本 JP').indeterminate); assert(!label('日本 JP').checked);
+    assert(regionInput.value.includes('KIX')); assert(!regionInput.value.includes('NRT')); assert(regionInput.value.includes('ZZZ'));
+    button('清空内置选择',picker).click(); assert.equal(regionInput.value,'ZZZ');
+    button('全选内置机房',picker).click(); assert(regionInput.value.includes('ZZZ')); assert(label('美国 US').checked);
+    regionInput.value='ASIA,XYZ'; regionInput.dispatchEvent(new window.Event('input'));
+    assert(label('中国香港 HK').checked); assert(!label('美国 US').checked);
+    button('清空内置选择',picker).click(); assert.equal(regionInput.value,'XYZ');
+
 	assert(!button('全部展开')); assert(!button('全部收起'));
 	assert.equal(document.querySelectorAll('[data-tab="basic"] .cfip-grp').length, 0);
 	assert(document.querySelector('[data-tab="adv"] .cfip-grp [data-name="speed_connections"]'));

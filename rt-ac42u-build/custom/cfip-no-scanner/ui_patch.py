@@ -61,7 +61,7 @@ def patch_ui_layout(s, version):
     a = s.index('\t\twindow.cfipLogPaused = false;')
     b = s.index('\n\t\treturn m.render()', a)
     s = s[:a] + (HERE / 'refresh_ui.js').read_text().rstrip() + s[b:]
-    s = once(s, '\t\t\ttry { groupAdv(mapEl, s); } catch (e) { }', "\t\t\tmapEl.classList.add('cfip-form-v2');\n\t\t\ttry { groupAdv(mapEl, s); } catch (e) { console.warn('CFIP advanced grouping:', e); }\n\t\t\tArray.prototype.forEach.call(mapEl.querySelectorAll('.cbi-value-description'), function (description) {\n\t\t\t\tif (description.textContent.length < 100) return;\n\t\t\t\tvar help = E('details', { 'class': 'cfip-help' }, E('summary', {}, '展开参数说明与注意事项'));\n\t\t\t\tdescription.parentNode.insertBefore(help, description); help.appendChild(description);\n\t\t\t});")
+    s = once(s, '\t\t\ttry { groupAdv(mapEl, s); } catch (e) { }', "\t\t\tmapEl.classList.add('cfip-form-v2');\n\t\t\ttry { groupAdv(mapEl, s); } catch (e) { console.warn('CFIP advanced grouping:', e); }")
     s = once(s, "o.datatype = 'range(1,200)'; o.default = '20';", "o.datatype = 'range(1,200)'; o.default = '20';\n\t\to = s.taboption('adv', form.Value, 'speed_confirm_top', '重点长窗确认 IP 数', '先按需补足终测名额，再对综合评分靠前的候选追加确认。默认最多 3 个；仅时间与流量充足时执行，其余保留短窗标签。0 为关闭。');\n\t\to.datatype = 'range(0,8)'; o.default = '3';\n\t\to = s.taboption('adv', form.Value, 'speed_confirm_mb', '重点确认单 IP 载荷上限（MB）', '默认 200 MB，包含预热，并计入本轮总量。确认目标至少 6 秒；不足最小窗口或失败者不入选，预算不足则不启动确认。');\n\t\to.datatype = 'range(50,200)'; o.default = '200';")
     a = s.index('function readLog() {')
     b = s.index('\nreturn view.extend', a)

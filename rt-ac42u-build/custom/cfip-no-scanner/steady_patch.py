@@ -2,6 +2,7 @@
 from pathlib import Path
 from runtime_patch import patch_runtime
 from ui_patch import patch_ui_layout
+from live_patch import patch_live, patch_live_ui
 
 HERE = Path(__file__).resolve().parent
 from release_meta import VERSION, DISPLAY_NAME
@@ -59,7 +60,7 @@ def patch_main(text):
     text = replace_once(text,
         'mbps: e.mbps, ms: e.ms, tls: e.tls, ttfb: e.ttfb, tcp: e.tcp, stab: e.stab, runs: e.runs, cached: e.cached ? true : false,',
         "mbps: e.mbps, speed_source: e.speed_source || 'mcis', steady: e.steady || null, ms: e.ms, tls: e.tls, ttfb: e.ttfb, tcp: e.tcp, stab: e.stab, runs: e.runs, cached: e.cached ? true : false,")
-    return patch_runtime(text)
+    return patch_live(patch_runtime(text))
 
 
 def patch_ui(text):
@@ -75,4 +76,4 @@ def patch_ui(text):
     text = replace_once(text,
         "'speed_max_mb', '每个终选 IP 载荷上限（MB，含预热）'",
         "'speed_max_mb', '每个终选 IP 载荷上限（MB，含预热）', '载荷直接流式计数，不落盘。达到上限可提前结束；稳态样本不足不参与 DNS 替换。'")
-    return patch_ui_layout(text, VERSION)
+    return patch_live_ui(patch_ui_layout(text, VERSION))
