@@ -198,7 +198,16 @@ opkg install --force-reinstall /tmp/hiddify-core_*_full.ipk
 
 无头 Chromium 实测 2067 个节点（模拟器里的 rpcd）：节点页主线程总阻塞 4.6s→2.3s，最长单次 2.8s→1.8s；加订阅地址 1.35s→0.38s；打字无卡顿。
 
-热修复（不用重刷）：`homeproxy-ui-layer.sh` sha256 `d9c18d85987146211b5a2d5faa236eb1f1d15748075449882748bdd286965261`
+热修复（不用重刷）：
+- `homeproxy-ui-layer.sh` sha256 `9df507faad748162b0ae6275d4f0110fae9da0dc78dec3d34e477b92b6974999`
+- `cfip-install.sh` (v11.18.6) sha256 `13962639764038d88afc6ac1d91c3e47b766ca52bca5c89053cc9be1071fef2b`
+
+## 2026-12-05 合并与增强（ac42u-build + ac42u-fix + arena 全量合并）
+- **hiddify-core 双核心启用 `with_openvpn` + `with_masque`**：`_slim.ipk` 与 `_full.ipk` 均编译原生 `openvpn-client` 端点与 `MASQUE/WARP` 支持，配合 `fusion-sub-worker` 的 `/singbox` 订阅即可一键导入 `CFPilot (VLESS+WS+ECH) → VPNGate (OpenVPN 住宅落地)` 链式叠加协议，生成器自动装配前置 `hp-front-*` 测速组并规避 `detour` 与 `routing_mark` 冲突，同时纳入 256MB 内存每组最多 3 条隧道保护。
+- **HomeProxy 实时网络质量检测重构（`hp-netq`）**：
+  - 国内 4 站（百度 / 腾讯 QQ / 淘宝 / 京东）及国内直连出口强制走 `china-dns` / 大陆 DNS + WAN 直连，修复代理解析污染、QQ `HTTP 501` 与直连出口误显示 `LAX` 的问题。
+  - 海外 6 站（Google / YouTube / GitHub / ChatGPT / Claude / Cloudflare）改为与内置 sing-box 面板（`:9096/dashboard/#/groups`）一致的核心 Clash API `/proxies/<专用组>/delay` 并发实时真连接测速，自动对应各自专用分流组（如 `油管视频`、`代码托管`、`AI 服务 (非大陆)`、`奈飞与CF网络` 的独立负载均衡组、独立测速组、链式隧道或主节点），去除 180 秒锁定与 3 站轮转。
+- **CF 优选 IP 升级至 v11.18.6（`sni-trace-v2`）**：修复安装脚本 heredoc 截断问题；新增对全部优选域名「已写入 DNS 的在用 IP + 实时解析 IP」配对 HomeProxy 对应节点真实 TLS SNI 的全量并发真连接实测（TCP + TLS + `/cdn-cgi/trace`）。
 
 ## 注意
 - **内存是瓶颈**：只有 256 MB。规则集多、连接多时注意 `free -m`，zram-swap 已包含在出厂包里。
