@@ -1,12 +1,14 @@
-# CF 优选 IP [v11.17.3-2026.12.02]
+# CF 优选 IP [v11.17.4-2026.12.04]
 
-命名格式为 **`CF 优选 IP [v主.次.修订-YYYY.MM.DD]`**，不是写死某一天。`release-version.txt` 统一维护语义版本号（本次修订升为 11.17.3），`release_meta.py` 在构建时自动取 UTC 日期，页面、菜单、日志、状态和 ZIP 文件名共用同一份元数据。已安装包保留实际构建版本，不能随浏览日期伪装成新代码。沿用 **v11.16.10 安装逻辑叠加 v11.17.0 功能**，不是替换成另一套扫描器。
+侧栏菜单、顶部面包屑和浏览器导航标题恢复为纯 **CF 优选 IP**，不带版本日期。详细版本仍显示在本页状态、设置标题和后端状态中。
 
-交付文件：**`CFIP-v11.17.3-2026.12.02-no-scanner.zip`**（内含一个 LF 换行的 `cfip-install.sh`）。同目录 `.zip.sha256` 校验 ZIP；`cfip-install.sh.sha256` 校验解压后的脚本。旧文件名 `cfip-install-no-scanner.zip` 是同一构建的兼容别名，内容相同，不是另一版。
+**日期来源分开处理：**ZIP 文件名采用实际构建系统 UTC 日期，不再在发布命令中固定旧日期；安装时读取**目标路由器本地系统日期**，同步写入已安装后端和页面版本。例如路由器日期为 2027.01.05，就显示 `v11.17.4-2027.01.05`。这是安装日期，不是每天打开页面都把旧代码伪装为新代码；历史结果保留原日期。请确保路由器时间/NTP 正确。沿用 v11.16.10 安装逻辑叠加现有功能，不更换扫描器。
+
+交付文件：**`CFIP-v11.17.4-2026.12.04-no-scanner.zip`**（内含一个 LF 换行的 `cfip-install.sh`）。同目录 `.zip.sha256` 校验 ZIP；`cfip-install.sh.sha256` 校验解压后的脚本。旧文件名 `cfip-install-no-scanner.zip` 是同一构建的兼容别名，内容相同，不是另一版。
 
 > 用户已授权源码和安装包一并提交到当前分支。使用下面仓库直链下载，不依赖沙箱访问令牌，也不依赖 Release 附件上传。固定历史版本请使用对应提交 SHA 的 raw 链接。
 >
-> [下载本版 ZIP](https://github.com/bovbo/Kwrt/raw/refs/heads/arena/4c4e864e-kwrt/rt-ac42u-build/custom/cfip-no-scanner/CFIP-v11.17.3-2026.12.02-no-scanner.zip)
+> [下载本版 ZIP](https://github.com/bovbo/Kwrt/raw/refs/heads/arena/4c4e864e-kwrt/rt-ac42u-build/custom/cfip-no-scanner/CFIP-v11.17.4-2026.12.04-no-scanner.zip)
 
 ## 安装与保留范围
 
@@ -24,7 +26,16 @@ sh /tmp/cfip-install.sh
 
 ## 本版合并与优化
 
-### v11.17.3：完整说明、质感卡片、中文筛选与真实延迟
+### v11.17.4：导航名称、安装日期与更新立即生效
+
+- 撤销把版本号写进 LuCI 菜单的做法，菜单与面包屑保持「CF 优选 IP」。
+- 清除磁盘 LuCI 索引/模块缓存，并将 rpcd 的 reload 改为 restart，清理内存中的旧菜单。
+- 每次安装为 CFIP 页面创建唯一模块 URL，避免浏览器继续命中旧 main.js；仅清理本安装器生成的旧别名，不改全局主题/缓存策略，不重启 uhttpd。
+- 安装时用路由器系统日期统一替换后端与页面版本日期。已有配置、mcis、优选/轮测和 DNS 策略保持不变。
+- 安装结束后在已打开的浏览器中**刷新整个页面一次或重新进入 LuCI**，让菜单和新模块一起加载；正在运行的旧页面脚本不会凭空换成新代码。无需重启路由器，也不要求清空浏览器全部缓存。
+- 本轮实际完成 7 项 Python 检查（含重复安装、模拟不同路由器日期、缓存清理和唯一模块路径），16 项依赖原生 ucode 的测试未重跑；另执行 Node 语法与 DOM 检查。未作路由器实机验收。
+
+### v11.17.3 保留功能：完整说明、质感卡片、中文筛选与真实延迟
 
 - 恢复状态胶囊、多彩细边指标卡、渐变/柔影大卡和嵌套单线框，只去掉多余叠线。保留页面独立作用域、满宽、移动端和深色规则，不影响侧栏或 HomeProxy 主题。
 - 恢复时段策略、域名档案、入选/沿用、评分/测速口径、预热、备用池、额度/Worker、安全 DNS 及分页/日志等完整说明；不再自动把长说明藏进额外的展开按钮。
@@ -118,10 +129,10 @@ NODE_PATH=/path/to/node_modules node \
 # 正常构建：从 release-version.txt 取版本，日期自动采用构建时 UTC 日期
 python3 rt-ac42u-build/custom/cfip-no-scanner/build-installer.py
 # 显式指定版本/日期进行回归或复现，不编辑 UI 中的版本文字
-CFIP_VERSION=11.17.3 CFIP_BUILD_DATE=2026-12-02 \
+CFIP_VERSION=11.17.4 CFIP_BUILD_DATE=2026-12-04 \
   python3 rt-ac42u-build/custom/cfip-no-scanner/build-installer.py
 # 也支持 SOURCE_DATE_EPOCH；显式 CFIP_BUILD_DATE 优先
 python3 rt-ac42u-build/custom/cfip-no-scanner/test_release_meta.py
 ```
 
-本次产物为 v11.17.3-2026.12.02，固定本次构建日期用于复现；之后正常构建不设置日期变量即会自动更新。版本号只在功能/修复迭代时提升，不把“又打了一次包”误当成新功能版本。
+本次产物文件名随构建系统日期生成；安装页面/后端日期随路由器安装时的本地系统日期生成。常规发布不设置日期覆盖变量。版本号只在功能/修复迭代时提升，不把“又打了一次包”误当成新功能版本。

@@ -3,8 +3,9 @@
 The version is maintained in release-version.txt (or CFIP_VERSION). The build
 DATE is UTC today by default, not a literal in the UI or installer. Repeatable
 builds may set SOURCE_DATE_EPOCH, or explicitly CFIP_BUILD_DATE=YYYY-MM-DD.
-An installed artifact keeps its build date; merely opening LuCI never relabels
-old code as a new release.
+Archive names record the build clock. The installer stamps the backend and
+view with the target router local installation date; opening LuCI does not
+relabel old code every day. Navigation titles never include release metadata.
 """
 from datetime import datetime, date, timezone
 import os

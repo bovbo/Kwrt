@@ -17,6 +17,7 @@ import time
 import unittest
 import zipfile
 from steady_patch import VERSION
+from release_meta import BASE_VERSION
 
 HERE = Path(__file__).resolve().parent
 UCODE = os.environ.get('UCODE')
@@ -87,7 +88,8 @@ class PackageTests(unittest.TestCase):
         self.assertNotIn('cfip-backend: v11.16.8', main)
         ui = self.package['www/luci-static/resources/view/cfip/main.js'][1].decode()
         menu = self.package['usr/share/luci/menu.d/luci-app-cfip.json'][1].decode()
-        for value in [ui, menu, p.read_text()]:
+        self.assertEqual(json.loads(menu)['admin/services/cfip']['title'], 'CF 优选 IP')
+        for value in [ui, p.read_text()]:
             self.assertIn('CF 优选 IP [' + VERSION + ']', value)
         self.assertIn('used: exists(inuse, e.ip)', main)
         self.assertNotIn('min2(16, F.need', main)
@@ -124,6 +126,10 @@ class PackageTests(unittest.TestCase):
             tools.mkdir()
             executable(tools / 'ucode', '#!/bin/sh\nexit 0\n')
             env['PATH'] = str(tools) + ':' + env['PATH']
+            executable(tools / 'date', '#!/bin/sh\ncase "$1" in +%Y.%m.%d) echo 2027.01.05;; +%s) echo 1799107200;; *) exit 1;; esac\n')
+            (root / 'tmp/luci-indexcache.test.json').write_text('stale')
+            (root / 'tmp/luci-modulecache').mkdir()
+            (root / 'tmp/luci-modulecache/old').write_text('stale')
             for _ in range(2):
                 p = subprocess.run(cmd, env=env, capture_output=True, text=True)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -133,7 +139,21 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(scanner.read_text(), '#!/bin/sh\nexit 0\n')
             self.assertEqual(cfg.read_text(), '# user settings\n')
             for name, (_, data) in self.package.items():
-                self.assertEqual((root / name).read_bytes(), data)
+                installed = (root / name).read_bytes()
+                if name in ('usr/bin/cfip', 'www/luci-static/resources/view/cfip/main.js'):
+                    data = data.replace(VERSION.encode(), ('v' + BASE_VERSION + '-2027.01.05').encode())
+                elif name == 'usr/share/luci/menu.d/luci-app-cfip.json':
+                    menu = json.loads(installed)['admin/services/cfip']
+                    self.assertEqual(menu['title'], 'CF 优选 IP')
+                    self.assertRegex(menu['action']['path'], r'^cfip/main_cfip_1799107200_[0-9]+$')
+                    alias = root / ('www/luci-static/resources/view/' + menu['action']['path'] + '.js')
+                    self.assertEqual(alias.read_bytes(), (root / 'www/luci-static/resources/view/cfip/main.js').read_bytes())
+                    continue
+                self.assertEqual(installed, data)
+            self.assertFalse((root / 'tmp/luci-indexcache.test.json').exists())
+            self.assertFalse((root / 'tmp/luci-modulecache').exists())
+            self.assertEqual(len(list((root / 'www/luci-static/resources/view/cfip').glob('main_cfip_*.js'))), 1)
+            self.assertIn('v' + BASE_VERSION + '-2027.01.05', p.stdout)
 
     @unittest.skipUnless(UCODE, 'set UCODE for DNS read runtime regression')
     def test_dnsread_runtime_success_empty_error_and_missing_zone(self):

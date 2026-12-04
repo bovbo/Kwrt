@@ -9,7 +9,7 @@ import re
 import tarfile
 import zipfile
 from steady_patch import VERSION, DISPLAY_NAME, patch_main, patch_ui
-from release_meta import ARCHIVE_NAME, ZIP_DATE
+from release_meta import ARCHIVE_NAME, ZIP_DATE, BASE_VERSION
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parent / 'cfip-install.sh'
@@ -39,7 +39,7 @@ def main():
                     elif member.name == 'www/luci-static/resources/view/cfip/main.js':
                         data = patch_ui(data.decode()).encode()
                     elif member.name == 'usr/share/luci/menu.d/luci-app-cfip.json':
-                        data = data.decode().replace('\"title\": \"CF 优选 IP\"', '\"title\": \"' + DISPLAY_NAME + '\"').encode()
+                        pass  # Keep the navigation title exactly CF 优选 IP.
                     member.size = len(data)
                     dst.addfile(member, io.BytesIO(data))
                 else:
@@ -76,8 +76,13 @@ if [ ! -x "$R/usr/bin/mcis" ]; then
     exit 1
 fi
 ''', 1)
+    refresh = (HERE / 'install-ui-refresh.sh').read_text().replace('__BASE_VERSION__', BASE_VERSION).replace('__BUILD_VERSION__', VERSION)
+    cache_anchor = 'rm -f "$R/tmp/luci-indexcache"* 2>/dev/null'
+    assert result.count(cache_anchor) == 1
+    result = result.replace(cache_anchor, refresh + '\n' + cache_anchor, 1)
+    result = result.replace('/etc/init.d/rpcd reload >/dev/null 2>&1', ': # rpcd restarted above to invalidate in-memory menus')
     result = result.replace('echo "== 安装完成（不含扫描器） =="',
-                            'echo "== 安装完成（不含扫描器） =="\necho "后端版本：' + VERSION + '"', 1)
+                            'echo "== 安装完成（不含扫描器） =="\necho "后端版本：$CFIP_INSTALLED_VERSION"', 1)
     lines = result.splitlines()
     lines[0] = '# ' + DISPLAY_NAME + ' · 不含扫描器 · 保留已有 mcis 与用户配置'
     lines = [('echo \"== ' + DISPLAY_NAME + '（使用已有 mcis）安装 ==\"') if line.startswith('echo \"== CF 优选 IP ') else line for line in lines]
