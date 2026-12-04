@@ -31,7 +31,7 @@
 			var nodes = [
 				E('div', { 'class': 'cfip-status' }, data.started ? (data.running ? '● 检测进行中 · ' : '○ 最近一轮 · ') + (data.stage || '') : '○ 等待真实检测'),
 				E('p', { 'class': 'cfip-note' }, '样本模式：' + (data.mode === 'monitor' ? '在用 / 入选 IP 低频轮测' : '优选阶段观测') + '；探测域名：' + (data.host || '—') + '；最近写入：' + timeText(data.updated)),
-				E('div', { 'class': 'cfip-summary' }, [metric('mcis 返回记录次数', data.reported || 0), metric('mcis 通过次数', data.passed || 0), metric('mcis 下载成功次数', data.download_ok || 0), metric('列表最近通过 / 最近 IP 数', pass + ' / ' + rows.length)])
+				E('div', { 'class': 'cfip-summary' }, [metric('mcis 返回记录次数', data.reported || 0), metric('mcis 通过次数', data.passed || 0), metric('mcis 下载成功次数', data.download_ok || 0), metric('IPv4 90秒内通过 / 已记录 IP', rows.filter(function (r) { return r.fam === 'v4' && r.state === 'pass' && now - Number(r.checked || 0) <= 90; }).length + ' / ' + rows.filter(function (r) { return r.fam === 'v4'; }).length), metric('IPv6 90秒内通过 / 已记录 IP', rows.filter(function (r) { return r.fam === 'v6' && r.state === 'pass' && now - Number(r.checked || 0) <= 90; }).length + ' / ' + rows.filter(function (r) { return r.fam === 'v6'; }).length)])
 			];
 			if (data.notice) nodes.push(E('p', { 'class': 'cfip-note' }, '最近轮测提示（' + timeText(data.notice_time) + '）：' + data.notice));
 			nodes.push(pagedTable('live-latency', ['IP / 协议', '探测域名', '实测机房', '最近状态', '综合延迟 ms', 'TCP / TLS ms', '检测时间', '说明'], rows, function (r) {

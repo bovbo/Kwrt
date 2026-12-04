@@ -88,6 +88,7 @@ function system(cmd,ms) {
 }
 function run() {return 0;}
 function cmd_exttest() {return 0;}
+function cmd_qualityrun() {return 0;}
 ''' + (HERE / 'live_state.uc').read_text() + (HERE / 'latency_command.uc').read_text() + r'''
 let ips=[];for(let i=1;i<=20;i++) push(ips,'192.0.2.'+i);
 files[DIR+'/last.json']=sprintf('%J',{dns:[{v4:ips,v6:['2001:db8::1']}],pool:[]});
@@ -137,6 +138,7 @@ function live_init(kind,C) {started++;}
 function live_finish(rc) {finished++;}
 function run() {if(mode=='throw')die('mock error');return 0;}
 function cmd_exttest() {return 0;}
+function cmd_qualityrun() {return 0;}
 function cmd_latencyrun() {return 0;}
 ''' + source + r'''
 alive['100']=true;if(!engine_lock_take('run'))exit(10);
@@ -149,6 +151,8 @@ alive['300']=false;owner='400';if(engine_dispatch('run')!=0 || locked || started
 mode='throw';if(engine_dispatch('exttest')!=0 || locked)exit(16);
 // use run() throwing, not exttest
 if(engine_dispatch('run')!=1 || locked || finished!=3)exit(17);
+let beforeQuality=finished, beforeInit=started;
+mode='ok';if(engine_dispatch('qualityrun')!=0 || locked || finished!=beforeQuality || started!=beforeInit)exit(18);
 print('engine gate PASS');
 ''')
 

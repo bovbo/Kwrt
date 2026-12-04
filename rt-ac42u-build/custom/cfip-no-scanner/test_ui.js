@@ -58,7 +58,12 @@ const poll = { add(fn) { callbacks.push(fn); }, remove() {} };
 let log = Array.from({ length: 600 }, (_, i) => 'log line ' + i).join('\n');
 let jsonData, attemptData;
 let rejectStatus = false, rejectReads = false, rejectLive = false;
-let latencyCalls = 0;
+let latencyCalls = 0, qualityCalls = 0, rejectQuality = false;
+let qualityFixture = {updated:123, rows:[
+ {id:'baidu',state:'pass',ms:187,checked:Date.now()/1000,reason:'首字节'},
+ {id:'taobao',state:'timeout',ms:null,checked:Date.now()/1000,reason:'2 秒超时'},
+ {id:'github',state:'http',ms:null,status:403,checked:Date.now()/1000,reason:'HTTP 403'},
+ {id:'google',state:'pass',ms:532,checked:123,reason:'首字节'}]};
 let liveFixture = {mode:'monitor', started:123, updated:124, reported:2, passed:1, download_ok:0, host:'probe.invalid', rows:[
  {ip:'192.0.2.99',fam:'v4',state:'pass',ms:42.5,tcp_ms:10,tls_ms:21,colo:'HKG',checked:Date.now()/1000,host:'probe.invalid'},
  {ip:'2001:db8::1',fam:'v6',state:'unknown',ms:null,checked:123,reason:'未返回样本',host:'probe.invalid'}]};
@@ -66,6 +71,8 @@ let status = '@now=1000\n@start=900\n@enabled=1\n@hasjob=1\n@next=1200\n@sched=1
 const fs = {
 	read(path) { if (rejectReads) return Promise.reject(Error('read unavailable')); return Promise.resolve(path.endsWith('last.json') ? JSON.stringify(jsonData) : path.endsWith('last_attempt.json') ? JSON.stringify(attemptData || {}) : log); },
 	exec(path, args) {
+		if (args[0] === 'quality') return rejectQuality ? Promise.reject(Error('quality unavailable')) : Promise.resolve({stdout:JSON.stringify(qualityFixture)});
+		if (args[0] === 'qualitybg') { qualityCalls++; return Promise.resolve({stdout:'网络检测已请求'}); }
 		if (args[0] === 'live') return rejectLive ? Promise.reject(Error('live unavailable')) : Promise.resolve({stdout:JSON.stringify(liveFixture)});
 		if (args[0] === 'latencybg') { latencyCalls++; return Promise.resolve({stdout:'轮测已请求'}); }
 		if (args[0] === 'status') return rejectStatus ? Promise.reject(new Error('offline status')) : Promise.resolve({ stdout: status });
@@ -106,6 +113,8 @@ async function main() {
 	assert(css.includes('.cfip-metric:nth-child(5n+2)'));
 	assert.equal(window.getComputedStyle(document.querySelector('.cfip-status')).borderTopWidth, '1px');
 	assert.equal(window.getComputedStyle(document.querySelector('.cfip-status')).borderRadius, '999px');
+	assert(css.includes('.cbi-value-title')); assert(css.includes('.cfip-compact tr td')); assert(css.includes('.cfip-chip-pass'));
+	assert.equal(document.querySelectorAll('.cfip-quality-card').length,8);
 	assert.equal(window.getComputedStyle(document.getElementById('test-sidebar')).width, '');
 	// Successful polling must not touch the notice or stable status text at all.
 	let flashes = [], statusChanges = [];
@@ -130,6 +139,22 @@ async function main() {
     rejectLive=true; await callbacks[0]();
     assert(document.querySelector('.cfip-live').textContent.includes('42.5')); assert(!notice.hidden);
     rejectLive=false; await callbacks[0](); assert(notice.hidden);
+    // Network quality is distinct from mcis, with real states, timestamp and no redraw.
+    assert.equal(qualityCalls,0); // initial status says a scan is running
+    assert(document.querySelector('[data-site="baidu"]').textContent.includes('187 ms'));
+    assert(document.querySelector('[data-site="taobao"]').textContent.includes('超时'));
+    assert(!document.querySelector('[data-site="taobao"]').textContent.includes('null ms'));
+    assert(document.querySelector('[data-site="google"]').textContent.includes('历史样本'));
+    assert(document.querySelector('[data-site="github"]').textContent.includes('HTTP 响应受限'));
+    let qualityChanges=[];
+    const qualityWatcher=new window.MutationObserver(r=>qualityChanges.push(...r));
+    qualityWatcher.observe(document.querySelector('.cfip-quality-cards'),{childList:true,subtree:true,characterData:true});
+    await callbacks[0](); assert.equal(qualityChanges.length,0); qualityWatcher.disconnect();
+    button('立即检测网络质量').click(); await Promise.resolve();
+    button('立即检测网络质量').click(); await Promise.resolve(); assert.equal(qualityCalls,1);
+    rejectQuality=true; await callbacks[0](); assert(!notice.hidden);
+    assert(document.querySelector('[data-site="baidu"]').textContent.includes('187 ms'));
+    rejectQuality=false; await callbacks[0](); assert(notice.hidden);
     // Country/colo checkbox roundtrip, alias expansion, mixed state and custom codes.
     const regionInput=E('input',{type:'text'}); regionInput.value='JP,HKG,ZZZ';
     const picker=window.testRegionPicker(regionInput); panel.appendChild(picker);
@@ -211,6 +236,23 @@ async function main() {
 	}, s => reports.push(s));
 	assert.equal(entries.length, 2); assert.equal(reports.length, 1);
 	await assert.rejects(helper.requestWithTimeout(new Promise(() => {}), 5), /自动重试/);
+    // Auto quality attempts only while visible, enabled, idle and due.
+    const realNow=Date.now; let testNow=realNow()+61000; Date.now=()=>testNow;
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    await callbacks[0](); assert.equal(qualityCalls,1);
+    Object.defineProperty(document,'hidden',{configurable:true,value:false});
+    await callbacks[0](); await Promise.resolve(); assert.equal(qualityCalls,2);
+    await callbacks[0](); assert.equal(qualityCalls,2);
+    const autoQuality=document.querySelector('.cfip-quality input[type=checkbox]');
+    assert(autoQuality.checked); autoQuality.checked=false; testNow+=61000;
+    await callbacks[0](); assert.equal(qualityCalls,2);
+    autoQuality.checked=true; liveFixture.running=true;
+    await callbacks[0](); assert.equal(qualityCalls,2);
+    liveFixture.running=false; qualityFixture.running=true;
+    await callbacks[0](); assert.equal(qualityCalls,2);
+    qualityFixture.running=false;
+    await callbacks[0](); await Promise.resolve(); assert.equal(qualityCalls,3);
+    Date.now=realNow;
 	console.log('UI DOM integration: PASS (folds, per-section paging, state persistence, async mount, refresh recovery, speed provenance)');
 	panel.remove();
 	assert(!document.getElementById('maincontent').matches(':has(.cfip-page)'));

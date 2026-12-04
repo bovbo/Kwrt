@@ -99,7 +99,7 @@ function engine_lock_take(kind) {
 		}
 		/* A scheduled scan waits briefly for the bounded 12s monitor. Monitors
 		 * never wait for a running scan and never kill another mcis process. */
-		if (kind == 'latencyrun' || trim(readfile(ENGINE_LOCK + '/kind') || '') != 'latencyrun') return false;
+		if (kind == 'latencyrun' || kind == 'qualityrun' || index(['latencyrun', 'qualityrun'], trim(readfile(ENGINE_LOCK + '/kind') || '')) < 0) return false;
 		sleep(1000);
 	}
 	return false;
@@ -109,12 +109,13 @@ function engine_dispatch(kind) {
 	if (!engine_lock_take(kind)) { print('扫描引擎正在使用，当前任务不重复启动\n'); return 1; }
 	let rc = 1;
 	try {
-		if (kind != 'latencyrun') live_init(kind, loadcfg());
+		if (kind != 'latencyrun' && kind != 'qualityrun') live_init(kind, loadcfg());
 		if (kind == 'run') rc = run();
 		else if (kind == 'exttest') rc = cmd_exttest();
+		else if (kind == 'qualityrun') rc = cmd_qualityrun();
 		else rc = cmd_latencyrun();
-		if (kind != 'latencyrun') live_finish(rc);
-	} catch (e) { rc = 1; print('检测异常：' + e + '\n'); live_finish(1); }
+		if (kind != 'latencyrun' && kind != 'qualityrun') live_finish(rc);
+	} catch (e) { rc = 1; print('检测异常：' + e + '\n'); if (kind != 'qualityrun') live_finish(1); }
 	if (trim(readfile(ENGINE_LOCK + '/pid') || '') == readlink('/proc/self')) {
 		unlink(ENGINE_LOCK + '/pid'); unlink(ENGINE_LOCK + '/kind'); system('rmdir ' + sq(ENGINE_LOCK));
 	}

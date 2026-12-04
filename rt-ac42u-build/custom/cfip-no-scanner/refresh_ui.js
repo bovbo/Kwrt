@@ -12,7 +12,8 @@
 				function () { return readLog(); },
 				function () { return readResult(); },
 				function () { return fs.exec('/usr/bin/cfip', ['status']); },
-				function () { return fs.exec('/usr/bin/cfip', ['live']); }
+				function () { return fs.exec('/usr/bin/cfip', ['live']); },
+				function () { return fs.exec('/usr/bin/cfip', ['quality']); }
 			], function (items) {
 				var failed = [];
 				if (items[0].ok) {
@@ -37,6 +38,10 @@
 					try { paintLive(JSON.parse(items[3].value.stdout)); } catch (e) { failed.push('延迟观测'); }
 				} else failed.push('延迟观测');
 				if (liveAuto && !document.hidden && panel.isConnected && !ST.start && !liveData.running && Date.now() - liveRequestAt >= 30000) requestLatency();
+				if (items[4].ok && items[4].value && items[4].value.stdout) {
+					try { paintQuality(JSON.parse(items[4].value.stdout)); } catch (e) { failed.push('网络质量'); }
+				} else failed.push('网络质量');
+				if (qualityAuto.checked && !document.hidden && panel.isConnected && !ST.start && !liveData.running && !qualityData.running && Date.now() - qualityRequested >= 60000) requestQuality();
 				drawAgo();
 				setRefreshNotice(failed.length ? failed.join('、') + '暂未更新，下轮自动重试；当前内容已保留，无需 F5。' : '');
 			}, function (message) { setRefreshNotice(message + '；下轮自动重试，无需 F5'); }).then(function () {

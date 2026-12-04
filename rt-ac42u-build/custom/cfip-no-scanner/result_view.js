@@ -48,7 +48,7 @@ function renderResult(txt, redraw) {
 		E('p', { 'class': 'cfip-note' }, '本轮入选、成功写入、沿用旧记录是不同状态。⚠ 表示写入或回读未全部成功，不能当作已确认的实时 DNS。'),
 		pagedTable('dns', ['域名 / 帐户', 'A · IPv4', 'AAAA · IPv6', '本次处理'], dns, function (d) {
 			return [td(esc(d.name) + '\n' + esc(d.acct), 'cfip-mono'), td((d.v4 || []).join('\n'), 'cfip-mono'), td((d.v6 || []).join('\n'), 'cfip-mono'),
-				td(d.ok === false ? '⚠ 未全部确认 · 查看日志' : d.kept ? '沿用旧记录' : d.skipped ? 'IP 未变 · 未调用写入 API' : (d.k4 || d.k6) ? '部分协议沿用' : '记录的写入结果正常')];
+				td(E('span', { 'class': 'cfip-chip cfip-chip-' + (d.ok === false ? 'fail' : d.kept ? 'stale' : 'pass') }, d.ok === false ? '⚠ 未全部确认 · 查看日志' : d.kept ? '沿用旧记录' : d.skipped ? 'IP 未变 · 未调用写入 API' : (d.k4 || d.k6) ? '部分协议沿用' : '记录的写入结果正常'))];
 		}, redraw, 5)
 	], false);
 	var mode = RS.filter || 'used';
@@ -66,7 +66,7 @@ function renderResult(txt, redraw) {
 		if (p.confirm_failed) sample += '\n重点确认失败 · 不入选';
 		return [td(esc(p.ip) + '\n' + coloName(p.colo), 'cfip-mono'), td(p.speed_skipped ? '—' : (p.initial_cached ? mbpsText(p.initial_mbps) + '\n历史缓存 · 非本轮初筛' : p.cached ? mbpsText(p.mbps) + '\n历史缓存 · 非本轮初筛' : mbpsText(p.mcis_mbps == null ? (final ? null : p.mbps) : p.mcis_mbps))),
 			td(final ? mbpsText(p.mbps) : '—', final ? 'cfip-final-speed' : ''), td(sample), td(esc(p.ms) + ' ms / ' + esc(p.score)),
-			td(speedSource(p) + '\n' + ((mode === 'good' || mode === 'watch') ? '备用历史成绩 · 下次需复测' : resultState(p)))];
+			td([E('span', { 'class': 'cfip-chip' }, speedSource(p)), E('br'), E('span', { 'class': 'cfip-chip cfip-chip-' + (p.confirm_failed ? 'fail' : p.selected ? 'pass' : 'stale') }, ((mode === 'good' || mode === 'watch') ? '备用历史成绩 · 下次需复测' : resultState(p)))])];
 	}, redraw, 5);
 	var tabs = tabBar(j, redraw);
 	var poolTip = E('p', { 'class': 'cfip-note' }, mode === 'good' ? '优选池：多次观察合格的备用 IP；下次优选轮流复测，候选不足时优先补位，当前成绩不代表本轮终测。' : mode === 'watch' ? '考察池：观察次数不足或接近合格线的候选；复测合格可晋级，连续 3 次失败、过期或超容量会淘汰。' : '本轮结果显示初筛与终测两种速度；请结合实际窗口、入选状态及 DNS 快照判断。');
