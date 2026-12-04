@@ -1,12 +1,12 @@
 /* Move existing nodes, never clone/recreate forms or event handlers. */
 function categoryLayout(panel,mapEl,parts) {
     var root=E('div',{'class':'cfip-page'}), nav=E('div',{'class':'cfip-category-nav','role':'tablist','aria-label':'CF 优选 IP 功能分类'});
-    var specs=[['overview','概览'],['results','优选结果 / DNS'],['live','实时观测'],['settings','参数设置'],['tools','维护与导入'],['logs','运行日志'],['backend','后端状态']];
+    var specs=[['overview','概览'],['results','优选结果 / DNS'],['live','域名监测明细'],['settings','参数设置'],['tools','维护与导入'],['logs','运行日志'],['backend','后端状态']];
     var panes={},buttons={};
     specs.forEach(function(s){panes[s[0]]=E('section',{'class':'cfip-category-pane','id':'cfip-pane-'+s[0],'role':'tabpanel','tabindex':'0','aria-labelledby':'cfip-tab-'+s[0]});});
     var actions=Array.prototype.find.call(panel.children,function(n){return n.classList.contains('cfip-actions');}), mainActions=E('div',{'class':'cfip-actions'});
     Array.prototype.slice.call(actions.querySelectorAll('button')).slice(0,2).forEach(function(b){mainActions.appendChild(b);});
-    panes.overview.append(mainActions,parts.feedback,parts.overview,parts.network);
+    panes.overview.append(mainActions,parts.feedback,parts.overview,parts.domain,parts.network);
     panes.results.appendChild(parts.result.closest('details'));
     panes.live.appendChild(parts.live);
     panes.settings.appendChild(mapEl);

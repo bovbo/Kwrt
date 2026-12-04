@@ -57,7 +57,7 @@ const callbacks = [];
 const poll = { add(fn) { callbacks.push(fn); }, remove() {} };
 let netqFixture={schema:2,ts:1000,now:1000,proxy_port:5330,proxy_ok:true,exit:{direct4:{ip:'192.0.2.10'}},direct:[
  {id:'baidu',name:'百度',ms:187,state:'pass',loss:0,n:2,checked:1000,url:'https://www.baidu.com/',reason:'GET 200'}],proxy:[
- {id:'youtube',name:'YouTube 204',ms:80,state:'pass',loss:0,n:2,checked:1000,url:'https://www.youtube.com/generate_204'},
+ {id:'youtube',name:'YouTube',history:[{state:'pass',ms:80,checked:1000},{state:'failed',ms:null,checked:1000}],ms:80,state:'pass',loss:0,n:2,checked:1000,url:'https://www.youtube.com/generate_204'},
  {id:'googlevideo',name:'Googlevideo 204',ms:null,state:'http',status:404,loss:100,n:2,checked:1000,reason:'实际 HTTP 404，预期 204'},
  {id:'google',name:'Gstatic 204',ms:null,state:'timeout',loss:100,n:2,checked:1000},
  {id:'cloudflare',name:'Cloudflare 204',ms:532,state:'pass',loss:50,n:2,checked:1000}]};
@@ -71,9 +71,13 @@ let qualityFixture = {updated:123, rows:[
  {id:'taobao',state:'timeout',ms:null,checked:Date.now()/1000,reason:'2 秒超时'},
  {id:'github',state:'http',ms:null,status:403,checked:Date.now()/1000,reason:'HTTP 403'},
  {id:'google',state:'pass',ms:532,checked:123,reason:'首字节'}]};
-let liveFixture = {mode:'monitor', started:123, updated:124, reported:2, passed:1, download_ok:0, host:'probe.invalid', rows:[
- {ip:'192.0.2.99',fam:'v4',state:'pass',ms:42.5,tcp_ms:10,tls_ms:21,colo:'HKG',checked:Date.now()/1000,host:'probe.invalid'},
- {ip:'2001:db8::1',fam:'v6',state:'unknown',ms:null,checked:123,reason:'未返回样本',host:'probe.invalid'}]};
+let liveFixture={policy:'sni-trace-v1',mode:'dns',now:1000,hosts:['node.invalid','second.invalid'],updated:1000,domains:[
+ {name:'chosen.invalid',checked:1000,dns_ok:true,addresses:['192.0.2.99'],written:['192.0.2.99'],verified:['192.0.2.99'],reason:'实时 DNS 与成功写入快照交集'},
+ {name:'other.invalid',checked:1000,dns_ok:true,addresses:['2001:db8::1'],written:['2001:db8::1'],verified:['2001:db8::1']}],rows:[
+ {ip:'192.0.2.99',fam:'v4',state:'pass',ms:42.5,checked:1000,host:'node.invalid'},
+ {ip:'192.0.2.99',fam:'v4',state:'failed',ms:null,checked:1000,host:'second.invalid'},
+ {ip:'2001:db8::1',fam:'v6',state:'pass',ms:53,checked:1000,host:'node.invalid'},
+ {ip:'2001:db8::1',fam:'v6',state:'pass',ms:54,checked:1000,host:'second.invalid'}]};
 let status = '@now=1000\n@start=900\n@enabled=1\n@hasjob=1\n@next=1200\n@sched=1';
 const fs = {
 	read(path) { if (rejectReads) return Promise.reject(Error('read unavailable')); return Promise.resolve(path.endsWith('last.json') ? JSON.stringify(jsonData) : path.endsWith('last_attempt.json') ? JSON.stringify(attemptData || {}) : log); },
@@ -119,10 +123,11 @@ async function main() {
     assert(site('google').textContent.includes('超时'));
     assert(site('cloudflare').textContent.includes('失败 50%'));
     assert(!document.querySelector('.cfip-netq').textContent.includes('显示为丢包'));
-    assert(document.querySelector('.cfip-netq').textContent.includes('Workers/Pages 代理'));
+    assert(document.querySelector('.cfip-netq').textContent.includes('禁止')===false);
+    assert(document.querySelector('.cfip-netq').textContent.includes('临时标记放行成功'));
     assert.equal(netqCalls,0); // running scan: only RAM reads
-    assert(!panel.querySelector('.cfip-netq input[type=checkbox]').checked); // explicit proxy is opt-in
-    assert(panel.querySelector('.cfip-netq').textContent.includes('系统路由；未指定代理'));
+    assert.equal(panel.querySelectorAll('.cfip-netq input[type=checkbox]').length,1); // only auto, no proxy
+    assert(panel.querySelector('.cfip-netq').textContent.includes('公共网站 · 出口参考'));
     const unit=window.testSiteCard({id:'youtube',name:'YT',ms:123,state:'pass',loss:50,n:2,checked:1000});
     assert.equal(unit.querySelector('b').textContent,'123');assert(unit.querySelector('i').textContent.includes('ms'));
     assert(!unit.textContent.includes('[object'));
@@ -131,7 +136,7 @@ async function main() {
     // Actual categories hide inactive content without destroying forms or data.
     const tabs=[...panel.querySelectorAll('.cfip-category-nav [role=tab]')];assert.equal(tabs.length,7);
     const pane=k=>panel.querySelector('#cfip-pane-'+k);
-    assert(!pane('overview').hidden);assert(pane('overview').contains(button('立即优选')));assert(pane('overview').contains(button('停止')));assert(pane('live').contains(button('立即轮测在用 IP')));assert(pane('settings').hidden);assert(pane('logs').hidden);
+    assert(!pane('overview').hidden);assert(pane('overview').contains(button('立即优选')));assert(pane('overview').contains(button('停止')));assert(pane('overview').contains(button('检测优选域名')));assert(pane('settings').hidden);assert(pane('logs').hidden);
     assert.equal(pane('overview').querySelectorAll('.cfip-cards')[0].children.length,8);
     assert(!site('baidu').querySelector('.cfip-site-meta'));assert(!site('baidu').textContent.includes('https://'));
     const detail=panel.querySelector('.cfip-netq-details');assert(!detail.open);assert(detail.textContent.includes('https://www.baidu.com/'));
@@ -146,6 +151,22 @@ async function main() {
     assert.strictEqual(map,panel.querySelector('.cfip-form-v2'));assert.equal(draft.value,'unsaved test value');
     draft.dispatchEvent(new window.Event('invalid',{bubbles:false}));assert(!pane('settings').hidden);
     assert(panel.querySelector('.cfip-crumb .p.b').textContent.includes('参数设置'));draft.remove();tabs[0].click();
+    // IP/SNI pairs are never combined into a false all-host pass.
+    const domain=name=>panel.querySelector('[data-domain="'+name+'"]');
+    assert(domain('chosen.invalid').textContent.includes('近期全部 SNI 通过的 IP  0'));
+    assert(domain('other.invalid').textContent.includes('近期全部 SNI 通过的 IP  1'));
+    assert(!panel.querySelector('.cfip-domain-focus .cfip-domain-ip').classList.contains('pass'));
+    domain('other.invalid').click();assert(domain('other.invalid').classList.contains('selected'));
+    assert.equal(domain('other.invalid').getAttribute('aria-pressed'),'true');
+    assert(panel.querySelector('.cfip-domain-focus .cfip-domain-ip').classList.contains('pass'));
+    site('youtube').click();assert(site('youtube').classList.contains('selected'));assert.equal(site('youtube').getAttribute('aria-pressed'),'true');
+    assert.equal(site('youtube').querySelectorAll('.cfip-sample-dot').length,8);
+    assert.equal(site('youtube').querySelectorAll('.cfip-sample-dot.empty').length,6); // two real outcomes, no invented samples
+    const monitorChanges=[];const monitorWatch=new window.MutationObserver(r=>monitorChanges.push(...r));
+    monitorWatch.observe(panel.querySelector('.cfip-domain-grid'),{childList:true,subtree:true,characterData:true});
+    await callbacks[0]();await callbacks[0]();assert.equal(monitorChanges.length,0);monitorWatch.disconnect();
+    liveFixture.rows[3].checked=1;await callbacks[0]();assert(!panel.querySelector('.cfip-domain-focus .cfip-domain-ip').classList.contains('pass'));
+    liveFixture.rows[3].checked=1000;await callbacks[0]();
     // All collapsible sections, including advanced groups and dynamic tables.
     const details=[...panel.querySelectorAll('details')];assert(details.length>8);
     for(const d of details) {

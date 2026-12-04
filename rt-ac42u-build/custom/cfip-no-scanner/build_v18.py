@@ -31,7 +31,12 @@ def patch_backend(s):
      * still transfer bytes; a Worker-based proxy remains separately metered. */
     c.ws_mode = 'off'; c.ws_path = ''; c.probe_path = ''; c.dl_url = '';
     c.strict_probe = '1';
+    c._host = null; /* Never accept a saved transient per-request override. */
 \treturn c;''')
+    a = s.index('function cmd_latencyrun()')
+    b = s.index('const ENGINE_LOCK', a)
+    s = s[:a] + (HERE/'domain_monitor_v18.uc').read_text() + '\nfunction cmd_latencyrun(){return cmd_domainrun();}\n' + s[b:]
+    s = once(s, "else if (cmd == 'live') rc = cmd_live();", "else if (cmd == 'live') rc = cmd_domainlive();")
     a = s.index('/* ---------- 网络质量速测')
     b = s.index("let cmd = ARGV[0]", a)
     block = (HERE / 'netq_v18.uc').read_text()
@@ -42,8 +47,17 @@ def patch_backend(s):
              "if (kind == 'latencyrun' || kind == 'netqrun' || index(['latencyrun','netqrun'], trim(readfile(ENGINE_LOCK + '/kind') || '')) < 0) return false;")
     s = s.replace("if (kind != 'latencyrun')", "if (kind != 'latencyrun' && kind != 'netqrun')")
     s = once(s, 'else rc = cmd_latencyrun();', "else if (kind == 'netqrun') rc = cmd_netqrun();\n\t\telse rc = cmd_latencyrun();")
-    s = once(s, "print('检测异常：' + e + '\\n'); live_finish(1);", "print('检测异常：' + e + '\\n'); if (kind != 'netqrun') live_finish(1); unlink(NETQ_PID);")
+    s = once(s, "print('检测异常：' + e + '\\n'); live_finish(1);", "print('检测异常：' + e + '\\n'); if (kind == 'latencyrun') { let j=domain_read(); j.running=false; j.notice='监测异常，保留原样本时间：'+e; domain_write(j); } else if (kind != 'netqrun') live_finish(1); unlink(NETQ_PID);")
     s = once(s, "else if (cmd == 'netqrun') rc = cmd_netqrun();", "else if (cmd == 'netqrun') rc = engine_dispatch('netqrun');")
+    a=s.index('function cmd_latencybg()')
+    b=s.index('\nlet cmd = ARGV[0]',a)
+    s=s[:a]+'''function cmd_latencybg() {
+        mkdirs();
+        if(pidalive(readpid())) { print('优选运行中，域名监测暂停，不复用扫描样本\\n');return 0; }
+        system(sq(SELF)+' latencyrun >/dev/null 2>&1 &');
+        print('已请求优选域名 DNS 在用 IP × 实际 SNI trace 监测，60 秒限频\\n');return 0;
+    }
+'''+s[b:]
     return s
 
 
@@ -141,6 +155,51 @@ def patch_ui(s):
     return s
 
 
+def patch_monitor_ui(s):
+    a=s.index('var paintNetq = function () {')
+    b=s.index('var readNetq = function () {',a)
+    s=s[:a]+'''var paintNetq = function () {
+            var running=!!(nq.running||nqPending), now=routerNow();
+            nqBar.className='cfip-bar'+(running?' run':'');
+            nqNote.textContent=running?'本批检测中…':nq.ts?'轮询一批完成 · '+ago(nq.ts):'尚未检测';
+            var lists=[nq.direct||[],nq.proxy||[]];
+            var signature=JSON.stringify([lists,nq.notice,nq.rc,CFUI.siteSelected,lists.map(function(a){return a.map(function(r){return !r.checked||now-r.checked>180;});})]);
+            if(nqBody.__signature===signature)return;nqBody.__signature=signature;
+            var kids=[];
+            lists.forEach(function(rows,i){
+                var recent=rows.filter(function(r){return r.checked&&now-r.checked<=180;}),pass=recent.filter(function(r){return r.state==='pass'&&r.ms!=null;}),avg=pass.length?Math.round(pass.reduce(function(n,r){return n+Number(r.ms);},0)/pass.length):null;
+                kids.push(E('div',{'class':'cfip-grp-h '+(i?'b':'g')},(i?'海外公共网站':'国内站点')+' · 近期通过 '+pass.length+'/'+rows.length+(avg==null?'':' · 成功样本均值 '+avg+' ms')));
+                kids.push(E('div',{'class':'cfip-sites'},rows.map(siteCard)));
+            });
+            if(nq.notice)kids.push(E('p',{'class':'cfip-note'},nq.notice));
+            if(!nq.ts)kids.push(E('p',{'class':'cfip-note'},'点击「轮询检测一批」；每批国内 2 站、海外 2 站，下一批轮换。'));
+            nqBody.replaceChildren.apply(nqBody,kids);
+            replaceStable(nqDetailBody,[netqDetails(lists[0].concat(lists[1]))]);
+        };
+        ''' +s[b:]
+    a=s.index('var netqBox =');b=s.index('var stBox',a)
+    s=s[:a]+'''var nqHelp=E('details',{'class':'cfip-netq-help'},[E('summary',{},'检测口径与额度边界'),
+            E('p',{'class':'cfip-note'},'公共网站是独立出口参考，不是固定优选 IP 或节点链路成绩。海外分别 GET YouTube、Googlevideo、Cloudflare、Google Gstatic 的公共 generate_204，必须 curl 成功、HTTP 204 且无正文；国内各自 GET 200。完整 HTTPS 请求耗时不是 ICMP ping，不替换站点伪造通过。每批 4 站、每站 2 次，每 60 秒至多一批，历史点最多 8 个真实请求，灰点表示未取得样本。'),
+            E('p',{'class':'cfip-note'},'本版保留实际节点 SNI 的 TLS + /cdn-cgi/trace；不请求自建业务探针、不发 WS、不主动读写 KV。外部订阅若自行启用且指向 Worker，仍可能计入该订阅额度。出口参考禁用 HomeProxy 显式代理和旧代理设置，必须临时标记放行成功才发送请求，失败不回退代理。DNS 上游、路由器其它业务、其它程序及账户总用量不在保证范围，不显示虚构余额。')]);decorateFold(nqHelp);
+        var netqBox=E('section',{'class':'cfip-netq'},[
+            E('div',{'class':'cfip-netq-h'},[E('h3',{'class':'cfip-heading'},'公共网站 · 出口参考（独立）'),
+                E('span',{'class':'cfip-nq-right'},[nqNote,E('button',{'type':'button','class':'cbi-button','click':function(){requestNetq(true);}},'轮询检测一批'),E('label',{'class':'cfip-auto'},[nqAuto,' 自动轮询（每 60 秒）'])])]),
+            nqBar,nqBody,E('p',{'class':'cfip-note cfip-netq-brief'},'与上方优选域名监测独立；不经过显式代理。失败率是请求失败率，圆点只记录真实样本，不是 ICMP 丢包。'),nqDetail,nqHelp]);
+        paintNetq();
+        ''' +s[b:]
+    a=s.index('/* Polling reads RAM only.');b=s.index('var syncBox',a)
+    s=s[:a]+(HERE/'domain_view_v18.js').read_text()+'\n        '+s[b:]
+    s=s.replace("['netqbg',nqProxy.checked?'proxy':'system']","['netqbg','system']")
+    s=s.replace('Date.now() - liveRequestAt >= 30000','Date.now() - liveRequestAt >= 60000')
+    s=s.replace('network:netqBox,result:resBox','network:netqBox,domain:domainOverview,result:resBox')
+
+    s=s.replace('本版固定零自建 Worker/KV：此旧配置保留但不执行；WS 关闭，自有探针和自定义下载地址禁用，测速使用官方公共端点。','旧值保留但不执行：WS、自建探针和自定义下载禁用；保留实际节点 SNI/Host 的 TLS + /cdn-cgi/trace 严格校验，不验证 WS/代理业务。')
+    s=s.replace("'历史候选 · DNS 快照在用 '","'历史候选 · 非在线数 · 快照在用 '")
+    a=s.index("var nqProxy = E('input'");b=s.index("var nqAuto = E('input'",a)
+    s=s[:a]+s[b:]
+    return s
+
+
 def build():
     source=BASE.read_text()
     pattern=r"^cat > /tmp/cfip\.b64 <<'CFIP_B64_EOF'\n(.*?)\nCFIP_B64_EOF\n"
@@ -155,13 +214,13 @@ def build():
                 if name in ('usr/bin/mcis','usr/bin/cfip-probe'): raise ValueError('scanner must not be shipped')
                 data=src.extractfile(m).read()
                 if name=='usr/bin/cfip':data=patch_backend(data.decode()).encode()
-                if name=='www/luci-static/resources/view/cfip/main.js':data=patch_ui(data.decode()).encode()
+                if name=='www/luci-static/resources/view/cfip/main.js':data=patch_monitor_ui(patch_ui(data.decode())).encode()
                 m.size=len(data);count+=1;dst.addfile(m,io.BytesIO(data))
             else:dst.addfile(m)
     encoded=base64.b64encode(gzip.compress(output.getvalue(),mtime=0)).decode()
     blob='\n'.join(encoded[i:i+76] for i in range(0,len(encoded),76))
     text=source[:match.start()]+"cat > /tmp/cfip.b64 <<'CFIP_B64_EOF'\n"+blob+'\nCFIP_B64_EOF\n'+source[match.end():]
-    text=text.replace('国内直连 / 国外经代理 / 出口地址，自动延迟', '公共 GET 204 / 可选显式代理 / 出口地址，自动延迟；默认不指定代理').replace(OLD,VERSION).replace('CFIP_INSTALLED_VERSION="v11.18.0-', 'CFIP_INSTALLED_VERSION="v'+BASE_VERSION+'-')
+    text=text.replace('国内直连 / 国外经代理 / 出口地址，自动延迟', '在用 IP × 真实 SNI trace 监测 / 公共网站独立轮询 / 禁用显式代理').replace(OLD,VERSION).replace('CFIP_INSTALLED_VERSION="v11.18.0-', 'CFIP_INSTALLED_VERSION="v'+BASE_VERSION+'-')
     path=HERE/'cfip-install.sh';path.write_text(text);path.chmod(0o755)
     path.with_suffix('.sh.sha256').write_text(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+path.name+'\n')
     with zipfile.ZipFile(HERE/ARCHIVE_NAME,'w',zipfile.ZIP_DEFLATED) as z:

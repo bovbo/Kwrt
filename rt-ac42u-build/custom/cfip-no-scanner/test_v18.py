@@ -30,7 +30,7 @@ class BaselineTests(unittest.TestCase):
         self.assertNotIn('usr/bin/mcis',p)
         self.assertNotIn('usr/bin/cfip-probe',p)
         ui=p['www/luci-static/resources/view/cfip/main.js'][1].decode()
-        self.assertIn('nqProxy.checked=CFUI.netqProxy===true',ui)
+        self.assertNotIn('nqProxy.checked',ui)
         self.assertIn('不显示虚构',ui)
 
 
@@ -59,7 +59,7 @@ function readpid(){return null;}
 function pidalive(p){return false;}
 function sysload(ms){return {cpu:1};}
 function mem_tight(s,l){return false;}
-function loadcfg(){return {};}
+function loadcfg(){return {mark:'0x2024'};}
 function min2(a,b){return a<b?a:b;}
 function bnum(v,a,b,d){return v==null?d:+v;}
 function fnum(v,d){return v==null||v==''?d:(+v==+v?+v:d);}
@@ -111,6 +111,43 @@ alive['123']=false;if(engine_dispatch('run')!=0||init!=1||finish!=1||locked)exit
 print('deployed engine gate PASS');
 ''')
 
+    def test_website_rotation_and_real_sample_history_bound(self):
+        setup=r'''
+const TMP='/mock',VERSION='test',SELF='/cfip';let files={},shcalls=0;
+function readfile(p){return files[p];}
+function writefile(p,v){files[p]=v;return length(v);}
+function rename(a,b){files[b]=files[a];return true;}
+function unlink(p){delete files[p];}
+function stat(p){return null;}
+function readlink(p){return '123';}
+function sq(s){return "'"+s+"'";}
+function mkdirs(){}
+function readpid(){return null;}
+function pidalive(p){return false;}
+function sysload(ms){return {cpu:1};}
+function mem_tight(s,l){return false;}
+function loadcfg(){return {mark:'0x2024'};}
+function min2(a,b){return a<b?a:b;}
+function bnum(v,a,b,d){return v==null?d:+v;}
+function fnum(v,d){return v==null||v==''?d:+v;}
+function system(cmd,ms){
+ if(index(cmd,'exec sh')==0){
+  shcalls++;let script=files[TMP+'/netq.sh'];
+  for(let id in ['baidu','tencent','taobao','jd','youtube','googlevideo','cloudflare','google']){
+   if(index(script,"probe '"+id+"' ")>=0)files[TMP+'/netq.d/'+id]='0 '+(index(['baidu','tencent','taobao','jd'],id)>=0?'200':'204')+' 0.123 0\n0 '+(index(['baidu','tencent','taobao','jd'],id)>=0?'200':'204')+' 0.124 0\n';
+  }
+ }
+ return 0;
+}
+'''
+        self.execute(setup+(HERE/'netq_v18.uc').read_text()+r'''
+cmd_netqrun();let a=json(readfile(NETQ));if(a.cursor!=2||a.direct[0].n!=2||a.direct[2].n||a.proxy[0].n!=2||a.proxy[2].n)exit(10);
+cmd_netqrun();a=json(readfile(NETQ));if(a.cursor||a.direct[2].n!=2||a.proxy[2].n!=2||length(a.proxy[0].history)!=2)exit(11);
+for(let i=0;i<10;i++)cmd_netqrun();a=json(readfile(NETQ));
+for(let group in [a.direct,a.proxy])for(let r in group)if(length(r.history)!=8||r.ok!=2||r.state!='pass')exit(12);
+if(a.via_proxy||shcalls!=12)exit(13);
+''')
+
     def test_effective_config_enforces_zero_custom_worker_without_erasing_settings(self):
         source=payload(HERE/'cfip-install.sh')['usr/bin/cfip'][1].decode()
         cfg=source[source.index('function loadcfg()'):source.index('function readlist(')]
@@ -120,12 +157,12 @@ function sh(s){return '';}
 ''' +cfg+r'''
 let c=loadcfg();
 if(c.ws_mode!='off'||c.ws_path||c.probe_path||c.dl_url||c.strict_probe!='1')exit(10);
-if(c.probe_host!='one.invalid'||c.probe_more[0]!='two.invalid')exit(11);
+if(c.probe_host!='one.invalid'||c.probe_more[0]!='two.invalid'||length(c.probe_all)!=2)exit(11);
 if(DEF.ws_mode!='enhanced'||!DEF.dl_url)exit(12);
 print('zero custom Worker effective config PASS');
 ''')
 
-    def test_real_shell_get_requests_proxy_optin_and_cooldown(self):
+    def test_real_shell_marked_requests_ignore_old_proxy_and_cooldown(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td);(root/'work').mkdir();tools=root/'tools';tools.mkdir();log=root/'curl.jsonl'
             executable(tools/'curl',r'''#!/usr/bin/env python3
@@ -139,6 +176,8 @@ elif 'myip.ipip.net' in url:print('当前 IP：192.0.2.1 来自于：测试地�
 elif '6.ipw.cn' in url:print('2001:db8::1')
 else:print('ip=198.51.100.1\nloc=ZZ\ncolo=TST')
 ''')
+            executable(tools/'nft',"#!/bin/sh\ncat >/dev/null\n[ \"${NFT_FAIL:-0}\" = 0 ] || exit 3\nexit 0\n")
+            executable(tools/'cfip-bypass','#!/bin/sh\nexit 0\n')
             setup=r'''
 import {readfile,writefile,rename,unlink,stat,mkdir,readlink} from 'fs';
 const TMP=getenv('NETQ_TEST_TMP'),VERSION='test',SELF='/cfip',UCI='/uci';
@@ -149,40 +188,43 @@ function readpid(){return null;}
 function pidalive(p){return false;}
 function sysload(ms){return {cpu:1};}
 function mem_tight(s,l){return false;}
-function loadcfg(){return {};}
+function loadcfg(){return {mark:'0x2024'};}
 function min2(a,b){return a<b?a:b;}
 function bnum(v,a,b,d){return v==null?d:+v;}
 function fnum(v,d){return v==null||v==''?d:(+v==+v?+v:d);}
 '''
             env=dict(os.environ,NETQ_TEST_TMP=str(root/'work'),NETQ_TEST_LOG=str(log),PATH=str(tools)+':'+os.environ['PATH'])
-            for mode in ('system','proxy'):
+            for mode in ('system','proxy','guard-fails'):
                 (root/'work/netq.json').unlink(missing_ok=True);log.unlink(missing_ok=True)
+                env['NFT_FAIL']='1' if mode=='guard-fails' else '0'
                 # ARGV[1] in the installed command; use an isolated local array.
-                text=setup+(HERE/'netq_v18.uc').read_text().replace("ARGV[1]",json.dumps(mode))+r'''
+                text=setup+(HERE/'netq_v18.uc').read_text().replace('/usr/bin/cfip-bypass',str(tools/'cfip-bypass')).replace("ARGV[1]",json.dumps(mode))+r'''
 let rc=cmd_netqrun();if(rc!=0)exit(10);
-let j=json(readfile(NETQ));if(j.schema!=2||length(j.direct)!=4||length(j.proxy)!=4)exit(11);
-for(let r in j.proxy)if(r.ok!=2||r.ms!=123||r.state!='pass')exit(12);
+let j=json(readfile(NETQ));if(j.schema!=3||length(j.direct)!=4||length(j.proxy)!=4)exit(11);
+for(let r in slice(j.proxy,0,2))if(r.ok!=2||r.ms!=123||r.state!='pass'||length(r.history)!=2)exit(12);
+if(j.proxy[2].checked || j.proxy[3].checked)exit(14);
 if(cmd_netqrun()!=0)exit(13); // same minute must not invoke any more curls
 print(sprintf('%J',j));
 '''
+                if mode=='guard-fails':
+                    text=text[:text.index('let rc=cmd_netqrun();')]+"let rc=cmd_netqrun();if(rc==0)exit(10);let j=json(readfile(NETQ));for(let r in j.proxy)if(r.ok)exit(11);print('guard closed');"
+                    self.execute(text,env);self.assertFalse(log.exists());continue
                 out=self.execute(text,env)
                 calls=[json.loads(line) for line in log.read_text().splitlines()]
                 probes=[c for c in calls if '--write-out' in c]
-                self.assertEqual(len(probes),16)
+                self.assertEqual(len(probes),8)
                 for c in probes:
                     self.assertNotIn('-I',c);self.assertNotIn('--head',c);self.assertNotIn('--location',c);self.assertNotIn('--insecure',c)
                     self.assertEqual(c[c.index('--request')+1],'GET')
                     self.assertEqual(c[c.index('--proto')+1],'=https')
                     self.assertEqual(c[c.index('--max-time')+1],'2')
-                    foreign=c[-1].endswith('/generate_204')
-                    if mode=='proxy' and foreign:
-                        self.assertEqual(c[c.index('--proxy')+1],'http://127.0.0.1:5330');self.assertEqual(c[c.index('--noproxy')+1],'')
-                    else:
-                        self.assertNotIn('--proxy',c);self.assertEqual(c[c.index('--noproxy')+1],'*')
-                self.assertEqual(len(calls),19 if mode=='proxy' else 18)
+                    self.assertEqual(c[c.index('--proxy')+1],'')
+                    self.assertEqual(c[c.index('--noproxy')+1],'*')
+                    self.assertIn('--local-port',c)
+                self.assertEqual(len(calls),8)
                 self.assertFalse((root/'work/netq.pid').exists())
                 self.assertFalse((root/'work/netq.sh').exists())
-                self.assertIn('"via_proxy":'+str(mode=='proxy').lower(),out.replace(' ',''))
+                self.assertIn('"via_proxy":'+'false',out.replace(' ',''))
 
 
 if __name__=='__main__':unittest.main()
