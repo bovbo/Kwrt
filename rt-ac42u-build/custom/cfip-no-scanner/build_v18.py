@@ -39,7 +39,7 @@ def patch_backend(s):
     s = once(s, "else if (cmd == 'live') rc = cmd_live();", "else if (cmd == 'live') rc = cmd_domainlive();")
     a = s.index('/* ---------- 网络质量速测')
     b = s.index("let cmd = ARGV[0]", a)
-    block = (HERE / 'homeproxy_netq.uc').read_text()
+    block = (HERE / 'netq_retired.uc').read_text()
     # netq functions depend on loadcfg/readpid, dispatch depends on cmd_netqrun.
     s = s[:a] + s[b:]
     s = once(s, 'const ENGINE_LOCK =', block + '\nconst ENGINE_LOCK =')
@@ -223,6 +223,19 @@ def patch_monitor_ui(s):
     return s
 
 
+def selection_only_ui(s):
+    """No hidden network panel, passive API reads or automatic probes in CF IP."""
+    a=s.index('var nq = {}, nqPending');b=s.index('var stBox',a)
+    s=s[:a]+s[b:]
+    s=s.replace('network:netqBox,','')
+    s=s.replace('\n\t\t\tnetqBox,','')
+    s=s.replace("function () { return fs.exec('/usr/bin/cfip', ['live']); },\n\t\t\t\tfunction () { return readNetq(); }", "function () { return fs.exec('/usr/bin/cfip', ['live']); }")
+    s='\n'.join(line for line in s.split('\n') if "items[4].ok" not in line and 'CFUI.netqAuto !== false &&' not in line)
+    s=s.replace('panes.overview.append(mainActions,parts.feedback,parts.overview,parts.domain,parts.network);','panes.overview.append(mainActions,parts.feedback,parts.overview,parts.domain);')
+    assert 'readNetq()' not in s and 'requestNetq(' not in s and 'netqBox' not in s
+    return s
+
+
 def build():
     source=BASE.read_text()
     pattern=r"^cat > /tmp/cfip\.b64 <<'CFIP_B64_EOF'\n(.*?)\nCFIP_B64_EOF\n"
@@ -237,13 +250,13 @@ def build():
                 if name in ('usr/bin/mcis','usr/bin/cfip-probe'): raise ValueError('scanner must not be shipped')
                 data=src.extractfile(m).read()
                 if name=='usr/bin/cfip':data=patch_backend(data.decode()).encode()
-                if name=='www/luci-static/resources/view/cfip/main.js':data=patch_monitor_ui(patch_ui(data.decode())).encode()
+                if name=='www/luci-static/resources/view/cfip/main.js':data=selection_only_ui(patch_monitor_ui(patch_ui(data.decode()))).encode()
                 m.size=len(data);count+=1;dst.addfile(m,io.BytesIO(data))
             else:dst.addfile(m)
     encoded=base64.b64encode(gzip.compress(output.getvalue(),mtime=0)).decode()
     blob='\n'.join(encoded[i:i+76] for i in range(0,len(encoded),76))
     text=source[:match.start()]+"cat > /tmp/cfip.b64 <<'CFIP_B64_EOF'\n"+blob+'\nCFIP_B64_EOF\n'+source[match.end():]
-    text=text.replace('国内直连 / 国外经代理 / 出口地址，自动延迟', '在用 IP × 真实 SNI trace 监测 / 国内直连 / 海外经 HomeProxy 当前节点（主动检测默认关闭）').replace(OLD,VERSION).replace('CFIP_INSTALLED_VERSION="v11.18.0-', 'CFIP_INSTALLED_VERSION="v'+BASE_VERSION+'-')
+    text=text.replace('国内直连 / 国外经代理 / 出口地址，自动延迟', 'CF IP 优选 / 稳态吞吐终测 / DNS 写入 / 实际 SNI 校验（网络检测已移至 HomeProxy）').replace(OLD,VERSION).replace('CFIP_INSTALLED_VERSION="v11.18.0-', 'CFIP_INSTALLED_VERSION="v'+BASE_VERSION+'-')
     path=HERE/'cfip-install.sh';path.write_text(text);path.chmod(0o755)
     path.with_suffix('.sh.sha256').write_text(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+path.name+'\n')
     with zipfile.ZipFile(HERE/ARCHIVE_NAME,'w',zipfile.ZIP_DEFLATED) as z:

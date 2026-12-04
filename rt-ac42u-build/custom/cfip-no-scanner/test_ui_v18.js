@@ -117,21 +117,12 @@ async function main() {
     await callbacks[0]();
     assert(!document.body.textContent.includes('[object HTML'));
     assert(!document.body.textContent.includes('[object Object]'));
-    const site=id=>document.querySelector('[data-site="'+id+'"]');
-    assert(site('youtube').textContent.includes('80'));assert(site('youtube').querySelector('b'));
-    assert(site('baidu').textContent.includes('187'));
-    assert(site('github').textContent.includes('140'));assert(site('claude').textContent.includes('本站未响应'));
-    assert(site('google').textContent.includes('超时'));
-    assert(site('cloudflare').textContent.includes('失败 50%'));
-    assert(!document.querySelector('.cfip-netq').textContent.includes('显示为丢包'));
-    assert(document.querySelector('.cfip-netq').textContent.includes('禁止')===false);
-    assert(document.querySelector('.cfip-netq').textContent.includes('不退回直连'));
-    assert.equal(netqCalls,0); // active detection defaults off
-    assert(panel.querySelector('.cfip-node-path').textContent.includes('Current test node'));
-    assert(panel.querySelector('.cfip-node-path').textContent.includes('核心已有延迟 88 ms'));
-    assert(site('youtube').textContent.includes('有响应'));
-    assert.equal(panel.querySelectorAll('.cfip-netq input[type=checkbox]').length,1); // only auto, no proxy
-    assert(panel.querySelector('.cfip-netq').textContent.includes('网络质量速测 · 当前节点连通性'));
+    assert(!panel.querySelector('.cfip-netq'));
+    assert(!panel.querySelector('.cfip-node-path'));
+    assert(!source.includes('readNetq()'));
+    assert(!source.includes('requestNetq('));
+    assert(!source.includes('network:netqBox'));
+    assert.equal(netqCalls,0);
     const unit=window.testSiteCard({id:'youtube',name:'YT',ms:123,state:'pass',loss:50,n:2,checked:1000});
     assert.equal(unit.querySelector('b').textContent,'123');assert(unit.querySelector('i').textContent.includes('ms'));
     assert(!unit.textContent.includes('[object'));
@@ -142,11 +133,6 @@ async function main() {
     const pane=k=>panel.querySelector('#cfip-pane-'+k);
     assert(!pane('overview').hidden);assert(pane('overview').contains(button('立即优选')));assert(pane('overview').contains(button('停止')));assert(pane('overview').contains(button('检测优选域名')));assert(pane('settings').hidden);assert(pane('logs').hidden);
     assert.equal(pane('overview').querySelectorAll('.cfip-cards')[0].children.length,8);
-    assert(!site('baidu').querySelector('.cfip-site-meta'));assert(!site('baidu').textContent.includes('https://'));
-    const detail=panel.querySelector('.cfip-netq-details');assert(!detail.open);assert(detail.textContent.includes('https://www.baidu.com/'));
-    detail.open=true;detail.dispatchEvent(new window.Event('toggle'));await callbacks[0]();assert(detail.open);
-    netqFixture.direct[0].ms=188;await callbacks[0]();assert(detail.open);assert(site('baidu').textContent.includes('188'));
-    netqFixture.direct[0].ms=187;await callbacks[0]();
     const map=panel.querySelector('.cfip-form-v2');const draft=E('input',{type:'text'});draft.value='unsaved test value';map.appendChild(draft);
     tabs[3].click();assert(!pane('settings').hidden);assert(pane('overview').hidden);assert(pane('settings').contains(map));
     tabs[3].dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
@@ -163,9 +149,6 @@ async function main() {
     domain('other.invalid').click();assert(domain('other.invalid').classList.contains('selected'));
     assert.equal(domain('other.invalid').getAttribute('aria-pressed'),'true');
     assert(panel.querySelector('.cfip-domain-focus .cfip-domain-ip').classList.contains('pass'));
-    site('youtube').click();assert(site('youtube').classList.contains('selected'));assert.equal(site('youtube').getAttribute('aria-pressed'),'true');
-    assert.equal(site('youtube').querySelectorAll('.cfip-sample-dot').length,8);
-    assert.equal(site('youtube').querySelectorAll('.cfip-sample-dot.empty').length,6); // two real outcomes, no invented samples
     const monitorChanges=[];const monitorWatch=new window.MutationObserver(r=>monitorChanges.push(...r));
     monitorWatch.observe(panel.querySelector('.cfip-domain-grid'),{childList:true,subtree:true,characterData:true});
     await callbacks[0]();await callbacks[0]();assert.equal(monitorChanges.length,0);monitorWatch.disconnect();
@@ -189,17 +172,10 @@ async function main() {
     assert.equal(tableRows('dns'),10);
     jsonData.time='new result';await callbacks[0]();assert.equal(tableRows('dns'),10);
     assert(panel.querySelector('[data-section="results"] summary .cfip-fold-arrow'));
-    // Network card body does not redraw for identical samples, even if now changes.
-    const netqBody=panel.querySelector('.cfip-netq .cfip-sites').parentNode;
-    let changes=[];const watcher=new window.MutationObserver(r=>changes.push(...r));
-    watcher.observe(netqBody,{childList:true,subtree:true,characterData:true});
-    await callbacks[0]();await callbacks[0]();assert.equal(changes.length,0);watcher.disconnect();
     let overviewChanges=[];const overviewWatcher=new window.MutationObserver(r=>overviewChanges.push(...r));
     overviewWatcher.observe(panel.querySelector('.cfip-caps'),{childList:true,subtree:true,characterData:true});
     overviewWatcher.observe(panel.querySelector('.cfip-cards'),{childList:true,subtree:true,characterData:true});
     await callbacks[0]();await callbacks[0]();assert.equal(overviewChanges.length,0);overviewWatcher.disconnect();
-    rejectNetq=true;await callbacks[0]();assert(!panel.querySelector('.cfip-sync').hidden);assert(site('youtube').textContent.includes('80'));
-    rejectNetq=false;await callbacks[0]();assert(panel.querySelector('.cfip-sync').hidden);
     button('立即优选').click();await new Promise(r=>setImmediate(r));
     assert.equal(startCalls,1);assert(panel.querySelector('.cfip-action-feedback').textContent.includes('已在后台启动'));
     assert(panel.querySelector('.cfip-action-state').textContent.includes('优选运行中'));assert.equal(notifications,0);
@@ -209,15 +185,12 @@ async function main() {
     // Directly edit text / checkbox codes without losing custom regions.
     const regionInput=E('input',{type:'text'});regionInput.value='JP,ZZZ';const picker=window.testRegionPicker(regionInput);pane('settings').appendChild(picker);
     button('清空内置选择',picker).click();assert.equal(regionInput.value,'ZZZ');
-    // Auto pause when hidden/scan busy; one request when idle and due.
-    status='@now=1200\n@start=0\n@enabled=1';netqFixture.ts=1000;netqFixture.now=1200;
-    Object.defineProperty(document,'hidden',{configurable:true,value:true});await callbacks[0]();assert.equal(netqCalls,0);
-    Object.defineProperty(document,'hidden',{configurable:true,value:false});await callbacks[0]();assert.equal(netqCalls,0);
-    const auto=panel.querySelector('.cfip-netq input[type=checkbox]');assert(!auto.checked);auto.checked=true;auto.dispatchEvent(new window.Event('change'));await new Promise(r=>setImmediate(r));assert.equal(netqCalls,1);
-    await callbacks[0]();assert.equal(netqCalls,1);
+    // CF selection never invokes the old website probes, even after idle refreshes.
+    status='@now=1200\n@start=0\n@enabled=1';
+    await callbacks[0]();await callbacks[0]();assert.equal(netqCalls,0);
     assert(!document.body.textContent.includes('[object HTML'));
     if(process.env.CFIP_PREVIEW) fsNode.writeFileSync(process.env.CFIP_PREVIEW,'<!doctype html>'+document.documentElement.outerHTML);
     panel.remove();assert(!document.getElementById('maincontent').matches(':has(.cfip-page)'));window.close();
-    console.log('v18 LuCI one-level DOM: PASS (204 states, no object stringification, fold arrows, local action feedback, categories, keyboard, stable forms, compact details, paging, polling)');
+    console.log('v18 LuCI one-level DOM: PASS (CF selection only, no website API/probes, no object stringification, fold arrows, local action feedback, categories, keyboard, stable forms, compact details, paging, polling)');
 }
 main().catch(e=>{console.error(e);window.close();process.exitCode=1;});

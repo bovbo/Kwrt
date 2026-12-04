@@ -31,7 +31,10 @@ class BaselineTests(unittest.TestCase):
         self.assertNotIn('usr/bin/cfip-probe',p)
         ui=p['www/luci-static/resources/view/cfip/main.js'][1].decode()
         self.assertNotIn('nqProxy.checked',ui)
-        self.assertIn('不显示虚构',ui)
+        self.assertNotIn('network:netqBox',ui)
+        self.assertNotIn('readNetq()',ui)
+        self.assertNotIn('function hp_api(',new)
+        self.assertIn('当前节点网络检测已移至 HomeProxy',new)
 
 
 @unittest.skipUnless(os.getenv('UCODE'),'set UCODE for native v18 tests')
