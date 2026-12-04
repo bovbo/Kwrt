@@ -6,17 +6,13 @@ function siteCard(r) {
 	var text = {timeout:'超时', http:'HTTP 不符', failed:'连接失败', unknown:'未返回'}[r.state] || '未检测';
 	var value = E('span', { 'class':'cfip-site-value' }, valid ? [E('b', {'class':stale?'cfip-dim':lvlOf(r.ms)}, String(r.ms)), E('i',{},' ms')] : E('b',{'class':r.state==='unknown'?'cfip-dim':'bad'},text));
 	var nodes = [value];
-	if (r.n > 0 && r.loss > 0) nodes.push(pill('请求失败 ' + r.loss + '%', r.loss >= 50 ? 'rose' : 'amber'));
-	if (stale) nodes.push(pill('历史样本', 'gray'));
-	var checked = r.checked ? new Date(Number(r.checked)*1000).toLocaleString() : '尚未检测';
-	return E('div', {'class':'cfip-site','data-site':r.id,'title':(r.url || '') + '\n' + (r.reason || '')}, [
-		E('span',{'class':'cfip-ico','style':'background:'+ic[1]},ic[0]),
-		E('div',{'class':'cfip-site-t'},[
-			E('span',{'class':'cfip-site-n'},esc(r.name)), E('div',{'class':'cfip-site-v'},nodes),
-			E('small',{'class':'cfip-site-meta'},checked), E('small',{'class':'cfip-site-meta'},r.reason || '等待完整样本'),
-			E('small',{'class':'cfip-site-endpoint'},r.url || '')
-		])
-	]);
+	if (r.n > 0 && r.loss > 0) nodes.push(pill('失败 ' + r.loss + '%', r.loss >= 50 ? 'rose' : 'amber'));
+	if (stale) nodes.push(E('span',{'class':'cfip-history','title':'超过 3 分钟的历史样本'},'历史'));
+	var info=(r.url||'')+'\n'+(r.reason||'等待完整样本')+'\n'+(r.checked?new Date(Number(r.checked)*1000).toLocaleString():'尚未检测');
+    return E('div',{'class':'cfip-site','data-site':r.id,'title':info,'tabindex':'0','aria-label':(r.name||r.id)+'：'+(valid?r.ms+' ms':text)+(stale?'，历史样本':'')+'。'+info},[
+        E('span',{'class':'cfip-ico','style':'background:'+ic[1]},ic[0]),
+        E('div',{'class':'cfip-site-t'},[E('span',{'class':'cfip-site-n'},String(r.name||r.id).replace(/ 204$/,'')),E('div',{'class':'cfip-site-v'},nodes)])
+    ]);
 }
 function decorateFold(box) {
 	if (!box || box.__cfipFold) return;

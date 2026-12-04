@@ -117,7 +117,7 @@ async function main() {
     assert(site('baidu').textContent.includes('187'));
     assert(site('googlevideo').textContent.includes('HTTP 不符'));
     assert(site('google').textContent.includes('超时'));
-    assert(site('cloudflare').textContent.includes('请求失败 50%'));
+    assert(site('cloudflare').textContent.includes('失败 50%'));
     assert(!document.querySelector('.cfip-netq').textContent.includes('显示为丢包'));
     assert(document.querySelector('.cfip-netq').textContent.includes('Workers/Pages 代理'));
     assert.equal(netqCalls,0); // running scan: only RAM reads
@@ -128,6 +128,24 @@ async function main() {
     assert(!unit.textContent.includes('[object'));
     const unknown=window.testSiteCard({id:'x',name:'Unknown',ms:null,state:'unknown',n:0});
     assert(unknown.textContent.includes('未返回'));assert(!unknown.textContent.includes('超时'));
+    // Actual categories hide inactive content without destroying forms or data.
+    const tabs=[...panel.querySelectorAll('.cfip-category-nav [role=tab]')];assert.equal(tabs.length,7);
+    const pane=k=>panel.querySelector('#cfip-pane-'+k);
+    assert(!pane('overview').hidden);assert(pane('overview').contains(button('立即优选')));assert(pane('overview').contains(button('停止')));assert(pane('live').contains(button('立即轮测在用 IP')));assert(pane('settings').hidden);assert(pane('logs').hidden);
+    assert.equal(pane('overview').querySelectorAll('.cfip-cards')[0].children.length,8);
+    assert(!site('baidu').querySelector('.cfip-site-meta'));assert(!site('baidu').textContent.includes('https://'));
+    const detail=panel.querySelector('.cfip-netq-details');assert(!detail.open);assert(detail.textContent.includes('https://www.baidu.com/'));
+    detail.open=true;detail.dispatchEvent(new window.Event('toggle'));await callbacks[0]();assert(detail.open);
+    netqFixture.direct[0].ms=188;await callbacks[0]();assert(detail.open);assert(site('baidu').textContent.includes('188'));
+    netqFixture.direct[0].ms=187;await callbacks[0]();
+    const map=panel.querySelector('.cfip-form-v2');const draft=E('input',{type:'text'});draft.value='unsaved test value';map.appendChild(draft);
+    tabs[3].click();assert(!pane('settings').hidden);assert(pane('overview').hidden);assert(pane('settings').contains(map));
+    tabs[3].dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+    assert(!pane('tools').hidden);assert(pane('tools').contains(panel.querySelector('.cfip-action-feedback')));
+    tabs[0].click();assert(!pane('overview').hidden);assert(pane('overview').contains(panel.querySelector('.cfip-action-feedback')));
+    assert.strictEqual(map,panel.querySelector('.cfip-form-v2'));assert.equal(draft.value,'unsaved test value');
+    draft.dispatchEvent(new window.Event('invalid',{bubbles:false}));assert(!pane('settings').hidden);
+    assert(panel.querySelector('.cfip-crumb .p.b').textContent.includes('参数设置'));draft.remove();tabs[0].click();
     // All collapsible sections, including advanced groups and dynamic tables.
     const details=[...panel.querySelectorAll('details')];assert(details.length>8);
     for(const d of details) {
@@ -160,10 +178,11 @@ async function main() {
     button('立即优选').click();await new Promise(r=>setImmediate(r));
     assert.equal(startCalls,1);assert(panel.querySelector('.cfip-action-feedback').textContent.includes('已在后台启动'));
     assert(panel.querySelector('.cfip-action-state').textContent.includes('优选运行中'));assert.equal(notifications,0);
-    button('测试 Token / Zone').click();await new Promise(r=>setImmediate(r));
+    tabs[4].click();button('测试 Token / Zone').click();await new Promise(r=>setImmediate(r));
     assert(panel.querySelector('.cfip-action-feedback').textContent.includes('Token 检查桩'));assert.equal(notifications,0);
+    assert(pane('tools').contains(panel.querySelector('.cfip-action-feedback')));tabs[0].click();
     // Directly edit text / checkbox codes without losing custom regions.
-    const regionInput=E('input',{type:'text'});regionInput.value='JP,ZZZ';const picker=window.testRegionPicker(regionInput);panel.appendChild(picker);
+    const regionInput=E('input',{type:'text'});regionInput.value='JP,ZZZ';const picker=window.testRegionPicker(regionInput);pane('settings').appendChild(picker);
     button('清空内置选择',picker).click();assert.equal(regionInput.value,'ZZZ');
     // Auto pause when hidden/scan busy; one request when idle and due.
     status='@now=1200\n@start=0\n@enabled=1';netqFixture.ts=1000;netqFixture.now=1200;
@@ -173,6 +192,6 @@ async function main() {
     assert(!document.body.textContent.includes('[object HTML'));
     if(process.env.CFIP_PREVIEW) fsNode.writeFileSync(process.env.CFIP_PREVIEW,'<!doctype html>'+document.documentElement.outerHTML);
     panel.remove();assert(!document.getElementById('maincontent').matches(':has(.cfip-page)'));window.close();
-    console.log('v18 LuCI one-level DOM: PASS (204 states, no object stringification, fold arrows, local action feedback, paging, polling)');
+    console.log('v18 LuCI one-level DOM: PASS (204 states, no object stringification, fold arrows, local action feedback, categories, keyboard, stable forms, compact details, paging, polling)');
 }
 main().catch(e=>{console.error(e);window.close();process.exitCode=1;});

@@ -20,3 +20,41 @@
 .cfip-page .cfip-netq .cfip-sites:has(.cfip-exit) { grid-template-columns:repeat(3,minmax(0,1fr)); }
 @media (max-width:1000px) { .cfip-page .cfip-netq .cfip-sites,.cfip-page .cfip-netq .cfip-sites:has(.cfip-exit) { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:480px) { .cfip-page .cfip-netq .cfip-sites,.cfip-page .cfip-netq .cfip-sites:has(.cfip-exit) { grid-template-columns:minmax(0,1fr); } }
+
+/* v11.18.2: compact overview and real in-page categories, scoped to CFIP. */
+.cfip-page .cfip-category-nav { display:flex; flex-wrap:wrap; gap:4px; padding:7px; margin:0 0 14px; border:1px solid rgba(80,125,165,.22); border-radius:12px; background:rgba(115,145,175,.06); }
+.cfip-page .cfip-category-nav button { appearance:none; border:0; border-radius:8px; background:transparent; color:var(--cfip-ink); font:inherit; font-size:13px; padding:10px 15px; cursor:pointer; }
+.cfip-page .cfip-category-nav button[aria-selected=true] { background:var(--c-blue); color:white; box-shadow:0 2px 7px rgba(45,134,210,.2); }
+.cfip-page .cfip-category-nav button:focus-visible { outline:2px solid var(--c-blue); outline-offset:2px; }
+.cfip-page .cfip-category-pane[hidden] { display:none !important; }
+.cfip-page .cfip-capabilities,.cfip-page .cfip-overview-more { margin:10px 0 14px; }
+.cfip-page .cfip-overview-more .cfip-cards { margin-top:12px; }
+.cfip-page .cfip-netq { padding:16px !important; margin-top:14px; }
+.cfip-page .cfip-netq .cfip-netq-h { margin-bottom:8px; gap:8px; }
+.cfip-page .cfip-netq .cfip-heading { font-size:15px; padding:5px 12px; }
+.cfip-page .cfip-netq .cfip-grp-h { font-size:12px; margin:10px 0 6px; padding:3px 9px; }
+.cfip-page .cfip-netq .cfip-sites { gap:9px; }
+.cfip-page .cfip-netq .cfip-site { min-height:64px; padding:10px 12px; border-radius:9px; gap:10px; align-items:center; }
+.cfip-page .cfip-netq .cfip-ico { width:32px; height:32px; flex:0 0 32px; font-size:14px; border-radius:8px; }
+.cfip-page .cfip-netq .cfip-site-n { font-size:12px; margin:0; line-height:1.4; }
+.cfip-page .cfip-netq .cfip-site-v { gap:4px; line-height:1.4; margin-top:1px; }
+.cfip-page .cfip-netq .cfip-site-v b { font-size:21px; }
+.cfip-page .cfip-netq .cfip-site-v .pill { font-size:10px; padding:1px 5px; }
+.cfip-page .cfip-history { font-size:10px; color:var(--cfip-muted); border-bottom:1px dotted currentColor; }
+.cfip-page .cfip-netq .cfip-exit { padding:9px 12px; min-height:50px; border-radius:9px; }
+.cfip-page .cfip-netq-details,.cfip-page .cfip-netq-help { margin-top:10px; }
+.cfip-page .cfip-netq-details > summary,.cfip-page .cfip-netq-help > summary,.cfip-page .cfip-overview-more > summary,.cfip-page .cfip-capabilities > summary { padding:5px 0; color:var(--c-blue); font-size:12px; }
+.cfip-page .cfip-netq-detail-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:10px; }
+.cfip-page .cfip-netq-detail-row { padding:10px; border:1px solid rgba(115,145,175,.25); border-radius:8px; min-width:0; }
+.cfip-page .cfip-netq-detail-row > * { display:block; overflow-wrap:anywhere; font-size:12px; line-height:1.7; }
+.cfip-page .cfip-netq-brief { font-size:11px; margin:8px 0; }
+@media(max-width:700px) { .cfip-page .cfip-category-nav button { padding:8px 10px; font-size:12px; } .cfip-page .cfip-netq-detail-list { grid-template-columns:minmax(0,1fr); } }
+.cfip-page .cfip-category-pane .cfip-cards { grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+@media(max-width:1000px) { .cfip-page .cfip-category-pane .cfip-cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:480px) { .cfip-page .cfip-category-pane .cfip-cards { grid-template-columns:minmax(0,1fr); } }
+.cfip-page .cfip-category-pane .cfip-card { padding:10px 13px 10px 16px; border-radius:11px; }
+.cfip-page .cfip-category-pane .cfip-card small { font-size:12px; }
+.cfip-page .cfip-category-pane .cfip-card .cfip-big b { font-size:26px; }
+.cfip-page .cfip-category-pane .cfip-card .cfip-big b.txt { font-size:19px; }
+.cfip-page .cfip-category-pane .cfip-card em { font-size:11px; }
+.cfip-page .cfip-category-pane .cfip-action-feedback { padding:9px 13px; margin-bottom:14px; }

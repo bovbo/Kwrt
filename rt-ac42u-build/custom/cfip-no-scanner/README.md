@@ -1,14 +1,14 @@
-# CF 优选 IP [v11.18.1-2026.12.04]
+# CF 优选 IP [v11.18.2-2026.12.04]
 
 侧栏菜单、顶部面包屑和浏览器导航标题恢复为纯 **CF 优选 IP**，不带版本日期。详细版本仍显示在本页状态、设置标题和后端状态中。
 
-**日期来源分开处理：**ZIP 文件名采用实际构建系统 UTC 日期，不再在发布命令中固定旧日期；安装时读取**目标路由器本地系统日期**，同步写入已安装后端和页面版本。例如路由器日期为 2027.01.05，就显示 `v11.18.1-2027.01.05`。这是安装日期，不是每天打开页面都把旧代码伪装为新代码；历史结果保留原日期。请确保路由器时间/NTP 正确。沿用 v11.16.10 安装逻辑叠加现有功能，不更换扫描器。
+**日期来源分开处理：**ZIP 文件名采用实际构建系统 UTC 日期，不再在发布命令中固定旧日期；安装时读取**目标路由器本地系统日期**，同步写入已安装后端和页面版本。例如路由器日期为 2027.01.05，就显示 `v11.18.2-2027.01.05`。这是安装日期，不是每天打开页面都把旧代码伪装为新代码；历史结果保留原日期。请确保路由器时间/NTP 正确。沿用 v11.16.10 安装逻辑叠加现有功能，不更换扫描器。
 
-交付文件：**`CFIP-v11.18.1-2026.12.04-no-scanner.zip`**（内含一个 LF 换行的 `cfip-install.sh`）。同目录 `.zip.sha256` 校验 ZIP；`cfip-install.sh.sha256` 校验解压后的脚本。旧文件名 `cfip-install-no-scanner.zip` 是同一构建的兼容别名，内容相同，不是另一版。
+交付文件：**`CFIP-v11.18.2-2026.12.04-no-scanner.zip`**（内含一个 LF 换行的 `cfip-install.sh`）。同目录 `.zip.sha256` 校验 ZIP；`cfip-install.sh.sha256` 校验解压后的脚本。旧文件名 `cfip-install-no-scanner.zip` 是同一构建的兼容别名，内容相同，不是另一版。
 
 > 用户已授权源码和安装包一并提交到当前分支。使用下面仓库直链下载，不依赖沙箱访问令牌，也不依赖 Release 附件上传。固定历史版本请使用对应提交 SHA 的 raw 链接。
 >
-> [下载本版 ZIP](https://github.com/bovbo/Kwrt/raw/refs/heads/arena/4c4e864e-kwrt/rt-ac42u-build/custom/cfip-no-scanner/CFIP-v11.18.1-2026.12.04-no-scanner.zip)
+> [下载本版 ZIP](https://github.com/bovbo/Kwrt/raw/refs/heads/arena/4c4e864e-kwrt/rt-ac42u-build/custom/cfip-no-scanner/CFIP-v11.18.2-2026.12.04-no-scanner.zip)
 
 ## 安装与保留范围
 
@@ -25,6 +25,15 @@ sh /tmp/cfip-install.sh
 - 不修改固件构建入口和完整包；本目录构建器只派生轻量安装产物。
 
 ## 本版合并与优化
+
+### v11.18.2：按参考图压缩网络卡片、按功能分类
+
+- 顶部增加七个独立内容分类：**概览 / 优选结果与 DNS / 实时观测 / 参数设置 / 维护与导入 / 运行日志 / 后端状态**。默认概览，不再把所有结果、表单和日志堆成长页；只移动原 DOM 节点，不克隆或重建表单，切换不清空未保存输入、不重新发起检测。分类按钮支持方向键、Home/End 和选中状态，未选中的内容真正隐藏。
+- 网络卡片紧凑横排，桌面每行四站，只展示图标、名称、耗时或错误、必要的失败率/历史标记。不在每张卡重复堆叠时间、URL 与长说明；真实 HTTP 失败/超时仍保留，不伪造成功。
+- **检测详情 · 时间 / HTTP / 地址**单独折叠，保留每站完整时间、预期/实际 HTTP、成功样本数、原因与端点；更新样本不收起详情。**检测方法与额度边界**另行折叠，仍完整保留公共 204、非 ICMP、透明代理和 Worker 计费边界说明。
+- 概览默认八张小卡，桌面四列；其余八张指标收进“更多运行指标”。运行能力胶囊另行折叠，保留状态/倒计时。优选/停止按钮留在概览，上传扫描器、Token 检测、导入、手动 DNS 等工具移入维护分类；反馈跟随所在按钮分类，不跳页头。
+- 原生表单的基本/高级设置、更多账户、参数分组、分页、可折叠箭头及全部说明继续保留。不引入参考图中本项目没有的 PassWall 功能或虚构的统计数据。
+- 后端零自建 Worker/KV、公共 GET 探针、DNS 与 mcis/稳态终测逻辑不变，仍受下方额度边界约束。30 项 Python 测试加上分类切换、保留原表单节点、键盘导航、紧凑卡片与展开详情的 jsdom 回归；Chromium 检查 1440/480 宽度无横向溢出，仅为模拟数据布局验证。
 
 ### v11.18.1：基于用户上传的 v11.18.0 修复
 
@@ -170,7 +179,7 @@ NODE_PATH=/path/to/node_modules node \
 # 正常构建：从 release-version.txt 取版本，日期自动采用构建时 UTC 日期
 python3 rt-ac42u-build/custom/cfip-no-scanner/build-installer.py
 # 显式指定版本/日期进行回归或复现，不编辑 UI 中的版本文字
-CFIP_VERSION=11.18.1 CFIP_BUILD_DATE=2026-12-04 \
+CFIP_VERSION=11.18.2 CFIP_BUILD_DATE=2026-12-04 \
   python3 rt-ac42u-build/custom/cfip-no-scanner/build-installer.py
 # 也支持 SOURCE_DATE_EPOCH；显式 CFIP_BUILD_DATE 优先
 python3 rt-ac42u-build/custom/cfip-no-scanner/test_release_meta.py

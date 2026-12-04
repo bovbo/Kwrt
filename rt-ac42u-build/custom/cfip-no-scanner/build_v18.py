@@ -51,9 +51,9 @@ def patch_ui(s):
     s = s.replace(OLD, VERSION)
     a = s.index('function siteCard(r) {')
     b = s.index('function exitCard(', a)
-    s = s[:a] + (HERE / 'v18_ui_helpers.js').read_text() + s[b:]
+    s = s[:a] + (HERE / 'v18_ui_helpers.js').read_text() + (HERE / 'v18_navigation.js').read_text() + s[b:]
     s = once(s, 'capsBox.replaceChildren.apply(capsBox, nodes);', "nodes.push(capOf('green','探针：零自建 Worker / KV','仅指本插件探针，不代表 Workers 代理、外部订阅或账户总用量为零'));\n            replaceStable(capsBox,nodes);")
-    s = once(s, 'ovBox.replaceChildren.apply(ovBox, cards.map(function (c, i) { return mkCard(i, c[0], c[1], c[2], c[3]); }));', 'replaceStable(ovBox,cards.map(function(c,i){return mkCard(i,c[0],c[1],c[2],c[3]);}));')
+    s = once(s, 'ovBox.replaceChildren.apply(ovBox, cards.map(function (c, i) { return mkCard(i, c[0], c[1], c[2], c[3]); }));', 'overviewCompact(ovBox,cards.map(function(c,i){return mkCard(i,c[0],c[1],c[2],c[3]);}));')
     s = once(s, 'var picked = pool.filter(function (q) { return q.selected === true; }).length || pool.filter(isUsed).length;', "var picked = Number((j||{}).speed_schema)>=2 || pool.some(function(q){return typeof q.selected==='boolean';}) ? pool.filter(function(q){return q.selected===true;}).length : '旧版未区分';")
     s = s.replace('存活 IP 数 · 在用 ', '历史候选 · DNS 快照在用 ')
     s = once(s, "cloudflare: ['CF', '#f48120']", "googlevideo: ['GV','#465acb'], cloudflare: ['CF', '#f48120']")
@@ -101,6 +101,12 @@ def patch_ui(s):
     s = once(s, '\t\tpaintNetq();\n\t\tvar stBox', "\t\tnetqBox.appendChild(E('p',{'class':'cfip-note'},'额度说明：本版不调用你自建的 Worker/Pages 探针，不读写 KV，禁止自定义测速地址与 WS 增强；公共 204/官方测速不使用你的 Worker/KV 凭证。DNS API 与下载字节不是 Workers 请求数；自定义外部订阅若指向你自己的 Worker，也会产生相应请求，请勿用于零额度路径。显式 HomeProxy 检测默认关闭，需主动勾选；系统路由也可能被透明代理接管，不能仅凭未指定代理就保证直连。若 HomeProxy 节点本身是 Workers/Pages 代理，经它传输的检测仍会消耗该代理额度，公共 204 不能让代理免计费。这里没有账户用量接口，不显示虚构的今日用量或剩余额度。'));\n\t\tpaintNetq();\n\t\tvar stBox")
     s = once(s, "var running = !!(nq.running || nqPending);", "var running = !!(nq.running || nqPending);\n            var signature=JSON.stringify(nq.direct||[])+JSON.stringify(nq.proxy||[])+JSON.stringify(nq.exit||{})+'|'+!!nq.ts+'|'+!!nq.proxy_ok+'|'+nq.proxy_port+'|'+!!nq.busy+'|'+!!nq.via_proxy+'|'+((routerNow()-(nq.ts||0))>180);")
     s = once(s, '\t\t\tvar kids = [];', "\t\t\tif (nqBody.__signature===signature) return;\n            nqBody.__signature=signature;\n\t\t\tvar kids = [];")
+    # One persistent disclosure below the cards: timestamps, URLs, transport errors.
+    s = once(s, "var nqBody = E('div', {});", "var nqBody = E('div', {});\n        var nqDetailBody=E('div',{});var nqDetail=E('details',{'class':'cfip-netq-details'},[E('summary',{},'检测详情 · 时间 / HTTP / 地址'),nqDetailBody]);decorateFold(nqDetail);")
+    s = once(s, 'nqBar, nqBody,', 'nqBar, nqBody, nqDetail,')
+    s = once(s, 'nqBody.replaceChildren.apply(nqBody, kids);', 'nqBody.replaceChildren.apply(nqBody, kids);\n            replaceStable(nqDetailBody,[netqDetails((nq.direct||[]).concat(nq.proxy||[]))]);')
+    s = once(s, "\t\tpaintNetq();\n\t\tvar stBox", "\t\tvar nqHelp=E('details',{'class':'cfip-netq-help'},[E('summary',{},'检测方法与额度边界')]);\n        Array.prototype.slice.call(netqBox.children).filter(function(n){return n.matches('p.cfip-note');}).forEach(function(n){nqHelp.appendChild(n);});\n        netqBox.appendChild(nqHelp);decorateFold(nqHelp);\n        netqBox.insertBefore(E('p',{'class':'cfip-note cfip-netq-brief'},'HTTPS 请求耗时，非 ICMP ping；失败按真实 HTTP / 连接状态显示。零自建 Worker/KV 不代表 Worker 代理免计费。'),nqDetail);\n\t\tpaintNetq();\n\t\tvar stBox")
+    s = once(s, "return E('div', { 'class': 'cfip-page' }, [panel, mapEl]);", "return categoryLayout(panel,mapEl,{crumb:crumb,feedback:actionFeedback,overview:ovBox,network:netqBox,result:resBox,live:liveBox,log:logBox,backend:stBox,caps:capsBox,countdown:cdBox});")
     # Do not swallow JSON/RPC errors: independent poll lanes keep old data.
     a = s.index('\t\tvar readNetq = function () {')
     b = s.index('\t\tvar requestNetq = function (manual) {', a)
