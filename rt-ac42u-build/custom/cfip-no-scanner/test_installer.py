@@ -27,7 +27,7 @@ UCODE_LIB = os.environ.get('UCODE_LIB')
 def payload(path):
     blob = re.search(r"<<'CFIP_B64_EOF'\n(.*?)\nCFIP_B64_EOF", path.read_text(), re.S)[1]
     with tarfile.open(fileobj=io.BytesIO(base64.b64decode(blob)), mode='r:gz') as tf:
-        return {m.name: (m.mode, tf.extractfile(m).read()) for m in tf if m.isfile()}
+        return {m.name.removeprefix('./'): (m.mode, tf.extractfile(m).read()) for m in tf if m.isfile()}
 
 
 def executable(path, text):

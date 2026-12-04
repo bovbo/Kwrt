@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 const fsNode = require('node:fs');
 const source = fsNode.readFileSync(process.argv[2], 'utf8');
+if (source.includes('var nq = {}, nqPending')) { require('./test_ui_v18.js'); } else {
 const dom = new JSDOM('<!doctype html><html><body><aside id="test-sidebar"></aside><main class="main"><div class="container" id="maincontent" style="max-width:1280px"></div></main></body></html>', { url: 'https://router.invalid/' });
 const { window } = dom;
 const { document } = window;
@@ -259,3 +260,5 @@ async function main() {
 	window.close();
 }
 main().catch(e => { console.error(e); window.close(); process.exitCode = 1; });
+
+}

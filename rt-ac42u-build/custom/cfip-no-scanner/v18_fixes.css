@@ -1,0 +1,22 @@
+/* Explicit folding affordances survive themes which suppress native markers. */
+.cfip-page details > summary { display:flex !important; align-items:center; flex-wrap:wrap; gap:9px; list-style:none !important; width:100%; box-sizing:border-box; cursor:pointer; }
+.cfip-page details > summary::-webkit-details-marker { display:none; }
+.cfip-page details > summary::marker { content:''; }
+.cfip-page .cfip-fold-arrow { flex:0 0 auto; display:inline-grid; place-items:center; min-width:25px; height:25px; border:1px solid currentColor; border-radius:50%; color:var(--sc,var(--c-blue,#287ecc)); font-size:12px; }
+.cfip-page .cfip-fold-hint { margin-left:auto; padding:2px 10px; border:1px dashed currentColor; border-radius:999px; font-size:12px; font-weight:500; color:var(--sc,var(--c-blue,#287ecc)); }
+.cfip-page summary:focus-visible { outline:2px solid var(--c-blue,#287ecc); outline-offset:4px; }
+.cfip-page .cfip-site-meta,.cfip-page .cfip-site-endpoint { display:block; font-size:11px; line-height:1.6; color:var(--cfip-muted); margin-top:5px; overflow-wrap:anywhere; }
+.cfip-page .cfip-site-value { display:inline-flex; align-items:baseline; gap:3px; }
+.cfip-page .cfip-site-v { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.cfip-page .cfip-site-t { min-width:0; }
+.cfip-page .cfip-action-feedback { margin:0 0 18px; padding:12px 16px; border:1.5px solid var(--c-cyan,#169fb5); border-radius:14px; background:rgba(22,159,181,.045); }
+.cfip-page .cfip-action-state { font-weight:650; color:var(--c-cyan,#169fb5); }
+.cfip-page .cfip-action-message { margin-top:9px; padding:9px 12px; border:1px solid var(--c-blue,#287ecc); border-radius:10px; overflow-wrap:anywhere; }
+.cfip-page .cfip-action-message.danger,.cfip-page .cfip-action-message.warning { border-color:var(--c-rose,#d4547f); }
+.cfip-page .cfip-action-output:empty { display:none; }
+@media (max-width:700px) { .cfip-page .cfip-fold-hint { font-size:11px; } .cfip-page .cfip-site { align-items:flex-start; } }
+
+.cfip-page .cfip-netq .cfip-sites { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.cfip-page .cfip-netq .cfip-sites:has(.cfip-exit) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+@media (max-width:1000px) { .cfip-page .cfip-netq .cfip-sites,.cfip-page .cfip-netq .cfip-sites:has(.cfip-exit) { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:480px) { .cfip-page .cfip-netq .cfip-sites,.cfip-page .cfip-netq .cfip-sites:has(.cfip-exit) { grid-template-columns:minmax(0,1fr); } }

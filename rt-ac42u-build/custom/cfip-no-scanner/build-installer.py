@@ -17,6 +17,9 @@ OUTPUT = HERE / 'cfip-install.sh'
 
 
 def main():
+    if tuple(map(int, BASE_VERSION.split('.'))) >= (11, 18, 0):
+        from build_v18 import build
+        return build()
     source = SOURCE.read_text()
     pattern = r"^cat > /tmp/cfip\.b64 <<'CFIP_B64_EOF'\n(.*?)\nCFIP_B64_EOF\n"
     matches = list(re.finditer(pattern, source, re.M | re.S))
