@@ -2,13 +2,14 @@
 function siteCard(r) {
 	var ic = SITE_ICON[r.id] || [String(r.name || '?').slice(0, 1), '#657080'];
 	var valid = r.state === 'pass' && r.ms != null && isFinite(Number(r.ms)) && Number(r.ms) >= 0;
-	var stale = r.checked && routerNow() - Number(r.checked) > 180;
-	var text = {timeout:'超时', http:'HTTP 不符', failed:'连接失败', unknown:'未返回'}[r.state] || '未检测';
+	var stale = r.checked && routerNow() - Number(r.checked) > 540;
+	var text = {timeout:'超时', http:'HTTP 不符', failed:'本站未响应', proxy:'代理不可用', unknown:'未返回'}[r.state] || '未检测';
 	var value = E('span', { 'class':'cfip-site-value' }, valid ? [E('b', {'class':stale?'cfip-dim':lvlOf(r.ms)}, String(r.ms)), E('i',{},' ms')] : E('b',{'class':r.state==='unknown'?'cfip-dim':'bad'},text));
 	var nodes = [value];
+    if(valid&&r.via==='homeproxy-current')nodes.push(pill('有响应','cyan'));
 	if (r.n > 0 && r.loss > 0) nodes.push(pill('失败 ' + r.loss + '%', r.loss >= 50 ? 'rose' : 'amber'));
-	if (stale) nodes.push(E('span',{'class':'cfip-history','title':'超过 3 分钟的历史样本'},'历史'));
-	var info=(r.url||'')+'\n'+(r.reason||'等待完整样本')+'\n'+(r.checked?new Date(Number(r.checked)*1000).toLocaleString():'尚未检测');
+	if (stale) nodes.push(E('span',{'class':'cfip-history','title':'超过 9 分钟的历史样本'},'历史'));
+	var info=(r.via==='homeproxy-current'?'经 HomeProxy 具体节点 '+(r.node||'')+'\n':'')+(r.url||'')+'\n'+(r.reason||'等待完整样本')+'\n'+(r.checked?new Date(Number(r.checked)*1000).toLocaleString():'尚未检测');
     return E('button',{'type':'button','class':'cfip-site'+(CFUI.siteSelected===r.id?' selected':''),'aria-pressed':String(CFUI.siteSelected===r.id),'click':function(){CFUI.siteSelected=r.id;saveUI();Array.prototype.forEach.call(document.querySelectorAll('.cfip-site[data-site]'),function(n){var on=n.getAttribute('data-site')===r.id;n.classList.toggle('selected',on);n.setAttribute('aria-pressed',String(on));});},'data-site':r.id,'title':info,'tabindex':'0','aria-label':(r.name||r.id)+'：'+(valid?r.ms+' ms':text)+(stale?'，历史样本':'')+'。'+info},[
         E('span',{'class':'cfip-ico','style':'background:'+ic[1]},ic[0]),
         E('div',{'class':'cfip-site-t'},[E('span',{'class':'cfip-site-n'},String(r.name||r.id).replace(/ 204$/,'')),E('div',{'class':'cfip-site-v'},nodes),sampleDots(r.history||[])])

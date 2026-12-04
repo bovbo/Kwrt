@@ -55,10 +55,11 @@ class MapMock {
 const form = { Map: MapMock, NamedSection: Section, TypedSection: Section, Value: Option, Flag: Option, ListValue: Option, DynamicList: Option };
 const callbacks = [];
 const poll = { add(fn) { callbacks.push(fn); }, remove() {} };
-let netqFixture={schema:2,ts:1000,now:1000,proxy_port:5330,proxy_ok:true,exit:{direct4:{ip:'192.0.2.10'}},direct:[
+let netqFixture={schema:4,current_node:{ok:true,tag:"Current test node",server:"chosen.invalid",sni:"node.invalid",history_delay:88,history_time:"2026-12-04T00:00:00Z"},summary:{state:"responding",text:"当前节点有站点响应"},ts:1000,now:1000,proxy_port:5330,proxy_ok:true,exit:{direct4:{ip:'192.0.2.10'}},direct:[
  {id:'baidu',name:'百度',ms:187,state:'pass',loss:0,n:2,checked:1000,url:'https://www.baidu.com/',reason:'GET 200'}],proxy:[
- {id:'youtube',name:'YouTube',history:[{state:'pass',ms:80,checked:1000},{state:'failed',ms:null,checked:1000}],ms:80,state:'pass',loss:0,n:2,checked:1000,url:'https://www.youtube.com/generate_204'},
- {id:'googlevideo',name:'Googlevideo 204',ms:null,state:'http',status:404,loss:100,n:2,checked:1000,reason:'实际 HTTP 404，预期 204'},
+ {id:'youtube',name:'YouTube',via:'homeproxy-current',node:'Current test node',history:[{state:'pass',ms:80,checked:1000},{state:'failed',ms:null,checked:1000}],ms:80,state:'pass',loss:0,n:2,checked:1000,url:'https://www.youtube.com/generate_204'},
+ {id:'github',name:'GitHub',ms:140,state:'pass',via:'homeproxy-current',loss:0,n:1,checked:1000,url:'https://github.com/'},
+ {id:'claude',name:'Claude',ms:null,state:'failed',loss:100,n:1,checked:1000,url:'https://claude.ai/'},
  {id:'google',name:'Gstatic 204',ms:null,state:'timeout',loss:100,n:2,checked:1000},
  {id:'cloudflare',name:'Cloudflare 204',ms:532,state:'pass',loss:50,n:2,checked:1000}]};
 let log = Array.from({ length: 600 }, (_, i) => 'log line ' + i).join('\n');
@@ -119,15 +120,18 @@ async function main() {
     const site=id=>document.querySelector('[data-site="'+id+'"]');
     assert(site('youtube').textContent.includes('80'));assert(site('youtube').querySelector('b'));
     assert(site('baidu').textContent.includes('187'));
-    assert(site('googlevideo').textContent.includes('HTTP 不符'));
+    assert(site('github').textContent.includes('140'));assert(site('claude').textContent.includes('本站未响应'));
     assert(site('google').textContent.includes('超时'));
     assert(site('cloudflare').textContent.includes('失败 50%'));
     assert(!document.querySelector('.cfip-netq').textContent.includes('显示为丢包'));
     assert(document.querySelector('.cfip-netq').textContent.includes('禁止')===false);
-    assert(document.querySelector('.cfip-netq').textContent.includes('临时标记放行成功'));
-    assert.equal(netqCalls,0); // running scan: only RAM reads
+    assert(document.querySelector('.cfip-netq').textContent.includes('不退回直连'));
+    assert.equal(netqCalls,0); // active detection defaults off
+    assert(panel.querySelector('.cfip-node-path').textContent.includes('Current test node'));
+    assert(panel.querySelector('.cfip-node-path').textContent.includes('核心已有延迟 88 ms'));
+    assert(site('youtube').textContent.includes('有响应'));
     assert.equal(panel.querySelectorAll('.cfip-netq input[type=checkbox]').length,1); // only auto, no proxy
-    assert(panel.querySelector('.cfip-netq').textContent.includes('公共网站 · 出口参考'));
+    assert(panel.querySelector('.cfip-netq').textContent.includes('网络质量速测 · 当前节点连通性'));
     const unit=window.testSiteCard({id:'youtube',name:'YT',ms:123,state:'pass',loss:50,n:2,checked:1000});
     assert.equal(unit.querySelector('b').textContent,'123');assert(unit.querySelector('i').textContent.includes('ms'));
     assert(!unit.textContent.includes('[object'));
@@ -208,7 +212,8 @@ async function main() {
     // Auto pause when hidden/scan busy; one request when idle and due.
     status='@now=1200\n@start=0\n@enabled=1';netqFixture.ts=1000;netqFixture.now=1200;
     Object.defineProperty(document,'hidden',{configurable:true,value:true});await callbacks[0]();assert.equal(netqCalls,0);
-    Object.defineProperty(document,'hidden',{configurable:true,value:false});await callbacks[0]();await new Promise(r=>setImmediate(r));assert.equal(netqCalls,1);
+    Object.defineProperty(document,'hidden',{configurable:true,value:false});await callbacks[0]();assert.equal(netqCalls,0);
+    const auto=panel.querySelector('.cfip-netq input[type=checkbox]');assert(!auto.checked);auto.checked=true;auto.dispatchEvent(new window.Event('change'));await new Promise(r=>setImmediate(r));assert.equal(netqCalls,1);
     await callbacks[0]();assert.equal(netqCalls,1);
     assert(!document.body.textContent.includes('[object HTML'));
     if(process.env.CFIP_PREVIEW) fsNode.writeFileSync(process.env.CFIP_PREVIEW,'<!doctype html>'+document.documentElement.outerHTML);

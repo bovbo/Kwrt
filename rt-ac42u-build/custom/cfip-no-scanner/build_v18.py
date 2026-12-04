@@ -39,7 +39,7 @@ def patch_backend(s):
     s = once(s, "else if (cmd == 'live') rc = cmd_live();", "else if (cmd == 'live') rc = cmd_domainlive();")
     a = s.index('/* ---------- 网络质量速测')
     b = s.index("let cmd = ARGV[0]", a)
-    block = (HERE / 'netq_v18.uc').read_text()
+    block = (HERE / 'homeproxy_netq.uc').read_text()
     # netq functions depend on loadcfg/readpid, dispatch depends on cmd_netqrun.
     s = s[:a] + s[b:]
     s = once(s, 'const ENGINE_LOCK =', block + '\nconst ENGINE_LOCK =')
@@ -113,7 +113,7 @@ def patch_ui(s):
     s = s.replace('每个站点连测 4 次取中位数，失败比例显示为丢包；只发小请求，不下载、不写 DNS。国内站点走路由器本机直连，国外站点经 HomeProxy 本地端口，反映的是这台路由器的出口体验。优选运行期间自动延迟暂停。',
         '海外分别 GET YouTube、Googlevideo、Gstatic、Cloudflare 公共 generate_204，必须返回 204 且无正文才成功；不互相替代。国内保留原站点 GET 200 检测，明确不是 204。每站 2 次取中位数，失败比例是请求失败率，不是 ICMP 丢包；延迟为完整请求耗时（含 DNS/TCP/TLS）。每 60 秒至多一批、最多 4 站并发，优选/轮测时暂停。检测时间超过 3 分钟标历史；HTTP 不符和连接失败不判为在线。')
     s = once(s, '\t\tpaintNetq();\n\t\tvar stBox', "\t\tnetqBox.appendChild(E('p',{'class':'cfip-note'},'额度说明：本版不调用你自建的 Worker/Pages 探针，不读写 KV，禁止自定义测速地址与 WS 增强；公共 204/官方测速不使用你的 Worker/KV 凭证。DNS API 与下载字节不是 Workers 请求数；自定义外部订阅若指向你自己的 Worker，也会产生相应请求，请勿用于零额度路径。显式 HomeProxy 检测默认关闭，需主动勾选；系统路由也可能被透明代理接管，不能仅凭未指定代理就保证直连。若 HomeProxy 节点本身是 Workers/Pages 代理，经它传输的检测仍会消耗该代理额度，公共 204 不能让代理免计费。这里没有账户用量接口，不显示虚构的今日用量或剩余额度。'));\n\t\tpaintNetq();\n\t\tvar stBox")
-    s = once(s, "var running = !!(nq.running || nqPending);", "var running = !!(nq.running || nqPending);\n            var signature=JSON.stringify(nq.direct||[])+JSON.stringify(nq.proxy||[])+JSON.stringify(nq.exit||{})+'|'+!!nq.ts+'|'+!!nq.proxy_ok+'|'+nq.proxy_port+'|'+!!nq.busy+'|'+!!nq.via_proxy+'|'+((routerNow()-(nq.ts||0))>180);")
+    s = once(s, "var running = !!(nq.running || nqPending);", "var running = !!(nq.running || nqPending);\n            var signature=JSON.stringify(nq.direct||[])+JSON.stringify(nq.proxy||[])+JSON.stringify(nq.exit||{})+'|'+!!nq.ts+'|'+!!nq.proxy_ok+'|'+nq.proxy_port+'|'+!!nq.busy+'|'+!!nq.via_proxy+'|'+((routerNow()-(nq.ts||0))>540);")
     s = once(s, '\t\t\tvar kids = [];', "\t\t\tif (nqBody.__signature===signature) return;\n            nqBody.__signature=signature;\n\t\t\tvar kids = [];")
     # One persistent disclosure below the cards: timestamps, URLs, transport errors.
     s = once(s, "var nqBody = E('div', {});", "var nqBody = E('div', {});\n        var nqDetailBody=E('div',{});var nqDetail=E('details',{'class':'cfip-netq-details'},[E('summary',{},'检测详情 · 时间 / HTTP / 地址'),nqDetailBody]);decorateFold(nqDetail);")
@@ -163,28 +163,34 @@ def patch_monitor_ui(s):
             nqBar.className='cfip-bar'+(running?' run':'');
             nqNote.textContent=running?'本批检测中…':nq.ts?'轮询一批完成 · '+ago(nq.ts):'尚未检测';
             var lists=[nq.direct||[],nq.proxy||[]];
-            var signature=JSON.stringify([lists,nq.notice,nq.rc,CFUI.siteSelected,lists.map(function(a){return a.map(function(r){return !r.checked||now-r.checked>180;});})]);
+            var signature=JSON.stringify([lists,nq.notice,nq.rc,nq.current_node,nq.summary,CFUI.siteSelected,lists.map(function(a){return a.map(function(r){return !r.checked||now-r.checked>540;});})]);
             if(nqBody.__signature===signature)return;nqBody.__signature=signature;
-            var kids=[];
+            var node=nq.current_node||nq.node||{},kids=[];
+            kids.push(E('div',{'class':'cfip-node-path'},[
+                E('strong',{},node.ok?'海外当前节点：'+node.tag:'海外节点不可确认'),
+                E('span',{},node.ok?'服务器 '+node.server+':'+(node.port||'—')+' · SNI '+node.sni:'原因：'+(node.reason||'等待读取 HomeProxy 本机 API')),
+                E('small',{},node.history_delay?'核心已有延迟 '+node.history_delay+' ms · 核心时间 '+(node.history_time||'未提供')+'（非下方五站独立成绩；读取不新增外网检测）':'暂无核心已有延迟'),
+                E('b',{},(nq.summary||{}).text||'尚无当前节点的主动检测样本')
+            ]));
             lists.forEach(function(rows,i){
-                var recent=rows.filter(function(r){return r.checked&&now-r.checked<=180;}),pass=recent.filter(function(r){return r.state==='pass'&&r.ms!=null;}),avg=pass.length?Math.round(pass.reduce(function(n,r){return n+Number(r.ms);},0)/pass.length):null;
-                kids.push(E('div',{'class':'cfip-grp-h '+(i?'b':'g')},(i?'海外公共网站':'国内站点')+' · 近期通过 '+pass.length+'/'+rows.length+(avg==null?'':' · 成功样本均值 '+avg+' ms')));
+                var recent=rows.filter(function(r){return r.checked&&now-r.checked<=540;}),pass=recent.filter(function(r){return r.state==='pass'&&r.ms!=null;}),avg=pass.length?Math.round(pass.reduce(function(n,r){return n+Number(r.ms);},0)/pass.length):null;
+                kids.push(E('div',{'class':'cfip-grp-h '+(i?'b':'g')},(i?'海外五站 · 经当前实际节点 · 近期有响应 ':'国内站点 · 标记直连 · 近期 HTTP 通过 ')+pass.length+'/'+rows.length+(avg==null?'':' · 成功样本均值 '+avg+' ms')));
                 kids.push(E('div',{'class':'cfip-sites'},rows.map(siteCard)));
             });
             if(nq.notice)kids.push(E('p',{'class':'cfip-note'},nq.notice));
-            if(!nq.ts)kids.push(E('p',{'class':'cfip-note'},'点击「轮询检测一批」；每批国内 2 站、海外 2 站，下一批轮换。'));
+            if(!nq.ts)kids.push(E('p',{'class':'cfip-note'},'点击「轮询检测一批」；每批国内 2 站、海外 2 站，下一批轮换；180 秒限频。'));
             nqBody.replaceChildren.apply(nqBody,kids);
             replaceStable(nqDetailBody,[netqDetails(lists[0].concat(lists[1]))]);
         };
         ''' +s[b:]
     a=s.index('var netqBox =');b=s.index('var stBox',a)
     s=s[:a]+'''var nqHelp=E('details',{'class':'cfip-netq-help'},[E('summary',{},'检测口径与额度边界'),
-            E('p',{'class':'cfip-note'},'公共网站是独立出口参考，不是固定优选 IP 或节点链路成绩。海外分别 GET YouTube、Googlevideo、Cloudflare、Google Gstatic 的公共 generate_204，必须 curl 成功、HTTP 204 且无正文；国内各自 GET 200。完整 HTTPS 请求耗时不是 ICMP ping，不替换站点伪造通过。每批 4 站、每站 2 次，每 60 秒至多一批，历史点最多 8 个真实请求，灰点表示未取得样本。'),
-            E('p',{'class':'cfip-note'},'本版保留实际节点 SNI 的 TLS + /cdn-cgi/trace；不请求自建业务探针、不发 WS、不主动读写 KV。外部订阅若自行启用且指向 Worker，仍可能计入该订阅额度。出口参考禁用 HomeProxy 显式代理和旧代理设置，必须临时标记放行成功才发送请求，失败不回退代理。DNS 上游、路由器其它业务、其它程序及账户总用量不在保证范围，不显示虚构余额。')]);decorateFold(nqHelp);
+            E('p',{'class':'cfip-note'},'国内走标记直连 GET 200；海外通过本机 Clash API 对当前具体节点调用 URLTest（不使用可能分流的 mixed 端口），轮询 YouTube、GitHub、Google、Claude、Cloudflare。YouTube/Google/Cloudflare 用公共 204 地址，GitHub/Claude 用各自 HTTPS 网址，不伪造 204 路径。延迟是核心 URLTest 的请求耗时，不是 ICMP ping；核心 API 未提供目标 HTTP 状态/正文，返回延迟只能说明有响应，不能确认 204 或网站业务正常（403/地区限制也可能有延迟）。每批国内 2 站+海外 2 站、每站 1 次、180 秒至多一批，五站完整轮询需 3 批；超过 540 秒标历史。'),
+            E('p',{'class':'cfip-note'},'当前节点、服务器和 SNI 从运行配置及本机 API 读取，不按域名列表猜配对，不切节点、不改 HomeProxy 配置。API 失效/认证失败/无法确认节点时不退回直连；节点或配置切换后旧海外样本作废。单站失败不判整个节点失效；多站失败只标疑似异常。读取核心已有延迟不新增外网请求，但主动五站检测可能新增代理连接；若节点使用 Worker，可能增加 Worker 调用，KV 取决于节点代码，不能承诺零额度。不显示虚构余额。')]);decorateFold(nqHelp);
         var netqBox=E('section',{'class':'cfip-netq'},[
-            E('div',{'class':'cfip-netq-h'},[E('h3',{'class':'cfip-heading'},'公共网站 · 出口参考（独立）'),
-                E('span',{'class':'cfip-nq-right'},[nqNote,E('button',{'type':'button','class':'cbi-button','click':function(){requestNetq(true);}},'轮询检测一批'),E('label',{'class':'cfip-auto'},[nqAuto,' 自动轮询（每 60 秒）'])])]),
-            nqBar,nqBody,E('p',{'class':'cfip-note cfip-netq-brief'},'与上方优选域名监测独立；不经过显式代理。失败率是请求失败率，圆点只记录真实样本，不是 ICMP 丢包。'),nqDetail,nqHelp]);
+            E('div',{'class':'cfip-netq-h'},[E('h3',{'class':'cfip-heading'},'网络质量速测 · 当前节点连通性'),
+                E('span',{'class':'cfip-nq-right'},[nqNote,E('button',{'type':'button','class':'cbi-button','click':function(){requestNetq(true);}},'轮询检测一批'),E('label',{'class':'cfip-auto'},[nqAuto,' 自动检测（180 秒，默认关闭）'])])]),
+            nqBar,nqBody,E('p',{'class':'cfip-note cfip-netq-brief'},'国内直连；海外经 HomeProxy 当前节点。延迟响应 ≠ 网站业务正常；单站失败 ≠ 节点失效。圆点记录真实检测，不是 ICMP 丢包。'),nqDetail,nqHelp]);
         paintNetq();
         ''' +s[b:]
     a=s.index('/* Polling reads RAM only.');b=s.index('var syncBox',a)
@@ -195,6 +201,23 @@ def patch_monitor_ui(s):
 
     s=s.replace('本版固定零自建 Worker/KV：此旧配置保留但不执行；WS 关闭，自有探针和自定义下载地址禁用，测速使用官方公共端点。','旧值保留但不执行：WS、自建探针和自定义下载禁用；保留实际节点 SNI/Host 的 TLS + /cdn-cgi/trace 严格校验，不验证 WS/代理业务。')
     s=s.replace("'历史候选 · DNS 快照在用 '","'历史候选 · 非在线数 · 快照在用 '")
+    s=s.replace('Date.now()-nqTick<60000','Date.now()-nqTick<180000').replace('Number(nq.ts) || 0) >= 60','Number(nq.ts) || 0) >= 180')
+    s=s.replace('nqAuto.checked = CFUI.netqAuto !== false;', 'nqAuto.checked=false;CFUI.netqAuto=false;')
+    s=s.replace("var nqNote = E('span'", "var nqAction=E('div',{'class':'cfip-note','role':'status'});\n        var nqNote = E('span'")
+    s=s.replace('nqBar,nqBody,E(', 'nqBar,nqAction,nqBody,E(')
+    a=s.index('var requestNetq = function (manual) {');b=s.index('var nqHelp=',a)
+    s=s[:a]+'''var requestNetq=function(manual){
+            if(ST.start){nqAction.textContent='优选运行中，附加网络检测暂停。';return Promise.resolve();}
+            if(nqPending||nq.running){if(manual)nqAction.textContent='本批正在检测，请等待结果。';return Promise.resolve();}
+            if(nqTick&&Date.now()-nqTick<180000){if(manual)nqAction.textContent='180 秒限频，还需 '+Math.ceil((180000-(Date.now()-nqTick))/1000)+' 秒；不会重复发请求。';return Promise.resolve();}
+            nqPending=true;nqReqAt=routerNow();nqTick=Date.now();nqAction.textContent='正在请求当前节点检测，可能新增代理连接/请求…';paintNetq();
+            return requestWithTimeout(fs.exec('/usr/bin/cfip',['netqbg']),12000).then(function(r){
+                nqAction.textContent=((r&&r.stdout)||'已请求检测').trim();
+                if(r&&r.code||/180 秒内|优选运行中/.test(nqAction.textContent))nqPending=false;
+                return readNetq();
+            }).catch(function(){nqPending=false;paintNetq();nqAction.textContent='请求或读取失败，保留旧样本；不回退直连。';});
+        };
+        '''+s[b:]
     a=s.index("var nqProxy = E('input'");b=s.index("var nqAuto = E('input'",a)
     s=s[:a]+s[b:]
     return s
@@ -220,7 +243,7 @@ def build():
     encoded=base64.b64encode(gzip.compress(output.getvalue(),mtime=0)).decode()
     blob='\n'.join(encoded[i:i+76] for i in range(0,len(encoded),76))
     text=source[:match.start()]+"cat > /tmp/cfip.b64 <<'CFIP_B64_EOF'\n"+blob+'\nCFIP_B64_EOF\n'+source[match.end():]
-    text=text.replace('国内直连 / 国外经代理 / 出口地址，自动延迟', '在用 IP × 真实 SNI trace 监测 / 公共网站独立轮询 / 禁用显式代理').replace(OLD,VERSION).replace('CFIP_INSTALLED_VERSION="v11.18.0-', 'CFIP_INSTALLED_VERSION="v'+BASE_VERSION+'-')
+    text=text.replace('国内直连 / 国外经代理 / 出口地址，自动延迟', '在用 IP × 真实 SNI trace 监测 / 国内直连 / 海外经 HomeProxy 当前节点（主动检测默认关闭）').replace(OLD,VERSION).replace('CFIP_INSTALLED_VERSION="v11.18.0-', 'CFIP_INSTALLED_VERSION="v'+BASE_VERSION+'-')
     path=HERE/'cfip-install.sh';path.write_text(text);path.chmod(0o755)
     path.with_suffix('.sh.sha256').write_text(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+path.name+'\n')
     with zipfile.ZipFile(HERE/ARCHIVE_NAME,'w',zipfile.ZIP_DEFLATED) as z:

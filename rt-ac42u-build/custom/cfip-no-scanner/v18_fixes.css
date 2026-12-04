@@ -94,3 +94,6 @@
 .cfip-page .cfip-region:has(input:checked) { border-color:#159784; background:linear-gradient(150deg,#f5fffc,#ccefe3); box-shadow:inset 0 1px 0 #fff,0 4px 8px #147f6b33; }
 .cfip-page .cbi-tabmenu li > a { border:1px solid #9fb8d1; border-radius:999px; margin:3px; padding:8px 15px; background:linear-gradient(150deg,#fff,#e0ebf8); box-shadow:inset 0 1px 0 #fff,0 3px 5px #26476826; }
 .cfip-page .cbi-tabmenu .cbi-tab > a { border-color:#168d83; color:#056d65; background:linear-gradient(150deg,#eafff9,#a9dece); }
+.cfip-page .cfip-node-path { border:1.5px solid #8dadd0; border-radius:14px; padding:10px 14px; margin:10px 0; background:linear-gradient(145deg,#fcffff,#dceafa); box-shadow:inset 0 1px 0 #fff,0 3px 0 #6d8eae33,0 6px 12px #2647681c; }
+.cfip-page .cfip-node-path > * { display:block; overflow-wrap:anywhere; line-height:1.9; font-size:12px; }
+.cfip-page .cfip-node-path > strong { color:#146ba3; font-size:14px; }
