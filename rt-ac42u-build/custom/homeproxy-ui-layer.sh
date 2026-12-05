@@ -7173,7 +7173,8 @@ install() {
 
   # HP_OVPN_AUTO_V1：分流规则「节点」下拉框加「OpenVPN 自动测速组」（生成配置时自动收集全部 OpenVPN 节点）
   if ! grep -Fq "so.value('hp-ovpn-auto'" "$WORK/client.js"; then
-    replace_once "$WORK/client.js" "so.value('balancer', _('Separate Balancer'));" "so.value('balancer', _('Separate Balancer'));so.value('hp-ovpn-auto', 'OpenVPN 自动测速组（订阅自动同步）');" || fail 'client.js 的分流节点下拉锚点不匹配（OpenVPN 自动测速组）'
+    # 构建出来的 client.js 是压缩过的（逗号后没有空格），锚点按正则匹配
+    insert_after_regex "$WORK/client.js" "so[.]value[(]'balancer',[[:space:]]*_[(]'Separate Balancer'[)][)];" "so.value('hp-ovpn-auto', 'OpenVPN 自动测速组（订阅自动同步）');" || fail 'client.js 的分流节点下拉锚点不匹配（OpenVPN 自动测速组）'
   fi
 
   # Client page: add one self-contained dual-pane URLTest pool UI.
