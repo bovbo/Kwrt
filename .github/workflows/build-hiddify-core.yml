@@ -174,11 +174,12 @@ jobs:
           fi
           for p in package/hiddify-core/patches/*.patch; do
             [ -f "$p" ] || continue
-            MARK=$(grep -o 'HP_[A-Z0-9_]*' "$p" | head -1)
+            # SDK 编译完会清掉 build_dir 源码，按编译日志校验
+            grep -q "^Applying .*/patches/$(basename "$p")" /tmp/build.log || { echo "补丁 $p 没有被应用"; exit 1; }
             for f in $(sed -n 's#^+++ b/##p' "$p"); do
-              grep -q "$MARK" build_dir/*/hiddify-core-*/"$f" || { echo "补丁 $p 没有打进 $f"; exit 1; }
+              grep -qx "patching file $f" /tmp/build.log || { echo "补丁 $p 没有打进 $f"; exit 1; }
             done
-            echo "补丁已生效：$p（$MARK）"
+            echo "补丁已生效：$p"
           done
 
       - name: 打包 ipk（不压缩，按需读盘省内存）

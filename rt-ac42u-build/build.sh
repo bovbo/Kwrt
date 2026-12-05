@@ -390,19 +390,19 @@ pack_ipk() { # srcdir out name version arch depends conffiles_file description l
   echo "打包：$(basename "$out")  ($(du -h "$out" | cut -f1))"
 }
 
-# 确认 custom/hiddify-patches 里的补丁真的打进了这次编译的源码（每个补丁里都有 HP_ 开头的标记）
-verify_hiddify_patches() {
+# 确认 custom/hiddify-patches 里的补丁真的打进了这次编译（SDK 编译完会自动清掉 build_dir 源码，所以查编译日志）
+verify_hiddify_patches() { # 编译日志
   ls "$CUSTOM_DIR"/hiddify-patches/*.patch >/dev/null 2>&1 || return 0
-  local src p f mark
-  src="$(find build_dir -maxdepth 2 -type d -name "hiddify-core-$HIDDIFY_VERSION" | head -1)"
-  [ -n "$src" ] || die "找不到 hiddify-core 源码目录（build_dir/*/hiddify-core-$HIDDIFY_VERSION）"
+  local log="$1" p f n
+  [ -f "$log" ] || die "找不到 hiddify-core 编译日志：$log"
+  grep -Eq 'FAILED|\.rej|Reversed \(or previously applied\) patch' "$log" && { grep -En 'FAILED|\.rej|Reversed' "$log" | head; die "hiddify-core 补丁有冲突（上游代码变了？请更新 custom/hiddify-patches）"; }
   for p in "$CUSTOM_DIR"/hiddify-patches/*.patch; do
-    mark="$(grep -o 'HP_[A-Z0-9_]*' "$p" | head -1)"
-    [ -n "$mark" ] || die "$(basename "$p") 里没有 HP_ 标记，无法校验"
+    n="$(basename "$p")"
+    grep -q "^Applying .*/patches/$n" "$log" || die "补丁 $n 没有被应用（日志里没有 Applying）"
     for f in $(sed -n 's#^+++ b/##p' "$p"); do
-      grep -q "$mark" "$src/$f" || die "补丁 $(basename "$p") 没有打进 $f（上游代码变了？请更新补丁）"
+      grep -qx "patching file $f" "$log" || die "补丁 $n 没有打进 $f"
     done
-    echo "补丁已生效：$(basename "$p")（$mark）"
+    echo "补丁已生效：$n"
   done
 }
 
@@ -507,7 +507,7 @@ stage_sdk() {
     set_hiddify_tags "$prof"
     make package/hiddify-core/clean >/dev/null 2>&1 || true
     compile_pkg hiddify-core "hiddify-core-$prof"
-    verify_hiddify_patches
+    verify_hiddify_patches "$LOG_DIR/hiddify-core-$prof.log"
     pack_hiddify_built "$prof"
   done
   compile_pkg luci-app-homeproxy
