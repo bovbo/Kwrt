@@ -5809,15 +5809,18 @@ __HP_SS_PARSER_DISPATCH__
   grep -Fq 'function hp_parse_shadowsocks_uri(uri, inherited_label)' "$WORK/update_subscriptions.uc" || fail 'SS 解析函数预检失败'
   grep -Fq 'return hp_parse_shadowsocks_uri(trim(uri));' "$WORK/update_subscriptions.uc" || fail 'SS 分派入口预检失败'
   # HP_CHAIN_LOCAL：fusion worker 被 Cloudflare 封了以后，改由路由器本地生成「CF 前置 → VPNGate OpenVPN」双跳订阅。
-  # 订阅地址写 http://127.0.0.1/hp-chain?cc=JP,KR&n=6 ；前置订阅放在 UCI homeproxy.hp_chain.front（列表）。
+  # 订阅地址写 http://127.0.0.1/hp-chain?list=clean,speed&n=6（boat 纯净度榜+速度榜各前 n 名）；前置订阅放在 UCI homeproxy.hp_chain.front（列表）。
   cat > "$WORK/hp_chain_sub.uc" <<'__HP_CHAIN_SUB__'
 #!/usr/bin/ucode -S
 /* HP_CHAIN_SUB_V1: 路由器本地生成「CF 前置 → VPNGate OpenVPN 落地」双跳订阅（替代 fusion worker）
  * 用法: ucode -S hp_chain_sub.uc '<查询串>' <输出文件>
  * 查询串（订阅地址 http://127.0.0.1/hp-chain?... 的 ? 后面）与 UCI homeproxy.hp_chain 同名选项，查询串优先:
- *   cc=JP,KR   国家（空=全部）     n=6       落地节点数(1-30)
- *   clean=1    只要纯净住宅        minspeed=1  最低速度 Mbps
- *   sort=clean|speed|ping|score     fn=8      每个前置订阅最多取几个节点
+ *   list=clean,speed  直接按 boat 网页的排行取前 n 名：clean=纯净度榜 speed=速度榜 ping=延迟榜 score=综合评分榜
+ *                     （逗号分隔，默认 clean,speed 两份；两榜重复的节点只建一次，名字里同时标两个名次）
+ *                     list=smart 改用 fusion worker 的分档筛选（拥堵/在线时长/延迟门槛）
+ *   cc=JP,KR   国家（空=全部）     n=6       每份榜单取几名(1-30)
+ *   clean=1    只要纯净住宅（榜单模式默认 0 不过滤，smart 默认 1）  minspeed=1  最低速度 Mbps（仅 smart）
+ *   sort=clean|speed|ping|score（仅 smart）  fn=8      每个前置订阅最多取几个节点
  *   front=<URL>（可重复，URL 需编码；也可 名称|URL）
  *   vg=<VPNGate 列表 worker 地址>    fetch=auto|proxy|direct
  */
@@ -5884,7 +5887,15 @@ const CC_LIST = (() => {
 	return slice(out, 0, 12);
 })();
 const N = clamp_int(opt('n', '6'), 1, 30, 6);
-const CLEAN = !(opt('clean', '1') in [ '0', 'false', 'no', 'off' ]);
+const RANK_KEYS = { clean: '纯净', speed: '速度', ping: '延迟', score: '评分' };
+const LISTS = (() => {
+	let out = [], seen = {};
+	for (let k in split(lc(opt('list', 'clean,speed')), /[ ,;|\/+]+/))
+		if ((RANK_KEYS[k] || k === 'smart') && !seen[k]) { seen[k] = 1; push(out, k); }
+	return length(out) ? out : [ 'clean', 'speed' ];
+})();
+const SMART = (LISTS[0] === 'smart');
+const CLEAN = !(opt('clean', SMART ? '1' : '0') in [ '0', 'false', 'no', 'off' ]);
 const MIN_SPEED = clamp_int(opt('minspeed', '1'), 0, 1000, 1);
 const SORT = (opt('sort', 'clean') in [ 'clean', 'speed', 'ping', 'score' ]) ? opt('sort', 'clean') : 'clean';
 const FRONT_N = clamp_int(opt('fn', '8'), 1, 16, 8);
@@ -6087,6 +6098,7 @@ function take_server(pool, s, b64) {
 	if (!length(p.host)) return;
 	const q = (type(s.quality) === 'object') ? s.quality : null;
 	push(pool, {
+		idx: length(pool),
 		ip: '' + (s.ip || ''), cc: uc('' + (s.countryShort || '')), country: '' + (s.countryLong || ''),
 		score: num(s.score), ping: num(s.ping), speed: num(s.speed), sessions: (s.numSessions == null || s.numSessions === '') ? 999 : num(s.numSessions),
 		uptime: num(s.uptime),
@@ -6197,6 +6209,27 @@ function select_nodes(pool) {
 	return out;
 }
 
+/* 榜单模式：和 boat 网页一样，按单一指标排序（同分保持列表原顺序），只按国家/纯净开关过滤；
+ * OpenVPN UDP 节点没法套 CF 前置（前置只转 TCP），在 take_server 里已经去掉 */
+function rank_list(pool, key) {
+	const ccs = {};
+	for (let c in CC_LIST) ccs[c] = 1;
+	let l = filter(pool, (s) => (!length(CC_LIST) || ccs[s.cc]) &&
+		(!CLEAN || !!(s.q && !s.q.proxy && !s.q.hosting && s.q.clean !== null && s.q.clean >= 50)));
+	const v = (x) => (key === 'clean') ? clean_v(x, 0) : ((key === 'ping') ? (x.ping > 0 ? -x.ping : -99999) : x[key]);
+	l = sort(l, (a, b) => (v(b) - v(a)) || (a.idx - b.idx));
+	let out = [], seen_ip = {}, seen_ep = {};
+	for (let x in l) {
+		if (length(out) >= N) break;
+		const ep = x.p.host + ':' + (x.p.port || '1194');
+		if ((length(x.ip) && seen_ip[x.ip]) || seen_ep[ep]) continue;
+		if (length(x.ip)) seen_ip[x.ip] = 1;
+		seen_ep[ep] = 1;
+		push(out, x);
+	}
+	return out;
+}
+
 function pem_lines(v) {
 	if (!v) return [];
 	return filter(map(split(v, /\r\n|\r|\n/), (l) => replace(trim(l), /[[:cntrl:]]/g, '')), (l) => length(l));
@@ -6206,7 +6239,7 @@ function flag(cc) {
 	return chr(0xF0, 0x9F, 0x87, 0xA6 + ord(cc, 0) - 65) + chr(0xF0, 0x9F, 0x87, 0xA6 + ord(cc, 1) - 65);
 }
 
-function build_endpoint(s) {
+function build_endpoint(s, ranks) {
 	const p = s.p;
 	const port = int(match('' + (p.port || ''), /[0-9]+/)?.[0] || 0);
 	if (port < 1 || port > 65535) return null;
@@ -6231,8 +6264,11 @@ function build_endpoint(s) {
 	}
 	const cs = clean_v(s, null);
 	const place = COUNTRY_CN[s.cc] || s.country || s.cc || '未知';
-	const name = uniq_tag((cs === null) ? sprintf('%s %s-VPNGate [纯净未知]', flag(s.cc), place) :
-		sprintf('%s %s-%s [纯净%d]', flag(s.cc), place, (cs >= 50 && s.q && !s.q.proxy && !s.q.hosting) ? '纯净住宅' : 'VPNGate', int(cs)));
+	const kind = (cs !== null && cs >= 50 && s.q && !s.q.proxy && !s.q.hosting) ? '纯净住宅' : 'VPNGate';
+	const ctag = (cs === null) ? '纯净未知' : sprintf('纯净%d', int(cs));
+	const name = uniq_tag(length(ranks) ?
+		sprintf('%s %s %s-%s [%s]', join(' ', ranks), flag(s.cc), place, kind, ctag) :
+		sprintf('%s %s-%s [%s]', flag(s.cc), place, kind, ctag));
 	let ep = {
 		type: 'openvpn-client', tag: name, mode: 'tls', network: 'tcp',
 		server: p.host, server_port: port, detour: GROUP_CF,
@@ -6266,12 +6302,30 @@ let endpoints = [];
 	fs.unlink(tmp);
 	if (src) {
 		log(sprintf('VPNGate 列表来自 %s：可用 TCP 配置 %d 个', src, length(pool)));
-		for (let s in select_nodes(pool)) {
-			const ep = build_endpoint(s);
-			if (ep) push(endpoints, ep);
+		if (SMART) {
+			for (let s in select_nodes(pool)) {
+				const ep = build_endpoint(s, null);
+				if (ep) push(endpoints, ep);
+			}
+		} else {
+			/* 两份（或多份）榜单合并：同一台服务器只建一个端点，名字里列出它在各榜的名次 */
+			const icon = { clean: '🧼', speed: '⚡', ping: '📶', score: '🏆' };
+			let order = [], ranks = {};
+			for (let k in LISTS) {
+				let r = 1;
+				for (let x in rank_list(pool, k)) {
+					if (!ranks[x.idx]) { ranks[x.idx] = []; push(order, x); }
+					push(ranks[x.idx], sprintf('%s%s#%d', icon[k], RANK_KEYS[k], r++));
+				}
+			}
+			for (let x in order) {
+				const ep = build_endpoint(x, ranks[x.idx]);
+				if (ep) push(endpoints, ep);
+			}
+			log(sprintf('榜单 %s：每份前 %d 名，合并去重后 %d 个落地', join('+', LISTS), N, length(endpoints)));
 		}
 		pool = null;
-		if (length(endpoints)) save_cache('vg.json', { key: sprintf('%J', [ CC_LIST, N, CLEAN, MIN_SPEED, SORT ]), list: endpoints });
+		if (length(endpoints)) save_cache('vg.json', { key: sprintf('%J', [ LISTS, CC_LIST, N, CLEAN, MIN_SPEED, SORT ]), list: endpoints });
 	}
 	if (!length(endpoints)) {
 		const c = readjson(CACHE_DIR + '/vg.json');
