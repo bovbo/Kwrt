@@ -6512,7 +6512,15 @@ function hp_config(){
   let secret=''+(a.secret||'');
   if(length(secret)>512||match(secret,/[[:cntrl:]]/))return {error:'Clash API 认证配置格式不受支持'};
   let signature=match(trim(sh('sha256sum '+sq(path)+' 2>/dev/null')),/^[0-9a-f]{64}/);
+  let dash={port:null,lan:false,ui:false};
+  for(let sv in (type(cfg.services)=='array'?cfg.services:[])){
+   if(type(sv)!='object'||sv.type!='api')continue;
+   dash.port=int(sv.listen_port)||null;
+   dash.lan=!!(sv.listen&&sv.listen!='127.0.0.1'&&sv.listen!='::1'&&sv.listen!='localhost');
+   dash.ui=!!(type(sv.dashboard)=='object'&&sv.dashboard.enabled);
+  }
   return {
+   dash:dash,
    signature:signature?signature[0]:('ts-'+length(text)),
    cfg:cfg,
    port:port,
@@ -6767,6 +6775,7 @@ function paths(h){
   has_cn_dns_rule:hasCnDnsRule,
   direct:dPort?('http://127.0.0.1:'+dPort):null,
   proxy:pPort?('http://127.0.0.1:'+pPort):(mPort?('http://127.0.0.1:'+mPort):null),
+  mixed:mPort?('socks5h://127.0.0.1:'+mPort):null,
   note:(dPort&&pPort&&hasCnDnsRule)?'':'提示：重启一次 HomeProxy 后将启用独立直连 DNS 检测入口（当前已用直连 DNS 保护与核心 API 正常实测）'
  };
 }
@@ -6808,6 +6817,22 @@ function summary(rows,ctx,p){
  return (p&&length(p.note))?p.note:'点击「立即全量测速」即可并发实测国内 4 站 + 海外 6 站（按各自专用分组）+ 两路出口 IP';
 }
 
+/* Passwall 同款计时：只发 HEAD、不下载正文；延迟 = time_starttransfer - time_pretransfer
+ * （去掉 DNS / TCP / TLS 握手，只算一次请求往返），握手时间单独给出；收到任何 HTTP 响应（含 3xx/4xx/5xx）即算连通 */
+const PW_FMT='%{http_code} %{time_pretransfer} %{time_starttransfer}';
+function pw_meta(id){
+ let m=match(trim(readfile(TMP+'/'+id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9.]+) ([0-9]+)$/);
+ unlink(TMP+'/'+id+'.meta');unlink(TMP+'/'+id+'.body');
+ if(!m)return {code:0,rc:-1,ms:null,hs:null,ok:false};
+ let code=int(m[1]),pre=+m[2],st=+m[3],rc=int(m[4]);
+ let ok=rc==0&&code>=200&&code<600&&st>0&&st>=pre;
+ let ms=int((st-pre)*1000+0.5);if(ms<1)ms=1;
+ return {code:code,rc:rc,ok:ok,ms:ok?ms:null,hs:ok?int(pre*1000+0.5):null};
+}
+function pw_rc_text(rc){
+ return {'5':'代理地址解析失败','6':'域名解析失败','7':'连接被拒绝','28':'超时','35':'TLS 握手失败','52':'服务器无响应','56':'连接被中断','60':'证书校验失败','97':'SOCKS 代理连接失败'}[''+rc]||('curl 错误 '+rc);
+}
+
 function cn_curl_cmd(job,p){
  let id=job.id,resolveArg='';
  if(!p.direct||!p.has_cn_dns_rule){
@@ -6815,10 +6840,10 @@ function cn_curl_cmd(job,p){
   if(rip)resolveArg=' --resolve '+sq(job.host+':443:'+rip);
  }
  let proxyArg=(p.direct&&p.has_cn_dns_rule)?(' --proxy '+sq(p.direct)+' --noproxy '+sq('')):(' --proxy '+sq('')+' --noproxy '+sq('*'));
- return 'curl -q --silent --location --max-redirs 2'+proxyArg+resolveArg+' --proto '+sq('=https')+
+ return 'curl -q --silent'+proxyArg+resolveArg+' --proto '+sq('=https')+
   ' -A '+sq(UA)+' -H '+sq('Accept: text/html,application/xhtml+xml,application/json,*/*;q=0.8')+
-  ' --connect-timeout 2 --max-time 5 --retry 0 --max-filesize 524288 --output '+sq(TMP+'/'+id+'.body')+
-  ' --write-out '+sq('%{http_code} %{time_total}')+' '+sq(job.url)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
+  ' --head --connect-timeout 3 --max-time 5 --retry 0 --output /dev/null'+
+  ' --write-out '+sq(PW_FMT)+' '+sq(job.url)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
 }
 
 function cn_exit_cmd(p){
@@ -6832,20 +6857,27 @@ function cn_exit_cmd(p){
  let proxyArg=(p.direct&&p.has_cn_dns_rule)?(' --proxy '+sq(p.direct)+' --noproxy '+sq('')):(' --proxy '+sq('')+' --noproxy '+sq('*'));
  return 'curl -q --silent'+proxyArg+resolve1+' --proto '+sq('=https')+' -A '+sq(UA)+
   ' --connect-timeout 2 --max-time 4 --output '+sq(TMP+'/'+id+'.body')+
-  ' --write-out '+sq('%{http_code} %{time_total}')+' '+sq(CN_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; ' +
+  ' --write-out '+sq(PW_FMT)+' '+sq(CN_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; ' +
   'if [ "$rc" != "0" ] || [ ! -s '+sq(TMP+'/'+id+'.body')+' ]; then ' +
   'curl -q --silent'+proxyArg+resolve2+' --proto '+sq('=https')+' -A '+sq(UA)+
   ' --connect-timeout 2 --max-time 4 --output '+sq(TMP+'/'+id+'.body')+
-  ' --write-out '+sq('%{http_code} %{time_total}')+' '+sq(CN_EXIT_FALLBACK)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; '+
+  ' --write-out '+sq(PW_FMT)+' '+sq(CN_EXIT_FALLBACK)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; '+
   'printf " %s\\n" "$rc" >>'+sq(TMP+'/'+id+'.meta');
 }
 
 function proxy_exit_cmd(p){
  let id='exit-proxy';
- if(!p.proxy)return 'printf "000 0 1\\n" >'+sq(TMP+'/'+id+'.meta');
+ if(!p.proxy)return 'printf "000 0 0 1\\n" >'+sq(TMP+'/'+id+'.meta');
  return 'curl -q --silent --proxy '+sq(p.proxy)+' --noproxy '+sq('')+' --proto '+sq('=https')+' -A '+sq(UA)+
   ' --connect-timeout 3 --max-time 6 --output '+sq(TMP+'/'+id+'.body')+
-  ' --write-out '+sq('%{http_code} %{time_total}')+' '+sq(PROXY_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
+  ' --write-out '+sq(PW_FMT)+' '+sq(PROXY_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
+}
+
+function fg_real_cmd(p,job){
+ let id='fr_'+job.id;
+ return 'curl -q --silent --head --proxy '+sq(p.mixed)+' --noproxy '+sq('')+' --proto '+sq('=https')+' -A '+sq(UA)+
+  ' --connect-timeout 4 --max-time 7 --output /dev/null'+
+  ' --write-out '+sq(PW_FMT)+' '+sq(job.url)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
 }
 
 function clash_delay_cmd(h,job,authConf){
@@ -6858,25 +6890,20 @@ function clash_delay_cmd(h,job,authConf){
 }
 
 function parse_cn_job(job){
- let m=match(trim(readfile(TMP+'/'+job.id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9]+)$/);
- unlink(TMP+'/'+job.id+'.meta');unlink(TMP+'/'+job.id+'.body');
- let code=m?int(m[1]):0,rc=m?int(m[3]):-1;
- let pass=!!m&&rc==0&&code>=200&&code<400;
+ let r=pw_meta(job.id);
  return {
-  id:job.id,name:job.name,url:job.url,status:code,rc:rc,checked:time(),
+  id:job.id,name:job.name,url:job.url,status:r.code,rc:r.rc,checked:time(),
   group:'国内直连',outbound:'direct-out',
-  ms:m&&code>0?int(+m[2]*1000):null,
-  state:pass?'pass':rc==28?'timeout':code==403||code==451?'restricted':code>0?'http':'failed',
-  reason:pass?'国内直连 DNS + WAN 实测可达 (HTTP '+code+')':rc==28?'直连超时':code>0?'HTTP '+code:'直连连接失败'
+  ms:r.ms,hs:r.hs,
+  state:r.ok?'pass':r.rc==28?'timeout':'failed',
+  reason:r.ok?('国内直连可达 (HTTP '+r.code+') · 请求往返 '+r.ms+' ms · 首次握手 '+r.hs+' ms'):('直连失败：'+pw_rc_text(r.rc))
  };
 }
 
 function parse_cn_exit(){
  let id='exit-direct';
- let m=match(trim(readfile(TMP+'/'+id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9]+)$/);
  let body=trim(readfile(TMP+'/'+id+'.body')||'');
- unlink(TMP+'/'+id+'.meta');unlink(TMP+'/'+id+'.body');
- let code=m?int(m[1]):0,rc=m?int(m[3]):-1,ms=m&&code>0?int(+m[2]*1000):null;
+ let t=pw_meta(id),code=t.code,rc=t.rc,ms=t.ms;
  let ip=null,colo='直连';
  let j=hp_json(body);
  if(type(j)=='object'&&valid_ip(j.ip)){
@@ -6894,16 +6921,15 @@ function parse_cn_exit(){
   id:id,name:'国内直连出口',url:CN_EXIT_URL,status:code,rc:rc,checked:time(),
   ip:ip,loc:ip?'CN':null,colo:ip?colo:null,ms:pass?ms:null,
   state:pass?'pass':rc==28?'timeout':'failed',
-  reason:pass?('国内直连公网出口 ('+colo+')'):'国内出口回显超时或不可达'
+  hs:pass?t.hs:null,
+  reason:pass?('国内直连公网出口 ('+colo+') · 请求往返 '+ms+' ms · 首次握手 '+t.hs+' ms'):('国内出口回显失败：'+pw_rc_text(rc))
  };
 }
 
 function parse_proxy_exit(){
  let id='exit-proxy';
- let m=match(trim(readfile(TMP+'/'+id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9]+)$/);
  let body=readfile(TMP+'/'+id+'.body')||'';
- unlink(TMP+'/'+id+'.meta');unlink(TMP+'/'+id+'.body');
- let code=m?int(m[1]):0,rc=m?int(m[3]):-1,ms=m&&code>0?int(+m[2]*1000):null;
+ let t=pw_meta(id),code=t.code,rc=t.rc,ms=t.ms;
  let ipm=match(body,/(^|\n)ip=([^\r\n]+)/),ip=ipm?trim(ipm[2]):null;
  let lm=match(body,/(^|\n)loc=([A-Z]{2})(\r|\n|$)/),cm=match(body,/(^|\n)colo=([A-Z]{3,4})(\r|\n|$)/);
  let okIp=valid_ip(ip)?ip:null;
@@ -6912,11 +6938,12 @@ function parse_proxy_exit(){
   id:id,name:'当前节点出口',url:PROXY_EXIT_URL,status:code,rc:rc,checked:time(),
   ip:okIp,loc:okIp&&lm?lm[2]:null,colo:okIp&&cm?cm[2]:null,ms:pass?ms:null,
   state:pass?'pass':rc==28?'timeout':'failed',
-  reason:pass?'经主代理出站实测 Cloudflare trace 出口 IP':'代理出口回显超时或连接失败'
+  hs:pass?t.hs:null,
+  reason:pass?('经主代理出站实测出口 IP · 请求往返 '+ms+' ms · 首次握手（含经节点建链）'+t.hs+' ms'):('代理出口回显失败：'+pw_rc_text(rc))
  };
 }
 
-function parse_fg_job(job,pxAfter){
+function parse_fg_job(job,pxAfter,real){
  let id='fg_'+job.id;
  let m=match(trim(readfile(TMP+'/'+id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9]+)$/);
  let raw=readfile(TMP+'/'+id+'.body')||'';
@@ -6929,7 +6956,7 @@ function parse_fg_job(job,pxAfter){
  if(pxAfter&&pxAfter[job.outbound]&&type(pxAfter[job.outbound].now)=='string'&&length(pxAfter[job.outbound].now))
   via=pxAfter[job.outbound].now;
  let viaNote=(via&&via!=job.outbound)?(' → '+via):'';
- return {
+ let out={
   id:job.id,name:job.name,url:job.url,
   status:pass?200:code,rc:rc,checked:time(),
   ms:pass?delay:null,
@@ -6939,6 +6966,18 @@ function parse_fg_job(job,pxAfter){
   state:pass?'pass':(code==504||rc==28||index(lc(errMsg),'timeout')>=0)?'timeout':'failed',
   reason:pass?('专用组 ['+job.badge+']'+viaNote+' 真连接延迟 '+delay+' ms'):('专用组 ['+job.badge+']'+viaNote+' 失败'+(length(errMsg)?'：'+errMsg:''))
  };
+ if(!real)return out;
+ /* 以实际分流为准（经本机 mixed 入站，和局域网设备走同一套分流规则）；核心 Clash API 专用组延迟只在失败时补测、用来给出原因 */
+ if(real.ok){
+  out.state='pass';out.ms=real.ms;out.hs=real.hs;out.status=real.code;out.rc=0;
+  out.reason='实际分流可达 (HTTP '+real.code+') · 请求往返 '+real.ms+' ms · 首次握手（含经节点建链）'+real.hs+' ms · 专用组 ['+job.badge+']'+viaNote;
+ }else{
+  out.ms=null;out.status=real.code;out.rc=real.rc;
+  out.state=(real.rc==28)?'timeout':'failed';
+  out.reason='实际分流失败：'+pw_rc_text(real.rc)+' · 专用组 ['+job.badge+']'+viaNote+
+   (pass?(' 核心延迟测试却通过 '+delay+' ms（节点本身通，但这个网站经它打不开：常见于 CF Workers 类节点访问 Cloudflare 托管的网站，需要节点配 PROXYIP）'):(' 核心延迟也失败'+(length(errMsg)?'：'+errMsg:'')));
+ }
+ return out;
 }
 
 function hp_identity(ctx){return ctx.config_id+'|'+ctx.final_tag;}
@@ -6958,6 +6997,7 @@ function read_status(){
   }
  }
  j.node=hp_public(ctx);
+ j.dash=(load.h&&load.h.dash)?load.h.dash:null;
  delete j.node_key;
  j.now=time();
  j.ready=p.ok&&ctx.ok;
@@ -7011,8 +7051,9 @@ function run_batch(){
    let tgt=ctx.targets[t[0]]||{tag:ctx.final_tag,badge:'主节点',active:ctx.active_tag};
    let j={id:t[0],name:t[1],url:t[2],outbound:tgt.tag,badge:tgt.badge,active:tgt.active};
    push(fgJobs,j);
-   unlink(TMP+'/fg_'+j.id+'.body');unlink(TMP+'/fg_'+j.id+'.meta');
-   push(script,'( '+clash_delay_cmd(h,j,authConf)+' ) & PIDS="$PIDS $!"');
+   unlink(TMP+'/fg_'+j.id+'.body');unlink(TMP+'/fg_'+j.id+'.meta');unlink(TMP+'/fr_'+j.id+'.meta');
+   if(p.mixed)push(script,'( '+fg_real_cmd(p,j)+' ) & PIDS="$PIDS $!"');
+   else push(script,'( '+clash_delay_cmd(h,j,authConf)+' ) & PIDS="$PIDS $!"');
   }
   unlink(TMP+'/exit-proxy.body');unlink(TMP+'/exit-proxy.meta');
   push(script,'( '+proxy_exit_cmd(p)+' ) & PIDS="$PIDS $!"');
@@ -7021,6 +7062,16 @@ function run_batch(){
  writefile(TMP+'/batch.sh',join('\n',script)+'\n');
  system('sh '+sq(TMP+'/batch.sh'),12000);
  unlink(TMP+'/batch.sh');
+ /* 第二轮：实际分流失败的站点，再用核心 Clash API 对它的专用组测一次拿到具体报错（成功的不重复测，省 CPU） */
+ if(ctx.ok&&p.mixed){
+  let s2=['#!/bin/sh','umask 077'],n2=0;
+  for(let j in fgJobs){
+   let rm=match(trim(readfile(TMP+'/fr_'+j.id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9.]+) ([0-9]+)$/);
+   if(rm&&int(rm[4])==0&&int(rm[1])>=200&&int(rm[1])<600)continue;
+   push(s2,'( '+clash_delay_cmd(h,j,authConf)+' ) &');n2++;
+  }
+  if(n2){push(s2,'wait');writefile(TMP+'/batch2.sh',join('\n',s2)+'\n');system('sh '+sq(TMP+'/batch2.sh'),9000);unlink(TMP+'/batch2.sh');}
+ }
  if(authConf)unlink(authConf);
 
  let pxAfter=null;
@@ -7033,7 +7084,7 @@ function run_batch(){
  let directRows=map(cnJobs,(j)=>with_history(parse_cn_job(j),prev.direct));
  let exDirect=with_history(parse_cn_exit(),prev.exits);
  let fgRows=ctx.ok
-  ? map(fgJobs,(j)=>with_history(parse_fg_job(j,pxAfter),reuse?prev.proxy:[]))
+  ? map(fgJobs,(j)=>with_history(parse_fg_job(j,pxAfter,p.mixed?pw_meta('fr_'+j.id):null),reuse?prev.proxy:[]))
   : empty_rows(FG,ctx.reason,null);
  let exProxy=ctx.ok
   ? with_history(parse_proxy_exit(),reuse?prev.exits:[])
@@ -7174,7 +7225,7 @@ function attach(root){
  if(!root||root.querySelector('.hp-netq'))return;
  if(!document.getElementById('hp-netq-css')){const style=el('style');style.id='hp-netq-css';style.textContent=CSS+CSS2;document.head.appendChild(style);}
  const box=el('section','hp-netq');box.setAttribute('aria-label','HomeProxy 实时网络质量检测');
- const head=el('div','hp-netq-head'),title=el('h3','','网络质量 · 国内直连 / 专用分流组实时真连接'),start=el('button','','立即全量测速'),dash=el('a','hp-netq-btn','内置分组面板 (:9096)'),label=el('label'),auto=el('input');
+ const head=el('div','hp-netq-head'),title=el('h3','','网络质量 · 国内直连 / 专用分流组实时真连接'),start=el('button','','立即全量测速'),dash=el('a','hp-netq-btn','分组面板 (:9096)'),label=el('label'),auto=el('input');
  auto.type='checkbox';start.type='button';dash.target='_blank';dash.rel='noopener noreferrer';
  dash.href='http://'+(window.location.hostname||'10.0.0.1')+':9096/dashboard/#/groups';
  try{auto.checked=localStorage.getItem('hp_netq_auto_v2')==='1';}catch(e){}
@@ -7185,7 +7236,7 @@ function attach(root){
  const details=el('details'),detailTitle=el('summary','','检测详情 / 专用分流组映射与口径'),detail=el('pre','hp-netq-detail');
  const note=el('p','hp-netq-note','国内 4 站与国内直连出口强制走大陆 DNS（china-dns / 223.5.5.5）+ WAN 直连，绝不经过代理核心解析；海外 6 站全部并发调用内置 sing-box 核心 Clash API（/proxies/<专用组>/delay），自动匹配您在分流规则中配置的「油管视频 / 代码托管 / AI 服务 / 奈飞与CF网络」等独立负载均衡组、独立测速组、OpenVPN 链式落地或主节点，一次实时测完 10 站 + 两路出口 IP。');
  details.append(detailTitle,detail,note);
- box.append(head,feedback,path,exits,summary,el('div','hp-netq-group','国内四站 · 强制大陆 DNS + WAN 直连'),cn,el('div','hp-netq-group','海外六站 · 自动对应各自专用分流组经核心 Clash API 并发真连接实测'),fg,details);
+ box.append(head,feedback,path,exits,summary,el('div','hp-netq-group','国内四站 · 强制大陆 DNS + WAN 直连'),cn,el('div','hp-netq-group','海外六站 · 和局域网设备走同一套分流规则实测（失败时再用核心 Clash API 测它的专用组找原因）'),fg,details);
  const anchor=root.querySelector('#service_status');if(anchor)anchor.after(box);else root.prepend(box);
  let data={},selected='',lastSig='',reading=false,pending=false,lastStart=0,autoBooted=false;
  function siteCard(r,isOverseas){
@@ -7221,7 +7272,10 @@ function attach(root){
   start.disabled=pending||!!data.running;
   start.textContent=(pending||data.running)?'正在全量实测…':'立即全量测速';
   const node=data.node||{};
-  if(node.port)dash.href='http://'+(window.location.hostname||'10.0.0.1')+':'+node.port+'/dashboard/#/groups';
+  /* 面板端口 = 核心 api 服务端口（默认 9096）。node.port 是只听本机的 Clash API（面板端口 +1），局域网打不开，不能当面板地址 */
+  const dsh=data.dash||{},dport=dsh.port||9096;dash.href='http://'+(window.location.hostname||'10.0.0.1')+':'+dport+'/dashboard/#/groups';
+  if(data.dash&&(!dsh.lan||!dsh.ui)){dash.textContent='分组面板未开放';dash.title='核心的面板服务现在只听本机：路由器上没有面板文件 /etc/homeproxy/dashboard/index.html。到「HomeProxy → 客户端设置 → 面板」下载/更新面板并重启 HomeProxy 后，用 :'+dport+' 打开（:'+(dport+1)+' 是只给本机用的 Clash API，局域网本来就打不开）';}
+  else{dash.textContent='分组面板 (:'+dport+')';dash.title='新标签页打开核心自带的分组面板';}
   const s=JSON.stringify([data.direct,data.proxy,data.exits,node,data.summary,data.ready,data.reason,data.running,pending,(data.direct||[]).concat(data.proxy||[],data.exits||[]).map(r=>!!r.checked&&data.now-r.checked>540)]);
   if(s===lastSig)return;lastSig=s;
   path.textContent=node.ok?'全局默认出站：'+node.tag+(node.server&&node.server!=='动态分组调度'?' · 服务器 '+node.server+(node.port_num?':'+node.port_num:''):'')+' · 协议 '+node.protocol:'代理核心状态：'+(node.reason||'等待读取');
