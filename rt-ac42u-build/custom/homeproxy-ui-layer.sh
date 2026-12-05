@@ -6560,9 +6560,14 @@ function parse_hp_uci(){
  let raw=readfile('/etc/config/homeproxy')||'';
  let rules=[],nodeLabels={},cur=null;
  for(let line in split(raw,'\n')){
-  let s=trim(line);
+  let s=trim(replace(line,'\t',' '));
   if(!length(s)||substr(s,0,1)=='#')continue;
-  let cm=match(s,/^config\s+([A-Za-z0-9_]+)(?:\s+['"]?([^'"\s]+)['"]?)?/);
+  let cm=null;
+  if(substr(s,0,7)=='config '){
+   let rest=trim(substr(s,7)),sp=index(rest,' '),nm=sp<0?'':trim(substr(rest,sp+1));
+   if(length(nm)>1&&(substr(nm,0,1)=="'"||substr(nm,0,1)=='"'))nm=substr(nm,1,length(nm)-2);
+   cm=[null,sp<0?rest:substr(rest,0,sp),nm];
+  }
   if(cm){
    if(cur){
     if(cur._type=='app_rule')push(rules,cur);
@@ -6572,7 +6577,11 @@ function parse_hp_uci(){
    continue;
   }
   if(!cur)continue;
-  let om=match(s,/^(option|list)\s+([A-Za-z0-9_]+)\s+(.*)$/);
+  let om=null,kind=substr(s,0,7)=='option '?'option':substr(s,0,5)=='list '?'list':null;
+  if(kind){
+   let rest=trim(substr(s,length(kind)+1)),sp=index(rest,' ');
+   if(sp>0)om=[null,kind,substr(rest,0,sp),trim(substr(rest,sp+1))];
+  }
   if(!om)continue;
   let val=trim(om[3]);
   if((substr(val,0,1)=="'"&&substr(val,-1)=="'")||(substr(val,0,1)=='"'&&substr(val,-1)=='"'))
@@ -6625,21 +6634,22 @@ function resolve_rule_outbound(r,px,cfg,nodeLabels){
  return null;
 }
 
+function has_any(hay,list){for(let k in list)if(index(hay,k)>=0)return true;return false;}
 function site_matches_rule(siteId,r){
  let src=lc(r.source||'');
  let hay=lc(join(' ',[r.source||'',r.custom_service_name||'',r.custom_ruleset_url||'',r.domain||'',r.domain_suffix||'',r.domain_keyword||'']));
  if(siteId=='youtube')
-  return src=='youtube'||!!match(hay,/(youtube|googlevideo|ytimg|油管|视频流媒|国外视频)/);
+  return src=='youtube'||has_any(hay,['youtube','googlevideo','ytimg','油管','视频流媒','国外视频']);
  if(siteId=='google')
-  return src=='google'||!!match(hay,/(geosite-google|\/google\.srs|\bgoogle\b|gstatic|googleapis|谷歌)/);
+  return src=='google'||has_any(hay,['geosite-google','/google.srs','google','gstatic','googleapis','谷歌']);
  if(siteId=='github')
-  return src=='github'||!!match(hay,/(github|gitlab|代码托管|开发者)/);
+  return src=='github'||has_any(hay,['github','gitlab','代码托管','开发者']);
  if(siteId=='chatgpt')
-  return src=='ai_noncn'||!!match(hay,/(ai_noncn|category-ai|openai|chatgpt|ai\s*服务|ai服务|\bai\b|人工智能)/);
+  return src=='ai_noncn'||has_any(hay,['ai_noncn','category-ai','openai','chatgpt','ai服务','ai 服务','人工智能']);
  if(siteId=='claude')
-  return src=='ai_noncn'||!!match(hay,/(ai_noncn|category-ai|anthropic|claude|ai\s*服务|ai服务|\bai\b|人工智能)/);
+  return src=='ai_noncn'||has_any(hay,['ai_noncn','category-ai','anthropic','claude','ai服务','ai 服务','人工智能']);
  if(siteId=='cloudflare')
-  return src=='cloudflare'||!!match(hay,/(cloudflare|cf网络|奈飞与cf|\bcf\b)/);
+  return src=='cloudflare'||has_any(hay,['cloudflare','cf网络','奈飞与cf']);
  return false;
 }
 
@@ -7042,8 +7052,11 @@ function run_batch(){
 }
 
 let cmd=ARGV[0];
-if(cmd=='run')run_batch();
-else if(cmd=='status')print(sprintf('%J',read_status())+'\n');
+if(cmd=='run'){try{run_batch();}catch(e){writefile(TMP+'/last-error.txt',''+e);print('测速后端异常：'+e+'\n');}}
+else if(cmd=='status'){
+ try{print(sprintf('%J',read_status())+'\n');}
+ catch(e){print(sprintf('%J',{schema:1,now:time(),ready:false,reason:'后端异常：'+substr(''+e,0,160),node:{ok:false,reason:'后端异常：'+substr(''+e,0,160)},direct:[],proxy:[],exits:[]})+'\n');}
+}
 else exit(2);
 __HP_NETQ_NETQ_UC__
   cat > "$WORK/hp-netq.sh" <<'__HP_NETQ_NETQ_SH__'
