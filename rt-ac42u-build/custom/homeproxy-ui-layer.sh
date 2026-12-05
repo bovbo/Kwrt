@@ -2444,13 +2444,8 @@ __HP_PAYLOAD_IPV4_DOMAIN_DNS_INSERT_TXT__
   cat > "$WORK/ipv4-domain-route-insert.txt" <<'__HP_PAYLOAD_IPV4_DOMAIN_ROUTE_INSERT_TXT__'
 
   if (!isEmpty(main_node)) {
-    /* HP ipv4-only route rules: proxy list takes precedence over direct list. */
-    if (length(proxy_ipv4_domain_list))
-      push(config.route.rules, {
-        rule_set: 'proxy-ipv4-domain',
-        action: 'route',
-        outbound: main_out_tag
-      });
+    /* HP ipv4-only route rules v2: only the direct list goes first (same place as the upstream direct list).
+       The proxy list is added after the per-service rules, so 「分流规则」 (AI / GitHub / ...) keep their own groups. */
     if (length(direct_ipv4_domain_list))
       push(config.route.rules, {
         rule_set: 'direct-ipv4-domain',
@@ -2459,6 +2454,17 @@ __HP_PAYLOAD_IPV4_DOMAIN_DNS_INSERT_TXT__
       });
   }
 __HP_PAYLOAD_IPV4_DOMAIN_ROUTE_INSERT_TXT__
+  cat > "$WORK/ipv4-domain-proxy-route-insert.txt" <<'__HP_PAYLOAD_IPV4_DOMAIN_PROXY_ROUTE_INSERT_TXT__'
+	/* HP ipv4-only proxy route: after the per-service rules and before the China split,
+	   the same place as the upstream proxy list (a per-service rule always wins). */
+	if (length(proxy_ipv4_domain_list))
+		push(config.route.rules, {
+			rule_set: 'proxy-ipv4-domain',
+			action: 'route',
+			outbound: main_out_tag
+		});
+
+__HP_PAYLOAD_IPV4_DOMAIN_PROXY_ROUTE_INSERT_TXT__
   cat > "$WORK/ipv4-domain-rulesets-insert.txt" <<'__HP_PAYLOAD_IPV4_DOMAIN_RULESETS_INSERT_TXT__'
 
   /* HP ipv4-only route sets */
@@ -2563,6 +2569,39 @@ insert_before_file() {
 # END_MARK (or, for old blocks without an end marker, the next line exactly equal to LEGACY_END_LINE)
 # with SNIPPET's own START_MARK..END_MARK lines. No change when already identical.
 # Returns 0 = updated/identical, 1 = block not found / broken.
+# 旧版把「代理_仅IPv4域名」的路由规则插在所有分流规则前面（抢走 AI / GitHub 等分流规则的流量）：整块删掉，之后按新位置重插
+hp_ipv4_route_migrate() {
+  file="$1"; tmp="$WORK/ipv4-migrate.$$"
+  grep -Fq 'HP ipv4-only route rules: proxy list takes precedence' "$file" || return 0
+  awk '
+    { L[NR] = $0 }
+    END {
+      c = 0
+      for (i = 1; i <= NR; i++) if (index(L[i], "HP ipv4-only route rules: proxy list takes precedence")) { c = i; break }
+      s = c - 1; t = L[s]; gsub(/^[ \t]+|[ \t]+$/, "", t)
+      if (s < 1 || t != "if (!isEmpty(main_node)) {") exit 61
+      match(L[s], /^[ \t]*/); ind = substr(L[s], 1, RLENGTH)
+      e = 0
+      for (i = c + 1; i <= NR; i++) if (L[i] == ind "}") { e = i; break }
+      if (!e) exit 62
+      if (s > 1 && L[s - 1] == "") s--
+      for (i = 1; i <= NR; i++) if (i < s || i > e) print L[i]
+    }' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
+  cat "$tmp" > "$file"; rm -f "$tmp"
+  say '已修正：「代理_仅IPv4域名」不再抢在分流规则前面（AI / GitHub 等走回各自分组）'
+}
+
+# 在 MARK 行之后、第一个包含 ANCHOR 的行之前插入片段
+insert_before_after_mark() {
+  file="$1"; mark="$2"; anchor="$3"; snippet="$4"; tmp="$WORK/insert-bam.$$"
+  awk -v mark="$mark" -v anchor="$anchor" -v snippet="$snippet" '
+    !seen && index($0, mark) { seen = 1; print; next }
+    seen && !done && index($0, anchor) { while ((getline line < snippet) > 0) print line; close(snippet); done = 1 }
+    { print }
+    END { if (!done) exit 48 }' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
+  cat "$tmp" > "$file"; rm -f "$tmp"
+}
+
 hp_sync_block() {
   file="$1"; smark="$2"; emark="$3"; snippet="$4"; legacy="${5:-}"; tmp="$WORK/sync-block.$$"; want="$WORK/sync-want.$$"; have="$WORK/sync-have.$$"
   awk -v s="$smark" -v e="$emark" 'index($0, s) { f = 1 } f { print } f && index($0, e) { exit }' "$snippet" > "$want"
@@ -6034,8 +6073,12 @@ install() {
   if ! grep -Fq 'HP ipv4-only route sets' "$WORK/generate_client.uc"; then
     insert_before_file "$WORK/generate_client.uc" '/* Application based routing rules */' "$WORK/ipv4-domain-rulesets-insert.txt" || fail '生成器 IPv4-only route-set 插入失败'
   fi
-  if ! grep -Fq 'HP ipv4-only route rules' "$WORK/generate_client.uc"; then
+  hp_ipv4_route_migrate "$WORK/generate_client.uc" || fail '生成器旧版 IPv4-only 路由规则迁移失败'
+  if ! grep -Fq 'HP ipv4-only route rules v2' "$WORK/generate_client.uc"; then
     insert_after_file "$WORK/generate_client.uc" '/* Routing rules */' "$WORK/ipv4-domain-route-insert.txt" || fail '生成器 IPv4-only 路由规则插入失败'
+  fi
+  if ! grep -Fq 'HP ipv4-only proxy route' "$WORK/generate_client.uc"; then
+    insert_before_after_mark "$WORK/generate_client.uc" '/* Application based routing rules */' "if (routing_mode === 'bypass_mainland_china') {" "$WORK/ipv4-domain-proxy-route-insert.txt" || fail '生成器 IPv4-only 代理规则（分流规则之后）插入失败'
   fi
 
   if grep -Fq "const main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));" "$WORK/generate_client.uc"; then
@@ -6250,6 +6293,7 @@ start() {
      grep -Fq 'HP_CHAIN_DETOUR end' "$S/generate_client.uc" 2>/dev/null &&
      grep -Fq 'const hp_chain_meta = {};' "$S/generate_client.uc" 2>/dev/null &&
      grep -Fq 'HP_NETQ_PATH end' "$S/generate_client.uc" 2>/dev/null &&
+     grep -Fq 'HP ipv4-only proxy route' "$S/generate_client.uc" 2>/dev/null &&
      [ -e /www/luci-static/resources/homeproxy-fastdeps.js ] &&
      grep -Fql 'start_subscription_update.sh' /usr/share/rpcd/acl.d/*.json 2>/dev/null; then
     echo "界面层已就绪，跳过重装（不重启 rpcd）" >/tmp/homeproxy-ui-layer.boot.log
