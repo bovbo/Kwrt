@@ -2681,6 +2681,18 @@ insert_before_after_mark() {
 
 hp_sync_block() {
   file="$1"; smark="$2"; emark="$3"; snippet="$4"; legacy="${5:-}"; tmp="$WORK/sync-block.$$"; want="$WORK/sync-want.$$"; have="$WORK/sync-have.$$"
+  # HP_SYNC_FIX：旧块里已经有结束标记时，绝不能按“第一行 }”当旧块结尾（旧块中间的函数也以 } 收尾，
+  # 会只替换前半截，后半截残留 → 生成器引用已删除的函数，例如 hp_rs_has_app 未声明）。
+  if [ -n "$legacy" ] && [ "$(grep -cF "$emark" "$file" 2>/dev/null)" -ge 1 ]; then legacy=''; fi
+  # 修复以前留下的残块：起始标记 1 个、结束标记 ≥2 个 → 第一个结束标记之后到最后一个结束标记（含）都是残留，删掉。
+  if [ "$(grep -cF "$smark" "$file" 2>/dev/null)" = 1 ] && [ "$(grep -cF "$emark" "$file" 2>/dev/null)" -ge 2 ]; then
+    awk -v s="$smark" -v e="$emark" -v n="$(grep -cF "$emark" "$file")" '
+      index($0, s) { seen = 1 }
+      seen && index($0, e) { k++; if (k == 1) { print; drop = 1; next } if (k == n) { drop = 0; next } }
+      !drop { print }' "$file" > "$tmp" && cat "$tmp" > "$file"
+    rm -f "$tmp"
+    say "已清理残留的半截旧代码块：$(basename "$file") ← ${smark}"
+  fi
   awk -v s="$smark" -v e="$emark" 'index($0, s) { f = 1 } f { print } f && index($0, e) { exit }' "$snippet" > "$want"
   grep -Fq "$emark" "$want" || { rm -f "$want"; return 1; }
   # 旧块没有结束标记时以 LEGACY_END_LINE 收尾；紧跟其后的结束标记行一并算进旧块（避免重复）
@@ -5899,6 +5911,9 @@ const CLEAN = !(opt('clean', SMART ? '1' : '0') in [ '0', 'false', 'no', 'off' ]
 const MIN_SPEED = clamp_int(opt('minspeed', '1'), 0, 1000, 1);
 const SORT = (opt('sort', 'clean') in [ 'clean', 'speed', 'ping', 'score' ]) ? opt('sort', 'clean') : 'clean';
 const FRONT_N = clamp_int(opt('fn', '8'), 1, 16, 8);
+/* 前置总数上限：不管填多少个前置订阅，最终只放这么多个前置节点（轮流从各订阅取），内存不会随订阅数增长 */
+const FRONT_TOTAL = clamp_int(opt('ft', '16'), 1, 16, 16);
+const MAX_SOURCES = 20;
 const FETCH = (opt('fetch', 'auto') in [ 'auto', 'proxy', 'direct' ]) ? opt('fetch', 'auto') : 'auto';
 const VG_BASE = replace(opt('vg', DEF_VG), /\/+$/, '');
 const MIXED = uci ? (uci.get('homeproxy', 'infra', 'mixed_port') || '5330') : '5330';
@@ -5963,9 +5978,122 @@ function front_url_variant(u) {
 	return v;
 }
 
+/* ---- 分享链接（edgetunnel / CFnew 等默认给 base64 链接列表）→ sing-box 出站 ---- */
+function qs_parse(q) {
+	let o = {};
+	for (let kv in split(q || '', '&')) {
+		if (!length(kv)) continue;
+		const j = index(kv, '=');
+		o[lc(unesc(j < 0 ? kv : substr(kv, 0, j)))] = unesc(j < 0 ? '' : substr(kv, j + 1));
+	}
+	return o;
+}
+function b64any(s) {
+	s = replace(replace(trim(s || ''), /-/g, '+'), /_/g, '/');
+	s = replace(s, /[^A-Za-z0-9+\/=]/g, '');
+	while (length(s) % 4) s += '=';
+	let r = null;
+	try { r = b64dec(s); } catch (e) { r = null; }
+	return r;
+}
+function ws_path(o, path) {
+	path = path || '/';
+	/* edgetunnel 风格 /?ed=2560 → sing-box 早期数据 */
+	const m = match(path, /^(.*)[?&]ed=([0-9]+)(.*)$/);
+	if (m) {
+		o.transport.max_early_data = int(m[2]);
+		o.transport.early_data_header_name = 'Sec-WebSocket-Protocol';
+		path = m[1] + m[3];
+		path = replace(path, /\?$/, '');
+		if (!length(path)) path = '/';
+	}
+	o.transport.path = path;
+}
+function apply_stream(o, p, host_default) {
+	const net = lc(p.type || p.net || 'tcp');
+	const sec = lc(p.security || p.tls || '');
+	const host = p.host || '';
+	if (net === 'ws') {
+		o.transport = { type: 'ws' };
+		ws_path(o, p.path);
+		if (length(host)) o.transport.headers = { Host: host };
+	} else if (net === 'grpc') {
+		o.transport = { type: 'grpc', service_name: p.servicename || p.path || '' };
+	} else if (net === 'httpupgrade') {
+		o.transport = { type: 'httpupgrade', path: p.path || '/' };
+		if (length(host)) o.transport.host = host;
+	} else if (net !== 'tcp' && net !== '' && net !== 'none')
+		return false; /* xhttp / kcp 等 sing-box 不支持的传输，跳过 */
+	if (sec === 'tls' || sec === 'reality') {
+		o.tls = { enabled: true, server_name: p.sni || p.peer || host || host_default };
+		if (p.allowinsecure in [ '1', 'true' ] || p.insecure in [ '1', 'true' ]) o.tls.insecure = true;
+		if (length(p.alpn)) o.tls.alpn = split(p.alpn, ',');
+		o.tls.utls = { enabled: true, fingerprint: length(p.fp) ? p.fp : 'chrome' };
+		if (sec === 'reality') {
+			if (!length(p.pbk)) return false;
+			o.tls.reality = { enabled: true, public_key: p.pbk, short_id: p.sid || '' };
+		}
+	}
+	return true;
+}
+function host_port(hp) {
+	let m = match(hp, /^\[([^\]]+)\]:([0-9]+)$/) || match(hp, /^([^:\/]+):([0-9]+)$/);
+	return m ? [ m[1], int(m[2]) ] : null;
+}
+function link_to_outbound(l) {
+	l = trim(l);
+	let m = match(l, /^(vless|trojan):\/\/([^@]+)@([^?#\/]+)\/?(\?[^#]*)?(#(.*))?$/i);
+	if (m) {
+		const hp = host_port(m[3]);
+		if (!hp) return null;
+		const p = qs_parse(substr(m[4] || '', 1));
+		const kind = lc(m[1]);
+		let o = { type: kind, tag: length(m[6]) ? trim(unesc(m[6])) : (hp[0] + ':' + hp[1]), server: hp[0], server_port: hp[1] };
+		if (kind === 'vless') {
+			o.uuid = unesc(m[2]);
+			if (length(p.flow)) o.flow = p.flow;
+		} else {
+			o.password = unesc(m[2]);
+			if (!length(p.security)) p.security = 'tls';
+		}
+		return apply_stream(o, p, hp[0]) ? o : null;
+	}
+	m = match(l, /^vmess:\/\/(.+)$/i);
+	if (m) {
+		let j = null;
+		try { j = json(b64any(m[1]) || ''); } catch (e) { j = null; }
+		if (type(j) !== 'object' || !length(j.add) || !j.port || !length(j.id)) return null;
+		let o = { type: 'vmess', tag: j.ps || (j.add + ':' + j.port), server: j.add, server_port: int(j.port), uuid: j.id,
+		          security: j.scy || 'auto', alter_id: int(j.aid || 0) };
+		const p = { type: j.net, security: (j.tls === 'tls') ? 'tls' : '', host: j.host, path: j.path, sni: j.sni, alpn: j.alpn, fp: j.fp,
+		            servicename: j.path, allowinsecure: '' + (j.allowInsecure ?? '') };
+		return apply_stream(o, p, j.add) ? o : null;
+	}
+	return null;
+}
+function parse_links(body) {
+	let text = body;
+	if (!match(text, /:\/\//)) text = b64any(text) || '';
+	let out = [];
+	for (let l in split(text, /\r\n|\r|\n/)) {
+		if (!match(l, /^(vless|vmess|trojan):\/\//i)) continue;
+		const o = link_to_outbound(l);
+		if (o && !match(o.tag || '', INFO_RE)) push(out, o);
+	}
+	return out;
+}
+
 function parse_front(path) {
-	const j = readjson(path);
-	if (type(j) !== 'object' || type(j.outbounds) !== 'array') return null;
+	const raw = fs.readfile(path);
+	if (!raw) return null;
+	let j = null;
+	if (match(raw, /^[ \t\r\n]*[{\[]/)) {
+		try { j = json(raw); } catch (e) { j = null; }
+	}
+	if (type(j) !== 'object' || type(j.outbounds) !== 'array') {
+		const l = (j === null && !match(raw, /^[ \t\r\n]*(proxies:|port:|mixed-port:|#)/)) ? parse_links(raw) : [];
+		return length(l) ? l : null;
+	}
 	let out = [];
 	for (let o in j.outbounds) {
 		if (type(o) !== 'object' || !FRONT_TYPES[o.type] || !length(o.server) || !o.server_port) continue;
@@ -5988,7 +6116,8 @@ function uniq_tag(base) {
 let per_front = [];
 fs.mkdir(TMP_DIR);
 fs.mkdir(CACHE_DIR);
-for (let i = 0; i < length(FRONT_SRC) && i < 6; i++) {
+const T0 = time();
+for (let i = 0; i < length(FRONT_SRC) && i < MAX_SOURCES; i++) {
 	let src = trim(FRONT_SRC[i]), name = '';
 	const bar = index(src, '|');
 	if (bar > 0 && !match(substr(src, 0, bar), /^https?:/)) { name = trim(substr(src, 0, bar)); src = trim(substr(src, bar + 1)); }
@@ -5999,8 +6128,16 @@ for (let i = 0; i < length(FRONT_SRC) && i < 6; i++) {
 	}
 	const tmp = TMP_DIR + '/front' + i + '.json';
 	let list = null;
-	for (let u in uniq([ front_url_variant(src), src ])) {
-		const how = fetch_to(u, UA_SINGBOX, tmp, 40);
+	/* 订阅很多时控制总耗时（HomeProxy 单次更新 420 秒超时），超时的直接用缓存 */
+	const tries = (time() - T0 > 200) ? [] : [
+		[ front_url_variant(src), UA_SINGBOX ], [ src, UA_SINGBOX ], [ src, 'v2rayN/6.45' ]
+	];
+	let tried = {};
+	for (let t in tries) {
+		const u = t[0];
+		if (tried[u + '|' + t[1]]) continue;
+		tried[u + '|' + t[1]] = 1;
+		const how = fetch_to(u, t[1], tmp, 25);
 		if (how) {
 			list = parse_front(tmp);
 			if (length(list)) { log(sprintf('前置 %s: %d 个节点 (%s)', name, length(list), how)); break; }
@@ -6022,10 +6159,10 @@ for (let i = 0; i < length(FRONT_SRC) && i < 6; i++) {
 	}
 	if (length(list)) push(per_front, { name: name, list: list });
 }
-/* 各前置轮流排：生成器只取前 16 个前置节点做测速，保证每个前置订阅都有份 */
+/* 各前置轮流排、总数不超过 FRONT_TOTAL：生成器只取前 16 个前置节点做测速，保证每个前置订阅都有份 */
 for (let k = 0; k < FRONT_N; k++)
 	for (let pf in per_front) {
-		if (k >= length(pf.list)) continue;
+		if (k >= length(pf.list) || length(front_tags) >= FRONT_TOTAL) continue;
 		let o = pf.list[k];
 		o.tag = uniq_tag(pf.name + ' ' + (o.tag || (o.server + ':' + o.server_port)));
 		push(front_outbounds, o);
@@ -6334,7 +6471,7 @@ let endpoints = [];
 			for (let e in endpoints) used[e.tag] = 1;
 			log(sprintf('VPNGate 列表下载失败，沿用上次的 %d 个落地节点', length(endpoints)));
 		} else
-			log('VPNGate 列表下载失败，且没有缓存');
+			log('VPNGate 列表下载失败，且没有缓存（boat worker 和 vpngate.net 在国内都要走代理：请确认 HomeProxy 正在运行、主节点可用，再点更新）');
 	}
 }
 
@@ -8221,6 +8358,11 @@ hp_netq_stage() {
     insert_before_file "$WORK/generate_client.uc" "system('mkdir -p ' + RUN_DIR);" "$WORK/hp-netq-generator.txt" || fail 'HomeProxy 专用入口生成器锚点不匹配'
   else
     hp_sync_block "$WORK/generate_client.uc" 'HP_NETQ_PATH_V1' 'HP_NETQ_PATH end' "$WORK/hp-netq-generator.txt" '}' || fail 'HomeProxy 专用入口生成器旧版代码块升级失败'
+  fi
+  # ucode -c 查不出“引用未声明的函数”，这里直接核对：块只能有一份，旧版 hp_rs_* 函数不能有残留调用
+  [ "$(grep -cF 'HP_NETQ_PATH end' "$WORK/generate_client.uc")" = 1 ] || fail 'HomeProxy 专用入口生成器代码块重复/残缺'
+  if grep -q 'hp_rs_has_app(r)' "$WORK/generate_client.uc" && ! grep -q '^function hp_rs_has_app' "$WORK/generate_client.uc"; then
+    fail 'HomeProxy 生成器残留旧版 hp_rs_has_app 调用'
   fi
   for f in hp-netq.sh hp-netq-worker.sh; do sh -n "$WORK/$f" || fail 'HomeProxy 检测脚本预检失败'; done
   if command -v ucode >/dev/null 2>&1; then
