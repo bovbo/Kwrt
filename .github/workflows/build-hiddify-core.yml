@@ -116,7 +116,7 @@ jobs:
           cp -r /tmp/hp/hiddify-core package/hiddify-core
           MK=package/hiddify-core/Makefile
 
-          SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_masque,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
+          SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_masque,with_openvpn,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
           case "${{ matrix.mode }}" in
             slim)           sed -i "s|^GO_PKG_TAGS:=.*|GO_PKG_TAGS:=$SLIM|" $MK ;;
             slim_tailscale) sed -i "s|^GO_PKG_TAGS:=.*|GO_PKG_TAGS:=$SLIM,with_tailscale|" $MK ;;

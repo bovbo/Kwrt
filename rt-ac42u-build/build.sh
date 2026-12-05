@@ -398,6 +398,23 @@ pack_hiddify_built() { # profile
     "$IPK_DIR/hiddify-core.conffiles" \
     "Hiddify Core (XiaoHaiSly package, $prof tags, GOARM=7)" 0
 
+  # 同时生成 UPX-LZMA 压缩版 IPK（Installed-Size 从 ~83MB 降至 ~19MB，避免 RT-AC42U 小闪存 opkg 报剩余容量不足）
+  local upx_bin="$WORKDIR/upx-4.2.4-amd64_linux/upx" upx_stage
+  if [ ! -x "$upx_bin" ]; then
+    log "下载 UPX 4.2.4 用于生成小闪存压缩版 IPK"
+    curl -fL --retry 5 -o "$WORKDIR/upx.tar.xz" "https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz"
+    tar -xJf "$WORKDIR/upx.tar.xz" -C "$WORKDIR"
+  fi
+  upx_stage="$(mktemp -d)"
+  cp -a "$root/." "$upx_stage/"
+  "$upx_bin" --lzma --best -q "$upx_stage/usr/bin/hiddify-core"
+  "$upx_bin" -t "$upx_stage/usr/bin/hiddify-core"
+  echo "hiddify-core ${prof}_upx：$(( $(stat -c %s "$upx_stage/usr/bin/hiddify-core") / 1048576 )) MB"
+  pack_ipk "$upx_stage" "$IPK_DIR/hiddify-core_${HIDDIFY_VERSION}-r${hc_rel}_${ARCH_PKG}_${prof}_upx.ipk" \
+    hiddify-core "${HIDDIFY_VERSION}-r${hc_rel}" "$ARCH_PKG" "$(cat "$IPK_DIR/hiddify-core.depends")" \
+    "$IPK_DIR/hiddify-core.conffiles" \
+    "Hiddify Core (XiaoHaiSly package, $prof tags, UPX-LZMA, GOARM=7)" 0
+  rm -rf "$upx_stage"
 }
 
 # 在 HomeProxy 的安装目录上运行你的一体化脚本（install），结果直接打进 luci-app-homeproxy IPK。
@@ -778,7 +795,7 @@ stage_verify() {
     echo "homeproxy=$HP_REPO@$HP_REF"
     echo "golang_feed=$PACKAGES_REPO@$PACKAGES_GOLANG_REF"
     echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
-    [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk（或 _full.ipk）传到路由器 /tmp，运行 opkg install /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
+    [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim_upx.ipk 传到路由器 /tmp，运行 opkg install --force-reinstall /tmp/hiddify-core_*_slim_upx.ipk && rm -f /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
     echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
     echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.6 sni-trace-v2)"
     echo "mcis_gz_sha256=$MCIS_GZ_SHA256 ($MCIS_VERSION)"
