@@ -2557,6 +2557,33 @@ insert_before_file() {
   rm -f "$tmp"
 }
 
+# HP_BLOCK_SYNC: upgrade an already-inserted marked block in place.
+# hp_sync_block FILE START_MARK END_MARK SNIPPET [LEGACY_END_LINE]
+# Replaces FILE's lines from the first line containing START_MARK through the next line containing
+# END_MARK (or, for old blocks without an end marker, the next line exactly equal to LEGACY_END_LINE)
+# with SNIPPET's own START_MARK..END_MARK lines. No change when already identical.
+# Returns 0 = updated/identical, 1 = block not found / broken.
+hp_sync_block() {
+  file="$1"; smark="$2"; emark="$3"; snippet="$4"; legacy="${5:-}"; tmp="$WORK/sync-block.$$"; want="$WORK/sync-want.$$"; have="$WORK/sync-have.$$"
+  awk -v s="$smark" -v e="$emark" 'index($0, s) { f = 1 } f { print } f && index($0, e) { exit }' "$snippet" > "$want"
+  grep -Fq "$emark" "$want" || { rm -f "$want"; return 1; }
+  # 旧块没有结束标记时以 LEGACY_END_LINE 收尾；紧跟其后的结束标记行一并算进旧块（避免重复）
+  awk -v s="$smark" -v e="$emark" -v l="$legacy" '
+    st == 3 { if (index($0, e)) print; st = 2; exit }
+    !st && index($0, s) { st = 1 }
+    st == 1 { print; if (index($0, e)) { st = 2; exit } else if (length(l) && $0 == l) st = 3 }
+    END { if (st != 2 && st != 3) exit 51 }' "$file" > "$have" || { rm -f "$want" "$have"; return 1; }
+  if cmp -s "$want" "$have"; then rm -f "$want" "$have"; return 0; fi
+  awk -v s="$smark" -v e="$emark" -v l="$legacy" -v snip="$want" '
+    st == 3 { st = 2; if (index($0, e)) next }
+    !st && index($0, s) { st = 1; while ((getline line < snip) > 0) print line; close(snip); next }
+    st == 1 { if (index($0, e)) st = 2; else if (length(l) && $0 == l) st = 3; next }
+    { print }
+    END { if (st != 2 && st != 3) exit 52 }' "$file" > "$tmp" || { rm -f "$tmp" "$want" "$have"; return 1; }
+  cat "$tmp" > "$file"; rm -f "$tmp" "$want" "$have"
+  say "已升级旧版代码块：$(basename "$file") ← ${smark}"
+}
+
 # Insert a statement immediately before a regex match on either minified or formatted LuCI JS.
 insert_before_regex() {
   file="$1"; pattern="$2"; statement="$3"; tmp="$WORK/regex.$$"
@@ -3259,6 +3286,10 @@ __HP_MASQUE_SHARE__
     mq_rep "$G" "if (main_node_cfg.type === 'wireguard') {" "if (main_node_cfg.type === 'wireguard' || main_node_cfg.type === 'masque') {" "if (hp_node_is_endpoint(main_node_cfg)) {" || fail 'MASQUE：主节点端点判断锚点不匹配'
     mq_rep "$G" "if (group_node.type === 'wireguard') {" "if (group_node.type === 'wireguard' || group_node.type === 'masque') {" "if (hp_node_is_endpoint(group_node)) {" || fail 'MASQUE：节点组端点判断锚点不匹配'
     mq_rep "$G" "if (cfg.type === 'wireguard')" "if (cfg.type === 'wireguard' || cfg.type === 'masque')" "if (hp_node_is_endpoint(cfg))" || fail 'MASQUE：分流节点端点判断锚点不匹配'
+  else
+    # HP_CHAIN_META_FIX：旧版 helper（没有 hp_chain_meta / OpenVPN 端点类型）只按标记跳过会留在原处，
+    # 新的 HP_CHAIN_DETOUR 引用 hp_chain_meta → ucode 严格模式 Reference error，客户端配置生成失败。
+    hp_sync_block "$G" 'HP MASQUE helper start' 'HP MASQUE helper end' "$WORK/masque-helper.uc" || fail 'MASQUE：旧版生成器 helper 升级失败（找不到结束标记）'
   fi
   if ! grep -Fq 'HP MASQUE subscription start' "$U"; then
     insert_before_file "$U" 'function parse_uri(uri) {' "$WORK/masque-subparse.uc" || fail 'MASQUE：订阅解析插入锚点不匹配'
@@ -3267,6 +3298,8 @@ __HP_MASQUE_SHARE__
     insert_before_file "$U" '/* SIP008 JSON entries need a marker understood by parse_uri(). */' "$WORK/masque-expand.txt" || fail 'MASQUE：订阅 JSON 展开锚点不匹配'
     replace_once "$U" "hp_core_value(config.hysteria_obfs_password)" "hp_core_value(config.hysteria_obfs_password), hp_core_value(config.masque_link), hp_core_value(config.masque_json)" || fail 'MASQUE：去重指纹锚点不匹配'
     replace_once "$U" "(vless|vmess|trojan|ss|shadowsocks|" "(masque|vless|vmess|trojan|ss|shadowsocks|" || fail 'MASQUE：订阅链接识别锚点不匹配'
+  else
+    hp_sync_block "$U" 'HP MASQUE subscription start' 'HP MASQUE subscription end' "$WORK/masque-subparse.uc" || fail 'MASQUE：旧版订阅解析升级失败（找不到结束标记）'
   fi
   if ! grep -Fq 'HP MASQUE options' "$N"; then
     if ! grep -Fq "o.value('masque'" "$N"; then
@@ -3276,6 +3309,10 @@ __HP_MASQUE_SHARE__
     mq_ins "$N" before "o[[:space:]]*=[[:space:]]*s[.]option[(][[:space:]]*form[.]Value,[[:space:]]*'address',[[:space:]]*_[(]'Address'[)][)];" "$WORK/masque-ui-options.js" || fail 'MASQUE：节点选项锚点不匹配'
     sed -i -E "s#o\.depends\(\{[[:space:]]*'type':[[:space:]]*'direct',[[:space:]]*'!reverse':[[:space:]]*true[[:space:]]*\}\);#o.depends({'type': /^(direct|masque)\$/, '!reverse': true});#g" "$N" || fail 'MASQUE：地址/端口依赖替换失败'
     mq_ins "$N" after "function parseShareLink[(][[:space:]]*uri,[[:space:]]*features[[:space:]]*[)][[:space:]]*[{]" "$WORK/masque-ui-share.js" || say '警告：MASQUE 节点页“导入分享链接”入口未找到，masque:// 请用订阅导入'
+  fi
+  # 旧版节点类型名 → 新名（标明支持 OpenVPN / Sing-box 叠加）
+  if grep -Fq "o.value('masque', 'MASQUE');" "$N"; then
+    replace_once "$N" "o.value('masque', 'MASQUE');" "o.value('masque', 'MASQUE / 叠加协议');" || fail 'MASQUE：节点类型名升级失败'
   fi
   cat > "$WORK/ep-cap.txt" <<'__HP_EP_CAP__'
 /* HP_EP_PICK2：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
@@ -3444,6 +3481,7 @@ __HP_EP_CAP_VNL__
     replace_once "$G" "function valid_node_list(list) {" "function hp_vnl_raw(list) {" || fail 'HP_EP_CAP：分流节点组锚点不匹配'
     insert_before_file "$G" 'function app_rule_label(cfg) {' "$WORK/ep-cap-vnl.txt" || fail 'HP_EP_CAP：分流节点组插入锚点不匹配'
   fi
+  hp_sync_block "$G" '/* HP_EP_PICK2：' '/* HP_EP_PICK2 end */' "$WORK/ep-cap.txt" || fail 'HP_EP_CAP：旧版隧道限流代码块升级失败'
   cat > "$WORK/chain-detour.txt" <<'__HP_CHAIN_DETOUR__'
 /* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 if (length(keys(hp_chain_meta))) {
@@ -3535,9 +3573,17 @@ if (length(keys(hp_chain_meta))) {
 		if (length(self_mark)) item.routing_mark = int(self_mark);
 	}
 }
+/* HP_CHAIN_DETOUR end */
 __HP_CHAIN_DETOUR__
   if ! grep -Fq 'HP_CHAIN_DETOUR_V1' "$G"; then
     insert_before_file "$G" "system('mkdir -p ' + RUN_DIR);" "$WORK/chain-detour.txt" || fail 'MASQUE：链式前置注入锚点不匹配'
+  else
+    hp_sync_block "$G" 'HP_CHAIN_DETOUR_V1' 'HP_CHAIN_DETOUR end' "$WORK/chain-detour.txt" '}' || fail 'MASQUE：旧版链式前置代码块升级失败'
+  fi
+  # 严格模式（ucode -S）下引用未声明变量会直接让配置生成失败：链式前置必须和声明它的 helper 同版本
+  if grep -Fq 'HP_CHAIN_DETOUR_V1' "$G"; then
+    grep -Fq 'const hp_chain_meta = {};' "$G" || fail 'MASQUE：生成器里有链式前置但缺少 hp_chain_meta 声明（helper 未升级）'
+    grep -Fq 'HP_CHAIN_DETOUR end' "$G" || fail 'MASQUE：链式前置代码块缺少结束标记'
   fi
   grep -Fq 'hp_ep_cap(hp_vnl_raw(list)' "$G" && grep -Fq 'HP_EP_PICK2 end' "$G" || fail 'HP_EP_CAP：生成器校验失败'
   grep -Fq 'hp_node_is_endpoint(main_node_cfg)' "$G" || fail 'MASQUE：生成器校验失败'
@@ -4481,7 +4527,12 @@ MINMEM=$(uci -q get homeproxy.config.hp_tunnel_scan_minmem); MINMEM=${MINMEM:-30
 mem() { awk '/^MemAvailable:/{print int($2 / 1024)}' /proc/meminfo; }
 NB=$(ucode -S "$UC" plan "$W" "$B" 2>>"$W/gen.err")
 if [ -z "$NB" ] || [ "$NB" = 0 ]; then
-	log "没有可测的隧道节点（生成失败或组里没有隧道节点）。$(tail -n 1 "$W/gen.err" 2>/dev/null | cut -c1-150)"
+	if [ ! -s "$W/gen.json" ]; then
+		cp "$W/gen.err" /tmp/hp-scan.gen.err 2>/dev/null
+		log "生成候选节点配置失败，今天不测（完整报错见 /tmp/hp-scan.gen.err）：$(grep -v '^[[:space:]]*$' "$W/gen.err" 2>/dev/null | head -n 2 | tr '\n' ' ' | cut -c1-200)"
+	else
+		log '当前在用的分组里没有需要测速的隧道节点（MASQUE / WARP / WireGuard / OpenVPN；出口在中国或名字带 CN 的不算），今天不用测。'
+	fi
 	exit 0
 fi
 TOTAL=$(ls "$W"/b*.map | grep -v "_" | xargs cat | wc -l)
@@ -5823,6 +5874,48 @@ hp_clash_api_repair() {
   rm -rf "$WORK"
 }
 
+# HP_SESSION_REGRANT：路由器开了“永久在线”（rpcd 会话保存在闪存、重启后恢复），会话里的权限是登录那一刻定下的。
+# 之后新加的 exec 白名单（网络检测脚本、订阅更新脚本）不会进旧会话 → 页面 fs.exec 被拒、显示“读取状态失败”。
+# 这里把 HomeProxy 相关 ACL 里的 file 权限补进 root 的现有会话（ubus session grant，内存里生效，rpcd 停止时随会话一起保存）。
+hp_session_regrant() {
+  [ -z "${HPL_ROOT:-}" ] || return 0
+  command -v ubus >/dev/null 2>&1 && command -v ucode >/dev/null 2>&1 || return 0
+  set -- /usr/share/rpcd/acl.d/luci-app-homeproxy*.json
+  [ -e "$1" ] || return 0
+  rg_uc="/tmp/hp-regrant.$$.uc"
+  cat > "$rg_uc" <<'__HP_REGRANT_UC__'
+import { readfile } from 'fs';
+let o = [], seen = {};
+for (let f in ARGV) {
+	let j = null;
+	try { j = json(readfile(f) || '{}'); } catch (e) { j = null; }
+	if (type(j) !== 'object') continue;
+	for (let g in j) for (let m in [ 'read', 'write' ]) {
+		const fl = (type(j[g]) === 'object' && type(j[g][m]) === 'object') ? j[g][m].file : null;
+		if (type(fl) !== 'object') continue;
+		for (let p in fl) for (let fn in (type(fl[p]) === 'array' ? fl[p] : [])) {
+			if (seen[p + '\t' + fn]) continue;
+			seen[p + '\t' + fn] = true;
+			push(o, [ p, fn ]);
+		}
+	}
+}
+print(sprintf('%J', o));
+__HP_REGRANT_UC__
+  rg_objs=$(ucode "$rg_uc" "$@" 2>/dev/null) || rg_objs=''
+  rm -f "$rg_uc"
+  case "$rg_objs" in ''|'[ ]'|'[]') return 0 ;; esac
+  ubus -t 10 wait_for session >/dev/null 2>&1 || return 0
+  rg_n=0
+  for rg_sid in $(ubus call session list 2>/dev/null | sed -n 's/.*"ubus_rpc_session": *"\([0-9a-f]\{32\}\)".*/\1/p'); do
+    rg_u=$(ubus call session get "{\"ubus_rpc_session\":\"$rg_sid\",\"keys\":[\"username\"]}" 2>/dev/null | sed -n 's/.*"username": *"\([^"]*\)".*/\1/p')
+    [ "$rg_u" = root ] || continue
+    ubus call session grant "{\"ubus_rpc_session\":\"$rg_sid\",\"scope\":\"file\",\"objects\":$rg_objs}" >/dev/null 2>&1 && rg_n=$((rg_n + 1))
+  done
+  [ "$rg_n" -gt 0 ] && say "已把 HomeProxy 的脚本执行权限补进 $rg_n 个已登录会话（不用重新登录）"
+  return 0
+}
+
 install() {
   # HP_NETQ_PREREQUISITES: fail before touching installed files on live router.
   if [ -z "${HPL_ROOT:-}" ]; then for bin in curl timeout ucode; do command -v "$bin" >/dev/null 2>&1 || fail "网络检测依赖缺失：$bin"; done; fi
@@ -6154,9 +6247,13 @@ start() {
      grep -Fq "'require homeproxy-theme';" "$V/client.js" 2>/dev/null &&
      grep -Fq 'HP_WORKER_V3' "$S/subscription_update_worker.sh" 2>/dev/null &&
      grep -Fq 'HP MASQUE helper start' "$S/generate_client.uc" 2>/dev/null &&
+     grep -Fq 'HP_CHAIN_DETOUR end' "$S/generate_client.uc" 2>/dev/null &&
+     grep -Fq 'const hp_chain_meta = {};' "$S/generate_client.uc" 2>/dev/null &&
+     grep -Fq 'HP_NETQ_PATH end' "$S/generate_client.uc" 2>/dev/null &&
      [ -e /www/luci-static/resources/homeproxy-fastdeps.js ] &&
      grep -Fql 'start_subscription_update.sh' /usr/share/rpcd/acl.d/*.json 2>/dev/null; then
     echo "界面层已就绪，跳过重装（不重启 rpcd）" >/tmp/homeproxy-ui-layer.boot.log
+    /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant >>/tmp/homeproxy-ui-layer.boot.log 2>&1 || true
     return 0
   fi
   /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh install >/tmp/homeproxy-ui-layer.boot.log 2>&1 || true
@@ -7123,7 +7220,7 @@ function attach(root){
  }
  function read(){
   if(reading)return Promise.resolve();reading=true;
-  return fs.exec(SCRIPT,['status']).then(r=>{if(r.code)throw Error('读取失败');const next=JSON.parse(r.stdout||'{}');if(!next||next.schema!==1)throw Error('结果格式异常');data=next;if(!data.running)pending=false;draw();if(!autoBooted&&data.ready&&!data.running&&(!data.ts||data.now-data.ts>90)){autoBooted=true;return run();}}).catch(()=>{feedback.textContent='读取状态失败，请确认 HomeProxy 已启动。';}).finally(()=>{reading=false;});
+  return fs.exec(SCRIPT,['status']).then(r=>{if(r.code)throw Error('检测脚本退出码 '+r.code+(r.stderr?'：'+String(r.stderr).trim().slice(0,160):''));const next=JSON.parse(r.stdout||'{}');if(!next||next.schema!==1)throw Error('结果格式异常');data=next;if(!data.running)pending=false;draw();if(!autoBooted&&data.ready&&!data.running&&(!data.ts||data.now-data.ts>90)){autoBooted=true;return run();}}).catch((e)=>{const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent=(n==='PermissionError'||/permission|denied|access/i.test(m))?'读取状态失败：当前登录会话没有执行检测脚本的权限（会话是加入检测功能之前登录的）。请在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant 后刷新页面，或退出 LuCI 重新登录。':(n==='NotFoundError'||/not ?found|no such/i.test(m))?'读取状态失败：找不到检测脚本 /etc/homeproxy/scripts/hp-netq.sh，请重新运行一次 homeproxy-ui-layer.sh install。':(/timeout|timed out/i.test(m))?'读取状态超时：路由器忙（核心刚启动或订阅更新中），稍后会自动重试。':'读取状态失败：'+m;}).finally(()=>{reading=false;});
  }
  function run(){
   if(pending||data.running)return Promise.resolve();
@@ -7170,6 +7267,7 @@ if (config.route && config.route.final && config.route.final != 'direct-out') {
   }
  }
 }
+/* HP_NETQ_PATH end */
 __HP_NETQ_GENERATOR_UC__
   cat > "$WORK/hp-netq-acl.json" <<'__HP_NETQ_ACL__'
 {
@@ -7202,6 +7300,8 @@ hp_netq_stage() {
   fi
   if ! grep -Fq 'HP_NETQ_PATH_V1' "$WORK/generate_client.uc"; then
     insert_before_file "$WORK/generate_client.uc" "system('mkdir -p ' + RUN_DIR);" "$WORK/hp-netq-generator.txt" || fail 'HomeProxy 专用入口生成器锚点不匹配'
+  else
+    hp_sync_block "$WORK/generate_client.uc" 'HP_NETQ_PATH_V1' 'HP_NETQ_PATH end' "$WORK/hp-netq-generator.txt" '}' || fail 'HomeProxy 专用入口生成器旧版代码块升级失败'
   fi
   for f in hp-netq.sh hp-netq-worker.sh; do sh -n "$WORK/$f" || fail 'HomeProxy 检测脚本预检失败'; done
   if command -v ucode >/dev/null 2>&1; then
@@ -7220,12 +7320,14 @@ hp_netq_install() {
   mkdir -p "${HPL_ROOT:-}/usr/share/rpcd/acl.d"
   cp "$WORK/hp-netq-acl.json" "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json"
   [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+  hp_session_regrant
   say 'HomeProxy 网络检测已安装：国内直连 / 海外当前主节点 / 两路实测出口 IP；默认不主动检测。'
   say '请手动重启一次 HomeProxy 载入仅本机监听的检测入口；未自动重启核心，未修改 UCI 节点、订阅或用户分流规则。'
 }
 # HP_NETQ_EMBED_END
 case "${1:-install}" in
   install) install ;;
+  regrant) hp_session_regrant ;;
   status|check) status ;;
   repair|fix) hp_clash_api_repair ;;
   ui-fix|theme-fix) ui_fix ;;
