@@ -585,6 +585,49 @@ __HP_PAYLOAD_HOMEPROXY_FASTDEPS_JS__
  */
 
 const ST = { config: 'homeproxy', hashFn: null, proxyNodes: {}, root: null, pool: null, timer: null, started: false };
+
+/* HP_REAL_TYPE：sing-box JSON 订阅里的节点（vless / openvpn / wireguard …）在 HomeProxy 里统一存成 masque 类型
+ * （masque_json 原样透传给核心），界面上换成真实协议显示；隧道判断与生成器 hp_node_is_endpoint 一致。 */
+const HP_TUN_TYPES = { wireguard: 1, warp: 1, tailscale: 1, 'masque-client': 1, awg: 1, amneziawg: 1, 'openvpn-client': 1, 'openvpn-server': 1 };
+function hpInnerType(s) {
+  if (!s || s.type !== 'masque') return '';
+  if (s.masque_json) {
+    try { const o = JSON.parse(s.masque_json); if (o && o.type) return String(o.type); } catch (e) { }
+    return '';
+  }
+  return 'masque-link';
+}
+function hpRealType(s) {
+  const t = String((s && s.type) || '');
+  if (t !== 'masque') return t;
+  const x = hpInnerType(s);
+  if (x === 'openvpn-client' || x === 'openvpn-server') return 'openvpn';
+  if (x === 'masque-client' || x === 'masque-link' || !x) return 'masque';
+  return x;
+}
+function hpIsTunnel(s) {
+  if (!s) return false;
+  if (s.type === 'wireguard') return true;
+  if (s.type !== 'masque') return false;
+  const x = hpInnerType(s);
+  /* masque:// 链接 / 旧版字段：大多是 WARP 的 MASQUE，生成时是 warp 端点 */
+  return x === 'masque-link' || !!HP_TUN_TYPES[x];
+}
+function hpFixLabel(label, s) {
+  const t = hpRealType(s);
+  const str = String(label == null ? '' : label);
+  return (t && t !== 'masque' && str.indexOf('[masque] ') === 0) ? '[' + t + '] ' + str.slice(9) : str;
+}
+/* client.js 生成 proxy_nodes 之后、建表单之前调用：下拉框（主节点 / 分流规则节点）也显示真实协议 */
+function fixNodeLabels(proxyNodes, config) {
+  try {
+    if (!proxyNodes) return;
+    uci.sections(config || 'homeproxy', 'node', (s) => {
+      const id = s['.name'];
+      if (proxyNodes[id] != null) proxyNodes[id] = hpFixLabel(proxyNodes[id], s);
+    });
+  } catch (e) { console.error('[homeproxy-ui] fixNodeLabels', e); }
+}
 const LIST_OPT_RE = /^(main_)?(urltest|fallback|balancer)_nodes$/;
 const TITLE_RE = /(URLTest|Fallback|Balancer|自动测速|故障转移|负载均衡).*(nodes|节点)/i;
 const MAX_ROWS = 300;
@@ -697,9 +740,9 @@ function loadData() {
   const byId = Object.create(null);
   uci.sections(config, 'node', (s) => {
     const id = s['.name'];
-    const label = ST.proxyNodes[id] || s.label || s.address || id;
+    const label = hpFixLabel(ST.proxyNodes[id] || s.label || s.address || id, s);
     const g = (s.grouphash && byHash[s.grouphash]) ? byHash[s.grouphash] : manual;
-    const n = { id, label: String(label), type: s.type || '', group: g };
+    const n = { id, label: String(label), type: hpRealType(s), tun: hpIsTunnel(s), group: g };
     nodes.push(n);
     byId[id] = n;
     g.ids.push(id);
@@ -794,7 +837,7 @@ function buildUI(data, ad) {
 
   const stats = el('div', 'hp-us-stats');
   details.appendChild(stats);
-  /* HP_EP_CAP：已选的 MASQUE / WARP / WireGuard 隧道节点太多时提示（生成配置时每组只启用前 3 个） */
+  /* HP_EP_CAP：已选的 MASQUE / WARP / WireGuard / OpenVPN 隧道节点太多时提示（生成配置时每组只启用 3 个）；vless 等普通节点不算 */
   const tunWarn = el('div', 'hp-us-tunwarn', '');
   tunWarn.style.cssText = 'display:none;margin:8px 0 2px;padding:7px 12px;border:2px solid #f5a524;border-radius:12px;background:rgba(245,165,36,.12);font-weight:600;line-height:1.5';
   details.appendChild(tunWarn);
@@ -891,9 +934,9 @@ function buildUI(data, ad) {
     btnDel.disabled = !rightAll.length;
     btnClear.disabled = !sel.length;
     stats.textContent = ad.stats();
-    const tun = sel.filter((id) => { const t = (nodeOf(id) || {}).type; return t === 'masque' || t === 'wireguard'; }).length;
+    const tun = sel.filter((id) => !!(nodeOf(id) || {}).tun).length;
     if (tun > 3) {
-      tunWarn.textContent = '⚠ 已选 ' + tun + ' 个 MASQUE / WARP / WireGuard 隧道节点：每个在用的节点组只启用 3 个（RT-AC42U 只有 256MB 内存，每个隧道都常驻一条连接）。不是盲选：先去掉完全重复的，名字带 (CN) 或实测出口在中国的直接排除，再按测速挑最快的；每天凌晨 4 点把全部隧道节点分批实测一遍（HomeProxy 照常运行），组合变了才重启换上测得通且最快的。';
+      tunWarn.textContent = '⚠ 已选节点里有 ' + tun + ' 个 MASQUE / WARP / WireGuard / OpenVPN 隧道节点（vless / vmess / trojan 等普通节点不受限制，全部启用）：隧道节点每个在用的节点组只启用 3 个（RT-AC42U 只有 256MB 内存，每个隧道都常驻一条连接；上限可用 uci set homeproxy.config.hp_tunnel_cap=N 调整，0 = 不限）。不是盲选：先去掉完全重复的，名字带 (CN) 或实测出口在中国的直接排除，再按测速挑最快的；每天凌晨 4 点把全部隧道节点分批实测一遍（HomeProxy 照常运行），组合变了才重启换上测得通且最快的。';
       tunWarn.style.display = '';
     } else tunWarn.style.display = 'none';
   }
@@ -1241,7 +1284,7 @@ function attach(root, config, map, proxyNodes, hashFn) {
   }
 }
 
-return baseclass.extend({ attach });
+return baseclass.extend({ attach, fixNodeLabels });
 __HP_PAYLOAD_HOMEPROXY_URLTEST_SELECTOR_JS__
   cat > "$WORK/homeproxy-node-extras.js" <<'__HP_PAYLOAD_HOMEPROXY_NODE_EXTRAS_JS__'
 'use strict';
@@ -6010,6 +6053,9 @@ install() {
   if ! grep -Fq "'require homeproxy-urltest-selector as hpUrltestSelector';" "$WORK/client.js"; then
     replace_once "$WORK/client.js" "'require homeproxy as hp';" "'require homeproxy as hp';'require homeproxy-urltest-selector as hpUrltestSelector';" || fail 'client.js 的模块依赖锚点不匹配'
   fi
+  if ! grep -Fq 'hpUrltestSelector.fixNodeLabels(proxy_nodes' "$WORK/client.js"; then
+    insert_before_regex "$WORK/client.js" "m[[:space:]]*=[[:space:]]*new[[:space:]]+form[.]Map[(]" 'void hpUrltestSelector.fixNodeLabels(proxy_nodes, data[0]), ' || fail 'client.js 的 form.Map 锚点不匹配（节点真实协议显示）'
+  fi
   if ! grep -Fq 'hpUrltestSelector.attach(node, data[0], m, proxy_nodes, hp.calcStringMD5)' "$WORK/client.js"; then
     insert_after_regex "$WORK/client.js" "return m\.render\(\)\.then\([^{}]*=>[[:space:]]*\{" ' hpUrltestSelector.attach(node, data[0], m, proxy_nodes, hp.calcStringMD5);' || fail 'client.js 的 render 箭头回调锚点不匹配'
   fi
@@ -6150,6 +6196,7 @@ install() {
   grep -Fq "'require homeproxy-theme';" "$WORK/status.js" || fail 'status.js 主题依赖校验失败'
   grep -Fq "'require homeproxy-fastdeps';" "$WORK/node.js" || fail 'node.js 加速模块校验失败'
   grep -Fq 'hpUrltestSelector.attach(node, data[0], m, proxy_nodes, hp.calcStringMD5)' "$WORK/client.js" || fail 'client.js 校验失败'
+  grep -Fq 'hpUrltestSelector.fixNodeLabels(proxy_nodes' "$WORK/client.js" || fail 'client.js 真实协议显示未接入'
   grep -Fq 'hpNodeExtras.addSubscriptionControls(s, subinfo);' "$WORK/node.js" || fail 'node.js 订阅控件校验失败'
   grep -Fq 'hpNodeExtras.attach(root, data[0], m);' "$WORK/node.js" || fail 'node.js 批量节点控件校验失败'
   grep -Fq 'hpNodeExtras.installLinkImport(' "$WORK/node.js" || fail 'node.js 导入分享链接接管校验失败'
@@ -6283,6 +6330,8 @@ start() {
   [ -s /etc/homeproxy/.core-version.cache ] || { [ -x "$S/core_version_cached.sh" ] && ( sleep 180; "$S/core_version_cached.sh" >/dev/null 2>&1 ) >/dev/null 2>&1 & }
   if [ -x "$S/hp-netq.sh" ] &&
      grep -Fq 'hpNetq.attach(node)' "$V/client.js" &&
+     grep -Fq 'hpUrltestSelector.fixNodeLabels(proxy_nodes' "$V/client.js" 2>/dev/null &&
+     grep -Fq 'HP_REAL_TYPE' /www/luci-static/custom-layer/homeproxy-urltest-selector.js 2>/dev/null &&
      grep -Fq "'require homeproxy-fastdeps';" "$V/node.js" 2>/dev/null &&
      grep -Fq 'HP_IMPORT_SUB_FIX_V2' /www/luci-static/custom-layer/homeproxy-node-extras.js 2>/dev/null &&
      grep -Fq 'core_version_cached.sh' /usr/share/rpcd/ucode/luci.homeproxy 2>/dev/null &&
