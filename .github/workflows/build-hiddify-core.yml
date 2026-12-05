@@ -47,6 +47,12 @@ jobs:
         mode: ${{ fromJSON(inputs.mode == 'all' && '["slim","slim_tailscale","full"]' || format('["{0}"]', inputs.mode)) }}
 
     steps:
+      - name: 取本仓库的 hiddify-core 补丁（rt-ac42u-build/custom/hiddify-patches）
+        uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: rt-ac42u-build/custom/hiddify-patches
+
       - name: 安装编译依赖
         run: |
           sudo apt-get -qq update
@@ -116,6 +122,15 @@ jobs:
           cp -r /tmp/hp/hiddify-core package/hiddify-core
           MK=package/hiddify-core/Makefile
 
+          # 我们的源码补丁（OpenVPN 经 VLESS/WS 前置读超时修复等），对不上会在 prepare 阶段直接失败
+          if ls "$GITHUB_WORKSPACE"/repo/rt-ac42u-build/custom/hiddify-patches/*.patch >/dev/null 2>&1; then
+            mkdir -p package/hiddify-core/patches
+            cp "$GITHUB_WORKSPACE"/repo/rt-ac42u-build/custom/hiddify-patches/*.patch package/hiddify-core/patches/
+            REL=$(sed -n 's/^PKG_RELEASE:=\([0-9][0-9]*\)$/\1/p' $MK)
+            sed -i "s/^PKG_RELEASE:=.*/PKG_RELEASE:=$((REL + 1))/" $MK
+            ls package/hiddify-core/patches
+          fi
+
           SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_masque,with_openvpn,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
           case "${{ matrix.mode }}" in
             slim)           sed -i "s|^GO_PKG_TAGS:=.*|GO_PKG_TAGS:=$SLIM|" $MK ;;
@@ -157,6 +172,14 @@ jobs:
             tail -n 200 /tmp/build.log
             exit 1
           fi
+          for p in package/hiddify-core/patches/*.patch; do
+            [ -f "$p" ] || continue
+            MARK=$(grep -o 'HP_[A-Z0-9_]*' "$p" | head -1)
+            for f in $(sed -n 's#^+++ b/##p' "$p"); do
+              grep -q "$MARK" build_dir/*/hiddify-core-*/"$f" || { echo "补丁 $p 没有打进 $f"; exit 1; }
+            done
+            echo "补丁已生效：$p（$MARK）"
+          done
 
       - name: 打包 ipk（不压缩，按需读盘省内存）
         working-directory: sdk

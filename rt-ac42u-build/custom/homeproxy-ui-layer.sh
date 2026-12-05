@@ -1358,11 +1358,188 @@ function hpParseSubscriptionOptions() {
   return Promise.all(tasks);
 }
 
+/* HP_UCI_CHUNK_V1: LuCI 把同一帧里的 RPC 合并成一个 POST 发给 uhttpd 的 /ubus，uhttpd 对单个 POST 有 64KB
+   上限（超过直接断开连接 → ERR_CONNECTION_RESET / 「No related RPC reply」）。「移除全部订阅的节点」
+   「删除选中」一次几百个 uci delete 正好超过。这里接管 uci.save()：
+   - 大批量删除整个节点：交给路由器本地一次 uci batch 删除并提交（几百个也只要一两秒）；
+   - 其余 RPC 分批发送，每批不超过 24KB / 40 个，一批完成再发下一批；
+   - 重发时「节点已不存在」不算失败，避免半途失败后再也保存不了。 */
+const HP_BATCH_BYTES = 24000, HP_BATCH_MAX = 40, HP_SERVER_RM_MIN = 20;
+const HP_RM_SCRIPT = '/etc/homeproxy/scripts/start_subscription_update.sh';
+
+function hpRunBatches(jobs) {
+  const out = new Array(jobs.length);
+  let i = 0;
+  const next = () => {
+    if (i >= jobs.length) return Promise.resolve(out);
+    const start = i;
+    let bytes = 0;
+    while (i < jobs.length && i - start < HP_BATCH_MAX && (i === start || bytes + jobs[i].size <= HP_BATCH_BYTES)) {
+      bytes += jobs[i].size;
+      i++;
+    }
+    return Promise.all(jobs.slice(start, i).map((j, k) => j.run().then((r) => { out[start + k] = r; }))).then(next);
+  };
+  return next();
+}
+
+function hpNotFound(err) {
+  return /ubus code 4\b|Resource not found|Not found/i.test(hpErrText(err));
+}
+
+/* 整节删除的 node 节点 ≥ 20 个时，交给路由器本地删除并提交；脚本不支持（旧版）时返回 false，走 RPC 分批。 */
+function hpServerRemoveNodes(self, conf) {
+  const st = self.state;
+  const d = st.deletes[conf], v = st.values[conf] || {}, n = st.creates[conf] || {};
+  if (!d) return Promise.resolve(false);
+  const sids = Object.keys(d).filter((sid) => d[sid] === true && !n[sid] && v[sid] && v[sid]['.type'] === 'node' && /^[A-Za-z0-9_]+$/.test(sid));
+  if (sids.length < HP_SERVER_RM_MIN) return Promise.resolve(false);
+  const parts = [];
+  for (let i = 0; i < sids.length; i += 200) parts.push(sids.slice(i, i + 200)); /* rpcd file exec 最多 254 个参数 */
+  let ok = true;
+  return parts.reduce((p, part) => p.then(() => {
+    if (!ok) return;
+    return L.resolveDefault(fs.exec(HP_RM_SCRIPT, [ '--remove-nodes' ].concat(part)), null).then((res) => {
+      if (!res || res.code !== 0 || !/^removed \d+/.test(String(res.stdout || ''))) { ok = false; return; }
+      for (const sid of part) { delete d[sid]; delete v[sid]; }
+    });
+  }), Promise.resolve()).then(() => {
+    if (!Object.keys(d).length) delete st.deletes[conf];
+    return ok;
+  });
+}
+
+function hpChunkedSave() {
+  const self = this, st = this.state;
+  return hpServerRemoveNodes(self, 'homeproxy').then(() => {
+    const jobs = [], snew = [], pkgs = {};
+    const sz = (o) => 140 + JSON.stringify(o).length;
+    for (const conf in st.deletes) {
+      for (const sid in st.deletes[conf]) {
+        const o = st.deletes[conf][sid];
+        const opts = (o === true) ? null : Object.keys(o);
+        jobs.push({ size: sz([ conf, sid, opts ]), run: () => self.callDelete(conf, sid, opts).catch((e) => hpNotFound(e) ? null : Promise.reject(e)) });
+      }
+      pkgs[conf] = true;
+    }
+    for (const conf in st.creates) {
+      for (const sid in st.creates[conf]) {
+        const sec = st.creates[conf][sid];
+        const p = { type: null, name: null, values: {} };
+        for (const k in sec) {
+          if (k == '.type') p.type = sec[k];
+          else if (k == '.create') p.name = sec[k];
+          else if (k.charAt(0) != '.') p.values[k] = sec[k];
+        }
+        snew.push([ sec, jobs.length ]);
+        jobs.push({ size: sz(p), run: () => self.callAdd(conf, p.type, p.name, p.values) });
+      }
+      pkgs[conf] = true;
+    }
+    for (const conf in st.changes) {
+      for (const sid in st.changes[conf]) {
+        const vals = st.changes[conf][sid];
+        jobs.push({ size: sz([ conf, sid, vals ]), run: () => self.callSet(conf, sid, vals) });
+      }
+      pkgs[conf] = true;
+    }
+    for (const conf in st.reorder) pkgs[conf] = true;
+    /* 本地删除已提交、页面上没有别的待保存修改时也要重新载入，让节点列表与路由器一致 */
+    if (!Object.keys(pkgs).length && self.loaded && self.loaded.homeproxy) pkgs.homeproxy = true;
+    return hpRunBatches(jobs).then((res) => {
+      for (const [ sec, idx ] of snew) sec['.name'] = res[idx];
+      return self.reorderSections();
+    }).then(() => {
+      const list = Object.keys(pkgs);
+      self.unload(list);
+      return self.load(list);
+    });
+  });
+}
+
+if (!uci.__hpChunkedSave) {
+  uci.__hpChunkedSave = true;
+  uci.save = hpChunkedSave;
+}
+
+/* HP_COMMIT_LIGHT_V1: 「只更新此订阅」前的保存/提交。
+   原来固定走 uci.save() + uci.commit：uci.save() 结束时会把整个 homeproxy 配置（几百个节点时近 1MB）
+   重新 uci get 一遍，还会和同一帧里的其它请求（读日志等）合并成一个批量 RPC，路由器回不出合法的
+   JSON 数组时 LuCI 只报「No related RPC reply」。现在：
+   - 页面和会话里都没有待保存的修改 → 不保存、不提交，直接去更新；
+   - 只有选项修改/删除 → 只发这几个 set/delete，不重新载入整个配置；
+   - 新建节点（导入分享链接）等其它情况才用 uci.save()；
+   - 每一步网络类失败自动重试一次，错误里写清楚是哪一步。 */
+const hpCallUciChanges = rpc.declare({ object: 'uci', method: 'changes', params: [ 'config' ], expect: { '': {} } });
+
+function hpPendingKinds(conf) {
+  const st = uci.state || {};
+  const has = (k) => !!(st[k] && st[k][conf] && Object.keys(st[k][conf]).length);
+  return { creates: has('creates'), changes: has('changes'), deletes: has('deletes'), reorder: has('reorder') };
+}
+
+function hpRetryable(err) {
+  return /No related RPC reply|timed out|timeout|XHR|HTTP error|aborted|Failed to fetch|NetworkError/i.test(hpErrText(err));
+}
+
+function hpStep(name, fn) {
+  const run = (left) => Promise.resolve().then(fn).catch((err) => {
+    if (left > 0 && hpRetryable(err))
+      return new Promise((r) => setTimeout(r, 1500)).then(() => run(left - 1));
+    const e = new Error(name + '：' + hpErrText(err));
+    e.hpStep = name;
+    throw e;
+  });
+  return run(1);
+}
+
+/* 只发选项级 set/delete，然后把结果并入本地缓存，省掉 uci.save() 的整份重新载入。 */
+function hpLightSave(conf) {
+  const st = uci.state;
+  const c = Object.assign({}, st.changes[conf] || {});
+  const d = Object.assign({}, st.deletes[conf] || {});
+  const tasks = [];
+  for (const sid in d)
+    tasks.push(d[sid] === true ? uci.callDelete(conf, sid, null) : uci.callDelete(conf, sid, Object.keys(d[sid])));
+  for (const sid in c)
+    tasks.push(uci.callSet(conf, sid, c[sid]));
+  return Promise.all(tasks).then(() => {
+    const v = st.values[conf] || {};
+    for (const sid in d) {
+      if (d[sid] === true) delete v[sid];
+      else if (v[sid]) for (const o in d[sid]) delete v[sid][o];
+    }
+    for (const sid in c) {
+      if (!v[sid]) continue;
+      for (const o in c[sid]) {
+        if (c[sid][o] == null) delete v[sid][o];
+        else v[sid][o] = c[sid][o];
+      }
+    }
+    if (st.changes[conf]) for (const sid in c) delete st.changes[conf][sid];
+    if (st.deletes[conf]) for (const sid in d) delete st.deletes[conf][sid];
+  });
+}
+
 function hpCommitConfig() {
+  const conf = 'homeproxy';
+  let local = false;
   return hpParseSubscriptionOptions().catch((err) => {
     throw new Error('页面上有字段未通过校验（比如订阅地址格式不对），请先修正：' + hpErrText(err));
-  }).then(() => uci.save()).then(() => hpCallUciCommit('homeproxy')).catch((err) => {
+  }).then(() => {
+    const k = hpPendingKinds(conf);
+    local = k.creates || k.changes || k.deletes || k.reorder;
+    if (!local) return null;
+    if (k.creates || k.reorder || k.deletes) return hpStep('保存修改', () => uci.save());
+    return hpStep('保存修改', () => hpLightSave(conf));
+  }).then(() => L.resolveDefault(hpCallUciChanges(conf), null)).then((res) => {
+    /* 会话里确认没有未提交的修改：不提交（查询失败/回复异常时照常提交） */
+    const pending = res && res.changes;
+    if (!local && Array.isArray(pending) && !pending.length) return null;
+    return hpStep('提交配置', () => hpCallUciCommit(conf));
+  }).catch((err) => {
     if (err && /未通过校验/.test(err.message || '')) throw err;
+    console.error('[homeproxy-ui] commit', err);
     throw new Error('写入配置失败：' + hpErrText(err));
   }).then(() => L.resolveDefault(fs.exec('/etc/homeproxy/scripts/update_subscription_schedule.sh'), null)).then(() => {
     try { return Promise.resolve(ui.changes.init()).catch(() => null); } catch (e) { return null; }
@@ -1648,7 +1825,7 @@ function hpProgressNote(title, anchor) {
   const note = { skip: 0, toast };
   HP_ACTIVE_NOTES[title] = note;
   if (anchor && anchor.classList) anchor.classList.add('spinning');
-  L.resolveDefault(fs.read('/var/run/homeproxy/homeproxy.log'), '').then((log) => {
+  note.ready = L.resolveDefault(fs.read('/var/run/homeproxy/homeproxy.log'), '').then((log) => {
     note.skip = String(log || '').trim().split('\n').length;
   });
   return Object.assign(note, {
@@ -1696,7 +1873,7 @@ function addSubscriptionControls(section, subinfo) {
       const anchor = (ev && (ev.currentTarget || ev.target)) || document.activeElement;
       if (hpAlreadyRunning('订阅「' + info.title + '」')) return;
       const note = hpProgressNote('订阅「' + info.title + '」', anchor);
-      return hpCommitConfig().then(() =>
+      return note.ready.then(() => hpCommitConfig()).then(() =>
         fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ info.hash ])).then((res) => {
         if (res.code !== 0) {
           note.done('启动失败：' + (res.stderr || res.stdout || '未知错误'), 'error');
@@ -1770,7 +1947,7 @@ function waitForUpdate(hash, note) {
 function startAllUpdate() {
   if (hpAlreadyRunning('更新全部订阅')) return Promise.resolve();
   const note = hpProgressNote('更新全部订阅', document.activeElement);
-  return hpCommitConfig().then(() => {
+  return note.ready.then(() => hpCommitConfig()).then(() => {
     return fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ 'all' ]);
   }).then((res) => {
     if (res.code !== 0) throw new Error(res.stderr || res.stdout || '无法启动后台更新');
@@ -2282,6 +2459,29 @@ __HP_PAYLOAD_UPDATE_SUBSCRIPTION_ONE_SH__
   cat > "$WORK/start_subscription_update.sh" <<'__HP_PAYLOAD_START_SUBSCRIPTION_UPDATE_SH__'
 #!/bin/sh
 # HP_WORKER_LAUNCHER_V3
+# HP_REMOVE_NODES_V1: 网页批量删节点时由这里一次 uci batch 删除并提交（几百个 RPC 会超过 uhttpd 64KB 上限）。
+if [ "${1:-}" = "--remove-nodes" ]; then
+  shift
+  mkdir -p /var/run/homeproxy
+  RL=/var/run/homeproxy/hp-remove-nodes.$$
+  uci -q show homeproxy | sed -n "s/^homeproxy\.\([A-Za-z0-9_]*\)=node$/\1/p" > "$RL.all"
+  : > "$RL.batch"
+  rn=0
+  for s in "$@"; do
+    case "$s" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+    grep -Fxq "$s" "$RL.all" || continue
+    echo "delete homeproxy.$s" >> "$RL.batch"
+    rn=$((rn + 1))
+  done
+  rrc=0
+  if [ "$rn" -gt 0 ]; then
+    uci batch < "$RL.batch" >/dev/null 2>&1 && uci commit homeproxy || rrc=1
+  fi
+  rm -f "$RL.all" "$RL.batch"
+  [ "$rrc" = 0 ] || { echo remove-failed >&2; exit 1; }
+  echo "removed $rn"
+  exit 0
+fi
 HASH="${1:-}"
 case "$HASH" in
   all) ;;
@@ -3708,6 +3908,141 @@ __HP_CHAIN_DETOUR__
   else
     hp_sync_block "$G" 'HP_CHAIN_DETOUR_V1' 'HP_CHAIN_DETOUR end' "$WORK/chain-detour.txt" '}' || fail 'MASQUE：旧版链式前置代码块升级失败'
   fi
+  # HP_OVPN_RELAY_V1：OpenVPN 端点经 VLESS/WS 前置时 hiddify-core 读超时不可用 → 本机 socks 中转（必须排在链式前置之后）
+  cat > "$WORK/ovpn-relay.txt" <<'__HP_OVPN_RELAY__'
+/* HP_OVPN_RELAY_V1: hiddify-core 的 openvpn-client（sing-openvpn）握手和保活都靠 SetReadDeadline；
+ * VLESS/WS 这类前置连接调用 SetReadDeadline 直接返回 invalid argument → 刚发完 TLS 就
+ * “use of closed network connection”，所有 OpenVPN 端点都连不上。
+ * 处理：每个前置目标开一个仅本机的 socks 中转（socks 出站拿到的是普通 TCP 连接，支持读超时），
+ * 端点 detour 改走这个中转，中转入站再按规则交给原来的前置（组）。
+ * 前置是测速组时，中转改用去掉“只放行 443”前置（默认按名字 CFAPEX1.6 排除）的新组。
+ * 另外：VPNGate 偶发 AUTH_FAILED 时默认 auth_retry=none 会把端点永久停掉 → 默认改成 nointeract（自动重试）。 */
+if (type(config.endpoints) == 'array' && length(config.endpoints)) {
+	let hp_ovr_used = {}, hp_ovr_type = {}, hp_ovr_obj = {}, hp_ovr_map = {}, hp_ovr_rules = [], hp_ovr_n = 0, hp_ovr_port = 5350;
+	config.inbounds = config.inbounds || [];
+	config.outbounds = config.outbounds || [];
+	for (let i in config.inbounds) if (i && i.listen_port) hp_ovr_used[i.listen_port] = true;
+	for (let o in config.outbounds) if (o && length(o.tag)) { hp_ovr_type[o.tag] = o.type; hp_ovr_obj[o.tag] = o; }
+	for (let e in config.endpoints) if (e && length(e.tag)) hp_ovr_type[e.tag] = e.type;
+	for (let e in config.endpoints) {
+		if (!e || e.type != 'openvpn-client') continue;
+		/* VPNGate（SoftEther）偶尔回 AUTH_FAILED，默认 auth_retry=none 会让端点永久停掉，改成自动重试 */
+		if (!length(e.auth_retry)) e.auth_retry = 'nointeract';
+		if (!length(e.detour)) continue;
+		if (!match(e.network || '', /^tcp/)) continue;
+		const tgt = e.detour, tt = hp_ovr_type[tgt];
+		if (!tt || tt == 'direct' || tt == 'block' || index(tgt, 'hp-ovr-') == 0) continue;
+		if (!hp_ovr_map[tgt]) {
+			while (hp_ovr_used[hp_ovr_port]) hp_ovr_port++;
+			hp_ovr_used[hp_ovr_port] = true;
+			const n = hp_ovr_n++;
+			push(config.inbounds, { type: 'socks', tag: 'hp-ovr-in-' + n, listen: '127.0.0.1', listen_port: hp_ovr_port });
+			let ob = { type: 'socks', tag: 'hp-ovr-' + n, server: '127.0.0.1', server_port: hp_ovr_port, version: '5' };
+			if (length(self_mark)) ob.routing_mark = int(self_mark);
+			push(config.outbounds, ob);
+			/* 前置是测速组时另建一个去掉“只放行 443”前置的组：这类前置（如 CFAPEX1.6）测 gstatic:443 延迟最低、
+			 * 会被选中，但 VPNGate 的 995/1959 等端口全被它掐断。测速记录是按节点全局共享的，没法用别的测速地址
+			 * 区分，只能按名字排除：uci homeproxy.config.hp_ovpn_front_exclude（空格/逗号分隔，默认 CFAPEX1.6）。 */
+			let rt = tgt;
+			const g = hp_ovr_obj[tgt];
+			if (g && g.type == 'urltest' && type(g.outbounds) == 'array' && length(g.outbounds) > 1) {
+				let ex = uci.get(uciconfig, 'config', 'hp_ovpn_front_exclude');
+				if (ex == null) ex = 'CFAPEX1.6';
+				const pats = filter(split(type(ex) == 'array' ? join(' ', ex) : ('' + ex), /[ ,;|]+/), (x) => length(x));
+				const keep = filter(g.outbounds, (t) => {
+					for (let x in pats) if (index(lc(t), lc(x)) >= 0) return false;
+					return true;
+				});
+				if (length(keep) && length(keep) < length(g.outbounds)) {
+					rt = 'hp-ovr-g-' + n;
+					let ng = { ...g, tag: rt, outbounds: keep };
+					push(config.outbounds, ng);
+				}
+			}
+			push(hp_ovr_rules, { inbound: 'hp-ovr-in-' + n, action: 'route', outbound: rt });
+			hp_ovr_map[tgt] = 'hp-ovr-' + n;
+		}
+		e.detour = hp_ovr_map[tgt];
+		delete e.routing_mark;
+	}
+	if (length(hp_ovr_rules)) {
+		config.route = config.route || {};
+		config.route.rules = [ ...hp_ovr_rules, ...(config.route.rules || []) ];
+	}
+}
+/* HP_OVPN_RELAY end */
+__HP_OVPN_RELAY__
+  if ! grep -Fq 'HP_OVPN_RELAY_V1' "$G"; then
+    insert_before_file "$G" "system('mkdir -p ' + RUN_DIR);" "$WORK/ovpn-relay.txt" || fail 'OpenVPN 中转：注入锚点不匹配'
+  else
+    hp_sync_block "$G" 'HP_OVPN_RELAY_V1' 'HP_OVPN_RELAY end' "$WORK/ovpn-relay.txt" || fail 'OpenVPN 中转：旧版代码块升级失败'
+  fi
+  grep -Fq 'HP_OVPN_RELAY end' "$G" || fail 'OpenVPN 中转：生成器校验失败'
+  # HP_OVPN_AUTO_V1：分流规则节点新增「OpenVPN 自动测速组」——生成配置时现场收集全部 OpenVPN 节点，订阅更新后自动同步
+  cat > "$WORK/ovpn-auto.txt" <<'__HP_OVPN_AUTO__'
+/* HP_OVPN_AUTO_V1：分流规则的节点选「OpenVPN 自动测速组」（node=hp-ovpn-auto）时，生成配置那一刻现场收集
+ * 全部 OpenVPN 节点（订阅更新增删节点后自动同步，不用改 uci），几条规则共用一个测速组 hp-ovpn-auto-ut。
+ * 默认外面再套一层故障转移 hp-ovpn-auto-out = [测速组, 主节点]：OpenVPN 全部连不上时这几类流量退回主节点，不断网
+ * （uci homeproxy.config.hp_ovpn_auto_fallback=0 可关掉）。主节点 main-out 永远不放 OpenVPN 节点
+ * （订阅经 127.0.0.1:5330 → main-out 拉取，放进去会自锁）。节点仍经 hp_ep_cap 去重 / 排除 CN / 限量。 */
+let hp_ovpn_auto_tag = null;
+function hp_ovpn_auto_ids() {
+	let ids = [];
+	uci.foreach(uciconfig, ucinode, (n) => {
+		if (n.type !== 'masque')
+			return;
+		const o = hp_masque_node(n, 'probe');
+		if (type(o) === 'object' && o.type === 'openvpn-client')
+			push(ids, n['.name']);
+	});
+	return ids;
+}
+function hp_ovpn_auto_outbound(cfg) {
+	if (hp_ovpn_auto_tag != null)
+		return hp_ovpn_auto_tag;
+	const ids = hp_ep_cap(hp_vnl_raw(hp_ovpn_auto_ids()), '分流规则 OpenVPN 自动测速组');
+	if (!length(ids)) {
+		hp_ovpn_auto_tag = main_out_tag;
+		return hp_ovpn_auto_tag;
+	}
+	const ut = 'hp-ovpn-auto-ut';
+	if (!outbound_tag_defined(ut))
+		push(config.outbounds, {
+			type: 'urltest',
+			tag: ut,
+			outbounds: map(ids, (k) => node_out_tag(k)),
+			interval: strToTime(uci.get(uciconfig, ucimain, 'hp_ovpn_auto_interval') || '300'),
+			tolerance: 150
+		});
+	for (let id in ids)
+		add_node_outbound(id);
+	if (uci.get(uciconfig, ucimain, 'hp_ovpn_auto_fallback') === '0') {
+		hp_ovpn_auto_tag = ut;
+	} else {
+		if (!outbound_tag_defined('hp-ovpn-auto-out'))
+			push(config.outbounds, {
+				type: 'fallback',
+				tag: 'hp-ovpn-auto-out',
+				outbounds: [ ut, main_out_tag ],
+				blacklist_timeout: '2m'
+			});
+		hp_ovpn_auto_tag = 'hp-ovpn-auto-out';
+	}
+	return hp_ovpn_auto_tag;
+}
+/* HP_OVPN_AUTO end */
+
+__HP_OVPN_AUTO__
+  printf '%s\n' "	if (cfg.node === 'hp-ovpn-auto') return hp_ovpn_auto_outbound(cfg); /* HP_OVPN_AUTO_HOOK */" > "$WORK/ovpn-auto-hook.txt"
+  if ! grep -Fq 'HP_OVPN_AUTO_V1' "$G"; then
+    insert_before_file "$G" 'function app_rule_label(cfg) {' "$WORK/ovpn-auto.txt" || fail 'OpenVPN 自动测速组：生成器插入锚点不匹配'
+  else
+    hp_sync_block "$G" 'HP_OVPN_AUTO_V1' 'HP_OVPN_AUTO end' "$WORK/ovpn-auto.txt" || fail 'OpenVPN 自动测速组：旧版代码块升级失败'
+  fi
+  if ! grep -Fq 'HP_OVPN_AUTO_HOOK' "$G"; then
+    insert_after_file "$G" 'function app_rule_outbound(cfg) {' "$WORK/ovpn-auto-hook.txt" || fail 'OpenVPN 自动测速组：分流出站锚点不匹配'
+  fi
+  grep -Fq 'HP_OVPN_AUTO end' "$G" && grep -Fq 'HP_OVPN_AUTO_HOOK' "$G" || fail 'OpenVPN 自动测速组：生成器校验失败'
   # 严格模式（ucode -S）下引用未声明变量会直接让配置生成失败：链式前置必须和声明它的 helper 同版本
   if grep -Fq 'HP_CHAIN_DETOUR_V1' "$G"; then
     grep -Fq 'const hp_chain_meta = {};' "$G" || fail 'MASQUE：生成器里有链式前置但缺少 hp_chain_meta 声明（helper 未升级）'
@@ -4423,7 +4758,8 @@ if (type(px) !== 'object')
 
 function alive(p) {
 	const h = (type(p) === 'object') ? p.history : null;
-	return (type(h) === 'array' && length(h) && +h[length(h) - 1].delay > 0) ? +h[length(h) - 1].delay : 0;
+	/* HP_DELAY_65535：hiddify-core 测不通时记 65535（不是 0），不能当成测得通 */
+	return (type(h) === 'array' && length(h) && +h[length(h) - 1].delay > 0 && +h[length(h) - 1].delay < 60000) ? +h[length(h) - 1].delay : 0;
 }
 
 const health = rjson(HFILE) || {};
@@ -5286,6 +5622,29 @@ __HP_UPDATE_WORKER__
   cat > "$WORK/start_subscription_update.sh" <<'__HP_START_UPDATE__'
 #!/bin/sh
 # HP_WORKER_LAUNCHER_V3
+# HP_REMOVE_NODES_V1: 网页批量删节点时由这里一次 uci batch 删除并提交（几百个 RPC 会超过 uhttpd 64KB 上限）。
+if [ "${1:-}" = "--remove-nodes" ]; then
+  shift
+  mkdir -p /var/run/homeproxy
+  RL=/var/run/homeproxy/hp-remove-nodes.$$
+  uci -q show homeproxy | sed -n "s/^homeproxy\.\([A-Za-z0-9_]*\)=node$/\1/p" > "$RL.all"
+  : > "$RL.batch"
+  rn=0
+  for s in "$@"; do
+    case "$s" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+    grep -Fxq "$s" "$RL.all" || continue
+    echo "delete homeproxy.$s" >> "$RL.batch"
+    rn=$((rn + 1))
+  done
+  rrc=0
+  if [ "$rn" -gt 0 ]; then
+    uci batch < "$RL.batch" >/dev/null 2>&1 && uci commit homeproxy || rrc=1
+  fi
+  rm -f "$RL.all" "$RL.batch"
+  [ "$rrc" = 0 ] || { echo remove-failed >&2; exit 1; }
+  echo "removed $rn"
+  exit 0
+fi
 HASH="${1:-}"
 case "$HASH" in
   all) ;;
@@ -6409,7 +6768,7 @@ function build_endpoint(s, ranks) {
 	let ep = {
 		type: 'openvpn-client', tag: name, mode: 'tls', network: 'tcp',
 		server: p.host, server_port: port, detour: GROUP_CF,
-		on_demand: true, block_ipv6: true,
+		on_demand: true, block_ipv6: true, auth_retry: 'nointeract',
 		data_ciphers: ciphers, data_ciphers_fallback: fallback,
 		auth: substr(trim(p.auth || ''), 0, 24) || 'SHA1',
 		tls: tls
@@ -6812,6 +7171,11 @@ install() {
     fi
   done
 
+  # HP_OVPN_AUTO_V1：分流规则「节点」下拉框加「OpenVPN 自动测速组」（生成配置时自动收集全部 OpenVPN 节点）
+  if ! grep -Fq "so.value('hp-ovpn-auto'" "$WORK/client.js"; then
+    replace_once "$WORK/client.js" "so.value('balancer', _('Separate Balancer'));" "so.value('balancer', _('Separate Balancer'));so.value('hp-ovpn-auto', 'OpenVPN 自动测速组（订阅自动同步）');" || fail 'client.js 的分流节点下拉锚点不匹配（OpenVPN 自动测速组）'
+  fi
+
   # Client page: add one self-contained dual-pane URLTest pool UI.
   if ! grep -Fq 'HP ipv4-only domain list UI' "$WORK/client.js"; then
     insert_before_file "$WORK/client.js" "s.tab('tailscale'," "$WORK/ipv4-domain-ui-insert.txt" || fail 'client.js 的双栈/仅 IPv4 域名列表插入点不匹配'
@@ -7107,6 +7471,9 @@ start() {
      grep -Fq 'HP_REAL_TYPE' /www/luci-static/custom-layer/homeproxy-urltest-selector.js 2>/dev/null &&
      grep -Fq "'require homeproxy-fastdeps';" "$V/node.js" 2>/dev/null &&
      grep -Fq 'HP_IMPORT_SUB_FIX_V2' /www/luci-static/custom-layer/homeproxy-node-extras.js 2>/dev/null &&
+     grep -Fq 'HP_COMMIT_LIGHT_V1' /www/luci-static/custom-layer/homeproxy-node-extras.js 2>/dev/null &&
+     grep -Fq 'HP_UCI_CHUNK_V1' /www/luci-static/custom-layer/homeproxy-node-extras.js 2>/dev/null &&
+     grep -Fq 'HP_REMOVE_NODES_V1' "$S/start_subscription_update.sh" 2>/dev/null &&
      grep -Fq 'core_version_cached.sh' /usr/share/rpcd/ucode/luci.homeproxy 2>/dev/null &&
      grep -Fq 'hpNodeExtras.attach' "$V/node.js" 2>/dev/null &&
      grep -Fq "'require homeproxy-theme';" "$V/client.js" 2>/dev/null &&
@@ -7496,6 +7863,10 @@ function resolve_rule_outbound(r,px,cfg,nodeLabels){
    return {tag:tag,badge:title+' · '+mtext,title:title,mode:mtext};
   }
  }
+ if(r.node=='hp-ovpn-auto'){
+  let otag=px['hp-ovpn-auto-out']||find_cfg_item(cfg,'hp-ovpn-auto-out')?'hp-ovpn-auto-out':(px['hp-ovpn-auto-ut']||find_cfg_item(cfg,'hp-ovpn-auto-ut')?'hp-ovpn-auto-ut':((cfg.route||{}).final||'main-out'));
+  return {tag:otag,badge:title+' · OpenVPN 自动测速',title:title,mode:'OpenVPN 自动测速'};
+ }
  if(r.node){
   if(r.node=='main'){
    let ftag=(cfg.route||{}).final||'main-out';
@@ -7882,7 +8253,7 @@ function parse_fg_job(job,pxAfter,real){
  let raw=readfile(TMP+'/'+id+'.body')||'';
  unlink(TMP+'/'+id+'.meta');unlink(TMP+'/'+id+'.body');
  let code=m?int(m[1]):0,rc=m?int(m[3]):-1;
- let body=hp_json(raw),delay=(type(body)=='object'&&+body.delay>0)?int(+body.delay):null;
+ let body=hp_json(raw),delay=(type(body)=='object'&&+body.delay>0&&+body.delay<60000)?int(+body.delay):null;
  let errMsg=(type(body)=='object'&&type(body.message)=='string')?body.message:'';
  let pass=rc==0&&code==200&&delay!=null;
  let via=job.active||'';

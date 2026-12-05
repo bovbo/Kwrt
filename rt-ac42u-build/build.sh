@@ -226,6 +226,19 @@ setup_sdk() {
   cp -a "$hp/hiddify-core" package/hiddify-core
   cp -a "$hp/luci-app-homeproxy" package/luci-app-homeproxy
 
+  # 我们自己的 hiddify-core 源码补丁（custom/hiddify-patches/*.patch，路径相对 hiddify-core 源码根目录，-p1）。
+  # 放进 OpenWrt 包的 patches/，每次 compile 前的 prepare 自动打；上游升级后对不上会直接编译失败（下面还会逐个校验）。
+  #   hiddify-openvpn-deadline.patch：hiddify-sing-box/protocol/openvpn/client.go —— OpenVPN 端点经 VLESS/WS 前置时
+  #   前置连接 SetReadDeadline 返回 invalid argument，sing-openvpn 握手/保活全靠读超时 → 连上就断（上游 v5.9.15 / v5 分支均未修）。
+  if ls "$CUSTOM_DIR"/hiddify-patches/*.patch >/dev/null 2>&1; then
+    mkdir -p package/hiddify-core/patches
+    cp "$CUSTOM_DIR"/hiddify-patches/*.patch package/hiddify-core/patches/
+    local rel; rel="$(sed -n 's/^PKG_RELEASE:=\([0-9][0-9]*\)$/\1/p' package/hiddify-core/Makefile)"
+    [ -n "$rel" ] || die "hiddify-core Makefile: PKG_RELEASE 不是整数，无法标记补丁版本"
+    sed -i "s/^PKG_RELEASE:=.*/PKG_RELEASE:=$((rel + 1))/" package/hiddify-core/Makefile
+    log "hiddify-core 源码补丁：$(cd package/hiddify-core/patches && ls *.patch | tr '\n' ' ')（PKG_RELEASE $rel → $((rel + 1))）"
+  fi
+
   # 记录原始运行依赖（写进手工打包的 IPK），再把 SDK 里的编译依赖收窄，
   # 避免为了编译一个 Go 程序把 firewall4 / kmod 等全部编一遍。
   python3 - "$HIDDIFY_EMBED" "$IPK_DIR" <<'PY'
@@ -377,6 +390,22 @@ pack_ipk() { # srcdir out name version arch depends conffiles_file description l
   echo "打包：$(basename "$out")  ($(du -h "$out" | cut -f1))"
 }
 
+# 确认 custom/hiddify-patches 里的补丁真的打进了这次编译的源码（每个补丁里都有 HP_ 开头的标记）
+verify_hiddify_patches() {
+  ls "$CUSTOM_DIR"/hiddify-patches/*.patch >/dev/null 2>&1 || return 0
+  local src p f mark
+  src="$(find build_dir -maxdepth 2 -type d -name "hiddify-core-$HIDDIFY_VERSION" | head -1)"
+  [ -n "$src" ] || die "找不到 hiddify-core 源码目录（build_dir/*/hiddify-core-$HIDDIFY_VERSION）"
+  for p in "$CUSTOM_DIR"/hiddify-patches/*.patch; do
+    mark="$(grep -o 'HP_[A-Z0-9_]*' "$p" | head -1)"
+    [ -n "$mark" ] || die "$(basename "$p") 里没有 HP_ 标记，无法校验"
+    for f in $(sed -n 's#^+++ b/##p' "$p"); do
+      grep -q "$mark" "$src/$f" || die "补丁 $(basename "$p") 没有打进 $f（上游代码变了？请更新补丁）"
+    done
+    echo "补丁已生效：$(basename "$p")（$mark）"
+  done
+}
+
 pack_hiddify_built() { # profile
   local prof="$1"
   log "校验 hiddify-core（$prof）是 32 位 ARMv7 二进制"
@@ -478,6 +507,7 @@ stage_sdk() {
     set_hiddify_tags "$prof"
     make package/hiddify-core/clean >/dev/null 2>&1 || true
     compile_pkg hiddify-core "hiddify-core-$prof"
+    verify_hiddify_patches
     pack_hiddify_built "$prof"
   done
   compile_pkg luci-app-homeproxy

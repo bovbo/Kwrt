@@ -1,0 +1,27 @@
+diff --git a/hiddify-sing-box/protocol/openvpn/client.go b/hiddify-sing-box/protocol/openvpn/client.go
+index b07ad14..35c6e14 100644
+--- a/hiddify-sing-box/protocol/openvpn/client.go
++++ b/hiddify-sing-box/protocol/openvpn/client.go
+@@ -26,6 +26,7 @@ import (
+ 	"github.com/sagernet/sing/common"
+ 	"github.com/sagernet/sing/common/buf"
+ 	"github.com/sagernet/sing/common/bufio"
++	"github.com/sagernet/sing/common/bufio/deadline"
+ 	E "github.com/sagernet/sing/common/exceptions"
+ 	M "github.com/sagernet/sing/common/metadata"
+ 	N "github.com/sagernet/sing/common/network"
+@@ -499,6 +500,14 @@ func (c *ClientEndpoint) transportDialContextWithAddressIndex(ctx context.Contex
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	// HP_OVPN_DEADLINE: detour conns such as VLESS/WS return os.ErrInvalid from
++	// SetReadDeadline; sing-openvpn relies on read deadlines for its handshake
++	// and keepalive polling, so emulate them.
++	if N.NetworkName(network) == N.NetworkTCP {
++		if deadline.NeedAdditionalReadDeadline(connection) || connection.SetReadDeadline(time.Time{}) != nil {
++			connection = deadline.NewConn(connection)
++		}
++	}
+ 	if N.NetworkName(network) == N.NetworkUDP {
+ 		tuneOpenVPNUDPSocket(connection)
+ 	}
