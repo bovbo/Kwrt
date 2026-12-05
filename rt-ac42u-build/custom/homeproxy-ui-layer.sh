@@ -5808,6 +5808,548 @@ __HP_SS_PARSER_DISPATCH__
   fi
   grep -Fq 'function hp_parse_shadowsocks_uri(uri, inherited_label)' "$WORK/update_subscriptions.uc" || fail 'SS 解析函数预检失败'
   grep -Fq 'return hp_parse_shadowsocks_uri(trim(uri));' "$WORK/update_subscriptions.uc" || fail 'SS 分派入口预检失败'
+  # HP_CHAIN_LOCAL：fusion worker 被 Cloudflare 封了以后，改由路由器本地生成「CF 前置 → VPNGate OpenVPN」双跳订阅。
+  # 订阅地址写 http://127.0.0.1/hp-chain?cc=JP,KR&n=6 ；前置订阅放在 UCI homeproxy.hp_chain.front（列表）。
+  cat > "$WORK/hp_chain_sub.uc" <<'__HP_CHAIN_SUB__'
+#!/usr/bin/ucode -S
+/* HP_CHAIN_SUB_V1: 路由器本地生成「CF 前置 → VPNGate OpenVPN 落地」双跳订阅（替代 fusion worker）
+ * 用法: ucode -S hp_chain_sub.uc '<查询串>' <输出文件>
+ * 查询串（订阅地址 http://127.0.0.1/hp-chain?... 的 ? 后面）与 UCI homeproxy.hp_chain 同名选项，查询串优先:
+ *   cc=JP,KR   国家（空=全部）     n=6       落地节点数(1-30)
+ *   clean=1    只要纯净住宅        minspeed=1  最低速度 Mbps
+ *   sort=clean|speed|ping|score     fn=8      每个前置订阅最多取几个节点
+ *   front=<URL>（可重复，URL 需编码；也可 名称|URL）
+ *   vg=<VPNGate 列表 worker 地址>    fetch=auto|proxy|direct
+ */
+import * as fs from 'fs';
+
+let uci = null;
+try { uci = require('uci').cursor(); } catch (e) { uci = null; }
+
+const OUT = ARGV[1] || '/var/run/homeproxy/hp-chain.json';
+const CACHE_DIR = getenv('HPC_CACHE') || '/etc/homeproxy/hp-chain';
+const TMP_DIR = getenv('HPC_TMP') || '/var/run/homeproxy/hp-chain.d';
+const UA_BROWSER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+const UA_SINGBOX = 'sing-box/1.12.0 (HomeProxy)';
+const DEF_VG = 'https://boat.gigi-3e5.workers.dev';
+const VG_CSV = 'https://www.vpngate.net/api/iphone/';
+const GROUP_CF = 'CF_PRE', GROUP_VG = 'VG_AUTO';
+const MAIL_PORTS = { '25': 1, '465': 1, '587': 1, '995': 1 };
+const FRONT_TYPES = { vless: 1, vmess: 1, trojan: 1, shadowsocks: 1, hysteria2: 1, hysteria: 1, tuic: 1, anytls: 1 };
+const COUNTRY_CN = {
+	JP: '日本', US: '美国', KR: '韩国', TW: '台湾', HK: '香港', SG: '新加坡', GB: '英国', DE: '德国', FR: '法国',
+	CA: '加拿大', AU: '澳大利亚', NL: '荷兰', RU: '俄罗斯', IN: '印度', BR: '巴西', VN: '越南', TH: '泰国',
+	ID: '印度尼西亚', MY: '马来西亚', PH: '菲律宾', TR: '土耳其', IT: '意大利', ES: '西班牙', SE: '瑞典',
+	CH: '瑞士', PL: '波兰', UA: '乌克兰', RO: '罗马尼亚', AR: '阿根廷', MX: '墨西哥', CL: '智利', ZA: '南非',
+	KH: '柬埔寨', LA: '老挝', MN: '蒙古', KZ: '哈萨克斯坦', IR: '伊朗', IL: '以色列', AE: '阿联酋', EG: '埃及'
+};
+
+function log(msg) {
+	warn('[hp-chain] ' + msg + '\n');
+}
+
+function unesc(s) {
+	s = replace(s || '', /\+/g, ' ');
+	return replace(s, /%([0-9A-Fa-f]{2})/g, (m, h) => chr(hex(h)));
+}
+
+/* ---------- 参数 ---------- */
+let Q = {}, QFRONT = [];
+for (let kv in split(ARGV[0] || '', '&')) {
+	if (!length(kv)) continue;
+	const j = index(kv, '=');
+	const k = lc(trim(unesc(j < 0 ? kv : substr(kv, 0, j))));
+	const v = trim(unesc(j < 0 ? '' : substr(kv, j + 1)));
+	if (k === 'front' || k === 'f') { if (length(v)) push(QFRONT, v); }
+	else Q[k] = v;
+}
+function opt(k, def) {
+	if (length(Q[k])) return Q[k];
+	if (uci) {
+		const v = uci.get('homeproxy', 'hp_chain', k);
+		if (type(v) === 'string' && length(v)) return v;
+	}
+	return def;
+}
+function clamp_int(v, lo, hi, def) {
+	const n = int(v);
+	if (type(n) !== 'int' || (n === 0 && trim('' + v) !== '0')) return def;
+	return n < lo ? lo : (n > hi ? hi : n);
+}
+
+const CC_LIST = (() => {
+	let out = [], seen = {};
+	for (let c in split(uc(opt('cc', '')), /[ ,;|\/]+/))
+		if (match(c, /^[A-Z][A-Z]$/) && !seen[c]) { seen[c] = 1; push(out, c); }
+	return slice(out, 0, 12);
+})();
+const N = clamp_int(opt('n', '6'), 1, 30, 6);
+const CLEAN = !(opt('clean', '1') in [ '0', 'false', 'no', 'off' ]);
+const MIN_SPEED = clamp_int(opt('minspeed', '1'), 0, 1000, 1);
+const SORT = (opt('sort', 'clean') in [ 'clean', 'speed', 'ping', 'score' ]) ? opt('sort', 'clean') : 'clean';
+const FRONT_N = clamp_int(opt('fn', '8'), 1, 16, 8);
+const FETCH = (opt('fetch', 'auto') in [ 'auto', 'proxy', 'direct' ]) ? opt('fetch', 'auto') : 'auto';
+const VG_BASE = replace(opt('vg', DEF_VG), /\/+$/, '');
+const MIXED = uci ? (uci.get('homeproxy', 'infra', 'mixed_port') || '5330') : '5330';
+
+let FRONT_SRC = length(QFRONT) ? QFRONT : [];
+if (!length(FRONT_SRC) && uci) {
+	const l = uci.get('homeproxy', 'hp_chain', 'front');
+	if (type(l) === 'array') FRONT_SRC = l;
+	else if (type(l) === 'string' && length(l)) FRONT_SRC = [ l ];
+}
+
+/* ---------- 下载：先走本机代理（HomeProxy 混合端口），再直连 ---------- */
+function sq(s) {
+	return "'" + replace('' + s, /'/g, "'\\''") + "'";
+}
+const HAS_CURL = system('command -v curl >/dev/null 2>&1') === 0;
+function fetch_to(url, ua, out, maxt) {
+	let tries = [];
+	const px = (FETCH !== 'direct'), dr = (FETCH !== 'proxy');
+	if (HAS_CURL) {
+		const base = `curl -fsSL --compressed --connect-timeout 8 --max-time ${maxt} -A ${sq(ua)} -o ${sq(out)}`;
+		if (px) push(tries, [ 'proxy', `${base} -x ${sq('socks5h://127.0.0.1:' + MIXED)} ${sq(url)}` ]);
+		if (dr) push(tries, [ 'direct', `${base} ${sq(url)}` ]);
+	} else {
+		const base = `/usr/bin/wget -q -O ${sq(out)} --user-agent ${sq(ua)} --timeout=${maxt} --tries=1`;
+		if (px) push(tries, [ 'proxy', `http_proxy=${sq('http://127.0.0.1:' + MIXED)} https_proxy=${sq('http://127.0.0.1:' + MIXED)} ${base} ${sq(url)}` ]);
+		if (dr) push(tries, [ 'direct', `${base} ${sq(url)}` ]);
+	}
+	for (let t in tries) {
+		fs.unlink(out);
+		const rc = system(t[1] + ' 2>/dev/null');
+		const st = fs.stat(out);
+		if (rc === 0 && st && st.size > 0) return t[0];
+	}
+	fs.unlink(out);
+	return null;
+}
+
+function readjson(path) {
+	const s = fs.readfile(path);
+	if (!s) return null;
+	let j = null;
+	try { j = json(s); } catch (e) { j = null; }
+	return j;
+}
+
+function save_cache(name, obj) {
+	const path = CACHE_DIR + '/' + name;
+	const s = sprintf('%J', obj);
+	if (fs.readfile(path) === s) return;
+	fs.writefile(path + '.tmp', s);
+	fs.rename(path + '.tmp', path);
+}
+
+/* ---------- 前置（CFPilot / CFNext 等 sing-box JSON 订阅） ---------- */
+const INFO_RE = /📊|已用|剩余|流量|到期|过期|套餐|官网|重置|expire|traffic/i;
+
+function front_url_variant(u) {
+	/* CFPilot 订阅给的是 ?target=clash，改成 sing-box JSON；CFNext /sub/clash → /sub/singbox */
+	let v = replace(u, /([?&])target=[^&]*/, '$1target=singbox');
+	if (v === u) v = replace(u, /\/sub\/clash(\?|$)/, '/sub/singbox$1');
+	return v;
+}
+
+function parse_front(path) {
+	const j = readjson(path);
+	if (type(j) !== 'object' || type(j.outbounds) !== 'array') return null;
+	let out = [];
+	for (let o in j.outbounds) {
+		if (type(o) !== 'object' || !FRONT_TYPES[o.type] || !length(o.server) || !o.server_port) continue;
+		if (match(o.tag || '', INFO_RE)) continue;
+		delete o.detour;
+		delete o.routing_mark;
+		push(out, o);
+	}
+	return out;
+}
+
+let front_outbounds = [], front_tags = [], used = { [GROUP_CF]: 1, [GROUP_VG]: 1, 'PROXY': 1, 'direct': 1 };
+function uniq_tag(base) {
+	let t = base, i = 2;
+	while (used[t]) t = base + ' #' + i++;
+	used[t] = 1;
+	return t;
+}
+
+let per_front = [];
+fs.mkdir(TMP_DIR);
+fs.mkdir(CACHE_DIR);
+for (let i = 0; i < length(FRONT_SRC) && i < 6; i++) {
+	let src = trim(FRONT_SRC[i]), name = '';
+	const bar = index(src, '|');
+	if (bar > 0 && !match(substr(src, 0, bar), /^https?:/)) { name = trim(substr(src, 0, bar)); src = trim(substr(src, bar + 1)); }
+	if (!match(src, /^https?:\/\//)) continue;
+	if (!length(name)) {
+		const m = match(src, /^https?:\/\/([^\/.:]+)/);
+		name = m ? m[1] : ('前置' + (i + 1));
+	}
+	const tmp = TMP_DIR + '/front' + i + '.json';
+	let list = null;
+	for (let u in uniq([ front_url_variant(src), src ])) {
+		const how = fetch_to(u, UA_SINGBOX, tmp, 40);
+		if (how) {
+			list = parse_front(tmp);
+			if (length(list)) { log(sprintf('前置 %s: %d 个节点 (%s)', name, length(list), how)); break; }
+		}
+		list = null;
+	}
+	fs.unlink(tmp);
+	const ckey = 'front' + i + '.json';
+	if (length(list)) {
+		list = slice(list, 0, FRONT_N);
+		save_cache(ckey, { src: src, list: list });
+	} else {
+		const c = readjson(CACHE_DIR + '/' + ckey);
+		if (type(c) === 'object' && c.src === src && length(c.list)) {
+			list = c.list;
+			log(sprintf('前置 %s 下载失败，沿用上次的 %d 个节点', name, length(list)));
+		} else
+			log(sprintf('前置 %s 下载失败，且没有缓存', name));
+	}
+	if (length(list)) push(per_front, { name: name, list: list });
+}
+/* 各前置轮流排：生成器只取前 16 个前置节点做测速，保证每个前置订阅都有份 */
+for (let k = 0; k < FRONT_N; k++)
+	for (let pf in per_front) {
+		if (k >= length(pf.list)) continue;
+		let o = pf.list[k];
+		o.tag = uniq_tag(pf.name + ' ' + (o.tag || (o.server + ':' + o.server_port)));
+		push(front_outbounds, o);
+		push(front_tags, o.tag);
+	}
+per_front = null;
+
+/* ---------- VPNGate 列表 ---------- */
+function parse_ovpn(raw) {
+	let r = { proto: null, dev: null, auth_user_pass: false };
+	let block = null, bl = [];
+	const tags = { ca: 'ca', cert: 'cert', key: 'key', 'tls-crypt': 'tls_crypt', 'tls-auth': 'tls_auth' };
+	for (let line in split(raw || '', /\r\n|\r|\n/)) {
+		const t = trim(line), tl = lc(t);
+		let m = match(tl, /^<(\/?)(ca|cert|key|tls-crypt|tls-auth)>$/);
+		if (m) {
+			if (m[1] === '') { block = tags[m[2]]; bl = []; }
+			else { r[tags[m[2]]] = trim(join('\n', bl)); block = null; }
+			continue;
+		}
+		if (block) { push(bl, replace(line, /\r$/, '')); continue; }
+		if (!length(t) || substr(t, 0, 1) === '#' || substr(t, 0, 1) === ';') continue;
+		const parts = split(t, /[ \t]+/);
+		const dir = lc(parts[0]);
+		const args = trim(substr(t, length(parts[0])));
+		if (dir === 'remote') {
+			if (parts[1] && !r.host) r.host = parts[1];
+			if (parts[2] && !r.port) r.port = parts[2];
+			if (parts[3] && !r.proto) r.proto = match(lc(parts[3]), /^tcp/) ? 'tcp' : (match(lc(parts[3]), /^udp/) ? 'udp' : null);
+		} else if (dir === 'proto') {
+			const p = lc(parts[1] || '');
+			if (match(p, /^tcp/)) r.proto = 'tcp'; else if (match(p, /^udp/)) r.proto = 'udp';
+		} else if (dir === 'port') {
+			if (!r.port && parts[1]) r.port = parts[1];
+		} else if (dir === 'cipher') r.cipher = args;
+		else if (dir === 'data-ciphers') {
+			r.data_ciphers = filter(map(split(args, ':'), (x) => trim(x)), (x) => length(x));
+			if (!r.cipher && length(r.data_ciphers)) r.cipher = r.data_ciphers[0];
+		} else if (dir === 'remote-cert-tls') r.remote_cert_tls = lc(parts[1] || '');
+		else if (dir === 'auth') r.auth = args;
+		else if (dir === 'comp-lzo') r.comp_lzo = length(args) ? args : 'yes';
+		else if (dir === 'dev' || dir === 'dev-type') {
+			const d = lc(args);
+			if (match(d, /^tun/)) r.dev = 'tun'; else if (match(d, /^tap/)) r.dev = 'tap';
+		} else if (dir === 'key-direction') r.key_direction = args;
+		else if (dir === 'auth-user-pass') r.auth_user_pass = true;
+		else if (dir === 'tun-mtu' || dir === 'link-mtu') { if (!r.mtu && parts[1]) r.mtu = parts[1]; }
+		else if (dir === 'ping') r.ping = parts[1];
+		else if (dir === 'ping-restart') r.ping_restart = parts[1];
+		else if (dir === 'keepalive') { if (parts[1]) r.ping = parts[1]; if (parts[2]) r.ping_restart = parts[2]; }
+	}
+	return r;
+}
+
+function num(v) {
+	const n = +v;
+	return (type(n) in [ 'int', 'double' ] && n == n) ? n : 0;
+}
+
+/* 只保留 TCP、带 CA、非 tap、无需账号密码的配置，解析后立即丢掉 base64 原文 */
+function take_server(pool, s, b64) {
+	if (!length(b64)) return;
+	let raw = null;
+	try { raw = b64dec(replace(b64, /[^A-Za-z0-9+\/=]/g, '')); } catch (e) { raw = null; }
+	if (!raw) return;
+	const p = parse_ovpn(raw);
+	if (p.proto !== 'tcp' || p.dev === 'tap' || p.auth_user_pass) return;
+	if (!p.ca || index(p.ca, 'BEGIN CERTIFICATE') < 0) return;
+	p.host = replace(p.host || s.ip || '', /[^A-Za-z0-9._:\-]/g, '');
+	if (!length(p.host)) return;
+	const q = (type(s.quality) === 'object') ? s.quality : null;
+	push(pool, {
+		ip: '' + (s.ip || ''), cc: uc('' + (s.countryShort || '')), country: '' + (s.countryLong || ''),
+		score: num(s.score), ping: num(s.ping), speed: num(s.speed), sessions: (s.numSessions == null || s.numSessions === '') ? 999 : num(s.numSessions),
+		uptime: num(s.uptime),
+		q: q ? { proxy: !!q.proxy, hosting: !!q.hosting, clean: (q.clean == null || q.clean === '') ? null : num(q.clean), risk: (q.risk == null || q.risk === '') ? null : num(q.risk) } : null,
+		p: p
+	});
+}
+
+function load_vg_json(path, pool) {
+	const j = readjson(path);
+	const list = (type(j) === 'array') ? j : ((type(j) === 'object' && type(j.servers) === 'array' && !j.error) ? j.servers : null);
+	if (!list) return false;
+	for (let s in list)
+		if (type(s) === 'object') take_server(pool, s, s.configDataBase64);
+	return true;
+}
+
+/* vpngate.net 官方 CSV：#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions,Uptime,…,OpenVPN_ConfigData_Base64 */
+function load_vg_csv(path, pool) {
+	const fd = fs.open(path, 'r');
+	if (!fd) return false;
+	let got = false, line;
+	while ((line = fd.read('line')) != null && length(line)) {
+		line = trim(line);
+		if (!length(line) || substr(line, 0, 1) === '*' || substr(line, 0, 1) === '#') continue;
+		const f = split(line, ',');
+		if (length(f) < 15) continue;
+		take_server(pool, {
+			ip: f[1], score: f[2], ping: f[3], speed: f[4], countryLong: f[5], countryShort: f[6],
+			numSessions: f[7], uptime: f[8]
+		}, f[length(f) - 1]);
+		got = true;
+	}
+	fd.close();
+	return got;
+}
+
+function clean_v(x, fb) {
+	return (x.q && x.q.clean !== null) ? x.q.clean : fb;
+}
+function is_mail(x) {
+	return MAIL_PORTS['' + (x.p.port || '')] ? 1 : 0;
+}
+function sort_nodes(list, mode, fb) {
+	const ping_v = (x) => x.ping > 0 ? x.ping : 99999;
+	const keys = {
+		speed: [ (a, b) => b.speed - a.speed, (a, b) => is_mail(a) - is_mail(b), (a, b) => clean_v(b, fb) - clean_v(a, fb), (a, b) => a.sessions - b.sessions, (a, b) => ping_v(a) - ping_v(b), (a, b) => b.score - a.score ],
+		ping: [ (a, b) => ping_v(a) - ping_v(b), (a, b) => is_mail(a) - is_mail(b), (a, b) => clean_v(b, fb) - clean_v(a, fb), (a, b) => a.sessions - b.sessions, (a, b) => b.speed - a.speed, (a, b) => b.score - a.score ],
+		score: [ (a, b) => b.score - a.score, (a, b) => is_mail(a) - is_mail(b), (a, b) => clean_v(b, fb) - clean_v(a, fb), (a, b) => a.sessions - b.sessions, (a, b) => ping_v(a) - ping_v(b), (a, b) => b.speed - a.speed ],
+		clean: [ (a, b) => clean_v(b, fb) - clean_v(a, fb), (a, b) => is_mail(a) - is_mail(b), (a, b) => a.sessions - b.sessions, (a, b) => b.speed - a.speed, (a, b) => ping_v(a) - ping_v(b), (a, b) => b.score - a.score ]
+	}[mode] || [];
+	return sort([ ...list ], (a, b) => {
+		for (let f in keys) {
+			const d = f(a, b);
+			if (d) return d < 0 ? -1 : 1;
+		}
+		return 0;
+	});
+}
+
+function select_nodes(pool) {
+	let out = [], seen_ip = {}, seen_ep = {};
+	const strict = (s) => {
+		if (!CLEAN) return true;
+		return !!(s.q && !s.q.proxy && !s.q.hosting && s.q.clean !== null && s.q.clean >= 50);
+	};
+	const append = (target, list, limit) => {
+		for (let s in list) {
+			if (length(target) >= limit) break;
+			const ep = s.p.host + ':' + (s.p.port || '1194');
+			if ((length(s.ip) && seen_ip[s.ip]) || seen_ep[ep]) continue;
+			if (length(s.ip)) seen_ip[s.ip] = 1;
+			seen_ep[ep] = 1;
+			push(target, s);
+		}
+	};
+	const fill = (target, limit, in_cc, has_cc) => {
+		append(target, sort_nodes(filter(pool, (s) => in_cc(s) && strict(s) && s.sessions <= 50 && s.uptime >= 1800000 &&
+			s.speed >= (MIN_SPEED > 10 ? MIN_SPEED : 10) * 1000000 && s.ping > 0 && s.ping <= 150), SORT, -1), limit);
+		if (length(target) < limit)
+			append(target, sort_nodes(filter(pool, (s) => in_cc(s) && strict(s) && s.sessions <= 80 &&
+				(MIN_SPEED <= 0 || s.speed >= MIN_SPEED * 1000000)), SORT, -1), limit);
+		if (has_cc && length(target) < limit)
+			append(target, sort_nodes(filter(pool, (s) => in_cc(s) && !(s.q && s.q.clean !== null && s.q.clean < 30)), SORT, 40), limit);
+	};
+	if (length(CC_LIST) > 1) {
+		const per = int((N + length(CC_LIST) - 1) / length(CC_LIST)) || 1;
+		let lists = [];
+		for (let c in CC_LIST) {
+			let l = [];
+			fill(l, per, (s) => s.cc === c, true);
+			push(lists, l);
+		}
+		/* 按国家轮流取：JP, KR, JP, KR … */
+		for (let k = 0; k < per && length(out) < N; k++)
+			for (let l in lists)
+				if (k < length(l) && length(out) < N) push(out, l[k]);
+	} else {
+		const ccs = {};
+		for (let c in CC_LIST) ccs[c] = 1;
+		fill(out, N, (s) => !length(CC_LIST) || ccs[s.cc], length(CC_LIST) > 0);
+	}
+	/* 所选国家凑不够时，用全球纯净节点、再用任意 TCP 节点补位（与 fusion worker 相同） */
+	if (length(out) < N)
+		append(out, sort_nodes(filter(pool, (s) => !!(s.q && !s.q.proxy && !s.q.hosting && s.q.clean !== null && s.q.clean >= 50)), 'clean', -1), N);
+	if (length(out) < N)
+		append(out, sort_nodes(pool, 'clean', 50), N);
+	return out;
+}
+
+function pem_lines(v) {
+	if (!v) return [];
+	return filter(map(split(v, /\r\n|\r|\n/), (l) => replace(trim(l), /[[:cntrl:]]/g, '')), (l) => length(l));
+}
+function flag(cc) {
+	if (!match(cc || '', /^[A-Z][A-Z]$/)) return '🌐';
+	return chr(0xF0, 0x9F, 0x87, 0xA6 + ord(cc, 0) - 65) + chr(0xF0, 0x9F, 0x87, 0xA6 + ord(cc, 1) - 65);
+}
+
+function build_endpoint(s) {
+	const p = s.p;
+	const port = int(match('' + (p.port || ''), /[0-9]+/)?.[0] || 0);
+	if (port < 1 || port > 65535) return null;
+	const ca = pem_lines(p.ca);
+	if (!length(ca)) return null;
+	const fallback = substr(trim(p.cipher || ''), 0, 40) || 'AES-128-CBC';
+	let ciphers = [], seen = {};
+	for (let c in [ ...(p.data_ciphers || []), fallback, 'AES-256-GCM', 'AES-128-GCM', 'CHACHA20-POLY1305', 'AES-128-CBC' ]) {
+		c = substr(trim(c), 0, 40);
+		if (length(c) && !seen[c]) { seen[c] = 1; push(ciphers, c); }
+	}
+	let tls = { certificate: ca, certificate_profile: 'legacy', remote_certificate_tls: (p.remote_cert_tls === 'server') ? 'server' : 'none' };
+	const cert = pem_lines(p.cert), key = pem_lines(p.key), tc = pem_lines(p.tls_crypt), ta = pem_lines(p.tls_auth);
+	if (length(cert)) tls.client_certificate = cert;
+	if (length(key)) tls.client_key = key;
+	if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
+	else if (length(ta)) {
+		tls.control_wrap = { type: 'tls_auth', key: ta };
+		const kd = lc(trim(p.key_direction || ''));
+		if (kd === '0' || kd === 'server') tls.control_wrap.direction = 'server';
+		else if (kd === '1' || kd === 'client') tls.control_wrap.direction = 'client';
+	}
+	const cs = clean_v(s, null);
+	const place = COUNTRY_CN[s.cc] || s.country || s.cc || '未知';
+	const name = uniq_tag((cs === null) ? sprintf('%s %s-VPNGate [纯净未知]', flag(s.cc), place) :
+		sprintf('%s %s-%s [纯净%d]', flag(s.cc), place, (cs >= 50 && s.q && !s.q.proxy && !s.q.hosting) ? '纯净住宅' : 'VPNGate', int(cs)));
+	let ep = {
+		type: 'openvpn-client', tag: name, mode: 'tls', network: 'tcp',
+		server: p.host, server_port: port, detour: GROUP_CF,
+		on_demand: true, block_ipv6: true,
+		data_ciphers: ciphers, data_ciphers_fallback: fallback,
+		auth: substr(trim(p.auth || ''), 0, 24) || 'SHA1',
+		tls: tls
+	};
+	if (p.comp_lzo) {
+		const c = lc(substr(trim(p.comp_lzo), 0, 16));
+		ep.compression_lzo = (c in [ 'none', 'no', 'yes', 'adaptive', 'asym', 'disabled', 'off' ]) ? c : 'yes';
+	}
+	const mtu = int(p.mtu || 0), ping = int(p.ping || 0), pr = int(p.ping_restart || 0);
+	if (mtu >= 576 && mtu <= 9000) ep.mtu = mtu;
+	if (ping > 0 && ping <= 3600) ep.ping_interval = ping + 's';
+	if (pr > 0 && pr <= 86400) ep.ping_restart = pr + 's';
+	return ep;
+}
+
+let endpoints = [];
+{
+	let pool = [], src = null;
+	const tmp = TMP_DIR + '/vg.dat';
+	if (length(VG_BASE) && fetch_to(VG_BASE + '/api/servers', UA_BROWSER, tmp, 45) && load_vg_json(tmp, pool) && length(pool))
+		src = 'worker';
+	if (!src) {
+		pool = [];
+		if (fetch_to(VG_CSV, UA_BROWSER, tmp, 60) && load_vg_csv(tmp, pool) && length(pool))
+			src = 'vpngate.net';
+	}
+	fs.unlink(tmp);
+	if (src) {
+		log(sprintf('VPNGate 列表来自 %s：可用 TCP 配置 %d 个', src, length(pool)));
+		for (let s in select_nodes(pool)) {
+			const ep = build_endpoint(s);
+			if (ep) push(endpoints, ep);
+		}
+		pool = null;
+		if (length(endpoints)) save_cache('vg.json', { key: sprintf('%J', [ CC_LIST, N, CLEAN, MIN_SPEED, SORT ]), list: endpoints });
+	}
+	if (!length(endpoints)) {
+		const c = readjson(CACHE_DIR + '/vg.json');
+		if (type(c) === 'object' && length(c.list)) {
+			endpoints = c.list;
+			for (let e in endpoints) used[e.tag] = 1;
+			log(sprintf('VPNGate 列表下载失败，沿用上次的 %d 个落地节点', length(endpoints)));
+		} else
+			log('VPNGate 列表下载失败，且没有缓存');
+	}
+}
+
+if (!length(endpoints) && !length(front_outbounds)) {
+	log('前置和落地全部失败，不输出订阅（HomeProxy 会保留现有节点）');
+	exit(1);
+}
+
+let ep_tags = map(endpoints, (e) => e.tag);
+let outbounds = [ ...front_outbounds ];
+if (length(front_tags))
+	push(outbounds, { type: 'urltest', tag: GROUP_CF, outbounds: front_tags, url: 'https://www.gstatic.com/generate_204', interval: '3m', tolerance: 80 });
+else
+	for (let e in endpoints) delete e.detour;
+if (length(ep_tags))
+	push(outbounds, { type: 'urltest', tag: GROUP_VG, outbounds: ep_tags, url: 'https://www.gstatic.com/generate_204', interval: '5m', tolerance: 150 });
+push(outbounds, { type: 'selector', tag: 'PROXY', outbounds: filter([ length(ep_tags) ? GROUP_VG : null, length(front_tags) ? GROUP_CF : null ], (x) => x) });
+push(outbounds, { type: 'direct', tag: 'direct' });
+
+const s = sprintf('%J', { outbounds: outbounds, endpoints: endpoints });
+fs.writefile(OUT + '.tmp', s);
+fs.rename(OUT + '.tmp', OUT);
+log(sprintf('已生成：前置 %d 个，落地 %d 个 → %s', length(front_tags), length(ep_tags), OUT));
+exit(0);
+__HP_CHAIN_SUB__
+  cat > "$WORK/chain-local-helper.txt" <<'__HP_CHAIN_LOCAL__'
+/* HP_CHAIN_LOCAL start: 订阅地址 http://127.0.0.1/hp-chain?... 不走网络，由路由器本地生成双跳订阅 */
+function hp_chain_is_local(url) {
+	return match(url || '', /^https?:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?\/hp-chain\/?(\?.*)?$/) ? true : false;
+}
+
+function hp_chain_local(url) {
+	const m = match(url, /^https?:\/\/[^\/]+\/hp-chain\/?(\?(.*))?$/);
+	const query = (m && m[2]) ? m[2] : '';
+	const out = `${RUN_DIR}/hp-chain-${md5(url)}.json`;
+	log('Building local chain subscription (CF front + VPNGate OpenVPN) on this router...');
+	const r = executeCommand(`ucode -S ${shellQuote(HP_DIR + '/scripts/hp_chain_sub.uc')} ${shellQuote(query)} ${shellQuote(out)}`);
+	for (let line in split(trim((r && r.stderr) || ''), '\n'))
+		if (length(trim(line))) log(trim(line));
+	if (!r || r.exitcode !== 0) {
+		system(`rm -f ${shellQuote(out)}`);
+		return { content: null, error: sprintf('local chain generator failed (exit %s)', r ? r.exitcode : '?') };
+	}
+	const fd = open(out, 'r');
+	if (!fd)
+		return { content: null, error: 'local chain output missing' };
+	const content = trim(fd.read('all') || '');
+	fd.close();
+	system(`rm -f ${shellQuote(out)}`);
+	return length(content) ? { content, error: null } : { content: null, error: 'local chain output empty' };
+}
+/* HP_CHAIN_LOCAL end */
+__HP_CHAIN_LOCAL__
+  printf '\tif (hp_chain_is_local(url)) return hp_chain_local(url);\n' > "$WORK/chain-local-dispatch.txt"
+  if grep -Fq 'HP_CHAIN_LOCAL start' "$WORK/update_subscriptions.uc"; then
+    hp_sync_block "$WORK/update_subscriptions.uc" 'HP_CHAIN_LOCAL start' 'HP_CHAIN_LOCAL end' "$WORK/chain-local-helper.txt" || fail '本地双跳订阅：旧版代码块升级失败'
+  else
+    insert_before_file "$WORK/update_subscriptions.uc" 'function fetch_subscription(url, ua) {' "$WORK/chain-local-helper.txt" || fail '本地双跳订阅：插入锚点不匹配'
+  fi
+  if ! grep -Fq 'if (hp_chain_is_local(url)) return hp_chain_local(url);' "$WORK/update_subscriptions.uc"; then
+    insert_after_file "$WORK/update_subscriptions.uc" 'function fetch_subscription(url, ua) {' "$WORK/chain-local-dispatch.txt" || fail '本地双跳订阅：分派入口插入失败'
+  fi
+  grep -Fq 'HP_CHAIN_LOCAL end' "$WORK/update_subscriptions.uc" || fail '本地双跳订阅：更新器校验失败'
+  grep -Fq 'HP_CHAIN_SUB_V1' "$WORK/hp_chain_sub.uc" || fail '本地双跳订阅：生成脚本写入失败'
+  if command -v ucode >/dev/null 2>&1; then
+    ucode -c -o "$WORK/hp_chain_sub.ucb" "$WORK/hp_chain_sub.uc" >"$WORK/hp-chain-preflight.log" 2>&1 || { cat "$WORK/hp-chain-preflight.log" >&2; fail '本地双跳订阅：生成脚本 ucode 编译预检失败'; }
+    rm -f "$WORK/hp_chain_sub.ucb" "$WORK/hp-chain-preflight.log"
+  fi
+
   # Sanity checks on staged files before the main installer commits them.
   grep -Fq 'export function wGETResult(' "$WORK/homeproxy.uc" || fail 'wGETResult 未进入 homeproxy.uc'
   grep -Fq 'function fetch_subscription(url, ua)' "$WORK/update_subscriptions.uc" || fail '直连重试/代理回退函数未进入更新器'
@@ -6340,6 +6882,12 @@ __HP_CORE_VERSION_CACHED__
   chmod 0755 "$HP_SCRIPT"/update_subscription_one.sh "$HP_SCRIPT"/start_subscription_update.sh \
     "$HP_SCRIPT"/subscription_update_status.sh "$HP_SCRIPT"/update_subscription_schedule.sh
   chmod 0755 "$HP_SCRIPT/subscription_update_worker.sh"
+  cp "$WORK/hp_chain_sub.uc" "$HP_SCRIPT/hp_chain_sub.uc"
+  chmod 0755 "$HP_SCRIPT/hp_chain_sub.uc"
+  # 本地双跳订阅的设置节（只建空节，不覆盖已有前置订阅）
+  if ! uci -q get homeproxy.hp_chain >/dev/null 2>&1; then
+    uci -q set homeproxy.hp_chain=hp_chain && uci -q commit homeproxy || true
+  fi
   patch_exec_acl
   hp_netq_install
 
@@ -6509,7 +7057,8 @@ off() {
   rm -f "$UI_INIT" "$SCHED_INIT" "$RESOURCE/homeproxy-urltest-selector.js" "$RESOURCE/homeproxy-node-extras.js" "$RESOURCE/homeproxy-fastdeps.js" "$CUSTOM/homeproxy-fastdeps.js"
   rm -f "$HP_SCRIPT/update_subscription_one.sh" "$HP_SCRIPT/start_subscription_update.sh" \
 "$HP_SCRIPT/subscription_update_status.sh" "$HP_SCRIPT/update_subscription_schedule.sh" "$HP_SCRIPT/subscription_update_worker.sh"
-  rm -f "$CUSTOM/homeproxy-urltest-selector.js" "$CUSTOM/homeproxy-node-extras.js" "$PERSIST" "$HP_SCRIPT/hp_guard.sh" "$HP_SCRIPT/hp_tunnel_health.uc" "$HP_SCRIPT/hp_tunnel_scan.uc" "$HP_SCRIPT/hp_tunnel_scan.sh"
+  rm -f "$CUSTOM/homeproxy-urltest-selector.js" "$CUSTOM/homeproxy-node-extras.js" "$PERSIST" "$HP_SCRIPT/hp_guard.sh" "$HP_SCRIPT/hp_tunnel_health.uc" "$HP_SCRIPT/hp_tunnel_scan.uc" "$HP_SCRIPT/hp_tunnel_scan.sh" "$HP_SCRIPT/hp_chain_sub.uc"
+  rm -rf /var/run/homeproxy/hp-chain.d /var/run/homeproxy/hp-chain-*.json 2>/dev/null || true
   rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || true
   rm -rf /tmp/luci-modulecache 2>/dev/null || true
   # HP_CACHE_BUST：LuCI 给界面 JS 加的 ?v= 缓存键取自软件包数据库的修改时间；热修复不改软件包，
