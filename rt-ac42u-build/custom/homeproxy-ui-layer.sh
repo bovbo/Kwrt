@@ -6438,7 +6438,8 @@ hp_netq_payloads() {
 #!/usr/bin/ucode
 /* HomeProxy real-time network quality:
  *  - CN 4 sites + CN exit: strict Mainland direct DNS + direct WAN (never via proxy)
- *  - Overseas 6 sites: real-time parallel Clash API /proxies/<dedicated_group>/delay
+ *  - Overseas 6 sites: curl HEAD via the local mixed inbound (same split rules as LAN devices);
+ *    the real group comes from Clash API /connections, failures are re-tested via /proxies/<group>/delay
  *    matching each site's HomeProxy app_rule group (balancer / urltest / chain / main-out)
  *  - Proxy exit IP: real-time trace via main proxy outbound */
 import {readfile,writefile,rename,unlink,stat,open,readlink,mkdir,popen} from 'fs';
@@ -6471,7 +6472,12 @@ const BUILTIN_NAMES={
 };
 const CN_EXIT_URL='https://r.inews.qq.com/api/ip2city';
 const CN_EXIT_FALLBACK='https://4.ipw.cn/';
-const PROXY_EXIT_URL='https://www.cloudflare.com/cdn-cgi/trace';
+/* 落地 IP 用非 Cloudflare 的回显（ipinfo，带 ASN/机构名）：CF Workers 类节点访问 Cloudflare 托管的网站时走的是 PROXYIP，
+ * 用 cloudflare trace 看到的是 PROXYIP 而不是普通网站看到的出口。ipinfo 拿不到（限流等）才退回 trace */
+const PROXY_EXIT_URL='https://ipinfo.io/json';
+const PROXY_EXIT_FALLBACK='https://www.cloudflare.com/cdn-cgi/trace';
+const DC_ORG=['cloudflare','google','amazon','aws','microsoft','azure','oracle','digitalocean','akamai','linode','vultr','choopa','ovh','hetzner','alibaba','aliyun','tencent','contabo','leaseweb','m247','datacamp','cdn77','g-core','gcore','hostinger','hostwinds','racknerd','bandwagon','it7 ','dmit','colocrossing','psychz','zenlayer','cogent','hurricane','fastly','huawei cloud','byteplus','bytedance','scaleway','ionos','kamatera','netcup','buyvm','frantech','greencloud','misaka','hkt global','pccw global','servers.com','datapacket','quadranet','sharktech','egihosting','cloudie','dataidea'];
+function is_dc_org(org){org=lc(''+(org||''));if(!length(org))return null;for(let k in DC_ORG)if(index(org,k)>=0)return true;return false;}
 
 function sq(s){return "'"+replace(''+s,"'","'\\''")+"'";}
 function sh(s){let p=popen(s);if(!p)return '';let v=p.read('all');p.close();return v;}
@@ -6811,7 +6817,8 @@ function summary(rows,ctx,p){
  if(!ctx.ok)return ctx.reason;
  let r=filter(rows,(x)=>recent(x)),passList=filter(r,(x)=>x.state=='pass');
  if(length(r)){
-  let base='海外实时真连接通过 '+length(passList)+'/'+length(r)+' 站（均按各自专用分流组经核心 Clash API 并发实测）';
+  let nr=length(filter(r,(x)=>x.routed));
+  let base='海外实时真连接通过 '+length(passList)+'/'+length(r)+' 站（按实际分流规则实测'+(nr==length(r)?'，分组均取自核心真实连接':nr?('，'+nr+' 站分组取自核心真实连接、其余按规则名推测'):'，分组按规则名推测')+'）';
   return (p&&length(p.note))?(base+' · '+p.note):base;
  }
  return (p&&length(p.note))?p.note:'点击「立即全量测速」即可并发实测国内 4 站 + 海外 6 站（按各自专用分组）+ 两路出口 IP';
@@ -6868,9 +6875,56 @@ function cn_exit_cmd(p){
 function proxy_exit_cmd(p){
  let id='exit-proxy';
  if(!p.proxy)return 'printf "000 0 0 1\\n" >'+sq(TMP+'/'+id+'.meta');
- return 'curl -q --silent --proxy '+sq(p.proxy)+' --noproxy '+sq('')+' --proto '+sq('=https')+' -A '+sq(UA)+
-  ' --connect-timeout 3 --max-time 6 --output '+sq(TMP+'/'+id+'.body')+
-  ' --write-out '+sq(PW_FMT)+' '+sq(PROXY_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
+ let base='curl -q --silent --proxy '+sq(p.proxy)+' --noproxy '+sq('')+' --proto '+sq('=https')+' -A '+sq(UA)+
+  ' --connect-timeout 3 --max-time 6 --output '+sq(TMP+'/'+id+'.body')+' --write-out '+sq(PW_FMT)+' ';
+ return base+sq(PROXY_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; '+
+  'if [ "$rc" != "0" ] || ! grep -q '+sq('"ip"')+' '+sq(TMP+'/'+id+'.body')+' 2>/dev/null; then '+
+  base+sq(PROXY_EXIT_FALLBACK)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; '+
+  'printf " %s\\n" "$rc" >>'+sq(TMP+'/'+id+'.meta');
+}
+
+/* 实际分流抓取：每站再开一条经本机 mixed 入站的慢速连接（明文 HTTP、限速 1 字节/秒，不做 TLS、几乎不占 CPU）撑住几秒，
+ * 期间读核心 Clash API /connections，看这条连接实际命中的规则和出站链——这就是局域网设备访问该站时真正走的分组 */
+function fg_hold_cmd(p,job){
+ return 'curl -q --silent --proxy '+sq(p.mixed)+' --noproxy '+sq('')+' -A '+sq(UA)+
+  ' --connect-timeout 4 --max-time 4 --limit-rate 1 --output /dev/null '+sq('http://'+job.host+'/')+' >/dev/null 2>&1';
+}
+function conn_poll_cmd(h,authConf){
+ let cfgArg=authConf?(' --config '+sq(authConf)):'';
+ return 'i=0; while [ $i -lt 7 ]; do sleep 0.4 2>/dev/null || usleep 400000; i=$((i+1)); '+
+  'curl -q --silent --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=http')+cfgArg+
+  ' --connect-timeout 1 --max-time 2 --max-filesize 4194304 --output '+sq(TMP+'/conn.')+'$i.json '+sq(h.base+'/connections')+' >/dev/null 2>&1; done';
+}
+function capture_routes(jobs){
+ let found={};
+ for(let i=1;i<=7;i++){
+  let f=TMP+'/conn.'+i+'.json',raw=readfile(f);unlink(f);
+  if(!raw)continue;
+  let j=hp_json(raw);
+  for(let c in (type(j.connections)=='array'?j.connections:[])){
+   let md=(type(c)=='object'&&type(c.metadata)=='object')?c.metadata:{};
+   if(md.sourceIP!='127.0.0.1'&&md.sourceIP!='::1')continue;
+   if(type(c.chains)!='array'||!length(c.chains))continue;
+   let host=lc(''+(md.host||''));
+   for(let jb in jobs){
+    if(found[jb.id]||host!=jb.host)continue;
+    found[jb.id]={chains:c.chains,rule:''+(c.rule||''),payload:''+(c.rulePayload||'')};
+   }
+  }
+ }
+ return found;
+}
+function route_titles(cfg,finalTag){
+ let t={},u=parse_hp_uci();
+ t[finalTag]='主节点';t['main-out']='主节点';t['direct-out']='直连';t['block-out']='阻断';
+ for(let r in u.rules){
+  let src=r.source||'';
+  let title=src=='custom'?(trim(r.custom_service_name||'')||'自定义组'):(BUILTIN_NAMES[src]||src||'分流组');
+  let label=src=='custom'?((trim(r.custom_service_name||'')||'custom')+'-'+r._name):src;
+  t['app-'+label+'-out']=title;
+ }
+ for(let id,l in u.nodeLabels)t['cfg-'+id+'-out']=l;
+ return t;
 }
 
 function fg_real_cmd(p,job){
@@ -6930,16 +6984,28 @@ function parse_proxy_exit(){
  let id='exit-proxy';
  let body=readfile(TMP+'/'+id+'.body')||'';
  let t=pw_meta(id),code=t.code,rc=t.rc,ms=t.ms;
- let ipm=match(body,/(^|\n)ip=([^\r\n]+)/),ip=ipm?trim(ipm[2]):null;
- let lm=match(body,/(^|\n)loc=([A-Z]{2})(\r|\n|$)/),cm=match(body,/(^|\n)colo=([A-Z]{3,4})(\r|\n|$)/);
+ let j=hp_json(body),ip=null,loc=null,colo=null,org=null,src='ipinfo';
+ if(valid_ip(j.ip)){
+  ip=j.ip;
+  loc=match(''+(j.country||''),/^[A-Z][A-Z]$/)?j.country:null;
+  colo=length(''+(j.city||''))?substr(''+j.city,0,40):null;
+  org=length(''+(j.org||''))?substr(''+j.org,0,80):null;
+ }else{
+  src='cloudflare';
+  let ipm=match(body,/(^|\n)ip=([^\r\n]+)/);ip=ipm?trim(ipm[2]):null;
+  let lm=match(body,/(^|\n)loc=([A-Z]{2})(\r|\n|$)/),cm=match(body,/(^|\n)colo=([A-Z]{3,4})(\r|\n|$)/);
+  loc=lm?lm[2]:null;colo=cm?cm[2]:null;
+ }
  let okIp=valid_ip(ip)?ip:null;
- let pass=rc==0&&code==200&&!!okIp;
+ let pass=rc==0&&code==200&&!!okIp,dc=is_dc_org(org);
+ let kind=dc===true?'机房/数据中心 IP（不是住宅）':dc===false?'非常见机房网段（ISP/住宅类，纯净度要另查）':'';
  return {
-  id:id,name:'当前节点出口',url:PROXY_EXIT_URL,status:code,rc:rc,checked:time(),
-  ip:okIp,loc:okIp&&lm?lm[2]:null,colo:okIp&&cm?cm[2]:null,ms:pass?ms:null,
+  id:id,name:'当前节点出口',url:src=='ipinfo'?PROXY_EXIT_URL:PROXY_EXIT_FALLBACK,status:code,rc:rc,checked:time(),
+  ip:okIp,loc:okIp?loc:null,colo:okIp?colo:null,org:okIp?org:null,dc:okIp?dc:null,ms:pass?ms:null,
   state:pass?'pass':rc==28?'timeout':'failed',
   hs:pass?t.hs:null,
-  reason:pass?('经主代理出站实测出口 IP · 请求往返 '+ms+' ms · 首次握手（含经节点建链）'+t.hs+' ms'):('代理出口回显失败：'+pw_rc_text(rc))
+  reason:pass?('主节点落地 IP '+okIp+(org?' · '+org:'')+(length(kind)?' · '+kind:'')+' · 请求往返 '+ms+' ms · 首次握手（含经节点建链）'+t.hs+' ms'+
+   (src=='cloudflare'?' · ipinfo 没取到，改用 Cloudflare trace（CF Workers 类节点这里显示的是 PROXYIP，不一定是普通网站看到的出口）':'')):('代理出口回显失败：'+pw_rc_text(rc))
  };
 }
 
@@ -6953,7 +7019,7 @@ function parse_fg_job(job,pxAfter,real){
  let errMsg=(type(body)=='object'&&type(body.message)=='string')?body.message:'';
  let pass=rc==0&&code==200&&delay!=null;
  let via=job.active||'';
- if(pxAfter&&pxAfter[job.outbound]&&type(pxAfter[job.outbound].now)=='string'&&length(pxAfter[job.outbound].now))
+ if(!job.routed&&pxAfter&&pxAfter[job.outbound]&&type(pxAfter[job.outbound].now)=='string'&&length(pxAfter[job.outbound].now))
   via=pxAfter[job.outbound].now;
  let viaNote=(via&&via!=job.outbound)?(' → '+via):'';
  let out={
@@ -6966,16 +7032,19 @@ function parse_fg_job(job,pxAfter,real){
   state:pass?'pass':(code==504||rc==28||index(lc(errMsg),'timeout')>=0)?'timeout':'failed',
   reason:pass?('专用组 ['+job.badge+']'+viaNote+' 真连接延迟 '+delay+' ms'):('专用组 ['+job.badge+']'+viaNote+' 失败'+(length(errMsg)?'：'+errMsg:''))
  };
+ out.routed=!!job.routed;
+ out.rule=job.routed?substr(job.rule||'',0,140):null;
  if(!real)return out;
+ let routeNote=job.routed?(' · 实际命中：'+(length(job.rule)?substr(job.rule,0,140):'默认出站')):' · 分组为按规则名推测（这次没抓到连接）';
  /* 以实际分流为准（经本机 mixed 入站，和局域网设备走同一套分流规则）；核心 Clash API 专用组延迟只在失败时补测、用来给出原因 */
  if(real.ok){
   out.state='pass';out.ms=real.ms;out.hs=real.hs;out.status=real.code;out.rc=0;
-  out.reason='实际分流可达 (HTTP '+real.code+') · 请求往返 '+real.ms+' ms · 首次握手（含经节点建链）'+real.hs+' ms · 专用组 ['+job.badge+']'+viaNote;
+  out.reason='实际分流可达 (HTTP '+real.code+') · 请求往返 '+real.ms+' ms · 首次握手（含经节点建链）'+real.hs+' ms · 分组 ['+job.badge+']'+viaNote+routeNote;
  }else{
   out.ms=null;out.status=real.code;out.rc=real.rc;
   out.state=(real.rc==28)?'timeout':'failed';
-  out.reason='实际分流失败：'+pw_rc_text(real.rc)+' · 专用组 ['+job.badge+']'+viaNote+
-   (pass?(' 核心延迟测试却通过 '+delay+' ms（节点本身通，但这个网站经它打不开：常见于 CF Workers 类节点访问 Cloudflare 托管的网站，需要节点配 PROXYIP）'):(' 核心延迟也失败'+(length(errMsg)?'：'+errMsg:'')));
+  out.reason='实际分流失败：'+pw_rc_text(real.rc)+' · 分组 ['+job.badge+']'+viaNote+routeNote+
+   (pass?(' · 核心延迟测试却通过 '+delay+' ms（节点本身通，但这个网站经它打不开：常见于 CF Workers 类节点访问 Cloudflare 托管的网站，需要节点配 PROXYIP）'):(' · 核心延迟也失败'+(length(errMsg)?'：'+errMsg:'')));
  }
  return out;
 }
@@ -6993,7 +7062,7 @@ function read_status(){
  }else if(ctx.ok&&j.proxy){
   for(let r in j.proxy){
    let t=targets[r.id];
-   if(t){r.group=t.badge;r.outbound=t.tag;}
+   if(t&&!r.routed){r.group=t.badge;r.outbound=t.tag;}
   }
  }
  j.node=hp_public(ctx);
@@ -7049,11 +7118,17 @@ function run_batch(){
  if(ctx.ok){
   for(let t in FG){
    let tgt=ctx.targets[t[0]]||{tag:ctx.final_tag,badge:'主节点',active:ctx.active_tag};
-   let j={id:t[0],name:t[1],url:t[2],outbound:tgt.tag,badge:tgt.badge,active:tgt.active};
+   let hm=match(t[2],/^https:\/\/([^\/:]+)/);
+   let j={id:t[0],name:t[1],url:t[2],host:hm?lc(hm[1]):'',outbound:tgt.tag,badge:tgt.badge,active:tgt.active};
    push(fgJobs,j);
    unlink(TMP+'/fg_'+j.id+'.body');unlink(TMP+'/fg_'+j.id+'.meta');unlink(TMP+'/fr_'+j.id+'.meta');
    if(p.mixed)push(script,'( '+fg_real_cmd(p,j)+' ) & PIDS="$PIDS $!"');
    else push(script,'( '+clash_delay_cmd(h,j,authConf)+' ) & PIDS="$PIDS $!"');
+  }
+  if(p.mixed){
+   for(let j in fgJobs)if(length(j.host))push(script,'( '+fg_hold_cmd(p,j)+' ) & PIDS="$PIDS $!"');
+   for(let i=1;i<=7;i++)unlink(TMP+'/conn.'+i+'.json');
+   push(script,'( '+conn_poll_cmd(h,authConf)+' ) & PIDS="$PIDS $!"');
   }
   unlink(TMP+'/exit-proxy.body');unlink(TMP+'/exit-proxy.meta');
   push(script,'( '+proxy_exit_cmd(p)+' ) & PIDS="$PIDS $!"');
@@ -7062,7 +7137,20 @@ function run_batch(){
  writefile(TMP+'/batch.sh',join('\n',script)+'\n');
  system('sh '+sq(TMP+'/batch.sh'),12000);
  unlink(TMP+'/batch.sh');
- /* 第二轮：实际分流失败的站点，再用核心 Clash API 对它的专用组测一次拿到具体报错（成功的不重复测，省 CPU） */
+ /* 用抓到的真实连接替换按规则名推测的分组 */
+ if(ctx.ok&&p.mixed){
+  let routes=capture_routes(fgJobs),titles=route_titles(h.cfg,ctx.final_tag);
+  let pxNow=hp_api(h,'/proxies',2),pxm=(pxNow.rc==0&&pxNow.status==200&&type(pxNow.body.proxies)=='object')?pxNow.body.proxies:{};
+  for(let j in fgJobs){
+   let rt=routes[j.id];
+   if(!rt)continue;
+   let grp=''+rt.chains[length(rt.chains)-1],leaf=''+rt.chains[0];
+   let title=titles[grp]||grp,mode=mode_cn_label((pxm[grp]||{}).type);
+   j.outbound=grp;j.active=leaf;j.badge=title+(length(mode)?' · '+mode:'');j.routed=true;
+   j.rule=rt.rule+(length(rt.payload)?' ['+rt.payload+']':'');
+  }
+ }
+ /* 第二轮：实际分流失败的站点，再用核心 Clash API 对它的分组测一次拿到具体报错（成功的不重复测，省 CPU） */
  if(ctx.ok&&p.mixed){
   let s2=['#!/bin/sh','umask 077'],n2=0;
   for(let j in fgJobs){
@@ -7141,7 +7229,7 @@ case "${1:-status}" in
     if [ "$((now-last))" -lt 3 ]; then rmdir "$D/lock"; echo '刚刚已发起测速，正在读取结果…'; exit 0; fi
     date +%s > "$D/last-start"
     /etc/homeproxy/scripts/hp-netq-worker.sh >"$D/worker.log" 2>&1 &
-    echo '已启动全量实时真连接测速：国内 4 站强制直连 + 海外 6 站按各自专用分组经核心 Clash API 并发实测 + 两路出口 IP。'
+    echo '已启动实时测速：国内 4 站强制直连 + 海外 6 站按实际分流规则（同时抓取核心里这条连接真正走的分组）+ 两路出口 IP。'
     ;;
   *) echo '用法：hp-netq.sh [status|start]' >&2; exit 2 ;;
 esac
@@ -7234,7 +7322,7 @@ function attach(root){
  const path=el('div','hp-netq-path','正在读取主出站与专用分流组…'),summary=el('p','hp-netq-summary');
  const exits=el('div','hp-netq-grid hp-netq-exits'),cn=el('div','hp-netq-grid'),fg=el('div','hp-netq-grid');
  const details=el('details'),detailTitle=el('summary','','检测详情 / 专用分流组映射与口径'),detail=el('pre','hp-netq-detail');
- const note=el('p','hp-netq-note','国内 4 站与国内直连出口强制走大陆 DNS（china-dns / 223.5.5.5）+ WAN 直连，绝不经过代理核心解析；海外 6 站全部并发调用内置 sing-box 核心 Clash API（/proxies/<专用组>/delay），自动匹配您在分流规则中配置的「油管视频 / 代码托管 / AI 服务 / 奈飞与CF网络」等独立负载均衡组、独立测速组、OpenVPN 链式落地或主节点，一次实时测完 10 站 + 两路出口 IP。');
+ const note=el('p','hp-netq-note','国内 4 站与国内直连出口强制走大陆 DNS（china-dns / 223.5.5.5）+ WAN 直连，绝不经过代理核心解析；海外 6 站经路由器本机代理入口按实际分流规则访问（和局域网设备完全一样），同时从核心读取这条连接真正命中的规则和分组（负载均衡组 / 测速组 / 链式落地 / 主节点）；失败的站点再用核心 Clash API 测它的分组给出原因。延迟按 Passwall 的算法：只算一次请求往返，握手时间另列。');
  details.append(detailTitle,detail,note);
  box.append(head,feedback,path,exits,summary,el('div','hp-netq-group','国内四站 · 强制大陆 DNS + WAN 直连'),cn,el('div','hp-netq-group','海外六站 · 和局域网设备走同一套分流规则实测（失败时再用核心 Clash API 测它的专用组找原因）'),fg,details);
  const anchor=root.querySelector('#service_status');if(anchor)anchor.after(box);else root.prepend(box);
@@ -7259,7 +7347,7 @@ function attach(root){
  }
  function card(r,isExit){
   const c=el('button','hp-netq-card'+(selected===r.id?' selected':''));c.type='button';c.dataset.site=r.id;c.setAttribute('aria-pressed',String(selected===r.id));
-  const left=el('span'),status={pass:'实测可达'+(r.colo?' · '+r.colo:''),restricted:'网站受限 · HTTP '+r.status,http:'HTTP '+r.status,timeout:'超时',failed:'连接失败',unknown:'待实测',invalid:'出口回显无效'}[r.state]||'待实测';
+  const left=el('span'),status={pass:'实测可达'+(r.org?' · '+(r.dc===true?'机房 IP · ':r.dc===false?'非机房 · ':'')+r.org:(r.colo?' · '+r.colo:'')),restricted:'网站受限 · HTTP '+r.status,http:'HTTP '+r.status,timeout:'超时',failed:'连接失败',unknown:'待实测',invalid:'出口回显无效'}[r.state]||'待实测';
   const stale=r.checked&&data.now-r.checked>540;
   left.append(el('strong','',r.name),el('small','',(stale?'历史 · ':'')+status));
   const value=el('span'),valid=r.ms!=null&&Number.isFinite(Number(r.ms)),level=stale?'muted':r.state==='pass'?(r.ms<300?'good':r.ms<800?'warn':'bad'):r.state==='unknown'?'muted':'bad';
@@ -7293,7 +7381,7 @@ function attach(root){
   if(pending||data.running)return Promise.resolve();
   if(!data.ready){feedback.textContent=data.reason||'HomeProxy 核心尚未就绪，请先启动 HomeProxy。';return Promise.resolve();}
   pending=true;lastStart=Date.now();draw();feedback.textContent='正在并发实测国内 4 站（直连）+ 海外 6 站（各自专用分组真连接）+ 两路出口 IP…';
-  return fs.exec(SCRIPT,['start']).then(r=>{feedback.textContent=(r.stdout||'已启动实时全量测速').trim();return read();}).catch(()=>{pending=false;draw();feedback.textContent='请求测速失败，未改动节点和分流规则。';});
+  return fs.exec(SCRIPT,['start']).then(r=>{feedback.textContent=(r.stdout||'已启动实时全量测速').trim();return read();}).catch((e)=>{pending=false;draw();const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent='请求测速失败（未改动节点和分流规则）：'+((n==='PermissionError'||/permission|denied|access/i.test(m))?'当前登录会话没有启动检测脚本的权限，请退出 LuCI 重新登录，或在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant':(/timeout|timed out/i.test(m))?'路由器响应超时，稍后再试':(n?n+'：':'')+m);});
  }
  start.addEventListener('click',run);
  auto.addEventListener('change',()=>{
