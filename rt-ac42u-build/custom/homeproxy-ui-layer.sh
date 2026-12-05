@@ -603,6 +603,7 @@ function hpRealType(s) {
   const x = hpInnerType(s);
   if (x === 'openvpn-client' || x === 'openvpn-server') return 'openvpn';
   if (x === 'masque-client' || x === 'masque-link' || !x) return 'masque';
+  if (x === 'awg') return 'amneziawg';
   return x;
 }
 function hpIsTunnel(s) {
@@ -841,6 +842,34 @@ function buildUI(data, ad) {
   const tunWarn = el('div', 'hp-us-tunwarn', '');
   tunWarn.style.cssText = 'display:none;margin:8px 0 2px;padding:7px 12px;border:2px solid #f5a524;border-radius:12px;background:rgba(245,165,36,.12);font-weight:600;line-height:1.5';
   details.appendChild(tunWarn);
+  /* HP_TUN_CAP_UI：隧道类节点上限输入框，写 homeproxy.config.hp_tunnel_cap（0 = 不限，默认 3），点页面底部“保存并应用”生效 */
+  const capBox = el('div', 'hp-us-tuncap', '');
+  capBox.style.cssText = 'display:none;margin:8px 0 2px;padding:8px 12px;border:2px solid rgba(80,160,255,.55);border-radius:12px;background:rgba(80,160,255,.10);line-height:1.6;font-weight:600;white-space:pre-wrap';
+  const capInfo = el('div', '', '');
+  const capRow = el('div', '', '');
+  capRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px';
+  const capLabel = el('span', '', '每个使用处最多启用的隧道节点数：');
+  const capInput = document.createElement('input');
+  capInput.type = 'number';
+  capInput.min = '0';
+  capInput.max = '99';
+  capInput.step = '1';
+  capInput.style.cssText = 'width:90px;padding:4px 8px;border-radius:8px;border:2px solid rgba(80,160,255,.6)';
+  const capCur = uci.get(ST.config || 'homeproxy', 'config', 'hp_tunnel_cap');
+  capInput.value = /^[0-9]+$/.test(String(capCur == null ? '' : capCur)) ? String(capCur) : '3';
+  const capHint = el('span', '', '（0 = 不限；改完点页面底部“保存并应用”）');
+  capInput.addEventListener('change', () => {
+    let v = parseInt(capInput.value, 10);
+    if (!(v >= 0)) v = 3;
+    if (v > 99) v = 99;
+    capInput.value = String(v);
+    uci.set(ST.config || 'homeproxy', 'config', 'hp_tunnel_cap', String(v));
+    capHint.textContent = '（已记下 ' + v + '，点页面底部“保存并应用”后生效' + ((v === 0 || v > 8) ? '；256MB 内存的路由器不建议超过 8，0 = 不限容易拖垮' : '') + '）';
+    render();
+  });
+  capRow.append(capLabel, capInput, capHint);
+  capBox.append(capInfo, capRow);
+  details.appendChild(capBox);
   details.appendChild(el('div', 'hp-us-foot', ad.foot));
   root.appendChild(details);
 
@@ -935,8 +964,13 @@ function buildUI(data, ad) {
     btnClear.disabled = !sel.length;
     stats.textContent = ad.stats();
     const tun = sel.filter((id) => !!(nodeOf(id) || {}).tun).length;
-    if (tun > 3) {
-      tunWarn.textContent = '⚠ 已选节点里有 ' + tun + ' 个 MASQUE / WARP / WireGuard / OpenVPN 隧道节点（vless / vmess / trojan 等普通节点不受限制，全部启用）：隧道节点每个在用的节点组只启用 3 个（RT-AC42U 只有 256MB 内存，每个隧道都常驻一条连接；上限可用 uci set homeproxy.config.hp_tunnel_cap=N 调整，0 = 不限）。不是盲选：先去掉完全重复的，名字带 (CN) 或实测出口在中国的直接排除，再按测速挑最快的；每天凌晨 4 点把全部隧道节点分批实测一遍（HomeProxy 照常运行），组合变了才重启换上测得通且最快的。';
+    const capN = parseInt(capInput.value, 10);
+    const capShow = isNaN(capN) ? 3 : capN;
+    const capAll = data.nodes.filter((n) => n.tun).length;
+    capBox.style.display = capAll ? '' : 'none';
+    capInfo.textContent = '隧道类节点（有数量限制）= MASQUE / WARP / WireGuard / OpenVPN（列表里按真实协议显示为 [masque] [warp] [wireguard] [openvpn]）。\nvless / vmess / trojan / shadowsocks / hysteria2 / tuic / anytls / socks 等普通代理节点不受限制，全部启用。每个使用处（主节点组、每条分流规则的组）各自最多启用 ' + (capShow ? capShow + ' 个' : '不限') + '；当前全部节点里共有 ' + capAll + ' 个隧道类节点，本组已选 ' + tun + ' 个。';
+    if (capShow > 0 && tun > capShow) {
+      tunWarn.textContent = '⚠ 已选节点里有 ' + tun + ' 个隧道类节点（MASQUE / WARP / WireGuard / OpenVPN；不是订阅被限制，vless 等普通节点全部启用）：每个在用的节点组只启用 ' + capShow + ' 个（RT-AC42U 只有 256MB 内存，每个隧道都常驻一条连接；上限在上面的输入框改）。不是盲选：先去掉完全重复的，名字带 (CN) 或实测出口在中国的直接排除，再按测速挑最快的；每天凌晨 4 点把全部隧道节点分批实测一遍（HomeProxy 照常运行），组合变了才重启换上测得通且最快的。';
       tunWarn.style.display = '';
     } else tunWarn.style.display = 'none';
   }
@@ -7029,10 +7063,10 @@ function fg_real_cmd(p,job){
 
 function clash_delay_cmd(h,job,authConf){
  let id='fg_'+job.id;
- let apiUrl=h.base+'/proxies/'+hp_encode(job.outbound)+'/delay?url='+hp_encode(job.url)+'&timeout=5500';
+ let apiUrl=h.base+'/proxies/'+hp_encode(job.outbound)+'/delay?url='+hp_encode(job.url)+'&timeout=9000';
  let cfgArg=authConf?(' --config '+sq(authConf)):'';
  return 'curl -q --silent --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=http')+' --request GET'+cfgArg+
-  ' --connect-timeout 2 --max-time 7 --output '+sq(TMP+'/'+id+'.body')+
+  ' --connect-timeout 2 --max-time 11 --output '+sq(TMP+'/'+id+'.body')+
   ' --write-out '+sq('%{http_code} %{time_total}')+' '+sq(apiUrl)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
 }
 
@@ -7165,7 +7199,7 @@ function read_status(){
  j.ready=p.ok&&ctx.ok;
  j.reason=!p.ok?p.reason:!ctx.ok?ctx.reason:'';
  let pid=trim(readfile(TMP+'/lock/pid')||''),lock=stat(TMP+'/lock');
- j.running=!!(match(pid,/^[0-9]+$/)&&stat('/proc/'+pid)&&lock&&time()-lock.mtime<35);
+ j.running=!!(match(pid,/^[0-9]+$/)&&stat('/proc/'+pid)&&lock&&time()-lock.mtime<50);
  j.summary=summary(j.proxy||[],ctx,p);
  j.interval=30;
  j.stale_after=540;
@@ -7228,7 +7262,7 @@ function run_batch(){
  }
  push(script,'wait; PIDS=""');
  writefile(TMP+'/batch.sh',join('\n',script)+'\n');
- system('sh '+sq(TMP+'/batch.sh'),12000);
+ system('sh '+sq(TMP+'/batch.sh'),16000);
  unlink(TMP+'/batch.sh');
  /* 用抓到的真实连接替换按规则名推测的分组 */
  if(ctx.ok&&p.mixed){
@@ -7251,7 +7285,7 @@ function run_batch(){
    if(rm&&int(rm[4])==0&&int(rm[1])>=200&&int(rm[1])<600)continue;
    push(s2,'( '+clash_delay_cmd(h,j,authConf)+' ) &');n2++;
   }
-  if(n2){push(s2,'wait');writefile(TMP+'/batch2.sh',join('\n',s2)+'\n');system('sh '+sq(TMP+'/batch2.sh'),9000);unlink(TMP+'/batch2.sh');}
+  if(n2){push(s2,'wait');writefile(TMP+'/batch2.sh',join('\n',s2)+'\n');system('sh '+sq(TMP+'/batch2.sh'),13000);unlink(TMP+'/batch2.sh');}
  }
  if(authConf)unlink(authConf);
 
@@ -7491,6 +7525,40 @@ __HP_NETQ_NETQ_JS__
 /* HP_NETQ_PATH_V1: loopback-only measurement inbounds, forced before all split rules.
  * Also forces hp-netq-direct DNS resolution onto china-dns / default-dns so domestic
  * checks never resolve overseas CDN IPs via proxy DNS. */
+/* HP_ROUTE_ORDER v2（保险）：「代理_仅IPv4域名」(proxy-ipv4-domain → 主节点) 不许排在面板分流规则 (app-rule-*) 前面。
+ * 正常安装时它本来就在分流规则之后；万一旧生成器 / 别的改动把它插到前面，这里挪到最后一条分流规则之后。
+ * 「直连_仅IPv4域名」保持在最前（和上游直连列表一样，直连优先）。 */
+function hp_ro_has_app(r) {
+ let rs = r.rule_set;
+ if (type(rs) == 'string') rs = [rs];
+ if (type(rs) != 'array') return false;
+ for (let t in rs) if (type(t) == 'string' && index(t, 'app-rule-') == 0) return true;
+ return false;
+}
+if (config.route && type(config.route.rules) == 'array') {
+ let hp_v4 = [], hp_rest = [], hp_last = -1, hp_first_v4 = -1, hp_first_app = -1, hp_i = 0;
+ for (let r in config.route.rules) {
+  if (type(r) == 'object' && r.action == 'route' && r.rule_set == 'proxy-ipv4-domain') {
+   if (hp_first_v4 < 0) hp_first_v4 = hp_i;
+   push(hp_v4, r);
+  } else {
+   push(hp_rest, r);
+   if (type(r) == 'object' && hp_ro_has_app(r)) {
+    if (hp_first_app < 0) hp_first_app = hp_i;
+    hp_last = length(hp_rest) - 1;
+   }
+  }
+  hp_i++;
+ }
+ if (length(hp_v4) && hp_last >= 0 && hp_first_v4 < hp_first_app) {
+  let hp_out = [];
+  for (let i = 0; i < length(hp_rest); i++) {
+   push(hp_out, hp_rest[i]);
+   if (i == hp_last) for (let v in hp_v4) push(hp_out, v);
+  }
+  config.route.rules = hp_out;
+ }
+}
 if (config.route && config.route.final && config.route.final != 'direct-out') {
  let used={},tags={};
  for (let i in config.inbounds || []) { used[i.listen_port]=true; tags[i.tag]=true; }
