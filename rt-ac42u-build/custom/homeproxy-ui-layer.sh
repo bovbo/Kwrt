@@ -3840,7 +3840,7 @@ if (length(keys(hp_chain_meta))) {
 		push(all_fronts, nid);
 	});
 
-	let built_front_groups = {};
+	let built_front_groups = {}, fg_names = {};
 	const ensure_node_emitted = function(nid) {
 		const ntag = node_out_tag(nid);
 		if (!emitted_tags[ntag]) {
@@ -3870,7 +3870,8 @@ if (length(keys(hp_chain_meta))) {
 		const fg_key = length(gh_fronts[gh] || []) ? gh : 'any';
 		const cand_ids = (fg_key === 'any') ? all_fronts : gh_fronts[gh];
 		if (length(cand_ids)) {
-			const fg_tag = 'hp-front-' + substr(fg_key, 0, 8);
+			if (!fg_names[fg_key]) fg_names[fg_key] = '前置节点组' + (length(keys(fg_names)) ? '-' + substr(fg_key, 0, 6) : '');
+			const fg_tag = fg_names[fg_key];
 			if (!built_front_groups[fg_tag]) {
 				let ftags = [];
 				for (let j = 0; j < length(cand_ids) && length(ftags) < 16; j++) {
@@ -3954,7 +3955,7 @@ if (type(config.endpoints) == 'array' && length(config.endpoints)) {
 					return true;
 				});
 				if (length(keep) && length(keep) < length(g.outbounds)) {
-					rt = 'hp-ovr-g-' + n;
+					rt = 'OpenVPN前置组-去443限制' + (n > 0 ? '-' + n : '');
 					let ng = { ...g, tag: rt, outbounds: keep };
 					push(config.outbounds, ng);
 				}
@@ -3981,8 +3982,8 @@ __HP_OVPN_RELAY__
   # HP_OVPN_AUTO_V1：分流规则节点新增「OpenVPN 自动测速组」——生成配置时现场收集全部 OpenVPN 节点，订阅更新后自动同步
   cat > "$WORK/ovpn-auto.txt" <<'__HP_OVPN_AUTO__'
 /* HP_OVPN_AUTO_V1：分流规则的节点选「OpenVPN 自动测速组」（node=hp-ovpn-auto）时，生成配置那一刻现场收集
- * 全部 OpenVPN 节点（订阅更新增删节点后自动同步，不用改 uci），几条规则共用一个测速组 hp-ovpn-auto-ut。
- * 默认外面再套一层故障转移 hp-ovpn-auto-out = [测速组, 主节点]：OpenVPN 全部连不上时这几类流量退回主节点，不断网
+ * 全部 OpenVPN 节点（订阅更新增删节点后自动同步，不用改 uci），几条规则共用一个测速组 OpenVPN自动测速组。
+ * 默认外面再套一层故障转移 OpenVPN故障转移组 = [测速组, 主节点]：OpenVPN 全部连不上时这几类流量退回主节点，不断网
  * （uci homeproxy.config.hp_ovpn_auto_fallback=0 可关掉）。主节点 main-out 永远不放 OpenVPN 节点
  * （订阅经 127.0.0.1:5330 → main-out 拉取，放进去会自锁）。节点仍经 hp_ep_cap 去重 / 排除 CN / 限量。 */
 let hp_ovpn_auto_tag = null;
@@ -4005,7 +4006,7 @@ function hp_ovpn_auto_outbound(cfg) {
 		hp_ovpn_auto_tag = main_out_tag;
 		return hp_ovpn_auto_tag;
 	}
-	const ut = 'hp-ovpn-auto-ut';
+	const ut = 'OpenVPN自动测速组';
 	if (!outbound_tag_defined(ut))
 		push(config.outbounds, {
 			type: 'urltest',
@@ -4019,14 +4020,14 @@ function hp_ovpn_auto_outbound(cfg) {
 	if (uci.get(uciconfig, ucimain, 'hp_ovpn_auto_fallback') === '0') {
 		hp_ovpn_auto_tag = ut;
 	} else {
-		if (!outbound_tag_defined('hp-ovpn-auto-out'))
+		if (!outbound_tag_defined('OpenVPN故障转移组'))
 			push(config.outbounds, {
 				type: 'fallback',
-				tag: 'hp-ovpn-auto-out',
+				tag: 'OpenVPN故障转移组',
 				outbounds: [ ut, main_out_tag ],
 				blacklist_timeout: '2m'
 			});
-		hp_ovpn_auto_tag = 'hp-ovpn-auto-out';
+		hp_ovpn_auto_tag = 'OpenVPN故障转移组';
 	}
 	return hp_ovpn_auto_tag;
 }
@@ -7993,7 +7994,7 @@ function resolve_rule_outbound(r,px,cfg,nodeLabels){
   }
  }
  if(r.node=='hp-ovpn-auto'){
-  let otag=px['hp-ovpn-auto-out']||find_cfg_item(cfg,'hp-ovpn-auto-out')?'hp-ovpn-auto-out':(px['hp-ovpn-auto-ut']||find_cfg_item(cfg,'hp-ovpn-auto-ut')?'hp-ovpn-auto-ut':((cfg.route||{}).final||'main-out'));
+  let otag=px['OpenVPN故障转移组']||find_cfg_item(cfg,'OpenVPN故障转移组')?'OpenVPN故障转移组':(px['OpenVPN自动测速组']||find_cfg_item(cfg,'OpenVPN自动测速组')?'OpenVPN自动测速组':((cfg.route||{}).final||'main-out'));
   return {tag:otag,badge:title+' · OpenVPN 自动测速',title:title,mode:'OpenVPN 自动测速'};
  }
  if(r.node){
