@@ -4837,6 +4837,14 @@ if (cmd === 'plan') {
 	const extra = {};
 	for (let o in (gen.outbounds || [])) if (o.type === 'direct') extra[o.tag] = strip(o);
 	const tags = filter(keys(want), (t) => byTag[t]);
+	/* HP_SCAN_DEPS：端点的 detour（OpenVPN 中转 hp-ovr-N / 前置节点 / 前置组）要一起放进测试配置，
+	 * 否则核心直接报 dependency[hp-ovr-0] not found 拒绝启动，12 个节点全被记成「测不通」。
+	 * 中转入站端口改成测试专用端口，不和正在运行的核心抢 5350 之类的端口。 */
+	const byOut = {}, byIn = {}, relayRules = {};
+	for (let o in (gen.outbounds || [])) if (o && length(o.tag)) byOut[o.tag] = strip(o);
+	for (let i in (gen.inbounds || [])) if (i && length(i.tag)) byIn[i.tag] = strip(i);
+	for (let r in ((gen.route && gen.route.rules) || []))
+		if (type(r) === 'object' && type(r.inbound) === 'string' && index(r.inbound, 'hp-ovr-in-') === 0) relayRules[r.inbound] = strip(r);
 	function mk(list, path) {
 		const cfg = {
 			log: { level: 'error', timestamp: false },
@@ -4849,9 +4857,35 @@ if (cmd === 'plan') {
 		for (let t, o in extra) { push(cfg.outbounds, o); if (t === 'direct-out') haveDirect = true; }
 		if (!haveDirect) push(cfg.outbounds, { type: 'direct', tag: 'direct-out' });
 		let map = '';
+		let seen = {};
+		for (let t, o in extra) seen[t] = true;
+		seen['direct-out'] = true;
 		for (let j = 0; j < length(list); j++) {
 			const t = list[j], port = 21000 + j;
 			push(cfg[byTag[t][0]], byTag[t][1]);
+			let stack = [ byTag[t][1].detour ], unresolved = false;
+			while (length(stack)) {
+				const d = pop(stack);
+				if (!length(d) || seen[d]) continue;
+				const dep = byOut[d];
+				if (!dep || d === 'main-out') { unresolved = true; continue; }
+				seen[d] = true;
+				if (dep.type === 'socks' && index(d, 'hp-ovr-') === 0 && index(d, 'hp-ovr-g-') !== 0) {
+					const nn = substr(d, 7), ib = byIn['hp-ovr-in-' + nn], ru = relayRules['hp-ovr-in-' + nn];
+					if (ib && ru) {
+						const np = 22000 + (+nn || 0);
+						ib.listen_port = np;
+						dep.server_port = np;
+						push(cfg.inbounds, ib);
+						push(cfg.route.rules, ru);
+						push(stack, ru.outbound);
+					}
+				}
+				push(cfg.outbounds, dep);
+				if (length(dep.detour)) push(stack, dep.detour);
+				if (type(dep.outbounds) === 'array') for (let m in dep.outbounds) push(stack, m);
+			}
+			if (unresolved) delete byTag[t][1].detour;
 			push(cfg.inbounds, { type: 'mixed', tag: 'scan-in-' + j, listen: '127.0.0.1', listen_port: port });
 			push(cfg.route.rules, { inbound: [ 'scan-in-' + j ], action: 'route', outbound: t });
 			map += sprintf('%d\t%s\t%s\n', port, want[t], t);
