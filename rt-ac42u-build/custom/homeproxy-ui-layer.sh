@@ -3663,11 +3663,25 @@ const hp_tun_health = (() => {
 	}
 })();
 const hp_tun_now = time();
+/* HP_OVPN_STABLE_PICK：同一测速状态里，本地双跳订阅「🛡稳定」榜的节点先占名额（面板：路由设置 → 隧道节点优先放稳定榜节点） */
+const hp_tun_prefer_stable = (uci.get(uciconfig, ucimain, 'hp_ovpn_prefer_stable') !== '0');
 const hp_scan_all = uci.get(uciconfig, ucimain, 'hp_scan_all') === '1';
 function hp_tun_cn_label(l) {
 	return !!match('' + (l || ''), /\([Cc][Nn]\)|（CN）|\[CN\]|🇨🇳|^[ \t]*CN([ \t_|-]|$)/);
 }
-const hp_tun_state = { tags: {}, spare: {} };
+const hp_tun_state = { tags: {}, spare: {}, keys: {} };
+/* 节点指纹：订阅更新后同一个节点 ID 可能换成了别的服务器（VPNGate 名次一变就会这样），旧测速记录不能再套用。
+ * 记录里带指纹 k，配置变了指纹就对不上 → 当成没测过。hp_tunnel_health.uc / hp_tunnel_scan.uc 用同样的算法。 */
+function hp_tun_fp(str) {
+	let h = 5381;
+	for (let i = 0; i < length(str); i++)
+		h = (h * 33 + ord(str, i)) % 4294967296;
+	return sprintf('%08x', h);
+}
+function hp_tun_rec(id, fp) {
+	const h = hp_tun_health[id];
+	return (type(h) === 'object' && (!length(h.k) || h.k === fp)) ? h : {};
+}
 const hp_ep_cap_seen = {};
 function hp_ep_cap_log(msg) {
 	try {
@@ -3680,9 +3694,8 @@ function hp_ep_cap_log(msg) {
 	} catch (e) {}
 	warn('homeproxy: ' + msg + '\n');
 }
-function hp_tun_rank(id) {
-	const h = hp_tun_health[id];
-	if (type(h) !== 'object')
+function hp_tun_rank(h) {
+	if (type(h) !== 'object' || !length(h.s))
 		return 1;
 	if (h.s === 'good')
 		return 0;
@@ -3712,26 +3725,27 @@ function hp_ep_cap(list, where) {
 		const cfg = uci.get_all(uciconfig, id) || {};
 		if (!hp_node_is_endpoint(cfg))
 			continue;
-		const hc = hp_tun_health[id] || {};
+		const key = hp_tun_key(cfg), fp = hp_tun_fp(key);
+		hp_tun_state.keys[id] = fp;
+		const hc = hp_tun_rec(id, fp);
 		if (hp_tun_cn_label(cfg.label) ||
 		    (!hp_scan_all && hc.s === 'cn' && hp_tun_now - (+hc.t || 0) < 7 * 86400)) {
 			dup[id] = true;
 			ncn++;
 			continue;
 		}
-		const key = hp_tun_key(cfg);
 		if (seen_key[key]) {
 			dup[id] = true;
 			ndup++;
 			continue;
 		}
 		seen_key[key] = true;
-		const h = hp_tun_health[id] || {};
-		push(tun, { id: id, r: hp_tun_rank(id), d: +h.d || 99999, i: idx++ });
+		push(tun, { id: id, r: hp_tun_rank(hc), d: +hc.d || 99999, i: idx++,
+			p: (hp_tun_prefer_stable && match('' + (cfg.label || ''), /稳定#[0-9]/)) ? 0 : 1 });
 	}
 	if (!length(tun) && !ndup && !ncn)
 		return list;
-	sort(tun, (a, b) => (a.r - b.r) || ((a.r === 0) ? (a.d - b.d) : 0) || (a.i - b.i));
+	sort(tun, (a, b) => (a.r - b.r) || (a.p - b.p) || ((a.r === 0) ? (a.d - b.d) : 0) || (a.i - b.i));
 	const max = (hp_scan_all || !hp_ep_cap_max) ? length(tun) : hp_ep_cap_max;
 	/* 测不通的不占名额：有测得通 / 没测过的、或组里还有别的（非隧道）节点时，测不通的一个都不启用；
 	   只有组里除此之外什么都没有时才留 1 个，免得整个组变空 */
@@ -3840,7 +3854,18 @@ if (length(keys(hp_chain_meta))) {
 		push(all_fronts, nid);
 	});
 
-	let built_front_groups = {};
+	let built_front_groups = {}, hp_front_names = {}, hp_front_n = 0;
+	/* HP_FRONT_IV：隧道前置测速间隔（分钟，面板：路由设置；默认 30）；sing-box 要求 idle_timeout ≥ interval */
+	const hp_front_iv = (() => {
+		const v = int(uci.get(uciconfig, ucimain, 'hp_front_test_interval') || '30');
+		return (type(v) === 'int' && v >= 1 && v <= 1440) ? v : 30;
+	})();
+	/* 组名用中文（Clash 面板「组」里直接显示）：全部订阅共用的叫「隧道前置-全部订阅」，按订阅分的依次叫「隧道前置」「隧道前置2」… */
+	const hp_front_tag = function(key) {
+		if (!hp_front_names[key])
+			hp_front_names[key] = (key === 'any') ? '隧道前置-全部订阅' : ('隧道前置' + (hp_front_n++ ? hp_front_n : ''));
+		return hp_front_names[key];
+	};
 	const ensure_node_emitted = function(nid) {
 		const ntag = node_out_tag(nid);
 		if (!emitted_tags[ntag]) {
@@ -3870,7 +3895,7 @@ if (length(keys(hp_chain_meta))) {
 		const fg_key = length(gh_fronts[gh] || []) ? gh : 'any';
 		const cand_ids = (fg_key === 'any') ? all_fronts : gh_fronts[gh];
 		if (length(cand_ids)) {
-			const fg_tag = 'hp-front-' + substr(fg_key, 0, 8);
+			const fg_tag = hp_front_tag(fg_key);
 			if (!built_front_groups[fg_tag]) {
 				let ftags = [];
 				for (let j = 0; j < length(cand_ids) && length(ftags) < 16; j++) {
@@ -3883,9 +3908,9 @@ if (length(keys(hp_chain_meta))) {
 						tag: fg_tag,
 						outbounds: ftags,
 						url: 'https://www.gstatic.com/generate_204',
-						interval: '3m',
+						interval: hp_front_iv + 'm',
 						tolerance: 80,
-						idle_timeout: '30m'
+						idle_timeout: ((hp_front_iv > 30) ? hp_front_iv : 30) + 'm'
 					});
 					emitted_tags[fg_tag] = true;
 					built_front_groups[fg_tag] = true;
@@ -3919,6 +3944,9 @@ __HP_CHAIN_DETOUR__
  * 另外：VPNGate 偶发 AUTH_FAILED 时默认 auth_retry=none 会把端点永久停掉 → 默认改成 nointeract（自动重试）。 */
 if (type(config.endpoints) == 'array' && length(config.endpoints)) {
 	let hp_ovr_used = {}, hp_ovr_type = {}, hp_ovr_obj = {}, hp_ovr_map = {}, hp_ovr_rules = [], hp_ovr_n = 0, hp_ovr_port = 5350;
+	let hp_ovr_self = {}, hp_ovr_copies = {};
+	/* 面板「客户端设置 → 路由设置 → OpenVPN 前置本机中转」：hp_ovpn_relay=0 关闭（核心已打 HP_OVPN_DEADLINE 补丁时可以关） */
+	const hp_ovr_off = uci.get(uciconfig, 'config', 'hp_ovpn_relay') === '0';
 	config.inbounds = config.inbounds || [];
 	config.outbounds = config.outbounds || [];
 	for (let i in config.inbounds) if (i && i.listen_port) hp_ovr_used[i.listen_port] = true;
@@ -3928,16 +3956,18 @@ if (type(config.endpoints) == 'array' && length(config.endpoints)) {
 		if (!e || e.type != 'openvpn-client') continue;
 		/* VPNGate（SoftEther）偶尔回 AUTH_FAILED，默认 auth_retry=none 会让端点永久停掉，改成自动重试 */
 		if (!length(e.auth_retry)) e.auth_retry = 'nointeract';
-		if (!length(e.detour)) continue;
+		if (hp_ovr_off || !length(e.detour)) continue;
 		if (!match(e.network || '', /^tcp/)) continue;
 		const tgt = e.detour, tt = hp_ovr_type[tgt];
-		if (!tt || tt == 'direct' || tt == 'block' || index(tgt, 'hp-ovr-') == 0) continue;
+		if (!tt || tt == 'direct' || tt == 'block' || hp_ovr_self[tgt]) continue;
 		if (!hp_ovr_map[tgt]) {
 			while (hp_ovr_used[hp_ovr_port]) hp_ovr_port++;
 			hp_ovr_used[hp_ovr_port] = true;
 			const n = hp_ovr_n++;
 			push(config.inbounds, { type: 'socks', tag: 'hp-ovr-in-' + n, listen: '127.0.0.1', listen_port: hp_ovr_port });
-			let ob = { type: 'socks', tag: 'hp-ovr-' + n, server: '127.0.0.1', server_port: hp_ovr_port, version: '5' };
+			const obtag = 'OpenVPN本机中转' + (n ? (n + 1) : '');
+			hp_ovr_self[obtag] = true;
+			let ob = { type: 'socks', tag: obtag, server: '127.0.0.1', server_port: hp_ovr_port, version: '5' };
 			if (length(self_mark)) ob.routing_mark = int(self_mark);
 			push(config.outbounds, ob);
 			/* 前置是测速组时另建一个去掉“只放行 443”前置的组：这类前置（如 CFAPEX1.6）测 gstatic:443 延迟最低、
@@ -3954,16 +3984,35 @@ if (type(config.endpoints) == 'array' && length(config.endpoints)) {
 					return true;
 				});
 				if (length(keep) && length(keep) < length(g.outbounds)) {
-					rt = 'hp-ovr-g-' + n;
+					rt = tgt + '-OpenVPN用';
 					let ng = { ...g, tag: rt, outbounds: keep };
 					push(config.outbounds, ng);
+					hp_ovr_self[rt] = true;
+					hp_ovr_copies[rt] = tgt;
 				}
 			}
 			push(hp_ovr_rules, { inbound: 'hp-ovr-in-' + n, action: 'route', outbound: rt });
-			hp_ovr_map[tgt] = 'hp-ovr-' + n;
+			hp_ovr_map[tgt] = obtag;
 		}
 		e.detour = hp_ovr_map[tgt];
 		delete e.routing_mark;
+	}
+	/* 原测速组只剩 OpenVPN 在用、现在都改走中转了 → 删掉原组，去掉排除前置的新组接管原名（面板里不再出现两个几乎一样的组） */
+	for (let rt in keys(hp_ovr_copies)) {
+		const src = hp_ovr_copies[rt];
+		let used = false;
+		for (let x in [ ...config.endpoints, ...config.outbounds ]) {
+			if (!x || x.tag === rt || x.tag === src) continue;
+			if (x.detour === src || (type(x.outbounds) == 'array' && index(x.outbounds, src) >= 0)) { used = true; break; }
+		}
+		const rr = (config.route || {}).rules || [];
+		for (let r in rr) if (r && r.outbound === src) used = true;
+		if ((config.route || {}).final === src) used = true;
+		for (let d in ((config.dns || {}).servers || [])) if (d && d.detour === src) used = true;
+		if (used) continue;
+		config.outbounds = filter(config.outbounds, (o) => !(o && o.tag === src));
+		for (let o in config.outbounds) if (o && o.tag === rt) o.tag = src;
+		for (let r in hp_ovr_rules) if (r.outbound === rt) r.outbound = src;
 	}
 	if (length(hp_ovr_rules)) {
 		config.route = config.route || {};
@@ -3982,10 +4031,14 @@ __HP_OVPN_RELAY__
   cat > "$WORK/ovpn-auto.txt" <<'__HP_OVPN_AUTO__'
 /* HP_OVPN_AUTO_V1：分流规则的节点选「OpenVPN 自动测速组」（node=hp-ovpn-auto）时，生成配置那一刻现场收集
  * 全部 OpenVPN 节点（订阅更新增删节点后自动同步，不用改 uci），几条规则共用一个测速组 hp-ovpn-auto-ut。
- * 默认外面再套一层故障转移 hp-ovpn-auto-out = [测速组, 主节点]：OpenVPN 全部连不上时这几类流量退回主节点，不断网
- * （uci homeproxy.config.hp_ovpn_auto_fallback=0 可关掉）。主节点 main-out 永远不放 OpenVPN 节点
- * （订阅经 127.0.0.1:5330 → main-out 拉取，放进去会自锁）。节点仍经 hp_ep_cap 去重 / 排除 CN / 限量。 */
-let hp_ovpn_auto_tag = null;
+ * 面板选项：
+ *   规则里「OpenVPN 全部不可用时退回主节点」hp_ovpn_fallback（默认开）：开 → 用 hp-ovpn-auto-out = 故障转移[测速组, 主节点]；
+ *   客户端设置 → 路由设置：hp_ovpn_auto_interval 测速间隔（秒，默认 300）、hp_ovpn_auto_tolerance 容差（毫秒，默认 150）。
+ * 主节点 main-out 永远不放 OpenVPN 节点（订阅经 127.0.0.1:5330 → main-out 拉取，放进去会自锁）。节点仍经 hp_ep_cap 去重 / 排除 CN / 限量。
+ * 每次生成都在 /var/run/homeproxy/homeproxy.log 写一行结果（找到几个、启用几个、或为什么退回主节点）。 */
+let hp_ovpn_auto_ut = null;
+/* Clash 面板「组」里显示的中文组名（hp-netq / set-ovpn-auto-rules.sh 也按这两个名字找） */
+const HP_OVPN_UT_TAG = 'OpenVPN自动测速组', HP_OVPN_OUT_TAG = 'OpenVPN故障转移组';
 function hp_ovpn_auto_ids() {
 	let ids = [];
 	uci.foreach(uciconfig, ucinode, (n) => {
@@ -3998,37 +4051,43 @@ function hp_ovpn_auto_ids() {
 	return ids;
 }
 function hp_ovpn_auto_outbound(cfg) {
-	if (hp_ovpn_auto_tag != null)
-		return hp_ovpn_auto_tag;
-	const ids = hp_ep_cap(hp_vnl_raw(hp_ovpn_auto_ids()), '分流规则 OpenVPN 自动测速组');
-	if (!length(ids)) {
-		hp_ovpn_auto_tag = main_out_tag;
-		return hp_ovpn_auto_tag;
+	if (hp_ovpn_auto_ut == null) {
+		const all = hp_ovpn_auto_ids();
+		hp_tun_state.ovpn = HP_OVPN_UT_TAG;	/* 自动补充（hp_tunnel_health.uc）按这个组名检查 */
+		const ids = hp_ep_cap(hp_vnl_raw(all), '分流规则 OpenVPN 自动测速组');
+		if (!length(ids)) {
+			hp_ovpn_auto_ut = '';
+			hp_ep_cap_log(length(all) ?
+				sprintf('分流规则 OpenVPN 自动测速组：%d 个 OpenVPN 节点全部被排除（重复 / 出口在中国 / 名字带 CN，详见上一行），用到它的规则改走主节点。', length(all)) :
+				'分流规则 OpenVPN 自动测速组：当前没有 OpenVPN 节点，用到它的规则改走主节点。');
+		} else {
+			hp_ovpn_auto_ut = HP_OVPN_UT_TAG;
+			const iv = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_interval'), tl = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_tolerance');
+			if (!outbound_tag_defined(hp_ovpn_auto_ut))
+				push(config.outbounds, {
+					type: 'urltest',
+					tag: hp_ovpn_auto_ut,
+					outbounds: map(ids, (k) => node_out_tag(k)),
+					interval: strToTime(match('' + (iv || ''), /^[0-9]+$/) ? iv : '300'),
+					tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
+				});
+			for (let id in ids)
+				add_node_outbound(id);
+			hp_ep_cap_log(sprintf('分流规则 OpenVPN 自动测速组：找到 %d 个 OpenVPN 节点，启用 %d 个（组名：%s）。', length(all), length(ids), HP_OVPN_UT_TAG));
+		}
 	}
-	const ut = 'hp-ovpn-auto-ut';
-	if (!outbound_tag_defined(ut))
+	if (!length(hp_ovpn_auto_ut))
+		return main_out_tag;
+	if (cfg.hp_ovpn_fallback === '0')
+		return hp_ovpn_auto_ut;
+	if (!outbound_tag_defined(HP_OVPN_OUT_TAG))
 		push(config.outbounds, {
-			type: 'urltest',
-			tag: ut,
-			outbounds: map(ids, (k) => node_out_tag(k)),
-			interval: strToTime(uci.get(uciconfig, ucimain, 'hp_ovpn_auto_interval') || '300'),
-			tolerance: 150
+			type: 'fallback',
+			tag: HP_OVPN_OUT_TAG,
+			outbounds: [ hp_ovpn_auto_ut, main_out_tag ],
+			blacklist_timeout: '2m'
 		});
-	for (let id in ids)
-		add_node_outbound(id);
-	if (uci.get(uciconfig, ucimain, 'hp_ovpn_auto_fallback') === '0') {
-		hp_ovpn_auto_tag = ut;
-	} else {
-		if (!outbound_tag_defined('hp-ovpn-auto-out'))
-			push(config.outbounds, {
-				type: 'fallback',
-				tag: 'hp-ovpn-auto-out',
-				outbounds: [ ut, main_out_tag ],
-				blacklist_timeout: '2m'
-			});
-		hp_ovpn_auto_tag = 'hp-ovpn-auto-out';
-	}
-	return hp_ovpn_auto_tag;
+	return HP_OVPN_OUT_TAG;
 }
 /* HP_OVPN_AUTO end */
 
@@ -4663,6 +4722,34 @@ tunnel_health() {
 			log '主节点组里的节点全部测不通（外网本来就不通），自动换下一批隧道节点并重新应用 HomeProxy（核心原地热重载）；期间国内照常（uci set homeproxy.config.hp_tunnel_rotate=0 可关闭）。'
 			( sleep 2; /etc/init.d/homeproxy reload ) >/dev/null 2>&1 </dev/null &
 			;;
+		# HP_OVPN_REFILL：OpenVPN 自动测速组测得通的太少 → 换一批 / 重新拉订阅（面板：路由设置 → OpenVPN 节点自动补充）
+		'OVPN_ROTATE '*)
+			set -- ${line#OVPN_ROTATE }
+			last=$(cat "$RUN_DIR/hp-ovpn-rotate.last" 2>/dev/null || echo 0)
+			now=$(date +%s)
+			[ $((now - last)) -ge 900 ] || continue
+			echo "$now" > "$RUN_DIR/hp-ovpn-rotate.last"
+			log "OpenVPN 自动测速组只有 $1/$2 个测得通，换上还没用过的 OpenVPN 节点（还有 $3 个可换），核心原地热重载，国内不受影响。"
+			( sleep 2; /etc/init.d/homeproxy reload ) >/dev/null 2>&1 </dev/null &
+			;;
+		'OVPN_RESUB '*)
+			set -- ${line#OVPN_RESUB }
+			ok=$1; tot=$2; shift 2
+			iv=$(uci -q get homeproxy.config.hp_ovpn_refill_interval); case "$iv" in ''|*[!0-9]*) iv=60 ;; esac
+			[ "$iv" -lt 10 ] && iv=10
+			last=$(cat "$RUN_DIR/hp-ovpn-resub.last" 2>/dev/null || echo 0)
+			now=$(date +%s)
+			[ $((now - last)) -ge $((iv * 60)) ] || continue
+			echo "$now" > "$RUN_DIR/hp-ovpn-resub.last"
+			log "OpenVPN 自动测速组只有 $ok/$tot 个测得通，也没有别的 OpenVPN 节点可换 → 重新拉取它们所在的订阅（$# 个）换新服务器；更新完自动应用（节点变了核心热重载，不断网）。最短间隔 $iv 分钟。"
+			# HP_CHAIN_REFILL_CACHE：告诉本地双跳订阅生成器这次是自动补充——前置沿用缓存，只重新拉 VPNGate 列表（少请求前置订阅）
+			if [ "$(uci -q get homeproxy.config.hp_ovpn_refill_cache)" != 0 ]; then
+				for h in "$@"; do echo "$h"; done >> "$RUN_DIR/hp-chain-refill.list"
+			fi
+			for h in "$@"; do
+				/etc/homeproxy/scripts/start_subscription_update.sh "$h" >/dev/null 2>&1 </dev/null || log "订阅 $h 排队更新失败。"
+			done
+			;;
 		esac
 	done
 }
@@ -4762,25 +4849,57 @@ function alive(p) {
 	return (type(h) === 'array' && length(h) && +h[length(h) - 1].delay > 0 && +h[length(h) - 1].delay < 60000) ? +h[length(h) - 1].delay : 0;
 }
 
+/* HP_TUN_FAILN：连续几次测不通才记为不通（面板：路由设置 → 隧道节点连续几次测不通才算不通，默认 2；1 = 一次就算） */
+function uopt(o) {
+	const f = popen(sprintf('uci -q get homeproxy.config.%s', o), 'r');
+	if (!f) return null;
+	const v = trim(f.read('all') || '');
+	f.close();
+	return length(v) ? v : null;
+}
+const failn = (() => {
+	const v = uopt('hp_tunnel_fail_n');
+	return (match('' + (v || ''), /^[0-9]+$/) && +v >= 1 && +v <= 10) ? +v : 2;
+})();
 const health = rjson(HFILE) || {};
 const now = time();
 let changed = false;
+const fps = (type(st.keys) === 'object') ? st.keys : {};
 for (let tag, id in st.tags) {
 	if (type(px[tag]) !== 'object')
 		continue;
 	const d = alive(px[tag]);
-	const old = health[id] || {};
+	const fp = fps[id];
+	let old = health[id] || {};
+	if (length(fp) && length(old.k) && old.k !== fp)
+		old = {};	/* 同一个 ID 已经换成别的服务器：旧记录作废 */
 	if (d) {
 		const dd = (+old.d || 0) - d;
-		if (old.s !== 'good' || dd > 300 || dd < -300) {
+		if (old.s !== 'good' || dd > 300 || dd < -300 || +old.f) {
 			if (old.s !== 'good')
 				print(sprintf('LOG 隧道节点「%s」测得通（%d ms），以后优先启用。\n', tag, d));
-			health[id] = { s: 'good', d: d, t: now, loc: old.loc };
+			health[id] = { s: 'good', d: d, t: now, loc: old.loc, k: fp };
 			changed = true;
 		}
-	} else if (old.s !== 'bad' || now - (+old.t || 0) > 86400) {
-		print(sprintf('LOG 隧道节点「%s」测不通，下次生成配置时排到最后、换别的节点。\n', tag));
-		health[id] = { s: 'bad', t: now };
+	} else if (old.s === 'bad') {
+		if (now - (+old.t || 0) > 86400) {
+			print(sprintf('LOG 隧道节点「%s」测不通，下次生成配置时排到最后、换别的节点。\n', tag));
+			health[id] = { s: 'bad', t: now, k: fp };
+			changed = true;
+		}
+	} else {
+		const f = (+old.f || 0) + 1;
+		if (f >= failn) {
+			print(sprintf((failn > 1) ? 'LOG 隧道节点「%s」连续 %d 次测不通，下次生成配置时排到最后、换别的节点。\n' :
+				'LOG 隧道节点「%s」测不通，下次生成配置时排到最后、换别的节点。\n', tag, f));
+			health[id] = { s: 'bad', t: now, k: fp };
+		} else {
+			/* 还没到连续次数：保留原状态，只记次数（偶尔一次超时不换节点） */
+			let r = { ...old };
+			r.f = f;
+			r.k = fp;
+			health[id] = r;
+		}
 		changed = true;
 	}
 }
@@ -4802,6 +4921,56 @@ if (type(mo) === 'object' && type(mo.all) === 'array' && length(mo.all) && (+st.
 		if (alive(px[m])) { any = true; break; }
 	if (!any)
 		print('ROTATE\n');
+}
+
+/* HP_OVPN_REFILL：分流规则用的「OpenVPN 自动测速组」测得通的少于 N 个（面板：客户端设置 → 路由设置 → OpenVPN 节点自动补充）
+ *   还有没启用过的 OpenVPN 节点 → OVPN_ROTATE：重新生成配置换一批（刚测不通的已记为不通，排到最后）
+ *   没有可换的              → OVPN_RESUB <订阅哈希…>：重新拉取这些 OpenVPN 节点所在的订阅（VPNGate 服务器几小时就换一批）
+ * 组里还有没测过的成员时不动（刚启动 / 刚换过，等测完再说）；冷却时间由 hp_guard.sh 控制。 */
+function uget(o) {
+	const f = popen(sprintf('uci -q get homeproxy.config.%s', o), 'r');
+	if (!f) return null;
+	const v = trim(f.read('all') || '');
+	f.close();
+	return length(v) ? v : null;
+}
+const otag = st.ovpn;
+const og = length(otag) ? px[otag] : null;
+if (uget('hp_ovpn_refill') !== '0' && type(og) === 'object' && type(og.all) === 'array' && length(og.all)) {
+	let ok = 0, untested = 0;
+	for (let m in og.all) {
+		const h = (type(px[m]) === 'object') ? px[m].history : null;
+		const hr = length(st.tags[m]) ? health[st.tags[m]] : null;
+		if (type(h) !== 'array' || !length(h))
+			untested++;
+		else if (alive(px[m]))
+			ok++;
+		else if (type(hr) === 'object' && hr.s !== 'bad' && +hr.f > 0 && +hr.f < failn)
+			untested++;	/* 刚测不通一次、还没到连续次数：先不补充，等下次测完 */
+	}
+	const mv = uget('hp_ovpn_refill_min');
+	const minv = match('' + (mv || ''), /^[0-9]+$/) ? +mv : 2;
+	if (minv > 0 && ok < minv && ok < length(og.all) && !untested) {
+		const spare = +st.spare['分流规则 OpenVPN 自动测速组'] || 0;
+		if (spare > 0)
+			print(sprintf('OVPN_ROTATE %d %d %d\n', ok, length(og.all), spare));
+		else {
+			let hs = {};
+			const ids = {};
+			for (let tag, id in st.tags) ids[id] = true;
+			for (let m in og.all) {
+				const id = st.tags[m];
+				if (!length(id) || !match(id, /^[A-Za-z0-9_]+$/)) continue;
+				const f = popen(sprintf('uci -q get homeproxy.%s.grouphash', id), 'r');
+				if (!f) continue;
+				const g = trim(f.read('all') || '');
+				f.close();
+				if (match(g, /^[0-9a-f]{32}$/)) hs[g] = true;
+			}
+			if (length(keys(hs)))
+				print(sprintf('OVPN_RESUB %d %d %s\n', ok, length(og.all), join(' ', keys(hs))));
+		}
+	}
 }
 __HP_TUN_HEALTH__
   chmod 0755 "$HP_SCRIPT/hp_tunnel_health.uc"
@@ -4837,6 +5006,49 @@ if (cmd === 'plan') {
 	const extra = {};
 	for (let o in (gen.outbounds || [])) if (o.type === 'direct') extra[o.tag] = strip(o);
 	const tags = filter(keys(want), (t) => byTag[t]);
+	/* HP_SCAN_DEPS：隧道节点的前置（detour）、前置测速组成员、OpenVPN 本机中转（socks 出站 + 入站 + 路由规则）
+	 * 都要一起放进测速配置，否则核心直接拒绝启动（dependency[hp-ovr-0] not found），所有 OpenVPN 节点都被误判为测不通。
+	 * 中转端口改到 21500 起，避免和正在运行的 HomeProxy 抢端口。 */
+	const allOut = {}, allEp = {}, relayTarget = {}, inPort = {}, inRoute = {};
+	for (let o in (gen.outbounds || [])) if (o && length(o.tag)) allOut[o.tag] = o;
+	for (let o in (gen.endpoints || [])) if (o && length(o.tag)) allEp[o.tag] = o;
+	for (let i in (gen.inbounds || [])) if (i && i.listen === '127.0.0.1' && i.listen_port) inPort[i.listen_port] = i.tag;
+	for (let r in ((gen.route || {}).rules || []))
+		if (r && type(r.inbound) === 'string' && length(r.outbound)) inRoute[r.inbound] = r.outbound;
+	/* 本机中转：socks 出站 127.0.0.1:端口 → 同端口的本机入站 → 该入站的路由规则指向的前置 */
+	for (let t in keys(allOut)) {
+		const o = allOut[t];
+		if (o.type === 'socks' && o.server === '127.0.0.1' && inPort[o.server_port] && inRoute[inPort[o.server_port]])
+			relayTarget[t] = inRoute[inPort[o.server_port]];
+	}
+	function addDeps(cfg, item, seen, relayPort) {
+		let refs = [];
+		if (length(item.detour)) push(refs, item.detour);
+		if (type(item.outbounds) === 'array') for (let m in item.outbounds) push(refs, m);
+		for (let t in refs) {
+			if (seen[t]) continue;
+			seen[t] = true;
+			if (allEp[t]) {
+				const x = strip(allEp[t]);
+				push(cfg.endpoints, x);
+				addDeps(cfg, x, seen, relayPort);
+			} else if (allOut[t]) {
+				if (allOut[t].type === 'direct' || allOut[t].type === 'block') continue;
+				const x = strip(allOut[t]);
+				if (relayTarget[t] && x.type === 'socks') {
+					const port = relayPort[0]++;
+					x.server_port = port;
+					push(cfg.inbounds, { type: 'socks', tag: 'scan-' + t, listen: '127.0.0.1', listen_port: port });
+					unshift(cfg.route.rules, { inbound: [ 'scan-' + t ], action: 'route', outbound: relayTarget[t] });
+					push(cfg.outbounds, x);
+					addDeps(cfg, { detour: relayTarget[t] }, seen, relayPort);
+				} else {
+					push(cfg.outbounds, x);
+					addDeps(cfg, x, seen, relayPort);
+				}
+			}
+		}
+	}
 	function mk(list, path) {
 		const cfg = {
 			log: { level: 'error', timestamp: false },
@@ -4849,9 +5061,14 @@ if (cmd === 'plan') {
 		for (let t, o in extra) { push(cfg.outbounds, o); if (t === 'direct-out') haveDirect = true; }
 		if (!haveDirect) push(cfg.outbounds, { type: 'direct', tag: 'direct-out' });
 		let map = '';
+		const seen = {}, relayPort = [ 21500 ];
+		for (let t in extra) seen[t] = true;
+		seen['direct-out'] = true;
+		for (let t in list) seen[t] = true;
 		for (let j = 0; j < length(list); j++) {
 			const t = list[j], port = 21000 + j;
 			push(cfg[byTag[t][0]], byTag[t][1]);
+			addDeps(cfg, byTag[t][1], seen, relayPort);
 			push(cfg.inbounds, { type: 'mixed', tag: 'scan-in-' + j, listen: '127.0.0.1', listen_port: port });
 			push(cfg.route.rules, { inbound: [ 'scan-in-' + j ], action: 'route', outbound: t });
 			map += sprintf('%d\t%s\t%s\n', port, want[t], t);
@@ -4888,6 +5105,13 @@ if (cmd === 'apply') {
 		}
 		return join('&', k);
 	}
+	/* 和生成器 hp_tun_fp 同一个算法：记录里带节点指纹，节点换了服务器旧记录自动作废 */
+	function hp_fp(str) {
+		let h = 5381;
+		for (let i = 0; i < length(str); i++)
+			h = (h * 33 + ord(str, i)) % 4294967296;
+		return sprintf('%08x', h);
+	}
 	const byKey = {};
 	uci.foreach('homeproxy', 'node', (s) => {
 		if (s.type !== 'masque' && s.type !== 'wireguard') return;
@@ -4904,9 +5128,10 @@ if (cmd === 'apply') {
 		const cfg = uci.get_all('homeproxy', id);
 		if (!cfg) continue;
 		total++;
-		const rec = (s === 'good') ? { s: 'good', d: d, t: now, loc: loc } :
-			(s === 'cn') ? { s: 'cn', t: now, loc: 'CN' } : { s: 'bad', t: now };
-		for (let x in (byKey[key(cfg)] || [ id ])) health[x] = rec;
+		const ck = key(cfg), fp = hp_fp(ck);
+		const rec = (s === 'good') ? { s: 'good', d: d, t: now, loc: loc, k: fp } :
+			(s === 'cn') ? { s: 'cn', t: now, loc: 'CN', k: fp } : { s: 'bad', t: now, k: fp };
+		for (let x in (byKey[ck] || [ id ])) health[x] = rec;
 		if (s === 'good') push(good, [ d, cfg.label || id, loc ]);
 		else if (s === 'cn') ncn++;
 		else nbad++;
@@ -5324,6 +5549,21 @@ __HP_NODE_DIFF__
   if ! grep -Fq 'export function wGETResult(' "$WORK/homeproxy.uc"; then
     insert_before_file "$WORK/homeproxy.uc" '/* Utilities end */' "$WORK/wget-result-insert.txt" || fail 'homeproxy.uc 的 Utilities end 锚点不匹配'
   fi
+
+  # HP_OVPN_AUTO_V1：节点清理（每次启动的 cleanup_urltest、订阅更新后）会把不认识的分流规则节点值改回「保持与主节点一致」，
+  # 不加这一项，面板里选了「OpenVPN 自动测速组」一重启就被改回 main-out（日志：Node hp-ovpn-auto is unavailable）。
+  if ! grep -Fq "'tailscale', 'hp-ovpn-auto'" "$WORK/homeproxy.uc"; then
+    replace_once "$WORK/homeproxy.uc" "'direct-out', 'reject-out', 'tailscale']" "'direct-out', 'reject-out', 'tailscale', 'hp-ovpn-auto']" || fail 'homeproxy.uc 的分流节点白名单锚点不匹配（OpenVPN 自动测速组会被节点清理改回主节点）'
+  fi
+  grep -Fq "'tailscale', 'hp-ovpn-auto'" "$WORK/homeproxy.uc" || fail 'homeproxy.uc：OpenVPN 自动测速组白名单校验失败'
+
+  # 面板这边也有一份同样的清理（homeproxy.js 的 reconcileUrltestNodes，保存节点页/删节点时执行），一样要认得 hp-ovpn-auto。
+  if ! grep -Fq "'hp-ovpn-auto'" "$WORK/homeproxy.js"; then
+    HP_N=$(grep -Eo "node *!== *'tailscale' *&& *!available\[node\]" "$WORK/homeproxy.js" | wc -l | tr -d ' ')
+    [ "$HP_N" = 1 ] || fail "homeproxy.js 的分流节点清理锚点不匹配（找到 $HP_N 处）"
+    sed -i -E "s/node *!== *'tailscale' *&& *!available\[node\]/node!=='tailscale'\&\&node!=='hp-ovpn-auto'\&\&!available[node]/" "$WORK/homeproxy.js"
+  fi
+  grep -Fq "node!=='hp-ovpn-auto'" "$WORK/homeproxy.js" || fail 'homeproxy.js：OpenVPN 自动测速组白名单校验失败'
 
   # HP_WGET_TRIES1: GNU wget retries 20 times by default, so one unreachable subscription
   # blocked the whole queue for ~9 minutes per attempt. One try, bounded by --timeout.
@@ -6187,11 +6427,28 @@ __HP_SS_PARSER_DISPATCH__
  * 用法: ucode -S hp_chain_sub.uc '<查询串>' <输出文件>
  * 查询串（订阅地址 http://127.0.0.1/hp-chain?... 的 ? 后面）与 UCI homeproxy.hp_chain 同名选项，查询串优先:
  *   list=clean,speed  直接按 boat 网页的排行取前 n 名：clean=纯净度榜 speed=速度榜 ping=延迟榜 score=综合评分榜
+ *                     stable=稳定榜（运行时长 45% + 纯净度 35% + 速度 20% 综合打分，运行不足 minup 天的不要，
+ *                     同一网段 /24 最多 per24 台——VPNGate 家用电脑节点运行时长多半不到 1 天，纯净 100 的也常常几小时就下线）
  *                     （逗号分隔，默认 clean,speed 两份；两榜重复的节点只建一次，名字里同时标两个名次）
+ *                     uptime=在线时长榜（这次连续运行最久的在前）
  *                     list=smart 改用 fusion worker 的分档筛选（拥堵/在线时长/延迟门槛）
+ *   maxrisk=30  最高风险值（boat 的 quality.risk，= 100 - 纯净度；30 ≈ 只要纯净 70 以上），对所有榜单生效
+ *   面板「节点设置 → 订阅 → 本地双跳订阅：榜单 / 国家 / 每份几名 / 最高风险 / 只要纯净住宅」= list / cc / n / maxrisk / clean 的默认值
+ *   （HP_CHAIN_LIST_UI；订阅地址只写 http://127.0.0.1/hp-chain 时全部按面板来；写错的 ?、没值的 list 会被忽略）
  *   cc=JP,KR   国家（空=全部）     n=6       每份榜单取几名(1-30)
  *   clean=1    只要纯净住宅（榜单模式默认 0 不过滤，smart 默认 1）  minspeed=1  最低速度 Mbps（仅 smart）
  *   sort=clean|speed|ping|score（仅 smart）  fn=8      每个前置订阅最多取几个节点
+ *   minup=2    稳定榜：最短运行天数（0-60，默认 2）  per24=2  稳定榜：同一 /24 网段最多几台（1-10，默认 2）
+ *   minclean=50 稳定榜：最低纯净度（0-100，默认 50；0 = 不限，会选上 219.100.37.x 这类官方节点：极稳但纯净 40、被标记为代理）
+ *   stable=off|add|only  稳定榜开关：add=在原有榜单前面加一份稳定榜，only=只用稳定榜（smart 模式不受影响）
+ *   前置排除 / 前置更新方式（面板「节点设置 → 订阅」，UCI homeproxy.subscription.hp_chain_front_exclude / hp_chain_front_mode）：
+ *     front_exclude=CFAPEX1.3,NZN  名字或地址含这些关键字的前置订阅直接跳过（不下载）
+ *     front_mode=auto   手动 / 定时更新重新下载前置，自动补充时按「自动补充：前置用缓存」
+ *     front_mode=cache  一直用缓存的前置（优选域名已由 DNS 优选维护，前置不用更新），只拉 boat 列表；没有缓存才下载
+ *   OpenVPN 自动补充触发的更新（hp_guard.sh 把订阅哈希写进 /var/run/homeproxy/hp-chain-refill.list）：
+ *   前置沿用 /etc/homeproxy/hp-chain/ 里的缓存、不请求前置订阅，只重新拉 VPNGate 列表（面板：路由设置 → 自动补充时前置用缓存）
+ *   面板「节点 → 订阅」里的「本地双跳订阅：稳定节点优先」等选项存在 UCI homeproxy.subscription.hp_chain_*，
+ *   优先级：订阅地址查询串 > homeproxy.hp_chain.<同名> > 面板选项 > 默认值
  *   front=<URL>（可重复，URL 需编码；也可 名称|URL）
  *   vg=<VPNGate 列表 worker 地址>    fetch=auto|proxy|direct
  */
@@ -6229,10 +6486,11 @@ function unesc(s) {
 
 /* ---------- 参数 ---------- */
 let Q = {}, QFRONT = [];
-for (let kv in split(ARGV[0] || '', '&')) {
+for (let kv in split(replace(ARGV[0] || '', /\?/g, '&'), '&')) {
 	if (!length(kv)) continue;
 	const j = index(kv, '=');
 	const k = lc(trim(unesc(j < 0 ? kv : substr(kv, 0, j))));
+	if (!length(k)) continue;
 	const v = trim(unesc(j < 0 ? '' : substr(kv, j + 1)));
 	if (k === 'front' || k === 'f') { if (length(v)) push(QFRONT, v); }
 	else Q[k] = v;
@@ -6245,6 +6503,14 @@ function opt(k, def) {
 	}
 	return def;
 }
+/* 面板选项（homeproxy.subscription.hp_chain_<k>）作为默认值 */
+function popt(k, def) {
+	if (uci) {
+		const v = uci.get('homeproxy', 'subscription', 'hp_chain_' + k);
+		if (type(v) === 'string' && length(v)) def = v;
+	}
+	return opt(k, def);
+}
 function clamp_int(v, lo, hi, def) {
 	const n = int(v);
 	if (type(n) !== 'int' || (n === 0 && trim('' + v) !== '0')) return def;
@@ -6253,20 +6519,49 @@ function clamp_int(v, lo, hi, def) {
 
 const CC_LIST = (() => {
 	let out = [], seen = {};
-	for (let c in split(uc(opt('cc', '')), /[ ,;|\/]+/))
+	for (let c in split(uc(popt('cc', '')), /[ ,;|\/，、]+/))
 		if (match(c, /^[A-Z][A-Z]$/) && !seen[c]) { seen[c] = 1; push(out, c); }
 	return slice(out, 0, 12);
 })();
-const N = clamp_int(opt('n', '6'), 1, 30, 6);
-const RANK_KEYS = { clean: '纯净', speed: '速度', ping: '延迟', score: '评分' };
+const N = clamp_int(popt('n', '6'), 1, 30, 6);
+const RANK_KEYS = { clean: '纯净', speed: '速度', ping: '延迟', score: '评分', stable: '稳定', uptime: '在线' };
+const RANK_ALIAS = { online: 'uptime', up: 'uptime', '在线': 'uptime', '纯净': 'clean', '速度': 'speed', '延迟': 'ping', '评分': 'score', '稳定': 'stable' };
+const MAX_RISK = (() => {
+	const v = trim('' + popt('maxrisk', ''));
+	return length(v) ? clamp_int(v, 0, 100, -1) : -1;
+})();
+const MIN_UP_DAYS = clamp_int(popt('minup', '2'), 0, 60, 2);
+const PER24 = clamp_int(popt('per24', '2'), 1, 10, 2);
+const MIN_CLEAN = clamp_int(popt('minclean', '50'), 0, 100, 50);
+const STABLE_MODE = (() => {
+	const v = lc(popt('stable', 'off'));
+	return (v in [ 'add', '1', 'on', 'yes', 'true' ]) ? 'add' : ((v === 'only') ? 'only' : 'off');
+})();
 const LISTS = (() => {
 	let out = [], seen = {};
-	for (let k in split(lc(opt('list', 'clean,speed')), /[ ,;|\/+]+/))
-		if ((RANK_KEYS[k] || k === 'smart') && !seen[k]) { seen[k] = 1; push(out, k); }
-	return length(out) ? out : [ 'clean', 'speed' ];
+	const parse = (str) => {
+		for (let k in split(lc(str || ''), /[ ,;|\/+，、]+/)) {
+			k = RANK_ALIAS[k] || k;
+			if ((RANK_KEYS[k] || k === 'smart') && !seen[k]) { seen[k] = 1; push(out, k); }
+		}
+	};
+	parse(popt('list', 'clean,speed'));
+	/* 订阅地址把榜单写成了 sort=score,clean（sort 本来只给 smart 用）：没给出有效 list 时按 sort 当榜单 */
+	if (!length(Q.list) && length(Q.sort) && !(out[0] === 'smart')) {
+		const keep = out; out = []; seen = {};
+		parse(Q.sort);
+		if (!length(out)) out = keep;
+	}
+	if (!length(out)) out = [ 'clean', 'speed' ];
+	/* 面板「稳定节点优先」：only = 只用稳定榜；add = 稳定榜放最前，再接原来的榜单（smart 模式不改） */
+	if (out[0] !== 'smart') {
+		if (STABLE_MODE === 'only') out = [ 'stable' ];
+		else if (STABLE_MODE === 'add') out = [ 'stable', ...filter(out, (k) => k !== 'stable') ];
+	}
+	return out;
 })();
 const SMART = (LISTS[0] === 'smart');
-const CLEAN = !(opt('clean', SMART ? '1' : '0') in [ '0', 'false', 'no', 'off' ]);
+const CLEAN = !(popt('clean', SMART ? '1' : '0') in [ '0', 'false', 'no', 'off' ]);
 const MIN_SPEED = clamp_int(opt('minspeed', '1'), 0, 1000, 1);
 const SORT = (opt('sort', 'clean') in [ 'clean', 'speed', 'ping', 'score' ]) ? opt('sort', 'clean') : 'clean';
 const FRONT_N = clamp_int(opt('fn', '8'), 1, 16, 8);
@@ -6472,6 +6767,50 @@ function uniq_tag(base) {
 	return t;
 }
 
+/* HP_CHAIN_REFILL_CACHE：这次是不是 OpenVPN 自动补充触发的（输出文件名 hp-chain-<订阅哈希>.json） */
+const REFILL_LIST = getenv('HPC_REFILL_LIST') || '/var/run/homeproxy/hp-chain-refill.list';
+const REFILL = (() => {
+	const m = match(OUT, /hp-chain-([0-9a-f]{32})\.json$/);
+	const st = fs.stat(REFILL_LIST);
+	/* 超过 15 分钟的标记作废（那次更新没跑成），免得之后手动更新也误用缓存 */
+	if (st && time() - st.mtime > 900) { fs.unlink(REFILL_LIST); return false; }
+	const raw = fs.readfile(REFILL_LIST);
+	if (!m || !raw) return false;
+	let hit = false, rest = [];
+	for (let l in split(raw, '\n')) {
+		l = trim(l);
+		if (!length(l)) continue;
+		if (l === m[1]) hit = true; else push(rest, l);
+	}
+	if (!hit) return false;
+	if (length(rest)) fs.writefile(REFILL_LIST, join('\n', rest) + '\n');
+	else fs.unlink(REFILL_LIST);
+	return true;
+})();
+if (REFILL) log('OpenVPN 自动补充：前置沿用缓存（不请求前置订阅），只重新拉 VPNGate 列表');
+/* HP_CHAIN_FRONT_OPTS */
+const FRONT_CACHE_MODE = (lc(popt('front_mode', 'auto')) === 'cache');
+if (FRONT_CACHE_MODE && !REFILL) log('前置更新方式：一直用缓存（只拉 boat / VPNGate 列表；没有缓存的前置才下载）');
+const FRONT_EXCL = filter(map(split(lc(popt('front_exclude', '')), /[ ,;|，、]+/), (x) => trim(x)), (x) => length(x));
+function front_excluded(name, src) {
+	const n = lc(name), u = lc(src);
+	for (let k in FRONT_EXCL)
+		if (index(n, k) >= 0 || index(u, k) >= 0) return k;
+	return null;
+}
+function shash(str) {
+	let h = 5381;
+	for (let i = 0; i < length(str); i++) h = ((h * 33) ^ ord(str, i)) & 0x7fffffff;
+	return sprintf('%08x', h);
+}
+function front_cache(i, src) {
+	for (let f in [ 'front-' + shash(src) + '.json', 'front' + i + '.json' ]) {
+		const c = readjson(CACHE_DIR + '/' + f);
+		if (type(c) === 'object' && c.src === src && length(c.list)) return c.list;
+	}
+	return null;
+}
+
 let per_front = [];
 fs.mkdir(TMP_DIR);
 fs.mkdir(CACHE_DIR);
@@ -6485,8 +6824,17 @@ for (let i = 0; i < length(FRONT_SRC) && i < MAX_SOURCES; i++) {
 		const m = match(src, /^https?:\/\/([^\/.:]+)/);
 		name = m ? m[1] : ('前置' + (i + 1));
 	}
+	const ex = front_excluded(name, src);
+	if (ex) { log(sprintf('前置 %s 已排除（关键字 %s），不下载', name, ex)); continue; }
 	const tmp = TMP_DIR + '/front' + i + '.json';
 	let list = null;
+	if (REFILL || FRONT_CACHE_MODE) {
+		const c = front_cache(i, src);
+		if (c) {
+			push(per_front, { name: name, list: c });
+			continue;
+		}
+	}
 	/* 订阅很多时控制总耗时（HomeProxy 单次更新 420 秒超时），超时的直接用缓存 */
 	const tries = (time() - T0 > 200) ? [] : [
 		[ front_url_variant(src), UA_SINGBOX ], [ src, UA_SINGBOX ], [ src, 'v2rayN/6.45' ]
@@ -6504,14 +6852,13 @@ for (let i = 0; i < length(FRONT_SRC) && i < MAX_SOURCES; i++) {
 		list = null;
 	}
 	fs.unlink(tmp);
-	const ckey = 'front' + i + '.json';
 	if (length(list)) {
 		list = slice(list, 0, FRONT_N);
-		save_cache(ckey, { src: src, list: list });
+		save_cache('front-' + shash(src) + '.json', { src: src, list: list });
 	} else {
-		const c = readjson(CACHE_DIR + '/' + ckey);
-		if (type(c) === 'object' && c.src === src && length(c.list)) {
-			list = c.list;
+		const c = front_cache(i, src);
+		if (c) {
+			list = c;
 			log(sprintf('前置 %s 下载失败，沿用上次的 %d 个节点', name, length(list)));
 		} else
 			log(sprintf('前置 %s 下载失败，且没有缓存', name));
@@ -6707,12 +7054,50 @@ function select_nodes(pool) {
 
 /* 榜单模式：和 boat 网页一样，按单一指标排序（同分保持列表原顺序），只按国家/纯净开关过滤；
  * OpenVPN UDP 节点没法套 CF 前置（前置只转 TCP），在 take_server 里已经去掉 */
+/* 稳定榜：运行时长（封顶 30 天）45% + 纯净度 35% + 速度（封顶 500Mbps）20%，在线人数超过 150 的按比例扣分。
+ * VPNGate 的 uptime 是这台服务器这次连续运行了多久（毫秒），是“会不会突然下线”最直接的指标。 */
+function stable_score(x) {
+	const up = x.uptime / 86400000, sp = x.speed / 1000000, cl = clean_v(x, 50);
+	let v = 45 * (up > 30 ? 1 : up / 30) + 35 * (cl / 100) + 20 * (sp > 500 ? 1 : sp / 500);
+	if (x.sessions > 150 && x.sessions < 999) v -= (x.sessions - 150) / 20;
+	return v;
+}
+function stable_list(pool) {
+	const ccs = {};
+	for (let c in CC_LIST) ccs[c] = 1;
+	const pass = (x, up) => (!length(CC_LIST) || ccs[x.cc]) &&
+		(!CLEAN || !!(x.q && !x.q.proxy && !x.q.hosting && x.q.clean !== null && x.q.clean >= 50)) &&
+		x.uptime >= up * 86400000 && x.speed >= 20000000 && clean_v(x, 50) >= MIN_CLEAN;
+	let l = filter(pool, (x) => pass(x, MIN_UP_DAYS));
+	/* 满足天数的不够 n 个时放宽到 1 天，再不够就不限天数（仍按综合分排） */
+	if (length(l) < N) l = filter(pool, (x) => pass(x, MIN_UP_DAYS > 1 ? 1 : 0));
+	if (length(l) < N) l = filter(pool, (x) => pass(x, 0));
+	for (let x in l) x.st = stable_score(x);
+	l = sort(l, (a, b) => (b.st - a.st) || (a.idx - b.idx));
+	let out = [], seen_ip = {}, seen_ep = {}, net = {};
+	for (let x in l) {
+		if (length(out) >= N) break;
+		const ep = x.p.host + ':' + (x.p.port || '1194');
+		if ((length(x.ip) && seen_ip[x.ip]) || seen_ep[ep]) continue;
+		const m = match(x.ip || '', /^([0-9]+\.[0-9]+\.[0-9]+)\./);
+		const n24 = m ? m[1] : x.ip;
+		if (length(n24) && (net[n24] || 0) >= PER24) continue;
+		if (length(x.ip)) seen_ip[x.ip] = 1;
+		seen_ep[ep] = 1;
+		if (length(n24)) net[n24] = (net[n24] || 0) + 1;
+		push(out, x);
+	}
+	return out;
+}
+
 function rank_list(pool, key) {
+	if (key === 'stable')
+		return stable_list(pool);
 	const ccs = {};
 	for (let c in CC_LIST) ccs[c] = 1;
 	let l = filter(pool, (s) => (!length(CC_LIST) || ccs[s.cc]) &&
 		(!CLEAN || !!(s.q && !s.q.proxy && !s.q.hosting && s.q.clean !== null && s.q.clean >= 50)));
-	const v = (x) => (key === 'clean') ? clean_v(x, 0) : ((key === 'ping') ? (x.ping > 0 ? -x.ping : -99999) : x[key]);
+	const v = (x) => (key === 'clean') ? clean_v(x, 0) : ((key === 'ping') ? (x.ping > 0 ? -x.ping : -99999) : (+x[key] || 0));
 	l = sort(l, (a, b) => (v(b) - v(a)) || (a.idx - b.idx));
 	let out = [], seen_ip = {}, seen_ep = {};
 	for (let x in l) {
@@ -6798,6 +7183,17 @@ let endpoints = [];
 	fs.unlink(tmp);
 	if (src) {
 		log(sprintf('VPNGate 列表来自 %s：可用 TCP 配置 %d 个', src, length(pool)));
+		/* HP_CHAIN_MAXRISK：最高风险值（没有纯净度数据的 vpngate.net 列表不过滤） */
+		if (MAX_RISK >= 0) {
+			const risk = (x) => !x.q ? null : ((x.q.risk !== null) ? x.q.risk : ((x.q.clean !== null) ? 100 - x.q.clean : null));
+			const kept = filter(pool, (x) => risk(x) === null || risk(x) <= MAX_RISK);
+			if (length(kept)) {
+				log(sprintf('最高风险 %d：留下 %d 个（去掉 %d 个）', MAX_RISK, length(kept), length(pool) - length(kept)));
+				pool = kept;
+				for (let i = 0; i < length(pool); i++) pool[i].idx = i;
+			} else
+				log(sprintf('最高风险 %d：一个都不剩，忽略这个条件', MAX_RISK));
+		}
 		if (SMART) {
 			for (let s in select_nodes(pool)) {
 				const ep = build_endpoint(s, null);
@@ -6805,7 +7201,7 @@ let endpoints = [];
 			}
 		} else {
 			/* 两份（或多份）榜单合并：同一台服务器只建一个端点，名字里列出它在各榜的名次 */
-			const icon = { clean: '🧼', speed: '⚡', ping: '📶', score: '🏆' };
+			const icon = { clean: '🧼', speed: '⚡', ping: '📶', score: '🏆', stable: '🛡', uptime: '⏱' };
 			let order = [], ranks = {};
 			for (let k in LISTS) {
 				let r = 1;
@@ -6821,7 +7217,7 @@ let endpoints = [];
 			log(sprintf('榜单 %s：每份前 %d 名，合并去重后 %d 个落地', join('+', LISTS), N, length(endpoints)));
 		}
 		pool = null;
-		if (length(endpoints)) save_cache('vg.json', { key: sprintf('%J', [ LISTS, CC_LIST, N, CLEAN, MIN_SPEED, SORT ]), list: endpoints });
+		if (length(endpoints)) save_cache('vg.json', { key: sprintf('%J', [ LISTS, CC_LIST, N, CLEAN, MIN_SPEED, SORT, MIN_UP_DAYS, PER24, MIN_CLEAN ]), list: endpoints });
 	}
 	if (!length(endpoints)) {
 		const c = readjson(CACHE_DIR + '/vg.json');
@@ -7147,8 +7543,10 @@ install() {
   backup_once "$HP_SCRIPT/update_subscriptions.uc" update_subscriptions.uc
   backup_once "$HP_SCRIPT/update_crond.sh" update_crond.sh
   backup_once "$RPC" luci.homeproxy
+  backup_once "$RESOURCE/homeproxy.js" homeproxy.js
 
   cp -p "$VIEW/client.js" "$WORK/client.js"
+  cp -p "$RESOURCE/homeproxy.js" "$WORK/homeproxy.js"
   cp -p "$VIEW/node.js" "$WORK/node.js"
   cp -p "$VIEW/server.js" "$WORK/server.js"
   cp -p "$VIEW/status.js" "$WORK/status.js"
@@ -7171,6 +7569,116 @@ install() {
     fi
   done
 
+  # HP_OVPN_UI_V1：面板开关 / 选项——规则里的「退回主节点」开关和 OpenVPN 节点数；路由设置里的测速间隔、容差、前置中转、前置排除
+  cat > "$WORK/ovpn-ui-rule.txt" <<'__HP_OVPN_UI_RULE__'
+/* HP_OVPN_UI_V1 rule */ so = ss.option(form.DummyValue, '_hp_ovpn_count', 'OpenVPN 节点');
+		so.modalonly = true;
+		so.depends('node', 'hp-ovpn-auto');
+		so.cfgvalue = function() {
+			var n = 0;
+			uci.sections('homeproxy', 'node', function(x) { if (/openvpn-client/.test(x.masque_json || '')) n++; });
+			return n ? (n + ' 个（每次生成配置自动收集，订阅更新后自动同步；实际启用个数受「隧道节点上限」限制，几条规则共用一个测速组）') :
+				'当前没有 OpenVPN 节点：这条规则会自动走主节点';
+		};
+		so = ss.option(form.Flag, 'hp_ovpn_fallback', 'OpenVPN 全部不可用时退回主节点',
+			'开（默认）：OpenVPN 都连不上时这条规则的流量改走主节点，不断网（第一次切换要等十几秒，之后 2 分钟内直接走主节点）。关：只走 OpenVPN。');
+		so.default = '1';
+		so.rmempty = false;
+		so.modalonly = true;
+		so.depends('node', 'hp-ovpn-auto');
+
+		
+__HP_OVPN_UI_RULE__
+  cat > "$WORK/ovpn-ui-global.txt" <<'__HP_OVPN_UI_GLOBAL__'
+/* HP_OVPN_UI_V1 global */ o = s.taboption('routing', form.Value, 'hp_ovpn_auto_interval', 'OpenVPN 自动测速组：测速间隔（秒）',
+			'分流规则的节点选「OpenVPN 自动测速组」时使用（几条规则共用一个测速组）。默认 300。');
+		o.datatype = 'uinteger';
+		o.placeholder = '300';
+
+		o = s.taboption('routing', form.Value, 'hp_ovpn_auto_tolerance', 'OpenVPN 自动测速组：容差（毫秒）',
+			'延迟相差不超过这个值就不切换节点。默认 150。');
+		o.datatype = 'uinteger';
+		o.placeholder = '150';
+
+		o = s.taboption('routing', form.Flag, 'hp_ovpn_relay', 'OpenVPN 前置本机中转',
+			'OpenVPN 节点经 VLESS/WS 前置时，先进本机 socks 中转再交给前置（兼容未打 HP_OVPN_DEADLINE 补丁的 hiddify-core；已打补丁的核心可以关）。默认开。');
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('routing', form.Value, 'hp_ovpn_front_exclude', 'OpenVPN 前置排除（名称关键字）',
+			'前置是测速组时，名字含这些关键字的前置不给 OpenVPN 用（只放行 443/80 端口的前置，如 CFAPEX1.6）。空格或逗号分隔；默认 CFAPEX1.6。');
+		o.placeholder = 'CFAPEX1.6';
+		o.depends('hp_ovpn_relay', '1');
+
+		
+__HP_OVPN_UI_GLOBAL__
+  if ! grep -Fq 'HP_OVPN_UI_V1 rule' "$WORK/client.js"; then
+    insert_before_file_regex "$WORK/client.js" "so[[:space:]]*=[[:space:]]*ss[.]option[(]hp[.]CBIStaticList,[[:space:]]*'urltest_nodes'" "$WORK/ovpn-ui-rule.txt" || fail 'client.js 的分流规则选项锚点不匹配（OpenVPN 规则选项）'
+  fi
+  cat > "$WORK/ovpn-ui-refill.txt" <<'__HP_OVPN_UI_REFILL__'
+/* HP_OVPN_REFILL_UI */ o = s.taboption('routing', form.Flag, 'hp_ovpn_refill', 'OpenVPN 节点自动补充',
+			'「OpenVPN 自动测速组」里测得通的节点少于下面的个数时自动补充：先换上还没用过的 OpenVPN 节点（核心热重载）；没有可换的就重新拉取这些节点所在的订阅，换新的 VPNGate 服务器（更新完自动应用，不断网）。每 5 分钟检查一次。组里最多放几个由「隧道节点上限」决定。默认开。');
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('routing', form.Value, 'hp_ovpn_refill_min', 'OpenVPN 自动补充：测得通少于几个时补充',
+			'默认 2。0 = 只记录不补充。');
+		o.datatype = 'uinteger';
+		o.placeholder = '2';
+		o.depends('hp_ovpn_refill', '1');
+
+		o = s.taboption('routing', form.Value, 'hp_ovpn_refill_interval', 'OpenVPN 自动补充：重新拉取订阅最短间隔（分钟）',
+			'换不出可用节点时多久最多重新拉一次订阅。默认 30，最小 10。');
+		o.datatype = 'uinteger';
+		o.placeholder = '30';
+		o.depends('hp_ovpn_refill', '1');
+
+		
+__HP_OVPN_UI_REFILL__
+  if ! grep -Fq 'HP_OVPN_UI_V1 global' "$WORK/client.js"; then
+    insert_before_file_regex "$WORK/client.js" "o[[:space:]]*=[[:space:]]*s[.]taboption[(]'routing',[[:space:]]*form[.]ListValue,[[:space:]]*'routing_mode'" "$WORK/ovpn-ui-global.txt" || fail 'client.js 的路由设置锚点不匹配（OpenVPN 全局选项）'
+  fi
+  if ! grep -Fq 'HP_OVPN_REFILL_UI' "$WORK/client.js"; then
+    insert_before_file_regex "$WORK/client.js" "o[[:space:]]*=[[:space:]]*s[.]taboption[(]'routing',[[:space:]]*form[.]ListValue,[[:space:]]*'routing_mode'" "$WORK/ovpn-ui-refill.txt" || fail 'client.js 的路由设置锚点不匹配（OpenVPN 自动补充选项）'
+  fi
+  cat > "$WORK/ovpn-ui-stable.txt" <<'__HP_OVPN_UI_STABLE__'
+/* HP_OVPN_STABLE_UI */ o = s.taboption('routing', form.Flag, 'hp_ovpn_prefer_stable', '隧道节点优先放「🛡稳定」榜节点',
+			'测速组 / 分流节点组的隧道节点有数量上限（隧道节点上限）。开（默认）：同样是测得通或同样没测过时，本地双跳订阅里名字带「🛡稳定#」的节点（运行时长长、纯净、速度快）先占名额。关：按节点列表顺序。');
+		o.default = '1';
+		o.rmempty = false;
+
+		o = s.taboption('routing', form.Flag, 'hp_ovpn_refill_cache', 'OpenVPN 自动补充：前置用缓存',
+			'开（默认）：自动补充重新拉本地双跳订阅时，前置节点沿用上次下载的，不再请求各个前置订阅，只拉 1 次 VPNGate 列表（省 CF 免费请求额度，前置节点也不会变）。关：每次都重新下载全部前置订阅。手动点更新、定时更新不受影响，照常全部重新下载。');
+		o.default = '1';
+		o.rmempty = false;
+		o.depends('hp_ovpn_refill', '1');
+
+		
+__HP_OVPN_UI_STABLE__
+  if ! grep -Fq 'HP_OVPN_STABLE_UI' "$WORK/client.js"; then
+    insert_before_file_regex "$WORK/client.js" "o[[:space:]]*=[[:space:]]*s[.]taboption[(]'routing',[[:space:]]*form[.]ListValue,[[:space:]]*'routing_mode'" "$WORK/ovpn-ui-stable.txt" || fail 'client.js 的路由设置锚点不匹配（稳定节点 / 补充缓存选项）'
+  fi
+  cat > "$WORK/front-iv-ui.txt" <<'__HP_FRONT_IV_UI__'
+/* HP_FRONT_IV_UI */ o = s.taboption('routing', form.Value, 'hp_front_test_interval', '隧道前置测速间隔（分钟）',
+			'「隧道前置」测速组（OpenVPN / 链式节点经过的 CF 前置）多久测一次。前置优选域名已经由 DNS 优选维护时可以调长，省 CF 请求（每次测速每个前置 1 个请求）。默认 30，范围 1-1440。');
+		o.datatype = 'range(1,1440)';
+		o.placeholder = '30';
+
+		o = s.taboption('routing', form.Value, 'hp_tunnel_fail_n', '隧道节点连续几次测不通才算不通',
+			'直连保护每 5 分钟读一次隧道节点（OpenVPN / MASQUE / WireGuard）的测速结果。连续这么多次测不通才记为不通、排到最后，偶尔一次超时不换节点；OpenVPN 自动补充也等确认后再动。默认 2，1 = 一次就算。');
+		o.datatype = 'range(1,10)';
+		o.placeholder = '2';
+
+		s.children.filter(function(c) { return c.option === 'hp_ovpn_refill_interval'; }).forEach(function(c) {
+			c.placeholder = '60';
+			c.description = '换不出可用节点时多久最多重新拉一次订阅。默认 60，最小 10。';
+		});
+
+		
+__HP_FRONT_IV_UI__
+  if ! grep -Fq 'HP_FRONT_IV_UI' "$WORK/client.js"; then
+    insert_before_file_regex "$WORK/client.js" "o[[:space:]]*=[[:space:]]*s[.]taboption[(]'routing',[[:space:]]*form[.]ListValue,[[:space:]]*'routing_mode'" "$WORK/front-iv-ui.txt" || fail 'client.js 的路由设置锚点不匹配（前置测速间隔 / 连续测不通选项）'
+  fi
   # HP_OVPN_AUTO_V1：分流规则「节点」下拉框加「OpenVPN 自动测速组」（生成配置时自动收集全部 OpenVPN 节点）
   if ! grep -Fq "so.value('hp-ovpn-auto'" "$WORK/client.js"; then
     # 构建出来的 client.js 是压缩过的（逗号后没有空格），锚点按正则匹配
@@ -7195,6 +7703,117 @@ install() {
   # Node page: per-subscription controls, week chips, batch selection and background update.
   if ! grep -Fq "'require homeproxy-node-extras as hpNodeExtras';" "$WORK/node.js"; then
     replace_once "$WORK/node.js" "'require homeproxy as hp';" "'require homeproxy as hp';'require homeproxy-node-extras as hpNodeExtras';" || fail 'node.js 的模块依赖锚点不匹配'
+  fi
+  # HP_NODE_REALTYPE：sing-box JSON 订阅（含本地双跳订阅）的节点统一存成 masque 类型，节点列表里改显示真实协议 + 节点名
+  cat > "$WORK/node-realtype.txt" <<'__HP_NODE_REALTYPE__'
+/* HP_NODE_REALTYPE */ s.children.filter(function(c) { return c.option === 'type'; }).forEach(function(c) { c.textvalue = function(sid) {
+		var t = uci.get('homeproxy', sid, 'type');
+		if (t !== 'masque') return form.ListValue.prototype.textvalue.apply(this, arguments);
+		var j = uci.get('homeproxy', sid, 'masque_json'), x = j ? '' : 'masque';
+		if (j) { try { x = String(JSON.parse(j).type || ''); } catch (e) { x = ''; } }
+		var names = { 'openvpn-client': 'OpenVPN', 'openvpn-server': 'OpenVPN', vless: 'VLESS', vmess: 'VMess', trojan: 'Trojan',
+			shadowsocks: 'Shadowsocks', hysteria: 'Hysteria', hysteria2: 'Hysteria2', tuic: 'TUIC', anytls: 'AnyTLS', socks: 'Socks', http: 'HTTP',
+			wireguard: 'WireGuard', warp: 'WARP', awg: 'AmneziaWG', amneziawg: 'AmneziaWG', tailscale: 'Tailscale', 'masque-client': 'MASQUE', masque: 'MASQUE' };
+		var n = names[x] || x || 'MASQUE', lb = uci.get('homeproxy', sid, 'label');
+		return '%h'.format(lb ? n + ' · ' + lb : n);
+	}; });
+	
+__HP_NODE_REALTYPE__
+  if ! grep -Fq 'HP_NODE_REALTYPE' "$WORK/node.js"; then
+    insert_before_file_regex "$WORK/node.js" "o[[:space:]]*=[[:space:]]*s[.]option[(][[:space:]]*form[.]Value,[[:space:]]*'address',[[:space:]]*_[(]'Address'[)][)];" "$WORK/node-realtype.txt" || fail 'node.js 的节点类型显示锚点不匹配（真实协议显示）'
+  fi
+  # HP_CHAIN_STABLE_UI：节点 → 订阅 页里「本地双跳订阅（http://127.0.0.1/hp-chain?...）」的稳定节点选项
+  cat > "$WORK/chain-stable-ui.txt" <<'__HP_CHAIN_STABLE_UI__'
+/* HP_CHAIN_STABLE_UI */ o = s.taboption('subscription', form.ListValue, 'hp_chain_stable', '本地双跳订阅：稳定节点优先',
+		'只对 http://127.0.0.1/hp-chain?... 这种本地双跳订阅生效。按 VPNGate 列表里的<b>运行时长</b>（45%）、<b>纯净度</b>（35%）、<b>速度</b>（20%）综合打分选落地，运行时长越长越不容易突然下线。<br/>' +
+		'关（默认）：保持订阅地址里的榜单（如 list=clean,speed）。追加：先放一份「🛡稳定」榜，再接原来的榜单。只用稳定榜：只要稳定榜（节点最少、最省内存）。<br/>' +
+		'订阅地址里写了 stable=… / minup=… 时以订阅地址为准。改完点「保存当前设置」再更新这个订阅。');
+	o.value('off', '关');
+	o.value('add', '追加稳定榜（放最前）');
+	o.value('only', '只用稳定榜');
+	o.default = 'off';
+
+	o = s.taboption('subscription', form.Value, 'hp_chain_minup', '稳定榜：最短运行天数',
+		'这次连续运行不到这么多天的服务器不要（不够 n 个时自动放宽到 1 天、再到不限）。默认 2，范围 0-60。');
+	o.datatype = 'range(0,60)';
+	o.placeholder = '2';
+	o.depends({ hp_chain_stable: 'off', '!reverse': true });
+
+	o = s.taboption('subscription', form.Value, 'hp_chain_minclean', '稳定榜：最低纯净度',
+		'默认 50。填 0 不限：会选上 219.100.37.x（筑波大学官方 public-vpn）这类运行 40 多天的节点，非常稳，但纯净 40、被标为代理，AI 网站可能拒绝。');
+	o.datatype = 'range(0,100)';
+	o.placeholder = '50';
+	o.depends({ hp_chain_stable: 'off', '!reverse': true });
+
+	o = s.taboption('subscription', form.Value, 'hp_chain_per24', '稳定榜：同一网段最多几台',
+		'同一 /24 网段的服务器通常一起掉线，限制数量能分散风险。默认 2，范围 1-10。');
+	o.datatype = 'range(1,10)';
+	o.placeholder = '2';
+	o.depends({ hp_chain_stable: 'off', '!reverse': true });
+
+	
+__HP_CHAIN_STABLE_UI__
+  if ! grep -Fq 'HP_CHAIN_STABLE_UI' "$WORK/node.js"; then
+    insert_before_file_regex "$WORK/node.js" "o[[:space:]]*=[[:space:]]*s[.]taboption[(][[:space:]]*'subscription',[[:space:]]*form[.]Button,[[:space:]]*'_save_subscriptions'" "$WORK/chain-stable-ui.txt" || fail 'node.js 的订阅设置锚点不匹配（本地双跳订阅稳定节点选项）'
+  fi
+  # HP_CHAIN_LIST_UI：本地双跳订阅的榜单 / 国家 / 每份几名 / 最高风险 / 纯净住宅（订阅地址里写了的以订阅地址为准）
+  cat > "$WORK/chain-list-ui.txt" <<'__HP_CHAIN_LIST_UI__'
+/* HP_CHAIN_LIST_UI */ o = s.taboption('subscription', form.MultiValue, 'hp_chain_list', '本地双跳订阅：榜单',
+		'订阅地址只写 <code>http://127.0.0.1/hp-chain</code> 时，按这里的设置挑 OpenVPN 落地；订阅地址里写了 list=… / cc=… / n=… 的，以订阅地址为准。' +
+		'每份榜单各取前 n 名，重复的只建一次。<br/>纯净=纯净度最高；在线=这次连续运行最久（不容易突然下线）；稳定=在线时长 45% + 纯净 35% + 速度 20% 综合。改完点「保存当前设置」再更新订阅。');
+	o.value('clean', '🧼 纯净度榜');
+	o.value('uptime', '⏱ 在线时长榜');
+	o.value('stable', '🛡 稳定榜（在线+纯净+速度）');
+	o.value('speed', '⚡ 速度榜');
+	o.value('score', '🏆 综合评分榜');
+	o.value('ping', '📶 延迟榜');
+	o.placeholder = '纯净度榜 + 速度榜（默认）';
+	o.cfgvalue = function(sid) { var v = uci.get('homeproxy', sid, 'hp_chain_list'); return v ? String(v).split(/[ ,]+/).filter(function(x) { return x; }) : null; };
+	o.write = function(sid, v) { return uci.set('homeproxy', sid, 'hp_chain_list', L.toArray(v).join(',')); };
+
+	o = s.taboption('subscription', form.Value, 'hp_chain_cc', '本地双跳订阅：国家',
+		'两位国家代码，逗号分隔，例如 JP,KR（多个国家时轮流取）。空 = 不限。');
+	o.placeholder = 'JP,KR';
+
+	o = s.taboption('subscription', form.Value, 'hp_chain_n', '本地双跳订阅：每份榜单取几名',
+		'默认 6，范围 1-30。落地总数 ≈ 榜单份数 × n（去重后更少），每个 OpenVPN 节点都占内存，AC42U 建议总数不超过 12。');
+	o.datatype = 'range(1,30)';
+	o.placeholder = '6';
+
+	o = s.taboption('subscription', form.Value, 'hp_chain_maxrisk', '本地双跳订阅：最高风险值',
+		'boat 列表里每台服务器的风险值（= 100 − 纯净度）：0 = 纯净 100，45 = 纯净 55，60 = 纯净 40（被标为代理）。填 30 ≈ 只要纯净 100 的；空 = 不限。对所有榜单生效，筛完一个不剩时自动忽略。');
+	o.datatype = 'range(0,100)';
+	o.placeholder = '不限';
+
+	o = s.taboption('subscription', form.Flag, 'hp_chain_clean', '本地双跳订阅：只要纯净住宅',
+		'只要没被标成代理 / 机房、纯净度 50 以上的服务器。');
+	o.default = '0';
+
+	
+__HP_CHAIN_LIST_UI__
+  if ! grep -Fq 'HP_CHAIN_LIST_UI' "$WORK/node.js"; then
+    insert_before_file_regex "$WORK/node.js" "o[[:space:]]*=[[:space:]]*s[.]taboption[(][[:space:]]*'subscription',[[:space:]]*form[.]Button,[[:space:]]*'_save_subscriptions'" "$WORK/chain-list-ui.txt" || fail 'node.js 的订阅设置锚点不匹配（本地双跳订阅榜单选项）'
+  fi
+  # HP_CHAIN_FRONT_UI：本地双跳订阅的前置订阅列表、前置排除、前置更新方式
+  cat > "$WORK/chain-front-ui.txt" <<'__HP_CHAIN_FRONT_UI__'
+/* HP_CHAIN_FRONT_UI */ o = s.taboption('subscription', form.DynamicList, 'front', '本地双跳订阅：前置订阅',
+		'本地双跳订阅（http://127.0.0.1/hp-chain?...）用的 CF 前置订阅，一行一个，可写成 名称|订阅地址。删掉一行就不再用这个前置。');
+	o.ucisection = 'hp_chain';
+
+	o = s.taboption('subscription', form.Value, 'hp_chain_front_exclude', '本地双跳订阅：前置排除（名称关键字）',
+		'名字或地址含这些关键字的前置订阅直接跳过、不下载，例如 CFAPEX1.3 CFAPEX1.6 NZN。空格或逗号分隔。');
+	o.placeholder = 'CFAPEX1.3 CFAPEX1.6 NZN';
+
+	o = s.taboption('subscription', form.ListValue, 'hp_chain_front_mode', '本地双跳订阅：前置更新方式',
+		'一直用缓存：前置节点只在第一次（或新加的前置订阅）下载一次，之后每次更新只拉 boat / VPNGate 列表换 OpenVPN 落地；适合前置优选域名已经由 DNS 优选维护的情况，前置节点不变、也不耗前置的请求额度。想重新下载前置时临时切回「自动」更新一次。');
+	o.value('auto', '自动（手动 / 定时更新重新下载，自动补充时用缓存）');
+	o.value('cache', '一直用缓存（只更新 boat 列表）');
+	o.default = 'auto';
+
+	
+__HP_CHAIN_FRONT_UI__
+  if ! grep -Fq 'HP_CHAIN_FRONT_UI' "$WORK/node.js"; then
+    insert_before_file_regex "$WORK/node.js" "o[[:space:]]*=[[:space:]]*s[.]taboption[(][[:space:]]*'subscription',[[:space:]]*form[.]Button,[[:space:]]*'_save_subscriptions'" "$WORK/chain-front-ui.txt" || fail 'node.js 的订阅设置锚点不匹配（本地双跳订阅前置选项）'
   fi
   if ! grep -Fq 'hpNodeExtras.addSubscriptionControls(s, subinfo);' "$WORK/node.js"; then
     insert_before_regex "$WORK/node.js" "o[[:space:]]*=[[:space:]]*s\.taboption\([[:space:]]*'subscription',[[:space:]]*form\.Button,[[:space:]]*'_remove_subscriptions'" 'hpNodeExtras.addSubscriptionControls(s, subinfo);' || fail 'node.js 的订阅设置插入点不匹配'
@@ -7412,6 +8031,7 @@ __HP_CORE_VERSION_CACHED__
   chmod 0755 "$HP_SCRIPT/update_subscriptions.uc"
   cp -p "$WORK/update_crond.sh" "$HP_SCRIPT/update_crond.sh"
   cp -p "$WORK/luci.homeproxy" "$RPC"
+  cp -p "$WORK/homeproxy.js" "$RESOURCE/homeproxy.js"
   if [ -x /etc/init.d/rpcd ]; then
     /etc/init.d/rpcd restart >/dev/null 2>&1 && say 'rpcd 已重载 IPv4 域名列表 RPC' || say '警告：rpcd 自动重载失败；请执行 /etc/init.d/rpcd restart'
   fi
@@ -7602,6 +8222,7 @@ off() {
   cp -p "$BACKUP/homeproxy.uc" "$HP_SCRIPT/homeproxy.uc"
   cp -p "$BACKUP/update_crond.sh" "$HP_SCRIPT/update_crond.sh"
   cp -p "$BACKUP/luci.homeproxy" "$RPC"
+  [ -f "$BACKUP/homeproxy.js" ] && cp -p "$BACKUP/homeproxy.js" "$RESOURCE/homeproxy.js"
   for b in "$BACKUP"/*.before-exec-acl; do
     [ -f "$b" ] || continue
     aclname=$(basename "$b" .before-exec-acl)
@@ -7865,7 +8486,9 @@ function resolve_rule_outbound(r,px,cfg,nodeLabels){
   }
  }
  if(r.node=='hp-ovpn-auto'){
-  let otag=px['hp-ovpn-auto-out']||find_cfg_item(cfg,'hp-ovpn-auto-out')?'hp-ovpn-auto-out':(px['hp-ovpn-auto-ut']||find_cfg_item(cfg,'hp-ovpn-auto-ut')?'hp-ovpn-auto-ut':((cfg.route||{}).final||'main-out'));
+  let otag=(cfg.route||{}).final||'main-out';
+  for(let t in (r.hp_ovpn_fallback=='0'?['OpenVPN自动测速组','hp-ovpn-auto-ut']:['OpenVPN故障转移组','hp-ovpn-auto-out','OpenVPN自动测速组','hp-ovpn-auto-ut']))
+   if(px[t]||find_cfg_item(cfg,t)){otag=t;break;}
   return {tag:otag,badge:title+' · OpenVPN 自动测速',title:title,mode:'OpenVPN 自动测速'};
  }
  if(r.node){
