@@ -1,5 +1,6 @@
 /* HP_NETQ_PATH_V1: loopback-only measurement inbounds, forced before all split rules.
- * Does not edit UCI, existing nodes, subscriptions, or the user's rule list. */
+ * Also forces hp-netq-direct DNS resolution onto china-dns / default-dns so domestic
+ * checks never resolve overseas CDN IPs via proxy DNS. */
 if (config.route && config.route.final && config.route.final != 'direct-out') {
  let used={},tags={};
  for (let i in config.inbounds || []) { used[i.listen_port]=true; tags[i.tag]=true; }
@@ -14,5 +15,13 @@ if (config.route && config.route.final && config.route.final != 'direct-out') {
    {inbound:'hp-netq-proxy',action:'route',outbound:config.route.final},
    ...(config.route.rules || [])
   ];
+  if (config.dns) {
+   let has_cn=false;
+   for (let s in config.dns.servers || []) if (s.tag == 'china-dns') has_cn=true;
+   config.dns.rules=[
+    {inbound:'hp-netq-direct',action:'route',server:has_cn?'china-dns':'default-dns'},
+    ...(config.dns.rules || [])
+   ];
+  }
  }
 }

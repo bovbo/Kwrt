@@ -2,7 +2,7 @@
 # 编译 XiaoHaiSly/luci-app-homeproxy 配套的 hiddify-core
 # 工具链：OpenWrt 25.12 官方 SDK（ipq40xx/generic，与 Kwrt 25.12 同源）
 # Go：与 Kwrt diy.sh 一致，使用 openwrt/packages master 的 golang（1.27.x）
-# 输出：Kwrt 用的 opkg .ipk（arm_cortex-a7_neon-vfpv4），另附 UPX 压缩版
+# 输出：Kwrt 用的 opkg .ipk（arm_cortex-a7_neon-vfpv4）；不生成 UPX 版（UPX 启动时整个程序解压进内存，256MB 路由器吃不消）
 # 用法：Actions -> Build hiddify-core (XiaoHaiSly + Kwrt) -> Run workflow
 #=================================================
 
@@ -47,6 +47,12 @@ jobs:
         mode: ${{ fromJSON(inputs.mode == 'all' && '["slim","slim_tailscale","full"]' || format('["{0}"]', inputs.mode)) }}
 
     steps:
+      - name: 取本仓库的 hiddify-core 补丁（rt-ac42u-build/custom/hiddify-patches）
+        uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: rt-ac42u-build/custom/hiddify-patches
+
       - name: 安装编译依赖
         run: |
           sudo apt-get -qq update
@@ -116,7 +122,16 @@ jobs:
           cp -r /tmp/hp/hiddify-core package/hiddify-core
           MK=package/hiddify-core/Makefile
 
-          SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_masque,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
+          # 我们的源码补丁（OpenVPN 经 VLESS/WS 前置读超时修复等），对不上会在 prepare 阶段直接失败
+          if ls "$GITHUB_WORKSPACE"/repo/rt-ac42u-build/custom/hiddify-patches/*.patch >/dev/null 2>&1; then
+            mkdir -p package/hiddify-core/patches
+            cp "$GITHUB_WORKSPACE"/repo/rt-ac42u-build/custom/hiddify-patches/*.patch package/hiddify-core/patches/
+            REL=$(sed -n 's/^PKG_RELEASE:=\([0-9][0-9]*\)$/\1/p' $MK)
+            sed -i "s/^PKG_RELEASE:=.*/PKG_RELEASE:=$((REL + 1))/" $MK
+            ls package/hiddify-core/patches
+          fi
+
+          SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_masque,with_openvpn,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
           case "${{ matrix.mode }}" in
             slim)           sed -i "s|^GO_PKG_TAGS:=.*|GO_PKG_TAGS:=$SLIM|" $MK ;;
             slim_tailscale) sed -i "s|^GO_PKG_TAGS:=.*|GO_PKG_TAGS:=$SLIM,with_tailscale|" $MK ;;
@@ -157,8 +172,17 @@ jobs:
             tail -n 200 /tmp/build.log
             exit 1
           fi
+          for p in package/hiddify-core/patches/*.patch; do
+            [ -f "$p" ] || continue
+            # SDK 编译完会清掉 build_dir 源码，按编译日志校验
+            grep -q "^Applying .*/patches/$(basename "$p")" /tmp/build.log || { echo "补丁 $p 没有被应用"; exit 1; }
+            for f in $(sed -n 's#^+++ b/##p' "$p"); do
+              grep -qx "patching file $f" /tmp/build.log || { echo "补丁 $p 没有打进 $f"; exit 1; }
+            done
+            echo "补丁已生效：$p"
+          done
 
-      - name: 打包 ipk（普通版 + UPX 压缩版）
+      - name: 打包 ipk（不压缩，按需读盘省内存）
         working-directory: sdk
         run: |
           set -euo pipefail
@@ -210,14 +234,6 @@ jobs:
           # 普通版
           pack_ipk "$IDIR" "$OUT/${NAME}.ipk"
 
-          # UPX 压缩版（省闪存，但运行时整个程序解压进内存）
-          wget -q -O /tmp/upx.tar.xz https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz
-          tar -xJf /tmp/upx.tar.xz -C /tmp
-          UDIR=$(mktemp -d)
-          cp -a "$IDIR/." "$UDIR/"
-          /tmp/upx-4.2.4-amd64_linux/upx --lzma --best -q "$UDIR/usr/bin/hiddify-core"
-          /tmp/upx-4.2.4-amd64_linux/upx -t "$UDIR/usr/bin/hiddify-core"
-          pack_ipk "$UDIR" "$OUT/${NAME}_upx.ipk"
 
           # 同时附上 SDK 原生生成的包（25.12 默认 apk 格式，Kwrt 用不上，仅供参考）
           find bin/packages -name 'hiddify-core*' -exec cp {} "$OUT/" \; || true
@@ -230,7 +246,6 @@ jobs:
             echo "| 文件 | 大小 |"
             echo "|---|---|"
             echo "| 二进制(未压缩) | $(du -h "$BIN" | cut -f1) |"
-            echo "| 二进制(UPX) | $(du -h "$UDIR/usr/bin/hiddify-core" | cut -f1) |"
             for f in "$OUT"/*; do echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"; done
           } | tee -a $GITHUB_STEP_SUMMARY
           ls -la "$OUT"
@@ -262,13 +277,13 @@ jobs:
           cat > notes.md <<'EOF'
           XiaoHaiSly/luci-app-homeproxy 配套 hiddify-core，OpenWrt 25.12 SDK（与 Kwrt 25.12 同源工具链）编译，opkg ipk 格式。
 
-          - `_slim`：精简版（保留 MASQUE；去掉 Tor、Naive、OpenVPN、OpenConnect、Tailscale 等大模块），推荐小闪存路由
+          - `_slim`：精简版（保留 MASQUE、OpenVPN 叠加；去掉 Tor、Naive、OpenConnect、Tailscale 等大模块），推荐小闪存路由
           - `_slim_tailscale`：精简版 + Tailscale
           - `_full`：XiaoHaiSly 原版全部功能标签
-          - 带 `_upx` 的是 UPX 压缩版：占闪存少，但启动时整个程序解压进内存
+          - 不提供 UPX 压缩版：UPX 启动时整个程序解压进内存，256MB 内存的路由器反而更容易卡死
 
           安装（先把 ipk 传到路由器 /tmp）：
-          opkg install /tmp/hiddify-core_*.ipk --force-reinstall
+          opkg install /tmp/hiddify-core_*.ipk --force-space --force-reinstall
           EOF
           sed -i 's/^[ \t]*//' notes.md
 

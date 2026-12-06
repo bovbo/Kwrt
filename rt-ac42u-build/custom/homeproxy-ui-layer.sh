@@ -585,6 +585,50 @@ __HP_PAYLOAD_HOMEPROXY_FASTDEPS_JS__
  */
 
 const ST = { config: 'homeproxy', hashFn: null, proxyNodes: {}, root: null, pool: null, timer: null, started: false };
+
+/* HP_REAL_TYPE：sing-box JSON 订阅里的节点（vless / openvpn / wireguard …）在 HomeProxy 里统一存成 masque 类型
+ * （masque_json 原样透传给核心），界面上换成真实协议显示；隧道判断与生成器 hp_node_is_endpoint 一致。 */
+const HP_TUN_TYPES = { wireguard: 1, warp: 1, tailscale: 1, 'masque-client': 1, awg: 1, amneziawg: 1, 'openvpn-client': 1, 'openvpn-server': 1 };
+function hpInnerType(s) {
+  if (!s || s.type !== 'masque') return '';
+  if (s.masque_json) {
+    try { const o = JSON.parse(s.masque_json); if (o && o.type) return String(o.type); } catch (e) { }
+    return '';
+  }
+  return 'masque-link';
+}
+function hpRealType(s) {
+  const t = String((s && s.type) || '');
+  if (t !== 'masque') return t;
+  const x = hpInnerType(s);
+  if (x === 'openvpn-client' || x === 'openvpn-server') return 'openvpn';
+  if (x === 'masque-client' || x === 'masque-link' || !x) return 'masque';
+  if (x === 'awg') return 'amneziawg';
+  return x;
+}
+function hpIsTunnel(s) {
+  if (!s) return false;
+  if (s.type === 'wireguard') return true;
+  if (s.type !== 'masque') return false;
+  const x = hpInnerType(s);
+  /* masque:// 链接 / 旧版字段：大多是 WARP 的 MASQUE，生成时是 warp 端点 */
+  return x === 'masque-link' || !!HP_TUN_TYPES[x];
+}
+function hpFixLabel(label, s) {
+  const t = hpRealType(s);
+  const str = String(label == null ? '' : label);
+  return (t && t !== 'masque' && str.indexOf('[masque] ') === 0) ? '[' + t + '] ' + str.slice(9) : str;
+}
+/* client.js 生成 proxy_nodes 之后、建表单之前调用：下拉框（主节点 / 分流规则节点）也显示真实协议 */
+function fixNodeLabels(proxyNodes, config) {
+  try {
+    if (!proxyNodes) return;
+    uci.sections(config || 'homeproxy', 'node', (s) => {
+      const id = s['.name'];
+      if (proxyNodes[id] != null) proxyNodes[id] = hpFixLabel(proxyNodes[id], s);
+    });
+  } catch (e) { console.error('[homeproxy-ui] fixNodeLabels', e); }
+}
 const LIST_OPT_RE = /^(main_)?(urltest|fallback|balancer)_nodes$/;
 const TITLE_RE = /(URLTest|Fallback|Balancer|自动测速|故障转移|负载均衡).*(nodes|节点)/i;
 const MAX_ROWS = 300;
@@ -697,9 +741,9 @@ function loadData() {
   const byId = Object.create(null);
   uci.sections(config, 'node', (s) => {
     const id = s['.name'];
-    const label = ST.proxyNodes[id] || s.label || s.address || id;
+    const label = hpFixLabel(ST.proxyNodes[id] || s.label || s.address || id, s);
     const g = (s.grouphash && byHash[s.grouphash]) ? byHash[s.grouphash] : manual;
-    const n = { id, label: String(label), type: s.type || '', group: g };
+    const n = { id, label: String(label), type: hpRealType(s), tun: hpIsTunnel(s), group: g };
     nodes.push(n);
     byId[id] = n;
     g.ids.push(id);
@@ -794,10 +838,38 @@ function buildUI(data, ad) {
 
   const stats = el('div', 'hp-us-stats');
   details.appendChild(stats);
-  /* HP_EP_CAP：已选的 MASQUE / WARP / WireGuard 隧道节点太多时提示（生成配置时每组只启用前 3 个） */
+  /* HP_EP_CAP：已选的 MASQUE / WARP / WireGuard / OpenVPN 隧道节点太多时提示（生成配置时每组只启用 3 个）；vless 等普通节点不算 */
   const tunWarn = el('div', 'hp-us-tunwarn', '');
   tunWarn.style.cssText = 'display:none;margin:8px 0 2px;padding:7px 12px;border:2px solid #f5a524;border-radius:12px;background:rgba(245,165,36,.12);font-weight:600;line-height:1.5';
   details.appendChild(tunWarn);
+  /* HP_TUN_CAP_UI：隧道类节点上限输入框，写 homeproxy.config.hp_tunnel_cap（0 = 不限，默认 3），点页面底部“保存并应用”生效 */
+  const capBox = el('div', 'hp-us-tuncap', '');
+  capBox.style.cssText = 'display:none;margin:8px 0 2px;padding:8px 12px;border:2px solid rgba(80,160,255,.55);border-radius:12px;background:rgba(80,160,255,.10);line-height:1.6;font-weight:600;white-space:pre-wrap';
+  const capInfo = el('div', '', '');
+  const capRow = el('div', '', '');
+  capRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px';
+  const capLabel = el('span', '', '每个使用处最多启用的隧道节点数：');
+  const capInput = document.createElement('input');
+  capInput.type = 'number';
+  capInput.min = '0';
+  capInput.max = '99';
+  capInput.step = '1';
+  capInput.style.cssText = 'width:90px;padding:4px 8px;border-radius:8px;border:2px solid rgba(80,160,255,.6)';
+  const capCur = uci.get(ST.config || 'homeproxy', 'config', 'hp_tunnel_cap');
+  capInput.value = /^[0-9]+$/.test(String(capCur == null ? '' : capCur)) ? String(capCur) : '3';
+  const capHint = el('span', '', '（0 = 不限；改完点页面底部“保存并应用”）');
+  capInput.addEventListener('change', () => {
+    let v = parseInt(capInput.value, 10);
+    if (!(v >= 0)) v = 3;
+    if (v > 99) v = 99;
+    capInput.value = String(v);
+    uci.set(ST.config || 'homeproxy', 'config', 'hp_tunnel_cap', String(v));
+    capHint.textContent = '（已记下 ' + v + '，点页面底部“保存并应用”后生效' + ((v === 0 || v > 8) ? '；256MB 内存的路由器不建议超过 8，0 = 不限容易拖垮' : '') + '）';
+    render();
+  });
+  capRow.append(capLabel, capInput, capHint);
+  capBox.append(capInfo, capRow);
+  details.appendChild(capBox);
   details.appendChild(el('div', 'hp-us-foot', ad.foot));
   root.appendChild(details);
 
@@ -891,9 +963,14 @@ function buildUI(data, ad) {
     btnDel.disabled = !rightAll.length;
     btnClear.disabled = !sel.length;
     stats.textContent = ad.stats();
-    const tun = sel.filter((id) => { const t = (nodeOf(id) || {}).type; return t === 'masque' || t === 'wireguard'; }).length;
-    if (tun > 3) {
-      tunWarn.textContent = '⚠ 已选 ' + tun + ' 个 MASQUE / WARP / WireGuard 隧道节点：每个在用的节点组只启用 3 个（RT-AC42U 只有 256MB 内存，每个隧道都常驻一条连接）。不是盲选：先去掉完全重复的，名字带 (CN) 或实测出口在中国的直接排除，再按测速挑最快的；每天凌晨 4 点把全部隧道节点分批实测一遍（HomeProxy 照常运行），组合变了才重启换上测得通且最快的。';
+    const tun = sel.filter((id) => !!(nodeOf(id) || {}).tun).length;
+    const capN = parseInt(capInput.value, 10);
+    const capShow = isNaN(capN) ? 3 : capN;
+    const capAll = data.nodes.filter((n) => n.tun).length;
+    capBox.style.display = capAll ? '' : 'none';
+    capInfo.textContent = '隧道类节点（有数量限制）= MASQUE / WARP / WireGuard / OpenVPN（列表里按真实协议显示为 [masque] [warp] [wireguard] [openvpn]）。\nvless / vmess / trojan / shadowsocks / hysteria2 / tuic / anytls / socks 等普通代理节点不受限制，全部启用。每个使用处（主节点组、每条分流规则的组）各自最多启用 ' + (capShow ? capShow + ' 个' : '不限') + '；当前全部节点里共有 ' + capAll + ' 个隧道类节点，本组已选 ' + tun + ' 个。';
+    if (capShow > 0 && tun > capShow) {
+      tunWarn.textContent = '⚠ 已选节点里有 ' + tun + ' 个隧道类节点（MASQUE / WARP / WireGuard / OpenVPN；不是订阅被限制，vless 等普通节点全部启用）：每个在用的节点组只启用 ' + capShow + ' 个（RT-AC42U 只有 256MB 内存，每个隧道都常驻一条连接；上限在上面的输入框改）。不是盲选：先去掉完全重复的，名字带 (CN) 或实测出口在中国的直接排除，再按测速挑最快的；每天凌晨 4 点把全部隧道节点分批实测一遍（HomeProxy 照常运行），组合变了才重启换上测得通且最快的。';
       tunWarn.style.display = '';
     } else tunWarn.style.display = 'none';
   }
@@ -1241,7 +1318,7 @@ function attach(root, config, map, proxyNodes, hashFn) {
   }
 }
 
-return baseclass.extend({ attach });
+return baseclass.extend({ attach, fixNodeLabels });
 __HP_PAYLOAD_HOMEPROXY_URLTEST_SELECTOR_JS__
   cat > "$WORK/homeproxy-node-extras.js" <<'__HP_PAYLOAD_HOMEPROXY_NODE_EXTRAS_JS__'
 'use strict';
@@ -1281,11 +1358,188 @@ function hpParseSubscriptionOptions() {
   return Promise.all(tasks);
 }
 
+/* HP_UCI_CHUNK_V1: LuCI 把同一帧里的 RPC 合并成一个 POST 发给 uhttpd 的 /ubus，uhttpd 对单个 POST 有 64KB
+   上限（超过直接断开连接 → ERR_CONNECTION_RESET / 「No related RPC reply」）。「移除全部订阅的节点」
+   「删除选中」一次几百个 uci delete 正好超过。这里接管 uci.save()：
+   - 大批量删除整个节点：交给路由器本地一次 uci batch 删除并提交（几百个也只要一两秒）；
+   - 其余 RPC 分批发送，每批不超过 24KB / 40 个，一批完成再发下一批；
+   - 重发时「节点已不存在」不算失败，避免半途失败后再也保存不了。 */
+const HP_BATCH_BYTES = 24000, HP_BATCH_MAX = 40, HP_SERVER_RM_MIN = 20;
+const HP_RM_SCRIPT = '/etc/homeproxy/scripts/start_subscription_update.sh';
+
+function hpRunBatches(jobs) {
+  const out = new Array(jobs.length);
+  let i = 0;
+  const next = () => {
+    if (i >= jobs.length) return Promise.resolve(out);
+    const start = i;
+    let bytes = 0;
+    while (i < jobs.length && i - start < HP_BATCH_MAX && (i === start || bytes + jobs[i].size <= HP_BATCH_BYTES)) {
+      bytes += jobs[i].size;
+      i++;
+    }
+    return Promise.all(jobs.slice(start, i).map((j, k) => j.run().then((r) => { out[start + k] = r; }))).then(next);
+  };
+  return next();
+}
+
+function hpNotFound(err) {
+  return /ubus code 4\b|Resource not found|Not found/i.test(hpErrText(err));
+}
+
+/* 整节删除的 node 节点 ≥ 20 个时，交给路由器本地删除并提交；脚本不支持（旧版）时返回 false，走 RPC 分批。 */
+function hpServerRemoveNodes(self, conf) {
+  const st = self.state;
+  const d = st.deletes[conf], v = st.values[conf] || {}, n = st.creates[conf] || {};
+  if (!d) return Promise.resolve(false);
+  const sids = Object.keys(d).filter((sid) => d[sid] === true && !n[sid] && v[sid] && v[sid]['.type'] === 'node' && /^[A-Za-z0-9_]+$/.test(sid));
+  if (sids.length < HP_SERVER_RM_MIN) return Promise.resolve(false);
+  const parts = [];
+  for (let i = 0; i < sids.length; i += 200) parts.push(sids.slice(i, i + 200)); /* rpcd file exec 最多 254 个参数 */
+  let ok = true;
+  return parts.reduce((p, part) => p.then(() => {
+    if (!ok) return;
+    return L.resolveDefault(fs.exec(HP_RM_SCRIPT, [ '--remove-nodes' ].concat(part)), null).then((res) => {
+      if (!res || res.code !== 0 || !/^removed \d+/.test(String(res.stdout || ''))) { ok = false; return; }
+      for (const sid of part) { delete d[sid]; delete v[sid]; }
+    });
+  }), Promise.resolve()).then(() => {
+    if (!Object.keys(d).length) delete st.deletes[conf];
+    return ok;
+  });
+}
+
+function hpChunkedSave() {
+  const self = this, st = this.state;
+  return hpServerRemoveNodes(self, 'homeproxy').then(() => {
+    const jobs = [], snew = [], pkgs = {};
+    const sz = (o) => 140 + JSON.stringify(o).length;
+    for (const conf in st.deletes) {
+      for (const sid in st.deletes[conf]) {
+        const o = st.deletes[conf][sid];
+        const opts = (o === true) ? null : Object.keys(o);
+        jobs.push({ size: sz([ conf, sid, opts ]), run: () => self.callDelete(conf, sid, opts).catch((e) => hpNotFound(e) ? null : Promise.reject(e)) });
+      }
+      pkgs[conf] = true;
+    }
+    for (const conf in st.creates) {
+      for (const sid in st.creates[conf]) {
+        const sec = st.creates[conf][sid];
+        const p = { type: null, name: null, values: {} };
+        for (const k in sec) {
+          if (k == '.type') p.type = sec[k];
+          else if (k == '.create') p.name = sec[k];
+          else if (k.charAt(0) != '.') p.values[k] = sec[k];
+        }
+        snew.push([ sec, jobs.length ]);
+        jobs.push({ size: sz(p), run: () => self.callAdd(conf, p.type, p.name, p.values) });
+      }
+      pkgs[conf] = true;
+    }
+    for (const conf in st.changes) {
+      for (const sid in st.changes[conf]) {
+        const vals = st.changes[conf][sid];
+        jobs.push({ size: sz([ conf, sid, vals ]), run: () => self.callSet(conf, sid, vals) });
+      }
+      pkgs[conf] = true;
+    }
+    for (const conf in st.reorder) pkgs[conf] = true;
+    /* 本地删除已提交、页面上没有别的待保存修改时也要重新载入，让节点列表与路由器一致 */
+    if (!Object.keys(pkgs).length && self.loaded && self.loaded.homeproxy) pkgs.homeproxy = true;
+    return hpRunBatches(jobs).then((res) => {
+      for (const [ sec, idx ] of snew) sec['.name'] = res[idx];
+      return self.reorderSections();
+    }).then(() => {
+      const list = Object.keys(pkgs);
+      self.unload(list);
+      return self.load(list);
+    });
+  });
+}
+
+if (!uci.__hpChunkedSave) {
+  uci.__hpChunkedSave = true;
+  uci.save = hpChunkedSave;
+}
+
+/* HP_COMMIT_LIGHT_V1: 「只更新此订阅」前的保存/提交。
+   原来固定走 uci.save() + uci.commit：uci.save() 结束时会把整个 homeproxy 配置（几百个节点时近 1MB）
+   重新 uci get 一遍，还会和同一帧里的其它请求（读日志等）合并成一个批量 RPC，路由器回不出合法的
+   JSON 数组时 LuCI 只报「No related RPC reply」。现在：
+   - 页面和会话里都没有待保存的修改 → 不保存、不提交，直接去更新；
+   - 只有选项修改/删除 → 只发这几个 set/delete，不重新载入整个配置；
+   - 新建节点（导入分享链接）等其它情况才用 uci.save()；
+   - 每一步网络类失败自动重试一次，错误里写清楚是哪一步。 */
+const hpCallUciChanges = rpc.declare({ object: 'uci', method: 'changes', params: [ 'config' ], expect: { '': {} } });
+
+function hpPendingKinds(conf) {
+  const st = uci.state || {};
+  const has = (k) => !!(st[k] && st[k][conf] && Object.keys(st[k][conf]).length);
+  return { creates: has('creates'), changes: has('changes'), deletes: has('deletes'), reorder: has('reorder') };
+}
+
+function hpRetryable(err) {
+  return /No related RPC reply|timed out|timeout|XHR|HTTP error|aborted|Failed to fetch|NetworkError/i.test(hpErrText(err));
+}
+
+function hpStep(name, fn) {
+  const run = (left) => Promise.resolve().then(fn).catch((err) => {
+    if (left > 0 && hpRetryable(err))
+      return new Promise((r) => setTimeout(r, 1500)).then(() => run(left - 1));
+    const e = new Error(name + '：' + hpErrText(err));
+    e.hpStep = name;
+    throw e;
+  });
+  return run(1);
+}
+
+/* 只发选项级 set/delete，然后把结果并入本地缓存，省掉 uci.save() 的整份重新载入。 */
+function hpLightSave(conf) {
+  const st = uci.state;
+  const c = Object.assign({}, st.changes[conf] || {});
+  const d = Object.assign({}, st.deletes[conf] || {});
+  const tasks = [];
+  for (const sid in d)
+    tasks.push(d[sid] === true ? uci.callDelete(conf, sid, null) : uci.callDelete(conf, sid, Object.keys(d[sid])));
+  for (const sid in c)
+    tasks.push(uci.callSet(conf, sid, c[sid]));
+  return Promise.all(tasks).then(() => {
+    const v = st.values[conf] || {};
+    for (const sid in d) {
+      if (d[sid] === true) delete v[sid];
+      else if (v[sid]) for (const o in d[sid]) delete v[sid][o];
+    }
+    for (const sid in c) {
+      if (!v[sid]) continue;
+      for (const o in c[sid]) {
+        if (c[sid][o] == null) delete v[sid][o];
+        else v[sid][o] = c[sid][o];
+      }
+    }
+    if (st.changes[conf]) for (const sid in c) delete st.changes[conf][sid];
+    if (st.deletes[conf]) for (const sid in d) delete st.deletes[conf][sid];
+  });
+}
+
 function hpCommitConfig() {
+  const conf = 'homeproxy';
+  let local = false;
   return hpParseSubscriptionOptions().catch((err) => {
     throw new Error('页面上有字段未通过校验（比如订阅地址格式不对），请先修正：' + hpErrText(err));
-  }).then(() => uci.save()).then(() => hpCallUciCommit('homeproxy')).catch((err) => {
+  }).then(() => {
+    const k = hpPendingKinds(conf);
+    local = k.creates || k.changes || k.deletes || k.reorder;
+    if (!local) return null;
+    if (k.creates || k.reorder || k.deletes) return hpStep('保存修改', () => uci.save());
+    return hpStep('保存修改', () => hpLightSave(conf));
+  }).then(() => L.resolveDefault(hpCallUciChanges(conf), null)).then((res) => {
+    /* 会话里确认没有未提交的修改：不提交（查询失败/回复异常时照常提交） */
+    const pending = res && res.changes;
+    if (!local && Array.isArray(pending) && !pending.length) return null;
+    return hpStep('提交配置', () => hpCallUciCommit(conf));
+  }).catch((err) => {
     if (err && /未通过校验/.test(err.message || '')) throw err;
+    console.error('[homeproxy-ui] commit', err);
     throw new Error('写入配置失败：' + hpErrText(err));
   }).then(() => L.resolveDefault(fs.exec('/etc/homeproxy/scripts/update_subscription_schedule.sh'), null)).then(() => {
     try { return Promise.resolve(ui.changes.init()).catch(() => null); } catch (e) { return null; }
@@ -1571,7 +1825,7 @@ function hpProgressNote(title, anchor) {
   const note = { skip: 0, toast };
   HP_ACTIVE_NOTES[title] = note;
   if (anchor && anchor.classList) anchor.classList.add('spinning');
-  L.resolveDefault(fs.read('/var/run/homeproxy/homeproxy.log'), '').then((log) => {
+  note.ready = L.resolveDefault(fs.read('/var/run/homeproxy/homeproxy.log'), '').then((log) => {
     note.skip = String(log || '').trim().split('\n').length;
   });
   return Object.assign(note, {
@@ -1619,7 +1873,7 @@ function addSubscriptionControls(section, subinfo) {
       const anchor = (ev && (ev.currentTarget || ev.target)) || document.activeElement;
       if (hpAlreadyRunning('订阅「' + info.title + '」')) return;
       const note = hpProgressNote('订阅「' + info.title + '」', anchor);
-      return hpCommitConfig().then(() =>
+      return note.ready.then(() => hpCommitConfig()).then(() =>
         fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ info.hash ])).then((res) => {
         if (res.code !== 0) {
           note.done('启动失败：' + (res.stderr || res.stdout || '未知错误'), 'error');
@@ -1693,7 +1947,7 @@ function waitForUpdate(hash, note) {
 function startAllUpdate() {
   if (hpAlreadyRunning('更新全部订阅')) return Promise.resolve();
   const note = hpProgressNote('更新全部订阅', document.activeElement);
-  return hpCommitConfig().then(() => {
+  return note.ready.then(() => hpCommitConfig()).then(() => {
     return fs.exec_direct('/etc/homeproxy/scripts/start_subscription_update.sh', [ 'all' ]);
   }).then((res) => {
     if (res.code !== 0) throw new Error(res.stderr || res.stdout || '无法启动后台更新');
@@ -2205,6 +2459,29 @@ __HP_PAYLOAD_UPDATE_SUBSCRIPTION_ONE_SH__
   cat > "$WORK/start_subscription_update.sh" <<'__HP_PAYLOAD_START_SUBSCRIPTION_UPDATE_SH__'
 #!/bin/sh
 # HP_WORKER_LAUNCHER_V3
+# HP_REMOVE_NODES_V1: 网页批量删节点时由这里一次 uci batch 删除并提交（几百个 RPC 会超过 uhttpd 64KB 上限）。
+if [ "${1:-}" = "--remove-nodes" ]; then
+  shift
+  mkdir -p /var/run/homeproxy
+  RL=/var/run/homeproxy/hp-remove-nodes.$$
+  uci -q show homeproxy | sed -n "s/^homeproxy\.\([A-Za-z0-9_]*\)=node$/\1/p" > "$RL.all"
+  : > "$RL.batch"
+  rn=0
+  for s in "$@"; do
+    case "$s" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+    grep -Fxq "$s" "$RL.all" || continue
+    echo "delete homeproxy.$s" >> "$RL.batch"
+    rn=$((rn + 1))
+  done
+  rrc=0
+  if [ "$rn" -gt 0 ]; then
+    uci batch < "$RL.batch" >/dev/null 2>&1 && uci commit homeproxy || rrc=1
+  fi
+  rm -f "$RL.all" "$RL.batch"
+  [ "$rrc" = 0 ] || { echo remove-failed >&2; exit 1; }
+  echo "removed $rn"
+  exit 0
+fi
 HASH="${1:-}"
 case "$HASH" in
   all) ;;
@@ -2444,13 +2721,8 @@ __HP_PAYLOAD_IPV4_DOMAIN_DNS_INSERT_TXT__
   cat > "$WORK/ipv4-domain-route-insert.txt" <<'__HP_PAYLOAD_IPV4_DOMAIN_ROUTE_INSERT_TXT__'
 
   if (!isEmpty(main_node)) {
-    /* HP ipv4-only route rules: proxy list takes precedence over direct list. */
-    if (length(proxy_ipv4_domain_list))
-      push(config.route.rules, {
-        rule_set: 'proxy-ipv4-domain',
-        action: 'route',
-        outbound: main_out_tag
-      });
+    /* HP ipv4-only route rules v2: only the direct list goes first (same place as the upstream direct list).
+       The proxy list is added after the per-service rules, so 「分流规则」 (AI / GitHub / ...) keep their own groups. */
     if (length(direct_ipv4_domain_list))
       push(config.route.rules, {
         rule_set: 'direct-ipv4-domain',
@@ -2459,6 +2731,17 @@ __HP_PAYLOAD_IPV4_DOMAIN_DNS_INSERT_TXT__
       });
   }
 __HP_PAYLOAD_IPV4_DOMAIN_ROUTE_INSERT_TXT__
+  cat > "$WORK/ipv4-domain-proxy-route-insert.txt" <<'__HP_PAYLOAD_IPV4_DOMAIN_PROXY_ROUTE_INSERT_TXT__'
+	/* HP ipv4-only proxy route: after the per-service rules and before the China split,
+	   the same place as the upstream proxy list (a per-service rule always wins). */
+	if (length(proxy_ipv4_domain_list))
+		push(config.route.rules, {
+			rule_set: 'proxy-ipv4-domain',
+			action: 'route',
+			outbound: main_out_tag
+		});
+
+__HP_PAYLOAD_IPV4_DOMAIN_PROXY_ROUTE_INSERT_TXT__
   cat > "$WORK/ipv4-domain-rulesets-insert.txt" <<'__HP_PAYLOAD_IPV4_DOMAIN_RULESETS_INSERT_TXT__'
 
   /* HP ipv4-only route sets */
@@ -2555,6 +2838,78 @@ insert_before_file() {
   ' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
   cat "$tmp" > "$file"
   rm -f "$tmp"
+}
+
+# HP_BLOCK_SYNC: upgrade an already-inserted marked block in place.
+# hp_sync_block FILE START_MARK END_MARK SNIPPET [LEGACY_END_LINE]
+# Replaces FILE's lines from the first line containing START_MARK through the next line containing
+# END_MARK (or, for old blocks without an end marker, the next line exactly equal to LEGACY_END_LINE)
+# with SNIPPET's own START_MARK..END_MARK lines. No change when already identical.
+# Returns 0 = updated/identical, 1 = block not found / broken.
+# 旧版把「代理_仅IPv4域名」的路由规则插在所有分流规则前面（抢走 AI / GitHub 等分流规则的流量）：整块删掉，之后按新位置重插
+hp_ipv4_route_migrate() {
+  file="$1"; tmp="$WORK/ipv4-migrate.$$"
+  grep -Fq 'HP ipv4-only route rules: proxy list takes precedence' "$file" || return 0
+  awk '
+    { L[NR] = $0 }
+    END {
+      c = 0
+      for (i = 1; i <= NR; i++) if (index(L[i], "HP ipv4-only route rules: proxy list takes precedence")) { c = i; break }
+      s = c - 1; t = L[s]; gsub(/^[ \t]+|[ \t]+$/, "", t)
+      if (s < 1 || t != "if (!isEmpty(main_node)) {") exit 61
+      match(L[s], /^[ \t]*/); ind = substr(L[s], 1, RLENGTH)
+      e = 0
+      for (i = c + 1; i <= NR; i++) if (L[i] == ind "}") { e = i; break }
+      if (!e) exit 62
+      if (s > 1 && L[s - 1] == "") s--
+      for (i = 1; i <= NR; i++) if (i < s || i > e) print L[i]
+    }' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
+  cat "$tmp" > "$file"; rm -f "$tmp"
+  say '已修正：「代理_仅IPv4域名」不再抢在分流规则前面（AI / GitHub 等走回各自分组）'
+}
+
+# 在 MARK 行之后、第一个包含 ANCHOR 的行之前插入片段
+insert_before_after_mark() {
+  file="$1"; mark="$2"; anchor="$3"; snippet="$4"; tmp="$WORK/insert-bam.$$"
+  awk -v mark="$mark" -v anchor="$anchor" -v snippet="$snippet" '
+    !seen && index($0, mark) { seen = 1; print; next }
+    seen && !done && index($0, anchor) { while ((getline line < snippet) > 0) print line; close(snippet); done = 1 }
+    { print }
+    END { if (!done) exit 48 }' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
+  cat "$tmp" > "$file"; rm -f "$tmp"
+}
+
+hp_sync_block() {
+  file="$1"; smark="$2"; emark="$3"; snippet="$4"; legacy="${5:-}"; tmp="$WORK/sync-block.$$"; want="$WORK/sync-want.$$"; have="$WORK/sync-have.$$"
+  # HP_SYNC_FIX：旧块里已经有结束标记时，绝不能按“第一行 }”当旧块结尾（旧块中间的函数也以 } 收尾，
+  # 会只替换前半截，后半截残留 → 生成器引用已删除的函数，例如 hp_rs_has_app 未声明）。
+  if [ -n "$legacy" ] && [ "$(grep -cF "$emark" "$file" 2>/dev/null)" -ge 1 ]; then legacy=''; fi
+  # 修复以前留下的残块：起始标记 1 个、结束标记 ≥2 个 → 第一个结束标记之后到最后一个结束标记（含）都是残留，删掉。
+  if [ "$(grep -cF "$smark" "$file" 2>/dev/null)" = 1 ] && [ "$(grep -cF "$emark" "$file" 2>/dev/null)" -ge 2 ]; then
+    awk -v s="$smark" -v e="$emark" -v n="$(grep -cF "$emark" "$file")" '
+      index($0, s) { seen = 1 }
+      seen && index($0, e) { k++; if (k == 1) { print; drop = 1; next } if (k == n) { drop = 0; next } }
+      !drop { print }' "$file" > "$tmp" && cat "$tmp" > "$file"
+    rm -f "$tmp"
+    say "已清理残留的半截旧代码块：$(basename "$file") ← ${smark}"
+  fi
+  awk -v s="$smark" -v e="$emark" 'index($0, s) { f = 1 } f { print } f && index($0, e) { exit }' "$snippet" > "$want"
+  grep -Fq "$emark" "$want" || { rm -f "$want"; return 1; }
+  # 旧块没有结束标记时以 LEGACY_END_LINE 收尾；紧跟其后的结束标记行一并算进旧块（避免重复）
+  awk -v s="$smark" -v e="$emark" -v l="$legacy" '
+    st == 3 { if (index($0, e)) print; st = 2; exit }
+    !st && index($0, s) { st = 1 }
+    st == 1 { print; if (index($0, e)) { st = 2; exit } else if (length(l) && $0 == l) st = 3 }
+    END { if (st != 2 && st != 3) exit 51 }' "$file" > "$have" || { rm -f "$want" "$have"; return 1; }
+  if cmp -s "$want" "$have"; then rm -f "$want" "$have"; return 0; fi
+  awk -v s="$smark" -v e="$emark" -v l="$legacy" -v snip="$want" '
+    st == 3 { st = 2; if (index($0, e)) next }
+    !st && index($0, s) { st = 1; while ((getline line < snip) > 0) print line; close(snip); next }
+    st == 1 { if (index($0, e)) st = 2; else if (length(l) && $0 == l) st = 3; next }
+    { print }
+    END { if (st != 2 && st != 3) exit 52 }' "$file" > "$tmp" || { rm -f "$tmp" "$want" "$have"; return 1; }
+  cat "$tmp" > "$file"; rm -f "$tmp" "$want" "$have"
+  say "已升级旧版代码块：$(basename "$file") ← ${smark}"
 }
 
 # Insert a statement immediately before a regex match on either minified or formatted LuCI JS.
@@ -2682,7 +3037,8 @@ patch_exec_acl() {
 masque_layer_extend() {
   cat > "$WORK/masque-helper.uc" <<'__HP_MASQUE_HELPER__'
 /* HP MASQUE helper start: masque:// 链接 / sing-box JSON → hiddify-core 出站或 WARP 端点（照 hiddify ray2sing MasqueLinkSingbox 移植） */
-const hp_mq_endpoint_types = { 'wireguard': true, 'warp': true, 'tailscale': true, 'masque-client': true, 'awg': true, 'amneziawg': true };
+const hp_mq_endpoint_types = { 'wireguard': true, 'warp': true, 'tailscale': true, 'masque-client': true, 'awg': true, 'amneziawg': true, 'openvpn-client': true, 'openvpn-server': true };
+const hp_chain_meta = {};
 
 function hp_mq_unesc(s) {
 	return replace(s || '', /%([0-9A-Fa-f]{2})/g, (m, h) => chr(hex(h)));
@@ -2965,9 +3321,21 @@ function hp_masque_node(node, tag) {
 		return { type: 'socks', tag: tag, server: '127.0.0.1', server_port: 9 };
 	}
 	obj.tag = tag;
+	const is_group_detour = obj.hp_detour_group === '1' || obj.hp_detour_group === true;
+	delete obj.hp_detour_group;
+	delete obj.hp_detour_label;
 	if (obj.detour === '') delete obj.detour;
-	if (obj.routing_mark == null && length(self_mark))
+	if (length(obj.detour) && tag !== 'probe') {
+		hp_chain_meta[tag] = {
+			node_id: node['.name'] || '',
+			grouphash: node.grouphash || '',
+			detour: obj.detour,
+			group_detour: is_group_detour
+		};
+		delete obj.routing_mark;
+	} else if (obj.routing_mark == null && length(self_mark)) {
 		obj.routing_mark = int(self_mark);
+	}
 	return obj;
 }
 
@@ -2983,7 +3351,13 @@ function hp_node_is_endpoint(node) {
 __HP_MASQUE_HELPER__
   cat > "$WORK/masque-subparse.uc" <<'__HP_MASQUE_SUBPARSE__'
 /* HP MASQUE subscription start */
-const hp_mq_sub_types = { 'masque': true, 'warp': true, 'masque-client': true };
+const hp_mq_sub_types = {
+	'masque': true, 'warp': true, 'masque-client': true,
+	'openvpn-client': true, 'wireguard': true, 'awg': true, 'amneziawg': true,
+	'vless': true, 'vmess': true, 'trojan': true, 'shadowsocks': true,
+	'hysteria2': true, 'hysteria': true, 'tuic': true, 'anytls': true,
+	'socks': true, 'http': true
+};
 function hp_masque_from_link(link) {
 	let name = '';
 	const h = index(link, '#');
@@ -3008,6 +3382,11 @@ function hp_masque_from_object(o) {
 	const dev = (type(c.masque) === 'object' && type(c.masque.device) === 'object') ? c.masque.device :
 		((type(c.device) === 'object') ? c.device : {});
 	let addr = c.server, port = c.server_port;
+	if (!addr && type(c.remotes) === 'array' && length(c.remotes)) {
+		const rm = match('' + c.remotes[0], /^\[?([^\]]*?)\]?:([0-9]+)$/);
+		if (rm) { addr = rm[1]; port = rm[2]; }
+		else addr = '' + c.remotes[0];
+	}
 	if (!addr) {
 		const e = dev.endpoint_v4 || dev.endpoint_v6 || '';
 		const m = match(e, /^\[?([^\]]*?)\]?:([0-9]+)$/);
@@ -3104,11 +3483,21 @@ function hp_mq_expand(parsed, nodes) {
 		return false;
 	};
 	const from_config = function(cfg, prefix) {
-		let n = 0;
+		let n = 0, group_tags = {};
+		if (type(cfg.outbounds) === 'array') {
+			for (let g in cfg.outbounds) {
+				if (type(g) === 'object' && length(g.tag) &&
+				    (g.type === 'selector' || g.type === 'urltest' || g.type === 'fallback' || g.type === 'balancer'))
+					group_tags[g.tag] = true;
+			}
+		}
 		for (let list in [ cfg.outbounds, cfg.endpoints ])
 			if (type(list) === 'array')
-				for (let item in list)
+				for (let item in list) {
+					if (type(item) === 'object' && length(item.detour) && group_tags[item.detour])
+						item.hp_detour_group = '1';
 					if (take(item, prefix)) n++;
+				}
 		return n;
 	};
 	if (type(parsed) === 'object')
@@ -3225,6 +3614,10 @@ __HP_MASQUE_SHARE__
     mq_rep "$G" "if (main_node_cfg.type === 'wireguard') {" "if (main_node_cfg.type === 'wireguard' || main_node_cfg.type === 'masque') {" "if (hp_node_is_endpoint(main_node_cfg)) {" || fail 'MASQUE：主节点端点判断锚点不匹配'
     mq_rep "$G" "if (group_node.type === 'wireguard') {" "if (group_node.type === 'wireguard' || group_node.type === 'masque') {" "if (hp_node_is_endpoint(group_node)) {" || fail 'MASQUE：节点组端点判断锚点不匹配'
     mq_rep "$G" "if (cfg.type === 'wireguard')" "if (cfg.type === 'wireguard' || cfg.type === 'masque')" "if (hp_node_is_endpoint(cfg))" || fail 'MASQUE：分流节点端点判断锚点不匹配'
+  else
+    # HP_CHAIN_META_FIX：旧版 helper（没有 hp_chain_meta / OpenVPN 端点类型）只按标记跳过会留在原处，
+    # 新的 HP_CHAIN_DETOUR 引用 hp_chain_meta → ucode 严格模式 Reference error，客户端配置生成失败。
+    hp_sync_block "$G" 'HP MASQUE helper start' 'HP MASQUE helper end' "$WORK/masque-helper.uc" || fail 'MASQUE：旧版生成器 helper 升级失败（找不到结束标记）'
   fi
   if ! grep -Fq 'HP MASQUE subscription start' "$U"; then
     insert_before_file "$U" 'function parse_uri(uri) {' "$WORK/masque-subparse.uc" || fail 'MASQUE：订阅解析插入锚点不匹配'
@@ -3233,15 +3626,21 @@ __HP_MASQUE_SHARE__
     insert_before_file "$U" '/* SIP008 JSON entries need a marker understood by parse_uri(). */' "$WORK/masque-expand.txt" || fail 'MASQUE：订阅 JSON 展开锚点不匹配'
     replace_once "$U" "hp_core_value(config.hysteria_obfs_password)" "hp_core_value(config.hysteria_obfs_password), hp_core_value(config.masque_link), hp_core_value(config.masque_json)" || fail 'MASQUE：去重指纹锚点不匹配'
     replace_once "$U" "(vless|vmess|trojan|ss|shadowsocks|" "(masque|vless|vmess|trojan|ss|shadowsocks|" || fail 'MASQUE：订阅链接识别锚点不匹配'
+  else
+    hp_sync_block "$U" 'HP MASQUE subscription start' 'HP MASQUE subscription end' "$WORK/masque-subparse.uc" || fail 'MASQUE：旧版订阅解析升级失败（找不到结束标记）'
   fi
   if ! grep -Fq 'HP MASQUE options' "$N"; then
     if ! grep -Fq "o.value('masque'" "$N"; then
-      printf '%s\n' "o.value('masque', 'MASQUE');" > "$WORK/masque-ui-value.js"
+      printf '%s\n' "o.value('masque', 'MASQUE / 叠加协议');" > "$WORK/masque-ui-value.js"
       mq_ins "$N" before "o[.]value[(][[:space:]]*'vless',[[:space:]]*_[(]'VLESS'[)][)];" "$WORK/masque-ui-value.js" || fail 'MASQUE：节点类型锚点不匹配'
     fi
     mq_ins "$N" before "o[[:space:]]*=[[:space:]]*s[.]option[(][[:space:]]*form[.]Value,[[:space:]]*'address',[[:space:]]*_[(]'Address'[)][)];" "$WORK/masque-ui-options.js" || fail 'MASQUE：节点选项锚点不匹配'
     sed -i -E "s#o\.depends\(\{[[:space:]]*'type':[[:space:]]*'direct',[[:space:]]*'!reverse':[[:space:]]*true[[:space:]]*\}\);#o.depends({'type': /^(direct|masque)\$/, '!reverse': true});#g" "$N" || fail 'MASQUE：地址/端口依赖替换失败'
     mq_ins "$N" after "function parseShareLink[(][[:space:]]*uri,[[:space:]]*features[[:space:]]*[)][[:space:]]*[{]" "$WORK/masque-ui-share.js" || say '警告：MASQUE 节点页“导入分享链接”入口未找到，masque:// 请用订阅导入'
+  fi
+  # 旧版节点类型名 → 新名（标明支持 OpenVPN / Sing-box 叠加）
+  if grep -Fq "o.value('masque', 'MASQUE');" "$N"; then
+    replace_once "$N" "o.value('masque', 'MASQUE');" "o.value('masque', 'MASQUE / 叠加协议');" || fail 'MASQUE：节点类型名升级失败'
   fi
   cat > "$WORK/ep-cap.txt" <<'__HP_EP_CAP__'
 /* HP_EP_PICK2：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
@@ -3311,7 +3710,7 @@ function hp_ep_cap(list, where) {
 	let tun = [], seen_key = {}, dup = {}, ndup = 0, idx = 0, ncn = 0;
 	for (let id in list) {
 		const cfg = uci.get_all(uciconfig, id) || {};
-		if (cfg.type !== 'masque' && cfg.type !== 'wireguard')
+		if (!hp_node_is_endpoint(cfg))
 			continue;
 		const hc = hp_tun_health[id] || {};
 		if (hp_tun_cn_label(cfg.label) ||
@@ -3339,7 +3738,7 @@ function hp_ep_cap(list, where) {
 	let others = 0;
 	for (let id in list) {
 		const c = uci.get_all(uciconfig, id) || {};
-		if (c.type && c.type !== 'masque' && c.type !== 'wireguard')
+		if (c.type && !hp_node_is_endpoint(c))
 			others++;
 	}
 	let usable = 0;
@@ -3361,7 +3760,7 @@ function hp_ep_cap(list, where) {
 		if (dup[id])
 			continue;
 		const cfg = uci.get_all(uciconfig, id) || {};
-		if ((cfg.type === 'masque' || cfg.type === 'wireguard') && !keep[id])
+		if (hp_node_is_endpoint(cfg) && !keep[id])
 			continue;
 		push(out, id);
 	}
@@ -3371,7 +3770,7 @@ function hp_ep_cap(list, where) {
 	const skipped = length(tun) - (cnt[0] + cnt[1] + cnt[2]);
 	if ((skipped || ndup || ncn) && !hp_ep_cap_seen[where] && !hp_scan_all) {
 		hp_ep_cap_seen[where] = true;
-		hp_ep_cap_log(sprintf('%s：%d 个 MASQUE/WARP/WireGuard 隧道节点（完全重复的 %d 个已去掉，出口在中国 / 名字带 CN 的 %d 个已排除），按测速记录启用 %d 个：测得通 %d、没测过 %d、测不通 %d；其余 %d 个跳过（上限 hp_tunnel_cap=%d）。',
+		hp_ep_cap_log(sprintf('%s：%d 个 MASQUE/WARP/WireGuard/OpenVPN 隧道节点（完全重复的 %d 个已去掉，出口在中国 / 名字带 CN 的 %d 个已排除），按测速记录启用 %d 个：测得通 %d、没测过 %d、测不通 %d；其余 %d 个跳过（上限 hp_tunnel_cap=%d）。',
 			where, length(tun), ndup, ncn, cnt[0] + cnt[1] + cnt[2], cnt[0], cnt[1], cnt[2], skipped, hp_ep_cap_max));
 	}
 	return out;
@@ -3409,6 +3808,245 @@ __HP_EP_CAP_VNL__
     insert_before_file "$G" '/* Main outbounds */' "$WORK/ep-cap.txt" || fail 'HP_EP_CAP：主节点组锚点不匹配'
     replace_once "$G" "function valid_node_list(list) {" "function hp_vnl_raw(list) {" || fail 'HP_EP_CAP：分流节点组锚点不匹配'
     insert_before_file "$G" 'function app_rule_label(cfg) {' "$WORK/ep-cap-vnl.txt" || fail 'HP_EP_CAP：分流节点组插入锚点不匹配'
+  fi
+  hp_sync_block "$G" '/* HP_EP_PICK2：' '/* HP_EP_PICK2 end */' "$WORK/ep-cap.txt" || fail 'HP_EP_CAP：旧版隧道限流代码块升级失败'
+  cat > "$WORK/chain-detour.txt" <<'__HP_CHAIN_DETOUR__'
+/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
+if (length(keys(hp_chain_meta))) {
+	config.outbounds = config.outbounds || [];
+	config.endpoints = config.endpoints || [];
+	let emitted_tags = {}, main_members = {};
+	for (let o in config.outbounds) {
+		if (o && length(o.tag)) emitted_tags[o.tag] = true;
+		if (o && o.tag === 'main-out' && type(o.outbounds) === 'array')
+			for (let m in o.outbounds) main_members[m] = true;
+	}
+	for (let e in config.endpoints)
+		if (e && length(e.tag)) emitted_tags[e.tag] = true;
+
+	let label_to_id = {}, gh_fronts = {}, all_fronts = [];
+	uci.foreach(uciconfig, ucinode, (ncfg) => {
+		const nid = ncfg['.name'];
+		if (length(ncfg.label)) label_to_id[ncfg.label] = nid;
+		if (hp_node_is_endpoint(ncfg)) return;
+		if (ncfg.type === 'masque' && length(ncfg.masque_json)) {
+			let mj = null;
+			try { mj = json(ncfg.masque_json); } catch (e) { mj = null; }
+			if (!mj || length(mj.detour)) return;
+		}
+		const gh = ncfg.grouphash || 'manual';
+		gh_fronts[gh] = gh_fronts[gh] || [];
+		push(gh_fronts[gh], nid);
+		push(all_fronts, nid);
+	});
+
+	let built_front_groups = {};
+	const ensure_node_emitted = function(nid) {
+		const ntag = node_out_tag(nid);
+		if (!emitted_tags[ntag]) {
+			const ncfg = uci.get_all(uciconfig, nid);
+			if (ncfg) {
+				const gen = hp_node_is_endpoint(ncfg) ? generate_endpoint(ncfg) : generate_outbound(ncfg);
+				if (gen) {
+					if (hp_node_is_endpoint(ncfg)) push(config.endpoints, gen);
+					else push(config.outbounds, gen);
+					emitted_tags[ntag] = true;
+				}
+			}
+		}
+		return emitted_tags[ntag] ? ntag : null;
+	};
+
+	for (let item in [ ...config.endpoints, ...config.outbounds ]) {
+		if (!item || !length(item.detour)) continue;
+		delete item.routing_mark;
+		if (emitted_tags[item.detour] && item.detour !== item.tag) continue;
+		if (label_to_id[item.detour]) {
+			const t = ensure_node_emitted(label_to_id[item.detour]);
+			if (t && t !== item.tag) { item.detour = t; continue; }
+		}
+		const meta = hp_chain_meta[item.tag] || {};
+		const gh = meta.grouphash || 'auto';
+		const fg_key = length(gh_fronts[gh] || []) ? gh : 'any';
+		const cand_ids = (fg_key === 'any') ? all_fronts : gh_fronts[gh];
+		if (length(cand_ids)) {
+			const fg_tag = 'hp-front-' + substr(fg_key, 0, 8);
+			if (!built_front_groups[fg_tag]) {
+				let ftags = [];
+				for (let j = 0; j < length(cand_ids) && length(ftags) < 16; j++) {
+					const t = ensure_node_emitted(cand_ids[j]);
+					if (t && t !== item.tag) push(ftags, t);
+				}
+				if (length(ftags)) {
+					push(config.outbounds, {
+						type: 'urltest',
+						tag: fg_tag,
+						outbounds: ftags,
+						url: 'https://www.gstatic.com/generate_204',
+						interval: '3m',
+						tolerance: 80,
+						idle_timeout: '30m'
+					});
+					emitted_tags[fg_tag] = true;
+					built_front_groups[fg_tag] = true;
+				}
+			}
+			if (emitted_tags[fg_tag]) { item.detour = fg_tag; continue; }
+		}
+		if (emitted_tags['main-out'] && item.tag !== 'main-out' && !main_members[item.tag]) {
+			item.detour = 'main-out';
+			continue;
+		}
+		delete item.detour;
+		if (length(self_mark)) item.routing_mark = int(self_mark);
+	}
+}
+/* HP_CHAIN_DETOUR end */
+__HP_CHAIN_DETOUR__
+  if ! grep -Fq 'HP_CHAIN_DETOUR_V1' "$G"; then
+    insert_before_file "$G" "system('mkdir -p ' + RUN_DIR);" "$WORK/chain-detour.txt" || fail 'MASQUE：链式前置注入锚点不匹配'
+  else
+    hp_sync_block "$G" 'HP_CHAIN_DETOUR_V1' 'HP_CHAIN_DETOUR end' "$WORK/chain-detour.txt" '}' || fail 'MASQUE：旧版链式前置代码块升级失败'
+  fi
+  # HP_OVPN_RELAY_V1：OpenVPN 端点经 VLESS/WS 前置时 hiddify-core 读超时不可用 → 本机 socks 中转（必须排在链式前置之后）
+  cat > "$WORK/ovpn-relay.txt" <<'__HP_OVPN_RELAY__'
+/* HP_OVPN_RELAY_V1: hiddify-core 的 openvpn-client（sing-openvpn）握手和保活都靠 SetReadDeadline；
+ * VLESS/WS 这类前置连接调用 SetReadDeadline 直接返回 invalid argument → 刚发完 TLS 就
+ * “use of closed network connection”，所有 OpenVPN 端点都连不上。
+ * 处理：每个前置目标开一个仅本机的 socks 中转（socks 出站拿到的是普通 TCP 连接，支持读超时），
+ * 端点 detour 改走这个中转，中转入站再按规则交给原来的前置（组）。
+ * 前置是测速组时，中转改用去掉“只放行 443”前置（默认按名字 CFAPEX1.6 排除）的新组。
+ * 另外：VPNGate 偶发 AUTH_FAILED 时默认 auth_retry=none 会把端点永久停掉 → 默认改成 nointeract（自动重试）。 */
+if (type(config.endpoints) == 'array' && length(config.endpoints)) {
+	let hp_ovr_used = {}, hp_ovr_type = {}, hp_ovr_obj = {}, hp_ovr_map = {}, hp_ovr_rules = [], hp_ovr_n = 0, hp_ovr_port = 5350;
+	config.inbounds = config.inbounds || [];
+	config.outbounds = config.outbounds || [];
+	for (let i in config.inbounds) if (i && i.listen_port) hp_ovr_used[i.listen_port] = true;
+	for (let o in config.outbounds) if (o && length(o.tag)) { hp_ovr_type[o.tag] = o.type; hp_ovr_obj[o.tag] = o; }
+	for (let e in config.endpoints) if (e && length(e.tag)) hp_ovr_type[e.tag] = e.type;
+	for (let e in config.endpoints) {
+		if (!e || e.type != 'openvpn-client') continue;
+		/* VPNGate（SoftEther）偶尔回 AUTH_FAILED，默认 auth_retry=none 会让端点永久停掉，改成自动重试 */
+		if (!length(e.auth_retry)) e.auth_retry = 'nointeract';
+		if (!length(e.detour)) continue;
+		if (!match(e.network || '', /^tcp/)) continue;
+		const tgt = e.detour, tt = hp_ovr_type[tgt];
+		if (!tt || tt == 'direct' || tt == 'block' || index(tgt, 'hp-ovr-') == 0) continue;
+		if (!hp_ovr_map[tgt]) {
+			while (hp_ovr_used[hp_ovr_port]) hp_ovr_port++;
+			hp_ovr_used[hp_ovr_port] = true;
+			const n = hp_ovr_n++;
+			push(config.inbounds, { type: 'socks', tag: 'hp-ovr-in-' + n, listen: '127.0.0.1', listen_port: hp_ovr_port });
+			let ob = { type: 'socks', tag: 'hp-ovr-' + n, server: '127.0.0.1', server_port: hp_ovr_port, version: '5' };
+			if (length(self_mark)) ob.routing_mark = int(self_mark);
+			push(config.outbounds, ob);
+			/* 前置是测速组时另建一个去掉“只放行 443”前置的组：这类前置（如 CFAPEX1.6）测 gstatic:443 延迟最低、
+			 * 会被选中，但 VPNGate 的 995/1959 等端口全被它掐断。测速记录是按节点全局共享的，没法用别的测速地址
+			 * 区分，只能按名字排除：uci homeproxy.config.hp_ovpn_front_exclude（空格/逗号分隔，默认 CFAPEX1.6）。 */
+			let rt = tgt;
+			const g = hp_ovr_obj[tgt];
+			if (g && g.type == 'urltest' && type(g.outbounds) == 'array' && length(g.outbounds) > 1) {
+				let ex = uci.get(uciconfig, 'config', 'hp_ovpn_front_exclude');
+				if (ex == null) ex = 'CFAPEX1.6';
+				const pats = filter(split(type(ex) == 'array' ? join(' ', ex) : ('' + ex), /[ ,;|]+/), (x) => length(x));
+				const keep = filter(g.outbounds, (t) => {
+					for (let x in pats) if (index(lc(t), lc(x)) >= 0) return false;
+					return true;
+				});
+				if (length(keep) && length(keep) < length(g.outbounds)) {
+					rt = 'hp-ovr-g-' + n;
+					let ng = { ...g, tag: rt, outbounds: keep };
+					push(config.outbounds, ng);
+				}
+			}
+			push(hp_ovr_rules, { inbound: 'hp-ovr-in-' + n, action: 'route', outbound: rt });
+			hp_ovr_map[tgt] = 'hp-ovr-' + n;
+		}
+		e.detour = hp_ovr_map[tgt];
+		delete e.routing_mark;
+	}
+	if (length(hp_ovr_rules)) {
+		config.route = config.route || {};
+		config.route.rules = [ ...hp_ovr_rules, ...(config.route.rules || []) ];
+	}
+}
+/* HP_OVPN_RELAY end */
+__HP_OVPN_RELAY__
+  if ! grep -Fq 'HP_OVPN_RELAY_V1' "$G"; then
+    insert_before_file "$G" "system('mkdir -p ' + RUN_DIR);" "$WORK/ovpn-relay.txt" || fail 'OpenVPN 中转：注入锚点不匹配'
+  else
+    hp_sync_block "$G" 'HP_OVPN_RELAY_V1' 'HP_OVPN_RELAY end' "$WORK/ovpn-relay.txt" || fail 'OpenVPN 中转：旧版代码块升级失败'
+  fi
+  grep -Fq 'HP_OVPN_RELAY end' "$G" || fail 'OpenVPN 中转：生成器校验失败'
+  # HP_OVPN_AUTO_V1：分流规则节点新增「OpenVPN 自动测速组」——生成配置时现场收集全部 OpenVPN 节点，订阅更新后自动同步
+  cat > "$WORK/ovpn-auto.txt" <<'__HP_OVPN_AUTO__'
+/* HP_OVPN_AUTO_V1：分流规则的节点选「OpenVPN 自动测速组」（node=hp-ovpn-auto）时，生成配置那一刻现场收集
+ * 全部 OpenVPN 节点（订阅更新增删节点后自动同步，不用改 uci），几条规则共用一个测速组 hp-ovpn-auto-ut。
+ * 默认外面再套一层故障转移 hp-ovpn-auto-out = [测速组, 主节点]：OpenVPN 全部连不上时这几类流量退回主节点，不断网
+ * （uci homeproxy.config.hp_ovpn_auto_fallback=0 可关掉）。主节点 main-out 永远不放 OpenVPN 节点
+ * （订阅经 127.0.0.1:5330 → main-out 拉取，放进去会自锁）。节点仍经 hp_ep_cap 去重 / 排除 CN / 限量。 */
+let hp_ovpn_auto_tag = null;
+function hp_ovpn_auto_ids() {
+	let ids = [];
+	uci.foreach(uciconfig, ucinode, (n) => {
+		if (n.type !== 'masque')
+			return;
+		const o = hp_masque_node(n, 'probe');
+		if (type(o) === 'object' && o.type === 'openvpn-client')
+			push(ids, n['.name']);
+	});
+	return ids;
+}
+function hp_ovpn_auto_outbound(cfg) {
+	if (hp_ovpn_auto_tag != null)
+		return hp_ovpn_auto_tag;
+	const ids = hp_ep_cap(hp_vnl_raw(hp_ovpn_auto_ids()), '分流规则 OpenVPN 自动测速组');
+	if (!length(ids)) {
+		hp_ovpn_auto_tag = main_out_tag;
+		return hp_ovpn_auto_tag;
+	}
+	const ut = 'hp-ovpn-auto-ut';
+	if (!outbound_tag_defined(ut))
+		push(config.outbounds, {
+			type: 'urltest',
+			tag: ut,
+			outbounds: map(ids, (k) => node_out_tag(k)),
+			interval: strToTime(uci.get(uciconfig, ucimain, 'hp_ovpn_auto_interval') || '300'),
+			tolerance: 150
+		});
+	for (let id in ids)
+		add_node_outbound(id);
+	if (uci.get(uciconfig, ucimain, 'hp_ovpn_auto_fallback') === '0') {
+		hp_ovpn_auto_tag = ut;
+	} else {
+		if (!outbound_tag_defined('hp-ovpn-auto-out'))
+			push(config.outbounds, {
+				type: 'fallback',
+				tag: 'hp-ovpn-auto-out',
+				outbounds: [ ut, main_out_tag ],
+				blacklist_timeout: '2m'
+			});
+		hp_ovpn_auto_tag = 'hp-ovpn-auto-out';
+	}
+	return hp_ovpn_auto_tag;
+}
+/* HP_OVPN_AUTO end */
+
+__HP_OVPN_AUTO__
+  printf '%s\n' "	if (cfg.node === 'hp-ovpn-auto') return hp_ovpn_auto_outbound(cfg); /* HP_OVPN_AUTO_HOOK */" > "$WORK/ovpn-auto-hook.txt"
+  if ! grep -Fq 'HP_OVPN_AUTO_V1' "$G"; then
+    insert_before_file "$G" 'function app_rule_label(cfg) {' "$WORK/ovpn-auto.txt" || fail 'OpenVPN 自动测速组：生成器插入锚点不匹配'
+  else
+    hp_sync_block "$G" 'HP_OVPN_AUTO_V1' 'HP_OVPN_AUTO end' "$WORK/ovpn-auto.txt" || fail 'OpenVPN 自动测速组：旧版代码块升级失败'
+  fi
+  if ! grep -Fq 'HP_OVPN_AUTO_HOOK' "$G"; then
+    insert_after_file "$G" 'function app_rule_outbound(cfg) {' "$WORK/ovpn-auto-hook.txt" || fail 'OpenVPN 自动测速组：分流出站锚点不匹配'
+  fi
+  grep -Fq 'HP_OVPN_AUTO end' "$G" && grep -Fq 'HP_OVPN_AUTO_HOOK' "$G" || fail 'OpenVPN 自动测速组：生成器校验失败'
+  # 严格模式（ucode -S）下引用未声明变量会直接让配置生成失败：链式前置必须和声明它的 helper 同版本
+  if grep -Fq 'HP_CHAIN_DETOUR_V1' "$G"; then
+    grep -Fq 'const hp_chain_meta = {};' "$G" || fail 'MASQUE：生成器里有链式前置但缺少 hp_chain_meta 声明（helper 未升级）'
+    grep -Fq 'HP_CHAIN_DETOUR end' "$G" || fail 'MASQUE：链式前置代码块缺少结束标记'
   fi
   grep -Fq 'hp_ep_cap(hp_vnl_raw(list)' "$G" && grep -Fq 'HP_EP_PICK2 end' "$G" || fail 'HP_EP_CAP：生成器校验失败'
   grep -Fq 'hp_node_is_endpoint(main_node_cfg)' "$G" || fail 'MASQUE：生成器校验失败'
@@ -4120,7 +4758,8 @@ if (type(px) !== 'object')
 
 function alive(p) {
 	const h = (type(p) === 'object') ? p.history : null;
-	return (type(h) === 'array' && length(h) && +h[length(h) - 1].delay > 0) ? +h[length(h) - 1].delay : 0;
+	/* HP_DELAY_65535：hiddify-core 测不通时记 65535（不是 0），不能当成测得通 */
+	return (type(h) === 'array' && length(h) && +h[length(h) - 1].delay > 0 && +h[length(h) - 1].delay < 60000) ? +h[length(h) - 1].delay : 0;
 }
 
 const health = rjson(HFILE) || {};
@@ -4352,7 +4991,12 @@ MINMEM=$(uci -q get homeproxy.config.hp_tunnel_scan_minmem); MINMEM=${MINMEM:-30
 mem() { awk '/^MemAvailable:/{print int($2 / 1024)}' /proc/meminfo; }
 NB=$(ucode -S "$UC" plan "$W" "$B" 2>>"$W/gen.err")
 if [ -z "$NB" ] || [ "$NB" = 0 ]; then
-	log "没有可测的隧道节点（生成失败或组里没有隧道节点）。$(tail -n 1 "$W/gen.err" 2>/dev/null | cut -c1-150)"
+	if [ ! -s "$W/gen.json" ]; then
+		cp "$W/gen.err" /tmp/hp-scan.gen.err 2>/dev/null
+		log "生成候选节点配置失败，今天不测（完整报错见 /tmp/hp-scan.gen.err）：$(grep -v '^[[:space:]]*$' "$W/gen.err" 2>/dev/null | head -n 2 | tr '\n' ' ' | cut -c1-200)"
+	else
+		log '当前在用的分组里没有需要测速的隧道节点（MASQUE / WARP / WireGuard / OpenVPN；出口在中国或名字带 CN 的不算），今天不用测。'
+	fi
 	exit 0
 fi
 TOTAL=$(ls "$W"/b*.map | grep -v "_" | xargs cat | wc -l)
@@ -4978,6 +5622,29 @@ __HP_UPDATE_WORKER__
   cat > "$WORK/start_subscription_update.sh" <<'__HP_START_UPDATE__'
 #!/bin/sh
 # HP_WORKER_LAUNCHER_V3
+# HP_REMOVE_NODES_V1: 网页批量删节点时由这里一次 uci batch 删除并提交（几百个 RPC 会超过 uhttpd 64KB 上限）。
+if [ "${1:-}" = "--remove-nodes" ]; then
+  shift
+  mkdir -p /var/run/homeproxy
+  RL=/var/run/homeproxy/hp-remove-nodes.$$
+  uci -q show homeproxy | sed -n "s/^homeproxy\.\([A-Za-z0-9_]*\)=node$/\1/p" > "$RL.all"
+  : > "$RL.batch"
+  rn=0
+  for s in "$@"; do
+    case "$s" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+    grep -Fxq "$s" "$RL.all" || continue
+    echo "delete homeproxy.$s" >> "$RL.batch"
+    rn=$((rn + 1))
+  done
+  rrc=0
+  if [ "$rn" -gt 0 ]; then
+    uci batch < "$RL.batch" >/dev/null 2>&1 && uci commit homeproxy || rrc=1
+  fi
+  rm -f "$RL.all" "$RL.batch"
+  [ "$rrc" = 0 ] || { echo remove-failed >&2; exit 1; }
+  echo "removed $rn"
+  exit 0
+fi
 HASH="${1:-}"
 case "$HASH" in
   all) ;;
@@ -5512,6 +6179,821 @@ __HP_SS_PARSER_DISPATCH__
   fi
   grep -Fq 'function hp_parse_shadowsocks_uri(uri, inherited_label)' "$WORK/update_subscriptions.uc" || fail 'SS 解析函数预检失败'
   grep -Fq 'return hp_parse_shadowsocks_uri(trim(uri));' "$WORK/update_subscriptions.uc" || fail 'SS 分派入口预检失败'
+  # HP_CHAIN_LOCAL：fusion worker 被 Cloudflare 封了以后，改由路由器本地生成「CF 前置 → VPNGate OpenVPN」双跳订阅。
+  # 订阅地址写 http://127.0.0.1/hp-chain?list=clean,speed&n=6（纯净度榜+速度榜各前 n 名；纯净度由本机 ip-api.com 画像）；前置订阅放在 UCI homeproxy.hp_chain.front（列表）。
+  cat > "$WORK/hp_chain_sub.uc" <<'__HP_CHAIN_SUB__'
+#!/usr/bin/ucode -S
+/* HP_CHAIN_SUB_V1: 路由器本地生成「CF 前置 → VPNGate OpenVPN 落地」双跳订阅（替代 fusion worker）
+ * 用法: ucode -S hp_chain_sub.uc '<查询串>' <输出文件>
+ * 查询串（订阅地址 http://127.0.0.1/hp-chain?... 的 ? 后面）与 UCI homeproxy.hp_chain 同名选项，查询串优先:
+ *   list=clean,speed  直接按 boat 网页的排行取前 n 名：clean=纯净度榜 speed=速度榜 ping=延迟榜 score=综合评分榜
+ *                     （逗号分隔，默认 clean,speed 两份；两榜重复的节点只建一次，名字里同时标两个名次）
+ *                     list=smart 改用 fusion worker 的分档筛选（拥堵/在线时长/延迟门槛）
+ *   cc=JP,KR   国家（空=全部）     n=6       每份榜单取几名(1-30)
+ *   clean=1    只要纯净住宅（榜单模式默认 0 不过滤，smart 默认 1）  minspeed=1  最低速度 Mbps（仅 smart）
+ *   sort=clean|speed|ping|score（仅 smart）  fn=8      每个前置订阅最多取几个节点
+ *   front=<URL>（可重复，URL 需编码；也可 名称|URL）
+ *   vg=<VPNGate 列表 worker 地址>    fetch=auto|proxy|direct
+ */
+import * as fs from 'fs';
+
+let uci = null;
+try { uci = require('uci').cursor(); } catch (e) { uci = null; }
+
+const OUT = ARGV[1] || '/var/run/homeproxy/hp-chain.json';
+const CACHE_DIR = getenv('HPC_CACHE') || '/etc/homeproxy/hp-chain';
+const TMP_DIR = getenv('HPC_TMP') || '/var/run/homeproxy/hp-chain.d';
+const UA_BROWSER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+const UA_SINGBOX = 'sing-box/1.12.0 (HomeProxy)';
+/* HP_CHAIN_Q：默认不再依赖 boat Worker（账号被 Cloudflare 限制后会白等超时），直接下载 vpngate.net 官方列表，纯净度由本机用 ip-api.com 批量画像计算；vg=<地址> 仍可指定外部列表 */
+const DEF_VG = '';
+const VG_CSV = 'https://www.vpngate.net/api/iphone/';
+const GROUP_CF = 'CF_PRE', GROUP_VG = 'VG_AUTO';
+const MAIL_PORTS = { '25': 1, '465': 1, '587': 1, '995': 1 };
+const FRONT_TYPES = { vless: 1, vmess: 1, trojan: 1, shadowsocks: 1, hysteria2: 1, hysteria: 1, tuic: 1, anytls: 1 };
+const COUNTRY_CN = {
+	JP: '日本', US: '美国', KR: '韩国', TW: '台湾', HK: '香港', SG: '新加坡', GB: '英国', DE: '德国', FR: '法国',
+	CA: '加拿大', AU: '澳大利亚', NL: '荷兰', RU: '俄罗斯', IN: '印度', BR: '巴西', VN: '越南', TH: '泰国',
+	ID: '印度尼西亚', MY: '马来西亚', PH: '菲律宾', TR: '土耳其', IT: '意大利', ES: '西班牙', SE: '瑞典',
+	CH: '瑞士', PL: '波兰', UA: '乌克兰', RO: '罗马尼亚', AR: '阿根廷', MX: '墨西哥', CL: '智利', ZA: '南非',
+	KH: '柬埔寨', LA: '老挝', MN: '蒙古', KZ: '哈萨克斯坦', IR: '伊朗', IL: '以色列', AE: '阿联酋', EG: '埃及'
+};
+
+function log(msg) {
+	warn('[hp-chain] ' + msg + '\n');
+}
+
+function unesc(s) {
+	s = replace(s || '', /\+/g, ' ');
+	return replace(s, /%([0-9A-Fa-f]{2})/g, (m, h) => chr(hex(h)));
+}
+
+/* ---------- 参数 ---------- */
+let Q = {}, QFRONT = [];
+for (let kv in split(ARGV[0] || '', '&')) {
+	if (!length(kv)) continue;
+	const j = index(kv, '=');
+	const k = lc(trim(unesc(j < 0 ? kv : substr(kv, 0, j))));
+	const v = trim(unesc(j < 0 ? '' : substr(kv, j + 1)));
+	if (k === 'front' || k === 'f') { if (length(v)) push(QFRONT, v); }
+	else Q[k] = v;
+}
+function opt(k, def) {
+	if (length(Q[k])) return Q[k];
+	if (uci) {
+		const v = uci.get('homeproxy', 'hp_chain', k);
+		if (type(v) === 'string' && length(v)) return v;
+	}
+	return def;
+}
+function clamp_int(v, lo, hi, def) {
+	const n = int(v);
+	if (type(n) !== 'int' || (n === 0 && trim('' + v) !== '0')) return def;
+	return n < lo ? lo : (n > hi ? hi : n);
+}
+
+const CC_LIST = (() => {
+	let out = [], seen = {};
+	for (let c in split(uc(opt('cc', '')), /[ ,;|\/]+/))
+		if (match(c, /^[A-Z][A-Z]$/) && !seen[c]) { seen[c] = 1; push(out, c); }
+	return slice(out, 0, 12);
+})();
+const N = clamp_int(opt('n', '6'), 1, 30, 6);
+const RANK_KEYS = { clean: '纯净', speed: '速度', ping: '延迟', score: '评分' };
+const LISTS = (() => {
+	let out = [], seen = {};
+	for (let k in split(lc(opt('list', 'clean,speed')), /[ ,;|\/+]+/))
+		if ((RANK_KEYS[k] || k === 'smart') && !seen[k]) { seen[k] = 1; push(out, k); }
+	return length(out) ? out : [ 'clean', 'speed' ];
+})();
+const SMART = (LISTS[0] === 'smart');
+const CLEAN = !(opt('clean', SMART ? '1' : '0') in [ '0', 'false', 'no', 'off' ]);
+const MIN_SPEED = clamp_int(opt('minspeed', '1'), 0, 1000, 1);
+const SORT = (opt('sort', 'clean') in [ 'clean', 'speed', 'ping', 'score' ]) ? opt('sort', 'clean') : 'clean';
+const FRONT_N = clamp_int(opt('fn', '8'), 1, 16, 8);
+/* 前置总数上限：不管填多少个前置订阅，最终只放这么多个前置节点（轮流从各订阅取），内存不会随订阅数增长 */
+const FRONT_TOTAL = clamp_int(opt('ft', '16'), 1, 16, 16);
+const MAX_SOURCES = 20;
+const FETCH = (opt('fetch', 'auto') in [ 'auto', 'proxy', 'direct' ]) ? opt('fetch', 'auto') : 'auto';
+const VG_BASE = replace(opt('vg', DEF_VG), /\/+$/, '');
+const MIXED = uci ? (uci.get('homeproxy', 'infra', 'mixed_port') || '5330') : '5330';
+
+let FRONT_SRC = length(QFRONT) ? QFRONT : [];
+if (!length(FRONT_SRC) && uci) {
+	const l = uci.get('homeproxy', 'hp_chain', 'front');
+	if (type(l) === 'array') FRONT_SRC = l;
+	else if (type(l) === 'string' && length(l)) FRONT_SRC = [ l ];
+}
+
+/* ---------- 下载：先走本机代理（HomeProxy 混合端口），再直连 ---------- */
+function sq(s) {
+	return "'" + replace('' + s, /'/g, "'\\''") + "'";
+}
+const HAS_CURL = system('command -v curl >/dev/null 2>&1') === 0;
+function fetch_to(url, ua, out, maxt) {
+	let tries = [];
+	const px = (FETCH !== 'direct'), dr = (FETCH !== 'proxy');
+	if (HAS_CURL) {
+		const base = `curl -fsSL --compressed --connect-timeout 8 --max-time ${maxt} -A ${sq(ua)} -o ${sq(out)}`;
+		if (px) push(tries, [ 'proxy', `${base} -x ${sq('socks5h://127.0.0.1:' + MIXED)} ${sq(url)}` ]);
+		if (dr) push(tries, [ 'direct', `${base} ${sq(url)}` ]);
+	} else {
+		const base = `/usr/bin/wget -q -O ${sq(out)} --user-agent ${sq(ua)} --timeout=${maxt} --tries=1`;
+		if (px) push(tries, [ 'proxy', `http_proxy=${sq('http://127.0.0.1:' + MIXED)} https_proxy=${sq('http://127.0.0.1:' + MIXED)} ${base} ${sq(url)}` ]);
+		if (dr) push(tries, [ 'direct', `${base} ${sq(url)}` ]);
+	}
+	for (let t in tries) {
+		fs.unlink(out);
+		const rc = system(t[1] + ' 2>/dev/null');
+		const st = fs.stat(out);
+		if (rc === 0 && st && st.size > 0) return t[0];
+	}
+	fs.unlink(out);
+	return null;
+}
+
+function readjson(path) {
+	const s = fs.readfile(path);
+	if (!s) return null;
+	let j = null;
+	try { j = json(s); } catch (e) { j = null; }
+	return j;
+}
+
+function save_cache(name, obj) {
+	const path = CACHE_DIR + '/' + name;
+	const s = sprintf('%J', obj);
+	if (fs.readfile(path) === s) return;
+	fs.writefile(path + '.tmp', s);
+	fs.rename(path + '.tmp', path);
+}
+
+/* ---------- 前置（CFPilot / CFNext 等 sing-box JSON 订阅） ---------- */
+const INFO_RE = /📊|已用|剩余|流量|到期|过期|套餐|官网|重置|expire|traffic/i;
+
+function front_url_variant(u) {
+	/* CFPilot 订阅给的是 ?target=clash，改成 sing-box JSON；CFNext /sub/clash → /sub/singbox */
+	let v = replace(u, /([?&])target=[^&]*/, '$1target=singbox');
+	if (v === u) v = replace(u, /\/sub\/clash(\?|$)/, '/sub/singbox$1');
+	return v;
+}
+
+/* ---- 分享链接（edgetunnel / CFnew 等默认给 base64 链接列表）→ sing-box 出站 ---- */
+/* HP_CHAIN_FRONT_PLAIN：sing-box JSON 取不到时，再试“默认格式”（base64 分享链接列表）：去掉 target=…，或 CFNext 的 /sub/clash → /sub */
+function front_url_plain(u) {
+	let v = replace(u, /\?target=[^&]*&/, '?');
+	v = replace(v, /[?&]target=[^&]*/, '');
+	if (v === u) v = replace(u, /\/sub\/clash(\?|$)/, '/sub$1');
+	return v;
+}
+
+function qs_parse(q) {
+	let o = {};
+	for (let kv in split(q || '', '&')) {
+		if (!length(kv)) continue;
+		const j = index(kv, '=');
+		o[lc(unesc(j < 0 ? kv : substr(kv, 0, j)))] = unesc(j < 0 ? '' : substr(kv, j + 1));
+	}
+	return o;
+}
+function b64any(s) {
+	s = replace(replace(trim(s || ''), /-/g, '+'), /_/g, '/');
+	s = replace(s, /[^A-Za-z0-9+\/=]/g, '');
+	while (length(s) % 4) s += '=';
+	let r = null;
+	try { r = b64dec(s); } catch (e) { r = null; }
+	return r;
+}
+function ws_path(o, path) {
+	path = path || '/';
+	/* edgetunnel 风格 /?ed=2560 → sing-box 早期数据 */
+	const m = match(path, /^(.*)[?&]ed=([0-9]+)(.*)$/);
+	if (m) {
+		o.transport.max_early_data = int(m[2]);
+		o.transport.early_data_header_name = 'Sec-WebSocket-Protocol';
+		path = m[1] + m[3];
+		path = replace(path, /\?$/, '');
+		if (!length(path)) path = '/';
+	}
+	o.transport.path = path;
+}
+function apply_stream(o, p, host_default) {
+	const net = lc(p.type || p.net || 'tcp');
+	const sec = lc(p.security || p.tls || '');
+	const host = p.host || '';
+	if (net === 'ws') {
+		o.transport = { type: 'ws' };
+		ws_path(o, p.path);
+		if (length(host)) o.transport.headers = { Host: host };
+	} else if (net === 'grpc') {
+		o.transport = { type: 'grpc', service_name: p.servicename || p.path || '' };
+	} else if (net === 'httpupgrade') {
+		o.transport = { type: 'httpupgrade', path: p.path || '/' };
+		if (length(host)) o.transport.host = host;
+	} else if (net !== 'tcp' && net !== '' && net !== 'none')
+		return false; /* xhttp / kcp 等 sing-box 不支持的传输，跳过 */
+	if (sec === 'tls' || sec === 'reality') {
+		o.tls = { enabled: true, server_name: p.sni || p.peer || host || host_default };
+		if (p.allowinsecure in [ '1', 'true' ] || p.insecure in [ '1', 'true' ]) o.tls.insecure = true;
+		if (length(p.alpn)) o.tls.alpn = split(p.alpn, ',');
+		o.tls.utls = { enabled: true, fingerprint: length(p.fp) ? p.fp : 'chrome' };
+		if (sec === 'reality') {
+			if (!length(p.pbk)) return false;
+			o.tls.reality = { enabled: true, public_key: p.pbk, short_id: p.sid || '' };
+		}
+	}
+	return true;
+}
+function host_port(hp) {
+	let m = match(hp, /^\[([^\]]+)\]:([0-9]+)$/) || match(hp, /^([^:\/]+):([0-9]+)$/);
+	return m ? [ m[1], int(m[2]) ] : null;
+}
+function link_to_outbound(l) {
+	l = trim(l);
+	let m = match(l, /^(vless|trojan):\/\/([^@]+)@([^?#\/]+)\/?(\?[^#]*)?(#(.*))?$/i);
+	if (m) {
+		const hp = host_port(m[3]);
+		if (!hp) return null;
+		const p = qs_parse(substr(m[4] || '', 1));
+		const kind = lc(m[1]);
+		let o = { type: kind, tag: length(m[6]) ? trim(unesc(m[6])) : (hp[0] + ':' + hp[1]), server: hp[0], server_port: hp[1] };
+		if (kind === 'vless') {
+			o.uuid = unesc(m[2]);
+			if (length(p.flow)) o.flow = p.flow;
+		} else {
+			o.password = unesc(m[2]);
+			if (!length(p.security)) p.security = 'tls';
+		}
+		return apply_stream(o, p, hp[0]) ? o : null;
+	}
+	m = match(l, /^vmess:\/\/(.+)$/i);
+	if (m) {
+		let j = null;
+		try { j = json(b64any(m[1]) || ''); } catch (e) { j = null; }
+		if (type(j) !== 'object' || !length(j.add) || !j.port || !length(j.id)) return null;
+		let o = { type: 'vmess', tag: j.ps || (j.add + ':' + j.port), server: j.add, server_port: int(j.port), uuid: j.id,
+		          security: j.scy || 'auto', alter_id: int(j.aid || 0) };
+		const p = { type: j.net, security: (j.tls === 'tls') ? 'tls' : '', host: j.host, path: j.path, sni: j.sni, alpn: j.alpn, fp: j.fp,
+		            servicename: j.path, allowinsecure: '' + (j.allowInsecure ?? '') };
+		return apply_stream(o, p, j.add) ? o : null;
+	}
+	return null;
+}
+function parse_links(body) {
+	let text = body;
+	if (!match(text, /:\/\//)) text = b64any(text) || '';
+	let out = [];
+	for (let l in split(text, /\r\n|\r|\n/)) {
+		if (!match(l, /^(vless|vmess|trojan):\/\//i)) continue;
+		const o = link_to_outbound(l);
+		if (o && !match(o.tag || '', INFO_RE)) push(out, o);
+	}
+	return out;
+}
+
+function parse_front(path) {
+	const raw = fs.readfile(path);
+	if (!raw) return null;
+	let j = null;
+	if (match(raw, /^[ \t\r\n]*[{\[]/)) {
+		try { j = json(raw); } catch (e) { j = null; }
+	}
+	if (type(j) !== 'object' || type(j.outbounds) !== 'array') {
+		const l = (j === null && !match(raw, /^[ \t\r\n]*(proxies:|port:|mixed-port:|#)/)) ? parse_links(raw) : [];
+		return length(l) ? l : null;
+	}
+	let out = [];
+	for (let o in j.outbounds) {
+		if (type(o) !== 'object' || !FRONT_TYPES[o.type] || !length(o.server) || !o.server_port) continue;
+		if (match(o.tag || '', INFO_RE)) continue;
+		delete o.detour;
+		delete o.routing_mark;
+		push(out, o);
+	}
+	return out;
+}
+
+let front_outbounds = [], front_tags = [], used = { [GROUP_CF]: 1, [GROUP_VG]: 1, 'PROXY': 1, 'direct': 1 };
+function uniq_tag(base) {
+	let t = base, i = 2;
+	while (used[t]) t = base + ' #' + i++;
+	used[t] = 1;
+	return t;
+}
+
+let per_front = [];
+fs.mkdir(TMP_DIR);
+fs.mkdir(CACHE_DIR);
+const T0 = time();
+for (let i = 0; i < length(FRONT_SRC) && i < MAX_SOURCES; i++) {
+	let src = trim(FRONT_SRC[i]), name = '';
+	const bar = index(src, '|');
+	if (bar > 0 && !match(substr(src, 0, bar), /^https?:/)) { name = trim(substr(src, 0, bar)); src = trim(substr(src, bar + 1)); }
+	if (!match(src, /^https?:\/\//)) continue;
+	if (!length(name)) {
+		const m = match(src, /^https?:\/\/([^\/.:]+)/);
+		name = m ? m[1] : ('前置' + (i + 1));
+	}
+	const tmp = TMP_DIR + '/front' + i + '.json';
+	let list = null;
+	/* 订阅很多时控制总耗时（HomeProxy 单次更新 420 秒超时），超时的直接用缓存 */
+	const tries = (time() - T0 > 200) ? [] : [
+		[ front_url_variant(src), UA_SINGBOX ], [ src, UA_SINGBOX ], [ front_url_plain(src), 'v2rayN/6.45' ], [ src, 'v2rayN/6.45' ]
+	];
+	let tried = {};
+	for (let t in tries) {
+		const u = t[0];
+		if (tried[u + '|' + t[1]]) continue;
+		tried[u + '|' + t[1]] = 1;
+		const how = fetch_to(u, t[1], tmp, 25);
+		if (how) {
+			list = parse_front(tmp);
+			if (length(list)) { log(sprintf('前置 %s: %d 个节点 (%s)', name, length(list), how)); break; }
+		}
+		list = null;
+	}
+	fs.unlink(tmp);
+	const ckey = 'front' + i + '.json';
+	if (length(list)) {
+		list = slice(list, 0, FRONT_N);
+		save_cache(ckey, { src: src, list: list });
+	} else {
+		const c = readjson(CACHE_DIR + '/' + ckey);
+		if (type(c) === 'object' && c.src === src && length(c.list)) {
+			list = c.list;
+			log(sprintf('前置 %s 下载失败，沿用上次的 %d 个节点', name, length(list)));
+		} else
+			log(sprintf('前置 %s 下载失败，且没有缓存', name));
+	}
+	if (length(list)) push(per_front, { name: name, list: list });
+}
+/* 各前置轮流排、总数不超过 FRONT_TOTAL：生成器只取前 16 个前置节点做测速，保证每个前置订阅都有份 */
+for (let k = 0; k < FRONT_N; k++)
+	for (let pf in per_front) {
+		if (k >= length(pf.list) || length(front_tags) >= FRONT_TOTAL) continue;
+		let o = pf.list[k];
+		o.tag = uniq_tag(pf.name + ' ' + (o.tag || (o.server + ':' + o.server_port)));
+		push(front_outbounds, o);
+		push(front_tags, o.tag);
+	}
+per_front = null;
+
+/* ---------- VPNGate 列表 ---------- */
+function parse_ovpn(raw) {
+	let r = { proto: null, dev: null, auth_user_pass: false };
+	let block = null, bl = [];
+	const tags = { ca: 'ca', cert: 'cert', key: 'key', 'tls-crypt': 'tls_crypt', 'tls-auth': 'tls_auth' };
+	for (let line in split(raw || '', /\r\n|\r|\n/)) {
+		const t = trim(line), tl = lc(t);
+		let m = match(tl, /^<(\/?)(ca|cert|key|tls-crypt|tls-auth)>$/);
+		if (m) {
+			if (m[1] === '') { block = tags[m[2]]; bl = []; }
+			else { r[tags[m[2]]] = trim(join('\n', bl)); block = null; }
+			continue;
+		}
+		if (block) { push(bl, replace(line, /\r$/, '')); continue; }
+		if (!length(t) || substr(t, 0, 1) === '#' || substr(t, 0, 1) === ';') continue;
+		const parts = split(t, /[ \t]+/);
+		const dir = lc(parts[0]);
+		const args = trim(substr(t, length(parts[0])));
+		if (dir === 'remote') {
+			if (parts[1] && !r.host) r.host = parts[1];
+			if (parts[2] && !r.port) r.port = parts[2];
+			if (parts[3] && !r.proto) r.proto = match(lc(parts[3]), /^tcp/) ? 'tcp' : (match(lc(parts[3]), /^udp/) ? 'udp' : null);
+		} else if (dir === 'proto') {
+			const p = lc(parts[1] || '');
+			if (match(p, /^tcp/)) r.proto = 'tcp'; else if (match(p, /^udp/)) r.proto = 'udp';
+		} else if (dir === 'port') {
+			if (!r.port && parts[1]) r.port = parts[1];
+		} else if (dir === 'cipher') r.cipher = args;
+		else if (dir === 'data-ciphers') {
+			r.data_ciphers = filter(map(split(args, ':'), (x) => trim(x)), (x) => length(x));
+			if (!r.cipher && length(r.data_ciphers)) r.cipher = r.data_ciphers[0];
+		} else if (dir === 'remote-cert-tls') r.remote_cert_tls = lc(parts[1] || '');
+		else if (dir === 'auth') r.auth = args;
+		else if (dir === 'comp-lzo') r.comp_lzo = length(args) ? args : 'yes';
+		else if (dir === 'dev' || dir === 'dev-type') {
+			const d = lc(args);
+			if (match(d, /^tun/)) r.dev = 'tun'; else if (match(d, /^tap/)) r.dev = 'tap';
+		} else if (dir === 'key-direction') r.key_direction = args;
+		else if (dir === 'auth-user-pass') r.auth_user_pass = true;
+		else if (dir === 'tun-mtu' || dir === 'link-mtu') { if (!r.mtu && parts[1]) r.mtu = parts[1]; }
+		else if (dir === 'ping') r.ping = parts[1];
+		else if (dir === 'ping-restart') r.ping_restart = parts[1];
+		else if (dir === 'keepalive') { if (parts[1]) r.ping = parts[1]; if (parts[2]) r.ping_restart = parts[2]; }
+	}
+	return r;
+}
+
+function num(v) {
+	const n = +v;
+	return (type(n) in [ 'int', 'double' ] && n == n) ? n : 0;
+}
+
+/* 只保留 TCP、带 CA、非 tap、无需账号密码的配置，解析后立即丢掉 base64 原文 */
+function take_server(pool, s, b64) {
+	if (!length(b64)) return;
+	let raw = null;
+	try { raw = b64dec(replace(b64, /[^A-Za-z0-9+\/=]/g, '')); } catch (e) { raw = null; }
+	if (!raw) return;
+	const p = parse_ovpn(raw);
+	if (p.proto !== 'tcp' || p.dev === 'tap' || p.auth_user_pass) return;
+	if (!p.ca || index(p.ca, 'BEGIN CERTIFICATE') < 0) return;
+	p.host = replace(p.host || s.ip || '', /[^A-Za-z0-9._:\-]/g, '');
+	if (!length(p.host)) return;
+	const q = (type(s.quality) === 'object') ? s.quality : null;
+	push(pool, {
+		idx: length(pool),
+		ip: '' + (s.ip || ''), cc: uc('' + (s.countryShort || '')), country: '' + (s.countryLong || ''),
+		score: num(s.score), ping: num(s.ping), speed: num(s.speed), sessions: (s.numSessions == null || s.numSessions === '') ? 999 : num(s.numSessions),
+		uptime: num(s.uptime),
+		q: q ? { proxy: !!q.proxy, hosting: !!q.hosting, clean: (q.clean == null || q.clean === '') ? null : num(q.clean), risk: (q.risk == null || q.risk === '') ? null : num(q.risk) } : null,
+		p: p
+	});
+}
+
+function load_vg_json(path, pool) {
+	const j = readjson(path);
+	const list = (type(j) === 'array') ? j : ((type(j) === 'object' && type(j.servers) === 'array' && !j.error) ? j.servers : null);
+	if (!list) return false;
+	for (let s in list)
+		if (type(s) === 'object') take_server(pool, s, s.configDataBase64);
+	return true;
+}
+
+/* vpngate.net 官方 CSV：#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions,Uptime,…,OpenVPN_ConfigData_Base64 */
+function load_vg_csv(path, pool) {
+	const fd = fs.open(path, 'r');
+	if (!fd) return false;
+	let got = false, line;
+	while ((line = fd.read('line')) != null && length(line)) {
+		line = trim(line);
+		if (!length(line) || substr(line, 0, 1) === '*' || substr(line, 0, 1) === '#') continue;
+		const f = split(line, ',');
+		if (length(f) < 15) continue;
+		take_server(pool, {
+			ip: f[1], score: f[2], ping: f[3], speed: f[4], countryLong: f[5], countryShort: f[6],
+			numSessions: f[7], uptime: f[8]
+		}, f[length(f) - 1]);
+		got = true;
+	}
+	fd.close();
+	return got;
+}
+
+function clean_v(x, fb) {
+	return (x.q && x.q.clean !== null) ? x.q.clean : fb;
+}
+function is_mail(x) {
+	return MAIL_PORTS['' + (x.p.port || '')] ? 1 : 0;
+}
+function sort_nodes(list, mode, fb) {
+	const ping_v = (x) => x.ping > 0 ? x.ping : 99999;
+	const keys = {
+		speed: [ (a, b) => b.speed - a.speed, (a, b) => is_mail(a) - is_mail(b), (a, b) => clean_v(b, fb) - clean_v(a, fb), (a, b) => a.sessions - b.sessions, (a, b) => ping_v(a) - ping_v(b), (a, b) => b.score - a.score ],
+		ping: [ (a, b) => ping_v(a) - ping_v(b), (a, b) => is_mail(a) - is_mail(b), (a, b) => clean_v(b, fb) - clean_v(a, fb), (a, b) => a.sessions - b.sessions, (a, b) => b.speed - a.speed, (a, b) => b.score - a.score ],
+		score: [ (a, b) => b.score - a.score, (a, b) => is_mail(a) - is_mail(b), (a, b) => clean_v(b, fb) - clean_v(a, fb), (a, b) => a.sessions - b.sessions, (a, b) => ping_v(a) - ping_v(b), (a, b) => b.speed - a.speed ],
+		clean: [ (a, b) => clean_v(b, fb) - clean_v(a, fb), (a, b) => is_mail(a) - is_mail(b), (a, b) => a.sessions - b.sessions, (a, b) => b.speed - a.speed, (a, b) => ping_v(a) - ping_v(b), (a, b) => b.score - a.score ]
+	}[mode] || [];
+	return sort([ ...list ], (a, b) => {
+		for (let f in keys) {
+			const d = f(a, b);
+			if (d) return d < 0 ? -1 : 1;
+		}
+		return 0;
+	});
+}
+
+function select_nodes(pool) {
+	let out = [], seen_ip = {}, seen_ep = {};
+	const strict = (s) => {
+		if (!CLEAN) return true;
+		return !!(s.q && !s.q.proxy && !s.q.hosting && s.q.clean !== null && s.q.clean >= 50);
+	};
+	const append = (target, list, limit) => {
+		for (let s in list) {
+			if (length(target) >= limit) break;
+			const ep = s.p.host + ':' + (s.p.port || '1194');
+			if ((length(s.ip) && seen_ip[s.ip]) || seen_ep[ep]) continue;
+			if (length(s.ip)) seen_ip[s.ip] = 1;
+			seen_ep[ep] = 1;
+			push(target, s);
+		}
+	};
+	const fill = (target, limit, in_cc, has_cc) => {
+		append(target, sort_nodes(filter(pool, (s) => in_cc(s) && strict(s) && s.sessions <= 50 && s.uptime >= 1800000 &&
+			s.speed >= (MIN_SPEED > 10 ? MIN_SPEED : 10) * 1000000 && s.ping > 0 && s.ping <= 150), SORT, -1), limit);
+		if (length(target) < limit)
+			append(target, sort_nodes(filter(pool, (s) => in_cc(s) && strict(s) && s.sessions <= 80 &&
+				(MIN_SPEED <= 0 || s.speed >= MIN_SPEED * 1000000)), SORT, -1), limit);
+		if (has_cc && length(target) < limit)
+			append(target, sort_nodes(filter(pool, (s) => in_cc(s) && !(s.q && s.q.clean !== null && s.q.clean < 30)), SORT, 40), limit);
+	};
+	if (length(CC_LIST) > 1) {
+		const per = int((N + length(CC_LIST) - 1) / length(CC_LIST)) || 1;
+		let lists = [];
+		for (let c in CC_LIST) {
+			let l = [];
+			fill(l, per, (s) => s.cc === c, true);
+			push(lists, l);
+		}
+		/* 按国家轮流取：JP, KR, JP, KR … */
+		for (let k = 0; k < per && length(out) < N; k++)
+			for (let l in lists)
+				if (k < length(l) && length(out) < N) push(out, l[k]);
+	} else {
+		const ccs = {};
+		for (let c in CC_LIST) ccs[c] = 1;
+		fill(out, N, (s) => !length(CC_LIST) || ccs[s.cc], length(CC_LIST) > 0);
+	}
+	/* 所选国家凑不够时，用全球纯净节点、再用任意 TCP 节点补位（与 fusion worker 相同） */
+	if (length(out) < N)
+		append(out, sort_nodes(filter(pool, (s) => !!(s.q && !s.q.proxy && !s.q.hosting && s.q.clean !== null && s.q.clean >= 50)), 'clean', -1), N);
+	if (length(out) < N)
+		append(out, sort_nodes(pool, 'clean', 50), N);
+	return out;
+}
+
+/* 榜单模式：和 boat 网页一样，按单一指标排序（同分保持列表原顺序），只按国家/纯净开关过滤；
+ * OpenVPN UDP 节点没法套 CF 前置（前置只转 TCP），在 take_server 里已经去掉 */
+function rank_list(pool, key) {
+	const ccs = {};
+	for (let c in CC_LIST) ccs[c] = 1;
+	let l = filter(pool, (s) => (!length(CC_LIST) || ccs[s.cc]) &&
+		(!CLEAN || !!(s.q && !s.q.proxy && !s.q.hosting && s.q.clean !== null && s.q.clean >= 50)));
+	const v = (x) => (key === 'clean') ? clean_v(x, 0) : ((key === 'ping') ? (x.ping > 0 ? -x.ping : -99999) : x[key]);
+	l = sort(l, (a, b) => (v(b) - v(a)) || (a.idx - b.idx));
+	let out = [], seen_ip = {}, seen_ep = {};
+	for (let x in l) {
+		if (length(out) >= N) break;
+		const ep = x.p.host + ':' + (x.p.port || '1194');
+		if ((length(x.ip) && seen_ip[x.ip]) || seen_ep[ep]) continue;
+		if (length(x.ip)) seen_ip[x.ip] = 1;
+		seen_ep[ep] = 1;
+		push(out, x);
+	}
+	return out;
+}
+
+function pem_lines(v) {
+	if (!v) return [];
+	return filter(map(split(v, /\r\n|\r|\n/), (l) => replace(trim(l), /[[:cntrl:]]/g, '')), (l) => length(l));
+}
+function flag(cc) {
+	if (!match(cc || '', /^[A-Z][A-Z]$/)) return '🌐';
+	return chr(0xF0, 0x9F, 0x87, 0xA6 + ord(cc, 0) - 65) + chr(0xF0, 0x9F, 0x87, 0xA6 + ord(cc, 1) - 65);
+}
+
+function build_endpoint(s, ranks) {
+	const p = s.p;
+	const port = int(match('' + (p.port || ''), /[0-9]+/)?.[0] || 0);
+	if (port < 1 || port > 65535) return null;
+	const ca = pem_lines(p.ca);
+	if (!length(ca)) return null;
+	const fallback = substr(trim(p.cipher || ''), 0, 40) || 'AES-128-CBC';
+	let ciphers = [], seen = {};
+	for (let c in [ ...(p.data_ciphers || []), fallback, 'AES-256-GCM', 'AES-128-GCM', 'CHACHA20-POLY1305', 'AES-128-CBC' ]) {
+		c = substr(trim(c), 0, 40);
+		if (length(c) && !seen[c]) { seen[c] = 1; push(ciphers, c); }
+	}
+	let tls = { certificate: ca, certificate_profile: 'legacy', remote_certificate_tls: (p.remote_cert_tls === 'server') ? 'server' : 'none' };
+	const cert = pem_lines(p.cert), key = pem_lines(p.key), tc = pem_lines(p.tls_crypt), ta = pem_lines(p.tls_auth);
+	if (length(cert)) tls.client_certificate = cert;
+	if (length(key)) tls.client_key = key;
+	if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
+	else if (length(ta)) {
+		tls.control_wrap = { type: 'tls_auth', key: ta };
+		const kd = lc(trim(p.key_direction || ''));
+		if (kd === '0' || kd === 'server') tls.control_wrap.direction = 'server';
+		else if (kd === '1' || kd === 'client') tls.control_wrap.direction = 'client';
+	}
+	const cs = clean_v(s, null);
+	const place = COUNTRY_CN[s.cc] || s.country || s.cc || '未知';
+	const kind = (cs !== null && cs >= 50 && s.q && !s.q.proxy && !s.q.hosting) ? '纯净住宅' : 'VPNGate';
+	const ctag = (cs === null) ? '纯净未知' : sprintf('纯净%d', int(cs));
+	const name = uniq_tag(length(ranks) ?
+		sprintf('%s %s %s-%s [%s]', join(' ', ranks), flag(s.cc), place, kind, ctag) :
+		sprintf('%s %s-%s [%s]', flag(s.cc), place, kind, ctag));
+	let ep = {
+		type: 'openvpn-client', tag: name, mode: 'tls', network: 'tcp',
+		server: p.host, server_port: port, detour: GROUP_CF,
+		on_demand: true, block_ipv6: true, auth_retry: 'nointeract',
+		data_ciphers: ciphers, data_ciphers_fallback: fallback,
+		auth: substr(trim(p.auth || ''), 0, 24) || 'SHA1',
+		tls: tls
+	};
+	if (p.comp_lzo) {
+		const c = lc(substr(trim(p.comp_lzo), 0, 16));
+		ep.compression_lzo = (c in [ 'none', 'no', 'yes', 'adaptive', 'asym', 'disabled', 'off' ]) ? c : 'yes';
+	}
+	const mtu = int(p.mtu || 0), ping = int(p.ping || 0), pr = int(p.ping_restart || 0);
+	if (mtu >= 576 && mtu <= 9000) ep.mtu = mtu;
+	if (ping > 0 && ping <= 3600) ep.ping_interval = ping + 's';
+	if (pr > 0 && pr <= 86400) ep.ping_restart = pr + 's';
+	return ep;
+}
+
+/* ---------- HP_CHAIN_Q：VPNGate 纯净度（本机用 ip-api.com 批量画像，算法与 boat 一致；结果缓存 6 小时） ---------- */
+const Q_TTL = 6 * 3600;
+const HOST_KW = [ 'vpn', 'proxy', 'softether', 'hosting', 'datacenter', 'data center', 'data-center', 'cloud', 'vps', 'colocation', 'm247', 'digitalocean', 'ovh', 'hetzner', 'choopa', 'vultr', 'linode', 'amazon', 'aws', 'google', 'microsoft', 'azure', 'oracle', 'alibaba', 'tencent', 'quadranet', 'reliablesite', 'psychz', 'netcup', 'contabo', 'leaseweb', 'nforce', 'server' ];
+function assess_quality(r) {
+	if (type(r) !== 'object') return null;
+	const proxy = (r.proxy === true), hosting = (r.hosting === true), mobile = (r.mobile === true);
+	const kind = lc('' + (r.type || ''));
+	let parts = [];
+	for (let f in [ r.isp, r.org, r['as'], r.asname, r.type ])
+		if (type(f) === 'string' && length(f)) push(parts, f);
+	const txt = lc(join(' ', parts));
+	let risk = 0;
+	if (proxy) risk += 45;
+	if (hosting) risk += 25;
+	if (kind === 'business') risk += 6;
+	for (let k in HOST_KW)
+		if (index(txt, k) >= 0) { risk += 15; break; }
+	if (mobile) risk = (risk > 20) ? risk - 20 : 0;
+	if (kind === 'isp' && !proxy && !hosting && risk > 10) risk = 10;
+	if (risk > 100) risk = 100;
+	return { proxy: proxy, hosting: hosting, risk: risk, clean: 100 - risk };
+}
+function post_json(url, bodyfile, out, maxt) {
+	const px = (FETCH !== 'direct'), dr = (FETCH !== 'proxy');
+	let tries = [];
+	if (HAS_CURL) {
+		const base = `curl -fsS --connect-timeout 8 --max-time ${maxt} -H 'Content-Type: application/json' --data-binary @${sq(bodyfile)} -o ${sq(out)}`;
+		if (px) push(tries, [ 'proxy', `${base} -x ${sq('socks5h://127.0.0.1:' + MIXED)} ${sq(url)}` ]);
+		if (dr) push(tries, [ 'direct', `${base} ${sq(url)}` ]);
+	} else {
+		const base = `/usr/bin/wget -q -O ${sq(out)} --timeout=${maxt} --tries=1 --header='Content-Type: application/json' --post-file=${sq(bodyfile)}`;
+		if (px) push(tries, [ 'proxy', `http_proxy=${sq('http://127.0.0.1:' + MIXED)} ${base} ${sq(url)}` ]);
+		if (dr) push(tries, [ 'direct', `${base} ${sq(url)}` ]);
+	}
+	for (let t in tries) {
+		fs.unlink(out);
+		const rc = system(t[1] + ' 2>/dev/null');
+		const st = fs.stat(out);
+		if (rc === 0 && st && st.size > 0) return t[0];
+	}
+	fs.unlink(out);
+	return null;
+}
+function enrich_quality(pool) {
+	let cache = readjson(CACHE_DIR + '/quality.json');
+	if (type(cache) !== 'object' || type(cache.map) !== 'object') cache = { map: {} };
+	const now = time();
+	let need = [], seen = {};
+	for (let x in pool) {
+		const c = cache.map[x.ip];
+		if (c && type(c) === 'object' && (now - (c.t || 0)) < Q_TTL) continue;
+		if (length(x.ip) && !seen[x.ip]) { seen[x.ip] = 1; push(need, x.ip); }
+	}
+	let got = 0;
+	for (let i = 0; i < length(need); i += 100) {
+		const chunk = slice(need, i, i + 100);
+		fs.writefile(TMP_DIR + '/q.body', sprintf('%J', map(chunk, (ip) => ({ query: ip }))));
+		if (post_json('http://ip-api.com/batch?fields=query,isp,org,as,asname,type,mobile,proxy,hosting', TMP_DIR + '/q.body', TMP_DIR + '/q.out', 25)) {
+			const rows = readjson(TMP_DIR + '/q.out');
+			if (type(rows) === 'array') {
+				for (let r in rows) {
+					if (type(r) !== 'object' || !length(r.query)) continue;
+					const q = assess_quality(r);
+					if (q) { cache.map[r.query] = { t: now, q: q }; got++; }
+				}
+			}
+		}
+		if (i + 100 < length(need)) system('sleep 5');
+	}
+	fs.unlink(TMP_DIR + '/q.body');
+	fs.unlink(TMP_DIR + '/q.out');
+	for (let k in keys(cache.map))
+		if ((now - (cache.map[k].t || 0)) > 86400) delete cache.map[k];
+	let have = 0;
+	for (let x in pool) {
+		const c = cache.map[x.ip];
+		if (c && type(c.q) === 'object') { x.q = c.q; have++; }
+	}
+	save_cache('quality.json', cache);
+	log(sprintf('纯净度画像：新查询 %d 个 IP，成功 %d 个，池内 %d / %d 个有画像', length(need), got, have, length(pool)));
+}
+
+let endpoints = [];
+{
+	let pool = [], src = null;
+	const tmp = TMP_DIR + '/vg.dat';
+	if (length(VG_BASE) && fetch_to(VG_BASE + '/api/servers', UA_BROWSER, tmp, 45) && load_vg_json(tmp, pool) && length(pool))
+		src = 'worker';
+	if (!src) {
+		pool = [];
+		if (fetch_to(VG_CSV, UA_BROWSER, tmp, 60) && load_vg_csv(tmp, pool) && length(pool))
+			src = 'vpngate.net';
+	}
+	fs.unlink(tmp);
+	if (src) {
+		let noq = 0;
+		for (let x in pool) if (!x.q) noq++;
+		if (noq) enrich_quality(pool);
+		log(sprintf('VPNGate 列表来自 %s：可用 TCP 配置 %d 个', src, length(pool)));
+		if (SMART) {
+			for (let s in select_nodes(pool)) {
+				const ep = build_endpoint(s, null);
+				if (ep) push(endpoints, ep);
+			}
+		} else {
+			/* 两份（或多份）榜单合并：同一台服务器只建一个端点，名字里列出它在各榜的名次 */
+			const icon = { clean: '🧼', speed: '⚡', ping: '📶', score: '🏆' };
+			let order = [], ranks = {};
+			for (let k in LISTS) {
+				let r = 1;
+				for (let x in rank_list(pool, k)) {
+					if (!ranks[x.idx]) { ranks[x.idx] = []; push(order, x); }
+					push(ranks[x.idx], sprintf('%s%s#%d', icon[k], RANK_KEYS[k], r++));
+				}
+			}
+			for (let x in order) {
+				const ep = build_endpoint(x, ranks[x.idx]);
+				if (ep) push(endpoints, ep);
+			}
+			log(sprintf('榜单 %s：每份前 %d 名，合并去重后 %d 个落地', join('+', LISTS), N, length(endpoints)));
+		}
+		pool = null;
+		if (length(endpoints)) save_cache('vg.json', { key: sprintf('%J', [ LISTS, CC_LIST, N, CLEAN, MIN_SPEED, SORT ]), list: endpoints });
+	}
+	if (!length(endpoints)) {
+		const c = readjson(CACHE_DIR + '/vg.json');
+		if (type(c) === 'object' && length(c.list)) {
+			endpoints = c.list;
+			for (let e in endpoints) used[e.tag] = 1;
+			log(sprintf('VPNGate 列表下载失败，沿用上次的 %d 个落地节点', length(endpoints)));
+		} else
+			log('VPNGate 列表下载失败，且没有缓存（vpngate.net 在国内要走代理：请确认 HomeProxy 正在运行、主节点可用，再点更新）');
+	}
+}
+
+if (!length(endpoints) && !length(front_outbounds)) {
+	log('前置和落地全部失败，不输出订阅（HomeProxy 会保留现有节点）');
+	exit(1);
+}
+
+let ep_tags = map(endpoints, (e) => e.tag);
+let outbounds = [ ...front_outbounds ];
+if (length(front_tags))
+	push(outbounds, { type: 'urltest', tag: GROUP_CF, outbounds: front_tags, url: 'https://www.gstatic.com/generate_204', interval: '3m', tolerance: 80 });
+else
+	for (let e in endpoints) delete e.detour;
+if (length(ep_tags))
+	push(outbounds, { type: 'urltest', tag: GROUP_VG, outbounds: ep_tags, url: 'https://www.gstatic.com/generate_204', interval: '5m', tolerance: 150 });
+push(outbounds, { type: 'selector', tag: 'PROXY', outbounds: filter([ length(ep_tags) ? GROUP_VG : null, length(front_tags) ? GROUP_CF : null ], (x) => x) });
+push(outbounds, { type: 'direct', tag: 'direct' });
+
+const s = sprintf('%J', { outbounds: outbounds, endpoints: endpoints });
+fs.writefile(OUT + '.tmp', s);
+fs.rename(OUT + '.tmp', OUT);
+log(sprintf('已生成：前置 %d 个，落地 %d 个 → %s', length(front_tags), length(ep_tags), OUT));
+exit(0);
+__HP_CHAIN_SUB__
+  cat > "$WORK/chain-local-helper.txt" <<'__HP_CHAIN_LOCAL__'
+/* HP_CHAIN_LOCAL start: 订阅地址 http://127.0.0.1/hp-chain?... 不走网络，由路由器本地生成双跳订阅 */
+function hp_chain_is_local(url) {
+	return match(url || '', /^https?:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?\/hp-chain\/?(\?.*)?$/) ? true : false;
+}
+
+function hp_chain_local(url) {
+	const m = match(url, /^https?:\/\/[^\/]+\/hp-chain\/?(\?(.*))?$/);
+	const query = (m && m[2]) ? m[2] : '';
+	const out = `${RUN_DIR}/hp-chain-${md5(url)}.json`;
+	log('Building local chain subscription (CF front + VPNGate OpenVPN) on this router...');
+	const r = executeCommand(`ucode -S ${shellQuote(HP_DIR + '/scripts/hp_chain_sub.uc')} ${shellQuote(query)} ${shellQuote(out)}`);
+	for (let line in split(trim((r && r.stderr) || ''), '\n'))
+		if (length(trim(line))) log(trim(line));
+	if (!r || r.exitcode !== 0) {
+		system(`rm -f ${shellQuote(out)}`);
+		return { content: null, error: sprintf('local chain generator failed (exit %s)', r ? r.exitcode : '?') };
+	}
+	const fd = open(out, 'r');
+	if (!fd)
+		return { content: null, error: 'local chain output missing' };
+	const content = trim(fd.read('all') || '');
+	fd.close();
+	system(`rm -f ${shellQuote(out)}`);
+	return length(content) ? { content, error: null } : { content: null, error: 'local chain output empty' };
+}
+/* HP_CHAIN_LOCAL end */
+__HP_CHAIN_LOCAL__
+  printf '\tif (hp_chain_is_local(url)) return hp_chain_local(url);\n' > "$WORK/chain-local-dispatch.txt"
+  if grep -Fq 'HP_CHAIN_LOCAL start' "$WORK/update_subscriptions.uc"; then
+    hp_sync_block "$WORK/update_subscriptions.uc" 'HP_CHAIN_LOCAL start' 'HP_CHAIN_LOCAL end' "$WORK/chain-local-helper.txt" || fail '本地双跳订阅：旧版代码块升级失败'
+  else
+    insert_before_file "$WORK/update_subscriptions.uc" 'function fetch_subscription(url, ua) {' "$WORK/chain-local-helper.txt" || fail '本地双跳订阅：插入锚点不匹配'
+  fi
+  if ! grep -Fq 'if (hp_chain_is_local(url)) return hp_chain_local(url);' "$WORK/update_subscriptions.uc"; then
+    insert_after_file "$WORK/update_subscriptions.uc" 'function fetch_subscription(url, ua) {' "$WORK/chain-local-dispatch.txt" || fail '本地双跳订阅：分派入口插入失败'
+  fi
+  grep -Fq 'HP_CHAIN_LOCAL end' "$WORK/update_subscriptions.uc" || fail '本地双跳订阅：更新器校验失败'
+  grep -Fq 'HP_CHAIN_SUB_V1' "$WORK/hp_chain_sub.uc" || fail '本地双跳订阅：生成脚本写入失败'
+  if command -v ucode >/dev/null 2>&1; then
+    ucode -c -o "$WORK/hp_chain_sub.ucb" "$WORK/hp_chain_sub.uc" >"$WORK/hp-chain-preflight.log" 2>&1 || { cat "$WORK/hp-chain-preflight.log" >&2; fail '本地双跳订阅：生成脚本 ucode 编译预检失败'; }
+    rm -f "$WORK/hp_chain_sub.ucb" "$WORK/hp-chain-preflight.log"
+  fi
+
   # Sanity checks on staged files before the main installer commits them.
   grep -Fq 'export function wGETResult(' "$WORK/homeproxy.uc" || fail 'wGETResult 未进入 homeproxy.uc'
   grep -Fq 'function fetch_subscription(url, ua)' "$WORK/update_subscriptions.uc" || fail '直连重试/代理回退函数未进入更新器'
@@ -5694,9 +7176,51 @@ hp_clash_api_repair() {
   rm -rf "$WORK"
 }
 
+# HP_SESSION_REGRANT：路由器开了“永久在线”（rpcd 会话保存在闪存、重启后恢复），会话里的权限是登录那一刻定下的。
+# 之后新加的 exec 白名单（网络检测脚本、订阅更新脚本）不会进旧会话 → 页面 fs.exec 被拒、显示“读取状态失败”。
+# 这里把 HomeProxy 相关 ACL 里的 file 权限补进 root 的现有会话（ubus session grant，内存里生效，rpcd 停止时随会话一起保存）。
+hp_session_regrant() {
+  [ -z "${HPL_ROOT:-}" ] || return 0
+  command -v ubus >/dev/null 2>&1 && command -v ucode >/dev/null 2>&1 || return 0
+  set -- /usr/share/rpcd/acl.d/luci-app-homeproxy*.json
+  [ -e "$1" ] || return 0
+  rg_uc="/tmp/hp-regrant.$$.uc"
+  cat > "$rg_uc" <<'__HP_REGRANT_UC__'
+import { readfile } from 'fs';
+let o = [], seen = {};
+for (let f in ARGV) {
+	let j = null;
+	try { j = json(readfile(f) || '{}'); } catch (e) { j = null; }
+	if (type(j) !== 'object') continue;
+	for (let g in j) for (let m in [ 'read', 'write' ]) {
+		const fl = (type(j[g]) === 'object' && type(j[g][m]) === 'object') ? j[g][m].file : null;
+		if (type(fl) !== 'object') continue;
+		for (let p in fl) for (let fn in (type(fl[p]) === 'array' ? fl[p] : [])) {
+			if (seen[p + '\t' + fn]) continue;
+			seen[p + '\t' + fn] = true;
+			push(o, [ p, fn ]);
+		}
+	}
+}
+print(sprintf('%J', o));
+__HP_REGRANT_UC__
+  rg_objs=$(ucode "$rg_uc" "$@" 2>/dev/null) || rg_objs=''
+  rm -f "$rg_uc"
+  case "$rg_objs" in ''|'[ ]'|'[]') return 0 ;; esac
+  ubus -t 10 wait_for session >/dev/null 2>&1 || return 0
+  rg_n=0
+  for rg_sid in $(ubus call session list 2>/dev/null | sed -n 's/.*"ubus_rpc_session": *"\([0-9a-f]\{32\}\)".*/\1/p'); do
+    rg_u=$(ubus call session get "{\"ubus_rpc_session\":\"$rg_sid\",\"keys\":[\"username\"]}" 2>/dev/null | sed -n 's/.*"username": *"\([^"]*\)".*/\1/p')
+    [ "$rg_u" = root ] || continue
+    ubus call session grant "{\"ubus_rpc_session\":\"$rg_sid\",\"scope\":\"file\",\"objects\":$rg_objs}" >/dev/null 2>&1 && rg_n=$((rg_n + 1))
+  done
+  [ "$rg_n" -gt 0 ] && say "已把 HomeProxy 的脚本执行权限补进 $rg_n 个已登录会话（不用重新登录）"
+  return 0
+}
+
 install() {
-  # HP_NETQ_PREREQUISITES: fail before touching installed files.
-  for bin in curl timeout ucode; do command -v "$bin" >/dev/null 2>&1 || fail "网络检测依赖缺失：$bin"; done
+  # HP_NETQ_PREREQUISITES: fail before touching installed files on live router.
+  if [ -z "${HPL_ROOT:-}" ]; then for bin in curl timeout ucode; do command -v "$bin" >/dev/null 2>&1 || fail "网络检测依赖缺失：$bin"; done; fi
   for f in client.js node.js server.js status.js; do [ -s "$VIEW/$f" ] || fail "找不到 $VIEW/$f"; done
   [ -s "$HP_SCRIPT/generate_client.uc" ] || fail "找不到 $HP_SCRIPT/generate_client.uc"
   [ -s "$HP_SCRIPT/update_subscriptions.uc" ] || fail "找不到 $HP_SCRIPT/update_subscriptions.uc"
@@ -5741,6 +7265,12 @@ install() {
     fi
   done
 
+  # HP_OVPN_AUTO_V1：分流规则「节点」下拉框加「OpenVPN 自动测速组」（生成配置时自动收集全部 OpenVPN 节点）
+  if ! grep -Fq "so.value('hp-ovpn-auto'" "$WORK/client.js"; then
+    # 构建出来的 client.js 是压缩过的（逗号后没有空格），锚点按正则匹配
+    insert_after_regex "$WORK/client.js" "so[.]value[(]'balancer',[[:space:]]*_[(]'Separate Balancer'[)][)];" "so.value('hp-ovpn-auto', 'OpenVPN 自动测速组（订阅自动同步）');" || fail 'client.js 的分流节点下拉锚点不匹配（OpenVPN 自动测速组）'
+  fi
+
   # Client page: add one self-contained dual-pane URLTest pool UI.
   if ! grep -Fq 'HP ipv4-only domain list UI' "$WORK/client.js"; then
     insert_before_file "$WORK/client.js" "s.tab('tailscale'," "$WORK/ipv4-domain-ui-insert.txt" || fail 'client.js 的双栈/仅 IPv4 域名列表插入点不匹配'
@@ -5748,6 +7278,9 @@ install() {
 
   if ! grep -Fq "'require homeproxy-urltest-selector as hpUrltestSelector';" "$WORK/client.js"; then
     replace_once "$WORK/client.js" "'require homeproxy as hp';" "'require homeproxy as hp';'require homeproxy-urltest-selector as hpUrltestSelector';" || fail 'client.js 的模块依赖锚点不匹配'
+  fi
+  if ! grep -Fq 'hpUrltestSelector.fixNodeLabels(proxy_nodes' "$WORK/client.js"; then
+    insert_before_regex "$WORK/client.js" "m[[:space:]]*=[[:space:]]*new[[:space:]]+form[.]Map[(]" 'void hpUrltestSelector.fixNodeLabels(proxy_nodes, data[0]), ' || fail 'client.js 的 form.Map 锚点不匹配（节点真实协议显示）'
   fi
   if ! grep -Fq 'hpUrltestSelector.attach(node, data[0], m, proxy_nodes, hp.calcStringMD5)' "$WORK/client.js"; then
     insert_after_regex "$WORK/client.js" "return m\.render\(\)\.then\([^{}]*=>[[:space:]]*\{" ' hpUrltestSelector.attach(node, data[0], m, proxy_nodes, hp.calcStringMD5);' || fail 'client.js 的 render 箭头回调锚点不匹配'
@@ -5812,8 +7345,12 @@ install() {
   if ! grep -Fq 'HP ipv4-only route sets' "$WORK/generate_client.uc"; then
     insert_before_file "$WORK/generate_client.uc" '/* Application based routing rules */' "$WORK/ipv4-domain-rulesets-insert.txt" || fail '生成器 IPv4-only route-set 插入失败'
   fi
-  if ! grep -Fq 'HP ipv4-only route rules' "$WORK/generate_client.uc"; then
+  hp_ipv4_route_migrate "$WORK/generate_client.uc" || fail '生成器旧版 IPv4-only 路由规则迁移失败'
+  if ! grep -Fq 'HP ipv4-only route rules v2' "$WORK/generate_client.uc"; then
     insert_after_file "$WORK/generate_client.uc" '/* Routing rules */' "$WORK/ipv4-domain-route-insert.txt" || fail '生成器 IPv4-only 路由规则插入失败'
+  fi
+  if ! grep -Fq 'HP ipv4-only proxy route' "$WORK/generate_client.uc"; then
+    insert_before_after_mark "$WORK/generate_client.uc" '/* Application based routing rules */' "if (routing_mode === 'bypass_mainland_china') {" "$WORK/ipv4-domain-proxy-route-insert.txt" || fail '生成器 IPv4-only 代理规则（分流规则之后）插入失败'
   fi
 
   if grep -Fq "const main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));" "$WORK/generate_client.uc"; then
@@ -5885,6 +7422,7 @@ install() {
   grep -Fq "'require homeproxy-theme';" "$WORK/status.js" || fail 'status.js 主题依赖校验失败'
   grep -Fq "'require homeproxy-fastdeps';" "$WORK/node.js" || fail 'node.js 加速模块校验失败'
   grep -Fq 'hpUrltestSelector.attach(node, data[0], m, proxy_nodes, hp.calcStringMD5)' "$WORK/client.js" || fail 'client.js 校验失败'
+  grep -Fq 'hpUrltestSelector.fixNodeLabels(proxy_nodes' "$WORK/client.js" || fail 'client.js 真实协议显示未接入'
   grep -Fq 'hpNodeExtras.addSubscriptionControls(s, subinfo);' "$WORK/node.js" || fail 'node.js 订阅控件校验失败'
   grep -Fq 'hpNodeExtras.attach(root, data[0], m);' "$WORK/node.js" || fail 'node.js 批量节点控件校验失败'
   grep -Fq 'hpNodeExtras.installLinkImport(' "$WORK/node.js" || fail 'node.js 导入分享链接接管校验失败'
@@ -5994,6 +7532,12 @@ __HP_CORE_VERSION_CACHED__
   chmod 0755 "$HP_SCRIPT"/update_subscription_one.sh "$HP_SCRIPT"/start_subscription_update.sh \
     "$HP_SCRIPT"/subscription_update_status.sh "$HP_SCRIPT"/update_subscription_schedule.sh
   chmod 0755 "$HP_SCRIPT/subscription_update_worker.sh"
+  cp "$WORK/hp_chain_sub.uc" "$HP_SCRIPT/hp_chain_sub.uc"
+  chmod 0755 "$HP_SCRIPT/hp_chain_sub.uc"
+  # 本地双跳订阅的设置节（只建空节，不覆盖已有前置订阅）
+  if ! uci -q get homeproxy.hp_chain >/dev/null 2>&1; then
+    uci -q set homeproxy.hp_chain=hp_chain && uci -q commit homeproxy || true
+  fi
   patch_exec_acl
   hp_netq_install
 
@@ -6018,16 +7562,26 @@ start() {
   [ -s /etc/homeproxy/.core-version.cache ] || { [ -x "$S/core_version_cached.sh" ] && ( sleep 180; "$S/core_version_cached.sh" >/dev/null 2>&1 ) >/dev/null 2>&1 & }
   if [ -x "$S/hp-netq.sh" ] &&
      grep -Fq 'hpNetq.attach(node)' "$V/client.js" &&
+     grep -Fq 'hpUrltestSelector.fixNodeLabels(proxy_nodes' "$V/client.js" 2>/dev/null &&
+     grep -Fq 'HP_REAL_TYPE' /www/luci-static/custom-layer/homeproxy-urltest-selector.js 2>/dev/null &&
      grep -Fq "'require homeproxy-fastdeps';" "$V/node.js" 2>/dev/null &&
      grep -Fq 'HP_IMPORT_SUB_FIX_V2' /www/luci-static/custom-layer/homeproxy-node-extras.js 2>/dev/null &&
+     grep -Fq 'HP_COMMIT_LIGHT_V1' /www/luci-static/custom-layer/homeproxy-node-extras.js 2>/dev/null &&
+     grep -Fq 'HP_UCI_CHUNK_V1' /www/luci-static/custom-layer/homeproxy-node-extras.js 2>/dev/null &&
+     grep -Fq 'HP_REMOVE_NODES_V1' "$S/start_subscription_update.sh" 2>/dev/null &&
      grep -Fq 'core_version_cached.sh' /usr/share/rpcd/ucode/luci.homeproxy 2>/dev/null &&
      grep -Fq 'hpNodeExtras.attach' "$V/node.js" 2>/dev/null &&
      grep -Fq "'require homeproxy-theme';" "$V/client.js" 2>/dev/null &&
      grep -Fq 'HP_WORKER_V3' "$S/subscription_update_worker.sh" 2>/dev/null &&
      grep -Fq 'HP MASQUE helper start' "$S/generate_client.uc" 2>/dev/null &&
+     grep -Fq 'HP_CHAIN_DETOUR end' "$S/generate_client.uc" 2>/dev/null &&
+     grep -Fq 'const hp_chain_meta = {};' "$S/generate_client.uc" 2>/dev/null &&
+     grep -Fq 'HP_NETQ_PATH end' "$S/generate_client.uc" 2>/dev/null &&
+     grep -Fq 'HP ipv4-only proxy route' "$S/generate_client.uc" 2>/dev/null &&
      [ -e /www/luci-static/resources/homeproxy-fastdeps.js ] &&
      grep -Fql 'start_subscription_update.sh' /usr/share/rpcd/acl.d/*.json 2>/dev/null; then
     echo "界面层已就绪，跳过重装（不重启 rpcd）" >/tmp/homeproxy-ui-layer.boot.log
+    /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant >>/tmp/homeproxy-ui-layer.boot.log 2>&1 || true
     return 0
   fi
   /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh install >/tmp/homeproxy-ui-layer.boot.log 2>&1 || true
@@ -6127,7 +7681,7 @@ ui_fix() {
 
 off() {
   [ -d "$BACKUP" ] || fail '找不到 feature-original 备份目录，拒绝盲目回滚。'
-  rm -f /usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json "$RESOURCE/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js" "$HP_SCRIPT/hp-netq.sh" "$HP_SCRIPT/hp-netq-worker.sh" "$HP_SCRIPT/hp-netq.uc"
+  rm -f "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json" "$RESOURCE/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js" "$HP_SCRIPT/hp-netq.sh" "$HP_SCRIPT/hp-netq-worker.sh" "$HP_SCRIPT/hp-netq.uc"
   for pair in 'client.js:client.js' 'node.js:node.js' 'server.js:server.js' 'status.js:status.js'; do
     src=${pair%%:*}; dst=${pair#*:}; cp -p "$BACKUP/$src" "$VIEW/$dst"
   done
@@ -6156,7 +7710,8 @@ off() {
   rm -f "$UI_INIT" "$SCHED_INIT" "$RESOURCE/homeproxy-urltest-selector.js" "$RESOURCE/homeproxy-node-extras.js" "$RESOURCE/homeproxy-fastdeps.js" "$CUSTOM/homeproxy-fastdeps.js"
   rm -f "$HP_SCRIPT/update_subscription_one.sh" "$HP_SCRIPT/start_subscription_update.sh" \
 "$HP_SCRIPT/subscription_update_status.sh" "$HP_SCRIPT/update_subscription_schedule.sh" "$HP_SCRIPT/subscription_update_worker.sh"
-  rm -f "$CUSTOM/homeproxy-urltest-selector.js" "$CUSTOM/homeproxy-node-extras.js" "$PERSIST" "$HP_SCRIPT/hp_guard.sh" "$HP_SCRIPT/hp_tunnel_health.uc" "$HP_SCRIPT/hp_tunnel_scan.uc" "$HP_SCRIPT/hp_tunnel_scan.sh"
+  rm -f "$CUSTOM/homeproxy-urltest-selector.js" "$CUSTOM/homeproxy-node-extras.js" "$PERSIST" "$HP_SCRIPT/hp_guard.sh" "$HP_SCRIPT/hp_tunnel_health.uc" "$HP_SCRIPT/hp_tunnel_scan.uc" "$HP_SCRIPT/hp_tunnel_scan.sh" "$HP_SCRIPT/hp_chain_sub.uc"
+  rm -rf /var/run/homeproxy/hp-chain.d /var/run/homeproxy/hp-chain-*.json 2>/dev/null || true
   rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || true
   rm -rf /tmp/luci-modulecache 2>/dev/null || true
   # HP_CACHE_BUST：LuCI 给界面 JS 加的 ?v= 缓存键取自软件包数据库的修改时间；热修复不改软件包，
@@ -6210,109 +7765,68 @@ __HP_THEME_EMBEDDED_BLOCK__
 hp_netq_payloads() {
   cat > "$WORK/hp-netq.uc" <<'__HP_NETQ_NETQ_UC__'
 #!/usr/bin/ucode
-/* HomeProxy-only HTTPS measurements. Never called from CF IP selection. */
+/* HomeProxy real-time network quality:
+ *  - CN 4 sites + CN exit: strict Mainland direct DNS + direct WAN (never via proxy)
+ *  - Overseas 6 sites: curl HEAD via the local mixed inbound (same split rules as LAN devices);
+ *    the real group comes from Clash API /connections, failures are re-tested via /proxies/<group>/delay
+ *    matching each site's HomeProxy app_rule group (balancer / urltest / chain / main-out)
+ *  - Proxy exit IP: real-time trace via main proxy outbound */
 import {readfile,writefile,rename,unlink,stat,open,readlink,mkdir,popen} from 'fs';
+
 const TMP='/tmp/homeproxy-netq',RESULT=TMP+'/result.json';
-const CN=[['baidu','百度','https://www.baidu.com/',200],['qq','腾讯 QQ','https://www.qq.com/',200]];
-const FG=[['youtube','YouTube','https://www.youtube.com/generate_204',204],['github','GitHub','https://github.com/',200],['google','Google','https://www.gstatic.com/generate_204',204],['claude','Claude','https://claude.ai/',200],['cloudflare','Cloudflare','https://cp.cloudflare.com/generate_204',204]];
-const EXIT_URL='https://www.cloudflare.com/cdn-cgi/trace';
+const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+const CN=[
+ ['baidu','百度','https://www.baidu.com/',0,'www.baidu.com'],
+ ['qq','腾讯 QQ','https://im.qq.com/',0,'im.qq.com'],
+ ['taobao','淘宝','https://www.taobao.com/',0,'www.taobao.com'],
+ ['jd','京东','https://www.jd.com/',0,'www.jd.com']
+];
+const FG=[
+ ['google','Google','https://www.gstatic.com/generate_204'],
+ ['youtube','YouTube','https://www.youtube.com/generate_204'],
+ ['github','GitHub','https://github.com/robots.txt'],
+ ['chatgpt','ChatGPT','https://chatgpt.com/cdn-cgi/trace'],
+ ['claude','Claude','https://claude.ai/cdn-cgi/trace'],
+ ['cloudflare','Cloudflare','https://cp.cloudflare.com/generate_204']
+];
+const BUILTIN_NAMES={
+ youtube:'YouTube',
+ google:'Google',
+ github:'GitHub',
+ ai_noncn:'AI 服务',
+ cloudflare:'Cloudflare',
+ telegram:'Telegram',
+ twitter:'Twitter/X',
+ tiktok:'TikTok'
+};
+const CN_EXIT_URL='https://r.inews.qq.com/api/ip2city';
+const CN_EXIT_FALLBACK='https://4.ipw.cn/';
+/* 落地 IP 用非 Cloudflare 的回显（ipinfo，带 ASN/机构名）：CF Workers 类节点访问 Cloudflare 托管的网站时走的是 PROXYIP，
+ * 用 cloudflare trace 看到的是 PROXYIP 而不是普通网站看到的出口。ipinfo 拿不到（限流等）才退回 trace */
+const PROXY_EXIT_URL='https://ipinfo.io/json';
+const PROXY_EXIT_FALLBACK='https://www.cloudflare.com/cdn-cgi/trace';
+const DC_ORG=['cloudflare','google','amazon','aws','microsoft','azure','oracle','digitalocean','akamai','linode','vultr','choopa','ovh','hetzner','alibaba','aliyun','tencent','contabo','leaseweb','m247','datacamp','cdn77','g-core','gcore','hostinger','hostwinds','racknerd','bandwagon','it7 ','dmit','colocrossing','psychz','zenlayer','cogent','hurricane','fastly','huawei cloud','byteplus','bytedance','scaleway','ionos','kamatera','netcup','buyvm','frantech','greencloud','misaka','hkt global','pccw global','servers.com','datapacket','quadranet','sharktech','egihosting','cloudie','dataidea'];
+function is_dc_org(org){org=lc(''+(org||''));if(!length(org))return null;for(let k in DC_ORG)if(index(org,k)>=0)return true;return false;}
+
 function sq(s){return "'"+replace(''+s,"'","'\\''")+"'";}
 function sh(s){let p=popen(s);if(!p)return '';let v=p.read('all');p.close();return v;}
 function hp_json(s){try{let j=json(s||'{}');return type(j)=='object'?j:{};}catch(e){return {};}}
-function hp_encode(s){let out='';for(let i=0;i<length(s);i++){let c=substr(s,i,1);out+=match(c,/^[A-Za-z0-9_.~-]$/)?c:sprintf('%%%02X',ord(c));}return out;}
-function hp_config(){
- for(let path in ['/var/run/homeproxy/hiddify-core-c.json','/var/run/homeproxy/hiddify-c.json','/var/run/homeproxy/sing-box-c.json']){
-  let text=readfile(path);if(!text)continue;let cfg=hp_json(text),a=(cfg.experimental||{}).clash_api||{},m=match(a.external_controller||'',/^(127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]):([0-9]{1,5})$/);
-  if(!m||int(m[2])<1||int(m[2])>65535)return {error:'运行配置的 Clash API 地址不是受支持的本机监听地址'};
-  let secret=''+(a.secret||'');if(length(secret)>512||match(secret,/[[:cntrl:]]/))return {error:'Clash API 认证配置格式不受支持'};
-  let signature=match(trim(sh('sha256sum '+sq(path)+' 2>/dev/null')),/^[0-9a-f]{64}/);if(!signature)return {error:'无法验证运行配置签名，未发起代理检测'};
-  return {signature:signature[0],cfg:cfg,base:'http://'+(index(m[1],':')>=0?'[::1]':'127.0.0.1')+':'+int(m[2]),secret:secret};
+function hp_encode(s){
+ s=''+s;
+ let out='';
+ for(let i=0;i<length(s);i++){
+  let c=substr(s,i,1);
+  out+=match(c,/^[A-Za-z0-9_.~-]$/)?c:sprintf('%%%02X',ord(c));
  }
- return {error:'未找到 HomeProxy 客户端运行配置；不猜测端口、不退回普通出口'};
+ return out;
 }
-let HP_API_SEQ=0;
-function hp_api(h,path,timeout){
- /* Keep the secret out of argv, logs and result JSON. File mode is atomic. */
- let suffix=readlink('/proc/self')+'.'+(++HP_API_SEQ),cf=TMP+'/api.'+suffix+'.conf',out=TMP+'/api.'+suffix+'.json',meta=TMP+'/api.'+suffix+'.meta',fp=open(cf,'w',0600);
- if(!fp)return {error:'无法创建本地 API 认证文件'};
- fp.write('header = '+sprintf('%J','Authorization: Bearer '+h.secret)+'\n');fp.close();
- unlink(out);unlink(meta);let of=open(out,'w',0600);if(!of){unlink(cf);return {error:'无法创建本地 API 结果文件'};}of.close();
- let rc=system('curl -q --silent --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=http')+' --request GET --connect-timeout 1 --max-time '+timeout+
-  ' --max-filesize 2097152 --config '+sq(cf)+' --output '+sq(out)+' --write-out '+sq('%{http_code}')+' '+sq(h.base+path)+' >'+sq(meta)+' 2>/dev/null',int((timeout+1)*1000));
- let code=int(trim(readfile(meta)||'0')),body=hp_json(readfile(out));unlink(cf);unlink(out);unlink(meta);
- return {rc:rc,status:code,body:body};
-}
-function hp_context(h,answer){
- if(h.error)return {ok:false,reason:h.error};
- if(answer.rc!=0||answer.status!=200||type(answer.body.proxies)!='object')return {ok:false,reason:answer.status==401||answer.status==403?'本机 Clash API 认证失败':'本机 Clash API 不可用/格式异常'};
- let cfg=h.cfg,px=answer.body.proxies,tag=(cfg.route||{}).final,chain=[],seen={},ob=null;
- if(type(tag)!='string'||!length(tag))return {ok:false,reason:'运行配置没有明确的主出站；不猜测节点'};
- for(let depth=0;depth<16;depth++){
-  if(seen[tag])return {ok:false,reason:'当前节点选择链循环'};seen[tag]=true;push(chain,tag);
-  let p=px[tag];if(type(p)!='object')return {ok:false,reason:'主出站不在核心 API 中；无法确认当前节点'};
-  let ty=lc(''+(p.type||''));
-  if(index(['selector','urltest','url-test','fallback','loadbalance','load-balance'],ty)>=0){
-   if(ty=='loadbalance'||ty=='load-balance')return {ok:false,reason:'负载均衡没有唯一当前节点，拒绝冒充固定节点'};
-   if(type(p.now)!='string'||!length(p.now))return {ok:false,reason:'自动/选择组尚无当前节点'};tag=p.now;continue;
-  }
-  for(let o in cfg.outbounds||[])if(o.tag==tag)ob=o;
-  if(!ob||index(['direct','block','dns','selector','urltest','fallback','loadbalance'],lc(ob.type||''))>=0||type(ob.server)!='string'||!length(ob.server))return {ok:false,reason:'当前出站不是可确认的代理节点（或为直连）'};
-  /* A node with an opaque detour cannot be represented as one simple path. */
-  if(ob.detour){let det=null;for(let o in cfg.outbounds||[])if(o.tag==ob.detour)det=o;if(!det||det.type!='direct')return {ok:false,reason:'节点存在额外代理/隧道 detour，暂不冒充单节点路径'};}
-  let tls=ob.tls||{},hist=p.history||[],last=length(hist)?hist[length(hist)-1]:null;
-  let ctx={ok:true,tag:tag,chain:chain,server:ob.server,port:ob.server_port,sni:tls.server_name||ob.server,
-   protocol:ob.type,config_id:h.signature,history_delay:last&&+last.delay>0?+last.delay:null,history_time:last?last.time:null};
-  /* Fingerprint credentials internally as well, but never persist or return them. */
-  ctx.key=sprintf('%J',{node:ob,chain:chain,signature:h.signature});return ctx;
- }
- return {ok:false,reason:'当前节点选择链过深'};
-}
-function hp_load_context(){let h=hp_config();return {h:h,ctx:h.error?{ok:false,reason:h.error}:hp_context(h,hp_api(h,'/proxies',2))};}
-function hp_public(c){return c.ok?{ok:true,tag:c.tag,chain:c.chain,server:c.server,port:c.port,sni:c.sni,protocol:c.protocol,config_id:c.config_id,history_delay:c.history_delay,history_time:c.history_time}: {ok:false,reason:c.reason};}
-/* Only accept our first-priority unconditional rules from the generated config.
- * Neither a guessed proxy port nor the ordinary mixed-in is a safe substitute. */
-function paths(h){
- if(h.error)return {ok:false,reason:h.error};
- let cfg=h.cfg,rules=(cfg.route||{}).rules||[],result={ok:true},first=rules[0],second=rules[1];
- if(!first||!second||first.inbound!='hp-netq-direct'||first.outbound!='direct-out'||first.action!='route'||second.inbound!='hp-netq-proxy'||second.outbound!=cfg.route.final||second.action!='route')return {ok:false,reason:'检测专用入口尚未载入；安装后请重启一次 HomeProxy（不会自动重启）'};
- /* Do not accept additional predicates which could allow a request to fall through. */
- if(length(keys(first))!=3||length(keys(second))!=3)return {ok:false,reason:'检测入口规则不再是无条件强制路由'};
- let direct=null;
- for(let ob in cfg.outbounds||[])if(ob.tag=='direct-out')direct=ob;
- if(!direct||direct.type!='direct'||direct.detour||!direct.routing_mark)return {ok:false,reason:'核心直连出站缺少安全路由标记；不回退普通出口'};
- for(let kind in ['direct','proxy']){
-  let list=filter(cfg.inbounds||[],(i)=>i.tag=='hp-netq-'+kind);
-  if(length(list)!=1)return {ok:false,reason:'检测入口不存在或重复'};
-  let i=list[0];if(i.type!='mixed'||i.listen!='127.0.0.1'||!i.listen_port||length(i.users||[]))return {ok:false,reason:'检测入口不是受支持的本机入口'};
-  result[kind]='http://127.0.0.1:'+int(i.listen_port);
- }
- return result;
-}
-function same(a,b){return a.ok&&b.ok&&a.key==b.key;}
-function empty_rows(list,reason){return map(list,(t)=>({id:t[0],name:t[1],url:t[2],expected:t[3],state:'unknown',ms:null,reason:reason,history:[]}));}
-function empty_exit(kind){return {id:'exit-'+kind,name:kind=='direct'?'国内直连出口':'当前节点出口',state:'unknown',ip:null,ms:null,reason:'尚未实测'};}
-function recent(r){return r.checked&&time()-r.checked<=540;}
-function summary(rows,ctx){
- if(!ctx.ok)return ctx.reason;
- let r=filter(rows,(x)=>recent(x)),p=filter(r,(x)=>x.state=='pass'),restricted=filter(r,(x)=>x.state=='restricted'||x.state=='http');
- if(length(p))return '当前节点近期通过 '+length(p)+'/'+length(r)+' 站；单站失败不判节点失效';
- if(length(restricted))return '网站返回 HTTP 异常/限制；不能据此判整个节点失效';
- if(length(r)>=3)return '至少 3 个近期站点连接均失败：疑似链路异常，非确认失效';
- return '当前节点新鲜样本不足，尚不能判断是否失效';
-}
-function curl_command(job,proxy){
- /* URLs are fixed constants; no user-supplied host, shell or proxy settings. */
- return 'curl -q --silent --proxy '+sq(proxy)+' --noproxy '+sq('')+' --proto '+sq('=https')+
-  ' --request GET --connect-timeout 2 --max-time 5 --retry 0 --max-filesize 1048576 --output '+sq(TMP+'/'+job.id+'.body')+
-  ' --write-out '+sq('%{http_code} %{time_total} %{size_download}')+' '+sq(job.url)+' >'+sq(TMP+'/'+job.id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+job.id+'.meta');
-}
+
 function valid_ip(ip){
- /* Trace supplies a literal IP; never expose unbounded response text as an IP. */
  if(type(ip)!='string'||length(ip)>45)return false;
  if(index(ip,':')>=0){
   if(!match(ip,/^[0-9a-fA-F:]+$/)||index(ip,':::')>=0)return false;
   let halves=split(ip,'::'),parts=filter(split(ip,':'),(p)=>length(p)>0);
-  if(length(halves)>2||length(halves)==1&&length(parts)!=8||length(halves)==2&&length(parts)>=8)return false;
+  if(length(halves)>2||(length(halves)==1&&length(parts)!=8)||(length(halves)==2&&length(parts)>=8))return false;
   if(length(halves)==1&&(substr(ip,0,1)==':'||substr(ip,-1)==':'))return false;
   for(let p in parts)if(length(p)>4)return false;
   return true;
@@ -6321,58 +7835,700 @@ function valid_ip(ip){
  for(let n in parts)if(!match(n,/^[0-9]{1,3}$/)||int(n)>255)return false;
  return true;
 }
-function parse_job(job){
- let m=match(trim(readfile(TMP+'/'+job.id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9.]+) ([0-9]+)$/),body=job.exit?(readfile(TMP+'/'+job.id+'.body')||''):'';
- unlink(TMP+'/'+job.id+'.meta');unlink(TMP+'/'+job.id+'.body');
- let code=m?int(m[1]):0,rc=m?int(m[4]):-1,pass=!!m&&rc==0&&code==job.expected&&(job.expected!=204||+m[3]==0);
- let r={id:job.id,name:job.name,url:job.url,expected:job.expected,status:code,rc:rc,checked:time(),ms:m&&code>0?int(+m[2]*1000):null,
-  state:pass?'pass':rc==28?'timeout':code==403||code==451?'restricted':code>0?'http':'failed',reason:pass?'HTTPS GET 与预期 HTTP 相符':rc==28?'请求超时':code>0?'实际 HTTP '+code+'，不代表节点失效':'连接/TLS/入口失败；未回退直连'};
- if(job.exit){let ipm=match(body,/(^|\n)ip=([^\r\n]+)/),ip=ipm?ipm[2]:null;r.ip=pass&&valid_ip(ip)?ip:null;if(!r.ip){r.state=pass?'invalid':r.state;r.reason=pass?'出口回显没有返回有效 IP':r.reason;}}
- return r;
+
+function hp_config(){
+ for(let path in ['/var/run/homeproxy/hiddify-core-c.json','/var/run/homeproxy/hiddify-c.json','/var/run/homeproxy/sing-box-c.json']){
+  let text=readfile(path);if(!text)continue;
+  let cfg=hp_json(text),a=(cfg.experimental||{}).clash_api||{};
+  let m=match(a.external_controller||'',/^([^:]+|\[[^\]]+\]):([0-9]{1,5})$/);
+  let port=m?int(m[2]):9096;
+  if(port<1||port>65535)port=9096;
+  let host=(m&&index(m[1],':')>=0)?'[::1]':'127.0.0.1';
+  let secret=''+(a.secret||'');
+  if(length(secret)>512||match(secret,/[[:cntrl:]]/))return {error:'Clash API 认证配置格式不受支持'};
+  let signature=match(trim(sh('sha256sum '+sq(path)+' 2>/dev/null')),/^[0-9a-f]{64}/);
+  let dash={port:null,lan:false,ui:false};
+  for(let sv in (type(cfg.services)=='array'?cfg.services:[])){
+   if(type(sv)!='object'||sv.type!='api')continue;
+   dash.port=int(sv.listen_port)||null;
+   dash.lan=!!(sv.listen&&sv.listen!='127.0.0.1'&&sv.listen!='::1'&&sv.listen!='localhost');
+   dash.ui=!!(type(sv.dashboard)=='object'&&sv.dashboard.enabled);
+  }
+  return {
+   dash:dash,
+   signature:signature?signature[0]:('ts-'+length(text)),
+   cfg:cfg,
+   port:port,
+   base:'http://'+host+':'+port,
+   secret:secret
+  };
+ }
+ return {error:'HomeProxy 客户端尚未运行（未找到运行配置）'};
 }
-/* Identity is a hash of the complete runtime config plus selected chain. */
-function hp_identity(ctx){return ctx.config_id+'|'+sprintf('%J',ctx.chain);}
+
+let HP_API_SEQ=0;
+function hp_api(h,path,timeout){
+ let suffix=(readlink('/proc/self')||'p')+'.'+(++HP_API_SEQ),
+     cf=TMP+'/api.'+suffix+'.conf',out=TMP+'/api.'+suffix+'.json',meta=TMP+'/api.'+suffix+'.meta',
+     fp=open(cf,'w',0600);
+ if(!fp)return {error:'无法创建本地 API 认证文件'};
+ if(length(h.secret))fp.write('header = '+sprintf('%J','Authorization: Bearer '+h.secret)+'\n');
+ fp.close();
+ unlink(out);unlink(meta);
+ let of=open(out,'w',0600);if(!of){unlink(cf);return {error:'无法创建本地 API 结果文件'};}of.close();
+ let rc=system('curl -q --silent --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=http')+' --request GET --connect-timeout 2 --max-time '+timeout+
+  ' --max-filesize 2097152 --config '+sq(cf)+' --output '+sq(out)+' --write-out '+sq('%{http_code}')+' '+sq(h.base+path)+' >'+sq(meta)+' 2>/dev/null',int((timeout+2)*1000));
+ let code=int(trim(readfile(meta)||'0')),body=hp_json(readfile(out));
+ unlink(cf);unlink(out);unlink(meta);
+ return {rc:rc,status:code,body:body};
+}
+
+function find_cfg_item(cfg,tag){
+ for(let o in cfg.outbounds||[])if(o.tag==tag)return o;
+ for(let e in cfg.endpoints||[])if(e.tag==tag)return e;
+ return null;
+}
+
+function mode_cn_label(ty){
+ ty=lc(''+(ty||''));
+ if(ty=='balancer'||ty=='loadbalance'||ty=='load-balance')return '负载均衡';
+ if(ty=='urltest'||ty=='url-test')return '测速组';
+ if(ty=='fallback')return '故障转移';
+ if(ty=='selector'||ty=='select')return '手动组';
+ return '';
+}
+
+/* Parse /etc/config/homeproxy app_rule & node labels cleanly without external deps */
+function parse_hp_uci(){
+ let raw=readfile('/etc/config/homeproxy')||'';
+ let rules=[],nodeLabels={},cur=null;
+ for(let line in split(raw,'\n')){
+  let s=trim(replace(line,'\t',' '));
+  if(!length(s)||substr(s,0,1)=='#')continue;
+  let cm=null;
+  if(substr(s,0,7)=='config '){
+   let rest=trim(substr(s,7)),sp=index(rest,' '),nm=sp<0?'':trim(substr(rest,sp+1));
+   if(length(nm)>1&&(substr(nm,0,1)=="'"||substr(nm,0,1)=='"'))nm=substr(nm,1,length(nm)-2);
+   cm=[null,sp<0?rest:substr(rest,0,sp),nm];
+  }
+  if(cm){
+   if(cur){
+    if(cur._type=='app_rule')push(rules,cur);
+    else if(cur._type=='node'&&cur._name&&cur.label)nodeLabels[cur._name]=cur.label;
+   }
+   cur={_type:cm[1],_name:cm[2]||'',list_vals:[]};
+   continue;
+  }
+  if(!cur)continue;
+  let om=null,kind=substr(s,0,7)=='option '?'option':substr(s,0,5)=='list '?'list':null;
+  if(kind){
+   let rest=trim(substr(s,length(kind)+1)),sp=index(rest,' ');
+   if(sp>0)om=[null,kind,substr(rest,0,sp),trim(substr(rest,sp+1))];
+  }
+  if(!om)continue;
+  let val=trim(om[3]);
+  if((substr(val,0,1)=="'"&&substr(val,-1)=="'")||(substr(val,0,1)=='"'&&substr(val,-1)=='"'))
+   val=substr(val,1,length(val)-2);
+  if(om[1]=='list'){
+   push(cur.list_vals,val);
+   cur[om[2]]=(cur[om[2]]?cur[om[2]]+' ':'')+val;
+  }else{
+   cur[om[2]]=val;
+  }
+ }
+ if(cur){
+  if(cur._type=='app_rule')push(rules,cur);
+  else if(cur._type=='node'&&cur._name&&cur.label)nodeLabels[cur._name]=cur.label;
+ }
+ return {rules:rules,nodeLabels:nodeLabels};
+}
+
+function resolve_rule_outbound(r,px,cfg,nodeLabels){
+ if(r.enabled!='1')return null;
+ let mode=r.mode||'';
+ if(mode=='direct')return {tag:'direct-out',badge:'直连规则'};
+ if(mode=='block')return {tag:'block-out',badge:'阻断规则'};
+ let src=r.source||'';
+ let title=src=='custom'?(trim(r.custom_service_name||'')||'自定义组'):(BUILTIN_NAMES[src]||src||'分流组');
+ if(index(['urltest','balance','fallback'],mode)>=0){
+  let label=src=='custom'?((trim(r.custom_service_name||'')||'custom')+'-'+r._name):src;
+  let tag='app-'+label+'-out';
+  if(px[tag]||find_cfg_item(cfg,tag)){
+   let mtext=mode=='balance'?'负载均衡':mode=='urltest'?'测速组':'故障转移';
+   return {tag:tag,badge:title+' · '+mtext,title:title,mode:mtext};
+  }
+ }
+ if(r.node=='hp-ovpn-auto'){
+  let otag=px['hp-ovpn-auto-out']||find_cfg_item(cfg,'hp-ovpn-auto-out')?'hp-ovpn-auto-out':(px['hp-ovpn-auto-ut']||find_cfg_item(cfg,'hp-ovpn-auto-ut')?'hp-ovpn-auto-ut':((cfg.route||{}).final||'main-out'));
+  return {tag:otag,badge:title+' · OpenVPN 自动测速',title:title,mode:'OpenVPN 自动测速'};
+ }
+ if(r.node){
+  if(r.node=='main'){
+   let ftag=(cfg.route||{}).final||'main-out';
+   return {tag:ftag,badge:title+' · 主节点',title:title,mode:'主节点'};
+  }
+  let nlabel=nodeLabels[r.node]||'';
+  let cand1='cfg-'+r.node+'-out';
+  if(px[cand1]||find_cfg_item(cfg,cand1))return {tag:cand1,badge:title+(nlabel?' · '+nlabel:''),title:title,mode:nlabel};
+  if(nlabel&&(px[nlabel]||find_cfg_item(cfg,nlabel)))return {tag:nlabel,badge:title+' · '+nlabel,title:title,mode:nlabel};
+ }
+ /* Fallback scan in px for matching app-<title>*-out */
+ if(length(title)){
+  for(let k in keys(px)){
+   if(index(k,'app-'+title)==0)return {tag:k,badge:title,title:title,mode:mode_cn_label(px[k].type)};
+  }
+ }
+ return null;
+}
+
+function has_any(hay,list){for(let k in list)if(index(hay,k)>=0)return true;return false;}
+function site_matches_rule(siteId,r){
+ let src=lc(r.source||'');
+ let hay=lc(join(' ',[r.source||'',r.custom_service_name||'',r.custom_ruleset_url||'',r.domain||'',r.domain_suffix||'',r.domain_keyword||'']));
+ if(siteId=='youtube')
+  return src=='youtube'||has_any(hay,['youtube','googlevideo','ytimg','油管','视频流媒','国外视频']);
+ if(siteId=='google')
+  return src=='google'||has_any(hay,['geosite-google','/google.srs','google','gstatic','googleapis','谷歌']);
+ if(siteId=='github')
+  return src=='github'||has_any(hay,['github','gitlab','代码托管','开发者']);
+ if(siteId=='chatgpt')
+  return src=='ai_noncn'||has_any(hay,['ai_noncn','category-ai','openai','chatgpt','ai服务','ai 服务','人工智能']);
+ if(siteId=='claude')
+  return src=='ai_noncn'||has_any(hay,['ai_noncn','category-ai','anthropic','claude','ai服务','ai 服务','人工智能']);
+ if(siteId=='cloudflare')
+  return src=='cloudflare'||has_any(hay,['cloudflare','cf网络','奈飞与cf']);
+ return false;
+}
+
+function describe_outbound(tag,px,cfg){
+ let p=px[tag]||{},ty=lc(''+(p.type||'')),modeText=mode_cn_label(ty);
+ let curTag=tag,seen={};
+ for(let d=0;d<8;d++){
+  if(seen[curTag])break;
+  seen[curTag]=true;
+  let cp=px[curTag];
+  if(!cp)break;
+  let cty=lc(''+(cp.type||''));
+  if(index(['selector','urltest','url-test','fallback'],cty)>=0&&type(cp.now)=='string'&&length(cp.now)){
+   curTag=cp.now;
+   continue;
+  }
+  break;
+ }
+ let item=find_cfg_item(cfg,curTag)||find_cfg_item(cfg,tag)||{};
+ let members=type(p.all)=='array'?length(p.all):0;
+ let server=item.server||item.address||'';
+ let port=item.server_port||item.port||null;
+ let sni=(item.tls&&item.tls.server_name)||server||'';
+ let proto=item.type||ty||'proxy';
+ let detour=item.detour||'';
+ return {
+  tag:tag,
+  active:curTag,
+  mode:modeText,
+  members:members,
+  server:server,
+  port:port,
+  sni:sni,
+  protocol:proto,
+  detour:detour
+ };
+}
+
+function hp_context(h,answer){
+ if(h.error)return {ok:false,reason:h.error};
+ if(answer.rc!=0||answer.status!=200||type(answer.body.proxies)!='object')
+  return {ok:false,reason:answer.status==401||answer.status==403?'本机 Clash API 认证失败':'本机 Clash API 不可用 ('+answer.status+')'};
+ let cfg=h.cfg,px=answer.body.proxies,finalTag=(cfg.route||{}).final||'main-out';
+ if(!px[finalTag]&&!find_cfg_item(cfg,finalTag))
+  return {ok:false,reason:'运行配置未找到默认主出站 '+finalTag};
+ if(finalTag=='direct-out'||finalTag=='block-out')
+  return {ok:false,reason:'当前全局主出站为直连/阻断，未启用代理节点'};
+ let info=describe_outbound(finalTag,px,cfg);
+ let uciData=parse_hp_uci();
+ let siteTargets={};
+ let defaultMode=info.mode||(info.active!=finalTag?info.active:'');
+ let defaultBadge='主节点'+(defaultMode?' · '+defaultMode:'');
+ for(let s in FG){
+  let sid=s[0],matched=null;
+  for(let r in uciData.rules){
+   if(!site_matches_rule(sid,r))continue;
+   let res=resolve_rule_outbound(r,px,cfg,uciData.nodeLabels);
+   if(res){matched=res;break;}
+  }
+  if(!matched)matched={tag:finalTag,badge:defaultBadge,title:'主节点',mode:defaultMode};
+  let sub=describe_outbound(matched.tag,px,cfg);
+  matched.active=sub.active;
+  matched.detour=sub.detour;
+  matched.protocol=sub.protocol;
+  siteTargets[sid]=matched;
+ }
+ let displayTag=info.mode?(finalTag+' ('+info.mode+(info.members?' · '+info.members+' 节点':'')+(info.active!=finalTag?' → '+info.active:'')+')'):info.active;
+ if(length(info.detour))displayTag+=' [链式前置: '+info.detour+']';
+ return {
+  ok:true,
+  port:h.port,
+  tag:displayTag,
+  final_tag:finalTag,
+  active_tag:info.active,
+  mode:info.mode,
+  members:info.members,
+  server:info.server||(info.mode?'动态分组调度':'隧道端点'),
+  server_port:info.port,
+  sni:info.sni||(length(info.detour)?('链式隧道 → '+info.detour):'按节点/分组配置'),
+  protocol:info.protocol,
+  detour:info.detour,
+  config_id:h.signature,
+  targets:siteTargets,
+  key:h.signature+'|'+finalTag+'|'+info.active
+ };
+}
+
+function hp_load_context(){
+ let h=hp_config();
+ return {h:h,ctx:h.error?{ok:false,reason:h.error}:hp_context(h,hp_api(h,'/proxies',3))};
+}
+
+function hp_public(c){
+ return c.ok?{
+  ok:true,port:c.port,tag:c.tag,final_tag:c.final_tag,active_tag:c.active_tag,
+  mode:c.mode,members:c.members,server:c.server,port_num:c.server_port,
+  sni:c.sni,protocol:c.protocol,detour:c.detour,config_id:c.config_id,targets:c.targets
+ }:{ok:false,reason:c.reason};
+}
+
+function paths(h){
+ if(h.error)return {ok:false,reason:h.error};
+ let cfg=h.cfg,inbs=cfg.inbounds||[],dPort=null,pPort=null,mPort=null,hasCnDnsRule=false;
+ for(let i in inbs){
+  if(i.tag=='hp-netq-direct'&&i.listen_port)dPort=int(i.listen_port);
+  else if(i.tag=='hp-netq-proxy'&&i.listen_port)pPort=int(i.listen_port);
+  else if(i.type=='mixed'&&i.listen_port&&!length(i.users||[]))mPort=int(i.listen_port);
+ }
+ for(let r in ((cfg.dns||{}).rules||[])){
+  if(r.inbound=='hp-netq-direct')hasCnDnsRule=true;
+ }
+ return {
+  ok:true,
+  dedicated:!!(dPort&&pPort),
+  has_cn_dns_rule:hasCnDnsRule,
+  direct:dPort?('http://127.0.0.1:'+dPort):null,
+  proxy:pPort?('http://127.0.0.1:'+pPort):(mPort?('http://127.0.0.1:'+mPort):null),
+  mixed:mPort?('socks5h://127.0.0.1:'+mPort):null,
+  note:(dPort&&pPort&&hasCnDnsRule)?'':'提示：重启一次 HomeProxy 后将启用独立直连 DNS 检测入口（当前已用直连 DNS 保护与核心 API 正常实测）'
+ };
+}
+
+function resolve_cn_ipv4(host){
+ let out=sh('nslookup '+sq(host)+' 223.5.5.5 2>/dev/null || nslookup '+sq(host)+' 119.29.29.29 2>/dev/null');
+ let seen=false;
+ for(let line in split(out,'\n')){
+  let s=trim(line);
+  if(index(s,'Name:')==0){seen=true;continue;}
+  if(!seen)continue;
+  let m=match(s,/([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})/);
+  if(m&&valid_ip(m[1])&&index(m[1],'127.')!=0&&index(m[1],'198.18.')!=0)return m[1];
+ }
+ return null;
+}
+
+function empty_rows(list,reason,targets){
+ return map(list,(t)=>{
+  let tgt=targets?targets[t[0]]:null;
+  return {
+   id:t[0],name:t[1],url:t[2],state:'unknown',ms:null,
+   group:tgt?tgt.badge:null,outbound:tgt?tgt.tag:null,
+   reason:reason,history:[]
+  };
+ });
+}
+function empty_exit(kind){
+ return {id:'exit-'+kind,name:kind=='direct'?'国内直连出口':'当前节点出口',state:'unknown',ip:null,ms:null,reason:'等待实时测速'};
+}
+function recent(r){return r.checked&&time()-r.checked<=540;}
+function summary(rows,ctx,p){
+ if(!ctx.ok)return ctx.reason;
+ let r=filter(rows,(x)=>recent(x)),passList=filter(r,(x)=>x.state=='pass');
+ if(length(r)){
+  let nr=length(filter(r,(x)=>x.routed));
+  let base='海外实时真连接通过 '+length(passList)+'/'+length(r)+' 站（按实际分流规则实测'+(nr==length(r)?'，分组均取自核心真实连接':nr?('，'+nr+' 站分组取自核心真实连接、其余按规则名推测'):'，分组按规则名推测')+'）';
+  return (p&&length(p.note))?(base+' · '+p.note):base;
+ }
+ return (p&&length(p.note))?p.note:'点击「立即全量测速」即可并发实测国内 4 站 + 海外 6 站（按各自专用分组）+ 两路出口 IP';
+}
+
+/* Passwall 同款计时：只发 HEAD、不下载正文；延迟 = time_starttransfer - time_pretransfer
+ * （去掉 DNS / TCP / TLS 握手，只算一次请求往返），握手时间单独给出；收到任何 HTTP 响应（含 3xx/4xx/5xx）即算连通 */
+const PW_FMT='%{http_code} %{time_pretransfer} %{time_starttransfer}';
+function pw_meta(id){
+ let m=match(trim(readfile(TMP+'/'+id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9.]+) ([0-9]+)$/);
+ unlink(TMP+'/'+id+'.meta');unlink(TMP+'/'+id+'.body');
+ if(!m)return {code:0,rc:-1,ms:null,hs:null,ok:false};
+ let code=int(m[1]),pre=+m[2],st=+m[3],rc=int(m[4]);
+ let ok=rc==0&&code>=200&&code<600&&st>0&&st>=pre;
+ let ms=int((st-pre)*1000+0.5);if(ms<1)ms=1;
+ return {code:code,rc:rc,ok:ok,ms:ok?ms:null,hs:ok?int(pre*1000+0.5):null};
+}
+function pw_rc_text(rc){
+ return {'5':'代理地址解析失败','6':'域名解析失败','7':'连接被拒绝','28':'超时','35':'TLS 握手失败','52':'服务器无响应','56':'连接被中断','60':'证书校验失败','97':'SOCKS 代理连接失败'}[''+rc]||('curl 错误 '+rc);
+}
+
+function cn_curl_cmd(job,p){
+ let id=job.id,resolveArg='';
+ if(!p.direct||!p.has_cn_dns_rule){
+  let rip=resolve_cn_ipv4(job.host);
+  if(rip)resolveArg=' --resolve '+sq(job.host+':443:'+rip);
+ }
+ let proxyArg=(p.direct&&p.has_cn_dns_rule)?(' --proxy '+sq(p.direct)+' --noproxy '+sq('')):(' --proxy '+sq('')+' --noproxy '+sq('*'));
+ return 'curl -q --silent'+proxyArg+resolveArg+' --proto '+sq('=https')+
+  ' -A '+sq(UA)+' -H '+sq('Accept: text/html,application/xhtml+xml,application/json,*/*;q=0.8')+
+  ' --head --connect-timeout 3 --max-time 5 --retry 0 --output /dev/null'+
+  ' --write-out '+sq(PW_FMT)+' '+sq(job.url)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
+}
+
+function cn_exit_cmd(p){
+ let id='exit-direct',resolve1='',resolve2='';
+ if(!p.direct||!p.has_cn_dns_rule){
+  let ip1=resolve_cn_ipv4('r.inews.qq.com');
+  if(ip1)resolve1=' --resolve '+sq('r.inews.qq.com:443:'+ip1);
+  let ip2=resolve_cn_ipv4('4.ipw.cn');
+  if(ip2)resolve2=' --resolve '+sq('4.ipw.cn:443:'+ip2);
+ }
+ let proxyArg=(p.direct&&p.has_cn_dns_rule)?(' --proxy '+sq(p.direct)+' --noproxy '+sq('')):(' --proxy '+sq('')+' --noproxy '+sq('*'));
+ return 'curl -q --silent'+proxyArg+resolve1+' --proto '+sq('=https')+' -A '+sq(UA)+
+  ' --connect-timeout 2 --max-time 4 --output '+sq(TMP+'/'+id+'.body')+
+  ' --write-out '+sq(PW_FMT)+' '+sq(CN_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; ' +
+  'if [ "$rc" != "0" ] || [ ! -s '+sq(TMP+'/'+id+'.body')+' ]; then ' +
+  'curl -q --silent'+proxyArg+resolve2+' --proto '+sq('=https')+' -A '+sq(UA)+
+  ' --connect-timeout 2 --max-time 4 --output '+sq(TMP+'/'+id+'.body')+
+  ' --write-out '+sq(PW_FMT)+' '+sq(CN_EXIT_FALLBACK)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; '+
+  'printf " %s\\n" "$rc" >>'+sq(TMP+'/'+id+'.meta');
+}
+
+function proxy_exit_cmd(p){
+ let id='exit-proxy';
+ if(!p.proxy)return 'printf "000 0 0 1\\n" >'+sq(TMP+'/'+id+'.meta');
+ let base='curl -q --silent --proxy '+sq(p.proxy)+' --noproxy '+sq('')+' --proto '+sq('=https')+' -A '+sq(UA)+
+  ' --connect-timeout 3 --max-time 6 --output '+sq(TMP+'/'+id+'.body')+' --write-out '+sq(PW_FMT)+' ';
+ return base+sq(PROXY_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; '+
+  'if [ "$rc" != "0" ] || ! grep -q '+sq('"ip"')+' '+sq(TMP+'/'+id+'.body')+' 2>/dev/null; then '+
+  base+sq(PROXY_EXIT_FALLBACK)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; '+
+  'printf " %s\\n" "$rc" >>'+sq(TMP+'/'+id+'.meta');
+}
+
+/* 实际分流抓取：每站再开一条经本机 mixed 入站的慢速连接（明文 HTTP、限速 1 字节/秒，不做 TLS、几乎不占 CPU）撑住几秒，
+ * 期间读核心 Clash API /connections，看这条连接实际命中的规则和出站链——这就是局域网设备访问该站时真正走的分组 */
+function fg_hold_cmd(p,job){
+ return 'curl -q --silent --proxy '+sq(p.mixed)+' --noproxy '+sq('')+' -A '+sq(UA)+
+  ' --connect-timeout 4 --max-time 4 --limit-rate 1 --output /dev/null '+sq('http://'+job.host+'/')+' >/dev/null 2>&1';
+}
+function conn_poll_cmd(h,authConf){
+ let cfgArg=authConf?(' --config '+sq(authConf)):'';
+ return 'i=0; while [ $i -lt 7 ]; do sleep 0.4 2>/dev/null || usleep 400000; i=$((i+1)); '+
+  'curl -q --silent --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=http')+cfgArg+
+  ' --connect-timeout 1 --max-time 2 --max-filesize 4194304 --output '+sq(TMP+'/conn.')+'$i.json '+sq(h.base+'/connections')+' >/dev/null 2>&1; done';
+}
+function capture_routes(jobs){
+ let found={};
+ for(let i=1;i<=7;i++){
+  let f=TMP+'/conn.'+i+'.json',raw=readfile(f);unlink(f);
+  if(!raw)continue;
+  let j=hp_json(raw);
+  for(let c in (type(j.connections)=='array'?j.connections:[])){
+   let md=(type(c)=='object'&&type(c.metadata)=='object')?c.metadata:{};
+   if(md.sourceIP!='127.0.0.1'&&md.sourceIP!='::1')continue;
+   if(type(c.chains)!='array'||!length(c.chains))continue;
+   let host=lc(''+(md.host||''));
+   for(let jb in jobs){
+    if(found[jb.id]||host!=jb.host)continue;
+    found[jb.id]={chains:c.chains,rule:''+(c.rule||''),payload:''+(c.rulePayload||'')};
+   }
+  }
+ }
+ return found;
+}
+function route_titles(cfg,finalTag){
+ let t={},u=parse_hp_uci();
+ t[finalTag]='主节点';t['main-out']='主节点';t['direct-out']='直连';t['block-out']='阻断';
+ for(let r in u.rules){
+  let src=r.source||'';
+  let title=src=='custom'?(trim(r.custom_service_name||'')||'自定义组'):(BUILTIN_NAMES[src]||src||'分流组');
+  let label=src=='custom'?((trim(r.custom_service_name||'')||'custom')+'-'+r._name):src;
+  t['app-'+label+'-out']=title;
+ }
+ for(let id,l in u.nodeLabels)t['cfg-'+id+'-out']=l;
+ return t;
+}
+
+function fg_real_cmd(p,job){
+ let id='fr_'+job.id;
+ return 'curl -q --silent --head --proxy '+sq(p.mixed)+' --noproxy '+sq('')+' --proto '+sq('=https')+' -A '+sq(UA)+
+  ' --connect-timeout 4 --max-time 7 --output /dev/null'+
+  ' --write-out '+sq(PW_FMT)+' '+sq(job.url)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
+}
+
+function clash_delay_cmd(h,job,authConf){
+ let id='fg_'+job.id;
+ let apiUrl=h.base+'/proxies/'+hp_encode(job.outbound)+'/delay?url='+hp_encode(job.url)+'&timeout=9000';
+ let cfgArg=authConf?(' --config '+sq(authConf)):'';
+ return 'curl -q --silent --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=http')+' --request GET'+cfgArg+
+  ' --connect-timeout 2 --max-time 11 --output '+sq(TMP+'/'+id+'.body')+
+  ' --write-out '+sq('%{http_code} %{time_total}')+' '+sq(apiUrl)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
+}
+
+function parse_cn_job(job){
+ let r=pw_meta(job.id);
+ return {
+  id:job.id,name:job.name,url:job.url,status:r.code,rc:r.rc,checked:time(),
+  group:'国内直连',outbound:'direct-out',
+  ms:r.ms,hs:r.hs,
+  state:r.ok?'pass':r.rc==28?'timeout':'failed',
+  reason:r.ok?('国内直连可达 (HTTP '+r.code+') · 请求往返 '+r.ms+' ms · 首次握手 '+r.hs+' ms'):('直连失败：'+pw_rc_text(r.rc))
+ };
+}
+
+function parse_cn_exit(){
+ let id='exit-direct';
+ let body=trim(readfile(TMP+'/'+id+'.body')||'');
+ let t=pw_meta(id),code=t.code,rc=t.rc,ms=t.ms;
+ let ip=null,colo='直连';
+ let j=hp_json(body);
+ if(type(j)=='object'&&valid_ip(j.ip)){
+  ip=j.ip;
+  let region=trim((j.province||'')+(j.isp||''));
+  if(length(region))colo=region;
+ }else if(valid_ip(body)){
+  ip=body;
+ }else{
+  let im=match(body,/([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})/);
+  if(im&&valid_ip(im[1]))ip=im[1];
+ }
+ let pass=rc==0&&code>=200&&code<400&&!!ip;
+ return {
+  id:id,name:'国内直连出口',url:CN_EXIT_URL,status:code,rc:rc,checked:time(),
+  ip:ip,loc:ip?'CN':null,colo:ip?colo:null,ms:pass?ms:null,
+  state:pass?'pass':rc==28?'timeout':'failed',
+  hs:pass?t.hs:null,
+  reason:pass?('国内直连公网出口 ('+colo+') · 请求往返 '+ms+' ms · 首次握手 '+t.hs+' ms'):('国内出口回显失败：'+pw_rc_text(rc))
+ };
+}
+
+function parse_proxy_exit(){
+ let id='exit-proxy';
+ let body=readfile(TMP+'/'+id+'.body')||'';
+ let t=pw_meta(id),code=t.code,rc=t.rc,ms=t.ms;
+ let j=hp_json(body),ip=null,loc=null,colo=null,org=null,src='ipinfo';
+ if(valid_ip(j.ip)){
+  ip=j.ip;
+  loc=match(''+(j.country||''),/^[A-Z][A-Z]$/)?j.country:null;
+  colo=length(''+(j.city||''))?substr(''+j.city,0,40):null;
+  org=length(''+(j.org||''))?substr(''+j.org,0,80):null;
+ }else{
+  src='cloudflare';
+  let ipm=match(body,/(^|\n)ip=([^\r\n]+)/);ip=ipm?trim(ipm[2]):null;
+  let lm=match(body,/(^|\n)loc=([A-Z]{2})(\r|\n|$)/),cm=match(body,/(^|\n)colo=([A-Z]{3,4})(\r|\n|$)/);
+  loc=lm?lm[2]:null;colo=cm?cm[2]:null;
+ }
+ let okIp=valid_ip(ip)?ip:null;
+ let pass=rc==0&&code==200&&!!okIp,dc=is_dc_org(org);
+ let kind=dc===true?'机房/数据中心 IP（不是住宅）':dc===false?'非常见机房网段（ISP/住宅类，纯净度要另查）':'';
+ return {
+  id:id,name:'当前节点出口',url:src=='ipinfo'?PROXY_EXIT_URL:PROXY_EXIT_FALLBACK,status:code,rc:rc,checked:time(),
+  ip:okIp,loc:okIp?loc:null,colo:okIp?colo:null,org:okIp?org:null,dc:okIp?dc:null,ms:pass?ms:null,
+  state:pass?'pass':rc==28?'timeout':'failed',
+  hs:pass?t.hs:null,
+  reason:pass?('主节点落地 IP '+okIp+(org?' · '+org:'')+(length(kind)?' · '+kind:'')+' · 请求往返 '+ms+' ms · 首次握手（含经节点建链）'+t.hs+' ms'+
+   (src=='cloudflare'?' · ipinfo 没取到，改用 Cloudflare trace（CF Workers 类节点这里显示的是 PROXYIP，不一定是普通网站看到的出口）':'')):('代理出口回显失败：'+pw_rc_text(rc))
+ };
+}
+
+function parse_fg_job(job,pxAfter,real){
+ let id='fg_'+job.id;
+ let m=match(trim(readfile(TMP+'/'+id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9]+)$/);
+ let raw=readfile(TMP+'/'+id+'.body')||'';
+ unlink(TMP+'/'+id+'.meta');unlink(TMP+'/'+id+'.body');
+ let code=m?int(m[1]):0,rc=m?int(m[3]):-1;
+ let body=hp_json(raw),delay=(type(body)=='object'&&+body.delay>0&&+body.delay<60000)?int(+body.delay):null;
+ let errMsg=(type(body)=='object'&&type(body.message)=='string')?body.message:'';
+ let pass=rc==0&&code==200&&delay!=null;
+ let via=job.active||'';
+ if(!job.routed&&pxAfter&&pxAfter[job.outbound]&&type(pxAfter[job.outbound].now)=='string'&&length(pxAfter[job.outbound].now))
+  via=pxAfter[job.outbound].now;
+ let viaNote=(via&&via!=job.outbound)?(' → '+via):'';
+ let out={
+  id:job.id,name:job.name,url:job.url,
+  status:pass?200:code,rc:rc,checked:time(),
+  ms:pass?delay:null,
+  group:job.badge,
+  outbound:job.outbound,
+  via:via,
+  state:pass?'pass':(code==504||rc==28||index(lc(errMsg),'timeout')>=0)?'timeout':'failed',
+  reason:pass?('专用组 ['+job.badge+']'+viaNote+' 真连接延迟 '+delay+' ms'):('专用组 ['+job.badge+']'+viaNote+' 失败'+(length(errMsg)?'：'+errMsg:''))
+ };
+ out.routed=!!job.routed;
+ out.rule=job.routed?substr(job.rule||'',0,140):null;
+ if(!real)return out;
+ let routeNote=job.routed?(' · 实际命中：'+(length(job.rule)?substr(job.rule,0,140):'默认出站')):' · 分组为按规则名推测（这次没抓到连接）';
+ /* 以实际分流为准（经本机 mixed 入站，和局域网设备走同一套分流规则）；核心 Clash API 专用组延迟只在失败时补测、用来给出原因 */
+ if(real.ok){
+  out.state='pass';out.ms=real.ms;out.hs=real.hs;out.status=real.code;out.rc=0;
+  out.reason='实际分流可达 (HTTP '+real.code+') · 请求往返 '+real.ms+' ms · 首次握手（含经节点建链）'+real.hs+' ms · 分组 ['+job.badge+']'+viaNote+routeNote;
+ }else{
+  out.ms=null;out.status=real.code;out.rc=real.rc;
+  out.state=(real.rc==28)?'timeout':'failed';
+  out.reason='实际分流失败：'+pw_rc_text(real.rc)+' · 分组 ['+job.badge+']'+viaNote+routeNote+
+   (pass?(' · 核心延迟测试却通过 '+delay+' ms（节点本身通，但这个网站经它打不开：常见于 CF Workers 类节点访问 Cloudflare 托管的网站，需要节点配 PROXYIP）'):(' · 核心延迟也失败'+(length(errMsg)?'：'+errMsg:'')));
+ }
+ return out;
+}
+
+function hp_identity(ctx){return ctx.config_id+'|'+ctx.final_tag;}
 function status_identity(j,ctx){return j.node&&j.node.ok&&ctx.ok&&j.node_key==hp_identity(ctx);}
+
 function read_status(){
  let j=hp_json(readfile(RESULT)),load=hp_load_context(),p=paths(load.h),ctx=load.ctx;
- if(!j.schema)j={schema:1,direct:empty_rows(CN,'等待直连检测'),proxy:empty_rows(FG,'等待当前节点检测'),exits:[empty_exit('direct'),empty_exit('proxy')]};
- let unchanged=status_identity(j,ctx);
- if(!unchanged){j.proxy=empty_rows(FG,'节点或配置变化，旧样本作废');if(j.exits)j.exits=map(j.exits,(r)=>r.id=='exit-proxy'?empty_exit('proxy'):r);}
- /* No /delay calls or external requests on a passive status poll. */
- j.node=hp_public(ctx);delete j.node_key;j.now=time();j.ready=p.ok&&ctx.ok;j.reason=!p.ok?p.reason:!ctx.ok?ctx.reason:'';
- if(!p.ok){j.direct=empty_rows(CN,p.reason);j.proxy=empty_rows(FG,p.reason);j.exits=[empty_exit('direct'),empty_exit('proxy')];}
- let pid=trim(readfile(TMP+'/lock/pid')||''),lock=stat(TMP+'/lock');j.running=!!(match(pid,/^[0-9]+$/)&&stat('/proc/'+pid)&&lock&&time()-lock.mtime<40);
- j.summary=summary(j.proxy||[],ctx);j.interval=180;j.stale_after=540;
+ let targets=ctx.ok?ctx.targets:null;
+ if(!j.schema)j={schema:1,direct:empty_rows(CN,'等待直连实测',null),proxy:empty_rows(FG,'等待专用组真连接实测',targets),exits:[empty_exit('direct'),empty_exit('proxy')]};
+ if(!status_identity(j,ctx)&&ctx.ok){
+  j.proxy=empty_rows(FG,'配置或主出站已更新，点击立即全量测速',targets);
+  if(j.exits)j.exits=map(j.exits,(r)=>r.id=='exit-proxy'?empty_exit('proxy'):r);
+ }else if(ctx.ok&&j.proxy){
+  for(let r in j.proxy){
+   let t=targets[r.id];
+   if(t&&!r.routed){r.group=t.badge;r.outbound=t.tag;}
+  }
+ }
+ j.node=hp_public(ctx);
+ j.dash=(load.h&&load.h.dash)?load.h.dash:null;
+ delete j.node_key;
+ j.now=time();
+ j.ready=p.ok&&ctx.ok;
+ j.reason=!p.ok?p.reason:!ctx.ok?ctx.reason:'';
+ let pid=trim(readfile(TMP+'/lock/pid')||''),lock=stat(TMP+'/lock');
+ j.running=!!(match(pid,/^[0-9]+$/)&&stat('/proc/'+pid)&&lock&&time()-lock.mtime<50);
+ j.summary=summary(j.proxy||[],ctx,p);
+ j.interval=30;
+ j.stale_after=540;
  return j;
 }
-function run_batch(){
- let st=stat(RESULT);if(st&&time()-st.mtime<180)return;
- let before=hp_load_context(),ctx=before.ctx,p=paths(before.h),prev=hp_json(readfile(RESULT));
- if(!p.ok){print(p.reason+'\n');return;}
- let reuse=status_identity(prev,ctx),cursor=reuse?int(prev.cursor||0)%5:0;
- let jobs=[];
- for(let t in CN)push(jobs,{id:t[0],name:t[1],url:t[2],expected:t[3],kind:'direct'});
- if(ctx.ok)for(let i=0;i<2;i++){let t=FG[(cursor+i)%5];push(jobs,{id:t[0],name:t[1],url:t[2],expected:t[3],kind:'proxy'});}
- for(let kind in ['direct','proxy'])if(kind=='direct'||ctx.ok)push(jobs,{id:'exit-'+kind,name:kind=='direct'?'国内直连出口':'当前节点出口',url:EXIT_URL,expected:200,kind:kind,exit:true});
- let script=['#!/bin/sh','umask 077','PIDS=""', 'cleanup() { trap - EXIT INT TERM; [ -z "$PIDS" ] || kill $PIDS 2>/dev/null || :; wait 2>/dev/null || :; }', 'trap cleanup EXIT', "trap 'exit 130' INT", "trap 'exit 143' TERM"];
- for(let job in jobs){unlink(TMP+'/'+job.id+'.body');unlink(TMP+'/'+job.id+'.meta');push(script,'( '+curl_command(job,p[job.kind])+' ) & PIDS="$PIDS $!"');}push(script,'wait; PIDS=""');
- writefile(TMP+'/batch.sh',join('\n',script)+'\n');system('sh '+sq(TMP+'/batch.sh'),8000);unlink(TMP+'/batch.sh');
- let rows={};for(let job in jobs){let r=parse_job(job),old=null;
-  let oldrows=job.kind=='proxy'&&!reuse?[]:job.exit?prev.exits||[]:job.kind=='direct'?prev.direct||[]:prev.proxy||[];
-  for(let x in oldrows)if(x.id==job.id)old=x;
-  r.history=slice(old?old.history||[]:[],0);push(r.history,{state:r.state,ms:r.ms,checked:r.checked});r.history=slice(r.history,-8);rows[job.id]=r;
- }
- let fg=map(FG,(t)=>{if(rows[t[0]])return rows[t[0]];if(reuse)for(let x in prev.proxy||[])if(x.id==t[0])return x;return empty_rows([t],'等待当前节点轮询')[0];});
- let after=hp_load_context(),changed=ctx.ok&&!same(ctx,after.ctx);
- if(changed){fg=empty_rows(FG,'检测期间节点/配置变化，本批海外样本作废');rows['exit-proxy']=empty_exit('proxy');ctx={ok:false,reason:'检测期间节点或配置变化；本批海外结果作废'};}
- /* Store only a config hash + public identity, never the internal key (credentials). */
- let j={schema:1,ts:time(),now:time(),node:hp_public(ctx),node_key:ctx.ok?hp_identity(ctx):null,cursor:(cursor+2)%5,
-  direct:map(CN,(t)=>rows[t[0]]),proxy:fg,exits:[rows['exit-direct']||empty_exit('direct'),rows['exit-proxy']||empty_exit('proxy')]};
- writefile(RESULT+'.tmp',sprintf('%J',j));rename(RESULT+'.tmp',RESULT);
+
+function with_history(r,oldList){
+ let old=null;
+ for(let x in oldList||[])if(x.id==r.id)old=x;
+ r.history=slice(old?old.history||[]:[],0);
+ push(r.history,{state:r.state,ms:r.ms,checked:r.checked});
+ r.history=slice(r.history,-8);
+ return r;
 }
+
+function run_batch(){
+ mkdir(TMP,0700);
+ let before=hp_load_context(),h=before.h,ctx=before.ctx,p=paths(h),prev=hp_json(readfile(RESULT));
+ if(!p.ok){print(p.reason+'\n');return;}
+ let reuse=status_identity(prev,ctx);
+ let authConf=null;
+ if(ctx.ok&&length(h.secret)){
+  authConf=TMP+'/clash_auth.'+(readlink('/proc/self')||'p')+'.conf';
+  let fp=open(authConf,'w',0600);
+  if(fp){fp.write('header = '+sprintf('%J','Authorization: Bearer '+h.secret)+'\n');fp.close();}
+ }
+ let script=[
+  '#!/bin/sh','umask 077','PIDS=""',
+  'cleanup() { trap - EXIT INT TERM; [ -z "$PIDS" ] || kill $PIDS 2>/dev/null || :; wait 2>/dev/null || :; }',
+  'trap cleanup EXIT',"trap 'exit 130' INT","trap 'exit 143' TERM"
+ ];
+ let cnJobs=[];
+ for(let t in CN){
+  let j={id:t[0],name:t[1],url:t[2],expected:t[3],host:t[4]};
+  push(cnJobs,j);
+  unlink(TMP+'/'+j.id+'.body');unlink(TMP+'/'+j.id+'.meta');
+  push(script,'( '+cn_curl_cmd(j,p)+' ) & PIDS="$PIDS $!"');
+ }
+ unlink(TMP+'/exit-direct.body');unlink(TMP+'/exit-direct.meta');
+ push(script,'( '+cn_exit_cmd(p)+' ) & PIDS="$PIDS $!"');
+
+ let fgJobs=[];
+ if(ctx.ok){
+  for(let t in FG){
+   let tgt=ctx.targets[t[0]]||{tag:ctx.final_tag,badge:'主节点',active:ctx.active_tag};
+   let hm=match(t[2],/^https:\/\/([^\/:]+)/);
+   let j={id:t[0],name:t[1],url:t[2],host:hm?lc(hm[1]):'',outbound:tgt.tag,badge:tgt.badge,active:tgt.active};
+   push(fgJobs,j);
+   unlink(TMP+'/fg_'+j.id+'.body');unlink(TMP+'/fg_'+j.id+'.meta');unlink(TMP+'/fr_'+j.id+'.meta');
+   if(p.mixed)push(script,'( '+fg_real_cmd(p,j)+' ) & PIDS="$PIDS $!"');
+   else push(script,'( '+clash_delay_cmd(h,j,authConf)+' ) & PIDS="$PIDS $!"');
+  }
+  if(p.mixed){
+   for(let j in fgJobs)if(length(j.host))push(script,'( '+fg_hold_cmd(p,j)+' ) & PIDS="$PIDS $!"');
+   for(let i=1;i<=7;i++)unlink(TMP+'/conn.'+i+'.json');
+   push(script,'( '+conn_poll_cmd(h,authConf)+' ) & PIDS="$PIDS $!"');
+  }
+  unlink(TMP+'/exit-proxy.body');unlink(TMP+'/exit-proxy.meta');
+  push(script,'( '+proxy_exit_cmd(p)+' ) & PIDS="$PIDS $!"');
+ }
+ push(script,'wait; PIDS=""');
+ writefile(TMP+'/batch.sh',join('\n',script)+'\n');
+ system('sh '+sq(TMP+'/batch.sh'),16000);
+ unlink(TMP+'/batch.sh');
+ /* 用抓到的真实连接替换按规则名推测的分组 */
+ if(ctx.ok&&p.mixed){
+  let routes=capture_routes(fgJobs),titles=route_titles(h.cfg,ctx.final_tag);
+  let pxNow=hp_api(h,'/proxies',2),pxm=(pxNow.rc==0&&pxNow.status==200&&type(pxNow.body.proxies)=='object')?pxNow.body.proxies:{};
+  for(let j in fgJobs){
+   let rt=routes[j.id];
+   if(!rt)continue;
+   let grp=''+rt.chains[length(rt.chains)-1],leaf=''+rt.chains[0];
+   let title=titles[grp]||grp,mode=mode_cn_label((pxm[grp]||{}).type);
+   j.outbound=grp;j.active=leaf;j.badge=title+(length(mode)?' · '+mode:'');j.routed=true;
+   j.rule=rt.rule+(length(rt.payload)?' ['+rt.payload+']':'');
+  }
+ }
+ /* 第二轮：实际分流失败的站点，再用核心 Clash API 对它的分组测一次拿到具体报错（成功的不重复测，省 CPU） */
+ if(ctx.ok&&p.mixed){
+  let s2=['#!/bin/sh','umask 077'],n2=0;
+  for(let j in fgJobs){
+   let rm=match(trim(readfile(TMP+'/fr_'+j.id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9.]+) ([0-9]+)$/);
+   if(rm&&int(rm[4])==0&&int(rm[1])>=200&&int(rm[1])<600)continue;
+   push(s2,'( '+clash_delay_cmd(h,j,authConf)+' ) &');n2++;
+  }
+  if(n2){push(s2,'wait');writefile(TMP+'/batch2.sh',join('\n',s2)+'\n');system('sh '+sq(TMP+'/batch2.sh'),13000);unlink(TMP+'/batch2.sh');}
+ }
+ if(authConf)unlink(authConf);
+
+ let pxAfter=null;
+ if(ctx.ok){
+  let ansAfter=hp_api(h,'/proxies',2);
+  if(ansAfter.rc==0&&ansAfter.status==200&&type(ansAfter.body.proxies)=='object')
+   pxAfter=ansAfter.body.proxies;
+ }
+
+ let directRows=map(cnJobs,(j)=>with_history(parse_cn_job(j),prev.direct));
+ let exDirect=with_history(parse_cn_exit(),prev.exits);
+ let fgRows=ctx.ok
+  ? map(fgJobs,(j)=>with_history(parse_fg_job(j,pxAfter,p.mixed?pw_meta('fr_'+j.id):null),reuse?prev.proxy:[]))
+  : empty_rows(FG,ctx.reason,null);
+ let exProxy=ctx.ok
+  ? with_history(parse_proxy_exit(),reuse?prev.exits:[])
+  : empty_exit('proxy');
+
+ let out={
+  schema:1,ts:time(),now:time(),
+  node:hp_public(ctx),
+  node_key:ctx.ok?hp_identity(ctx):null,
+  direct:directRows,
+  proxy:fgRows,
+  exits:[exDirect,exProxy]
+ };
+ writefile(RESULT+'.tmp',sprintf('%J',out));
+ rename(RESULT+'.tmp',RESULT);
+}
+
 let cmd=ARGV[0];
-if(cmd=='run')run_batch();
-else if(cmd=='status')print(sprintf('%J',read_status())+'\n');
+if(cmd=='run'){try{run_batch();}catch(e){writefile(TMP+'/last-error.txt',''+e);print('测速后端异常：'+e+'\n');}}
+else if(cmd=='status'){
+ try{print(sprintf('%J',read_status())+'\n');}
+ catch(e){print(sprintf('%J',{schema:1,now:time(),ready:false,reason:'后端异常：'+substr(''+e,0,160),node:{ok:false,reason:'后端异常：'+substr(''+e,0,160)},direct:[],proxy:[],exits:[]})+'\n');}
+}
 else exit(2);
 __HP_NETQ_NETQ_UC__
   cat > "$WORK/hp-netq.sh" <<'__HP_NETQ_NETQ_SH__'
@@ -6388,27 +8544,25 @@ case "${1:-status}" in
   start)
     now=$(date +%s); last=$(cat "$D/last-start" 2>/dev/null || echo 0)
     case "$last" in ''|*[!0-9]*) last=0 ;; esac
-    if [ "$((now-last))" -lt 180 ]; then echo '180 秒限频，保留已有检测结果'; exit 0; fi
     if ! mkdir "$D/lock" 2>/dev/null; then
       pid=$(cat "$D/lock/pid" 2>/dev/null || echo '')
-      case "$pid" in ''|*[!0-9]*) echo '检测启动中；若长期不恢复请清理 /tmp/homeproxy-netq/lock'; exit 0 ;; esac
-      if kill -0 "$pid" 2>/dev/null; then echo '本批正在检测'; exit 0; fi
-      # Serialize stale-lock recovery and recheck liveness before replacing it.
-      mkdir "$D/reaping" 2>/dev/null || { echo '检测锁正在恢复'; exit 0; }
+      case "$pid" in ''|*[!0-9]*)
+        lock_age=$((now - $(stat -c %Y "$D/lock" 2>/dev/null || echo "$now")))
+        if [ "$lock_age" -lt 15 ]; then echo '正在实时测速中…'; exit 0; fi
+        ;;
+      esac
+      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo '正在实时测速中…'; exit 0; fi
+      mkdir "$D/reaping" 2>/dev/null || { echo '正在实时测速中…'; exit 0; }
       pid=$(cat "$D/lock/pid" 2>/dev/null || echo '')
-      case "$pid" in ''|*[!0-9]*) rmdir "$D/reaping"; echo '检测启动中'; exit 0 ;; esac
-      if kill -0 "$pid" 2>/dev/null; then rmdir "$D/reaping"; echo '本批正在检测'; exit 0; fi
+      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then rmdir "$D/reaping"; echo '正在实时测速中…'; exit 0; fi
       if mv "$D/lock" "$D/stale.$$" 2>/dev/null; then rm -f "$D/stale.$$/pid"; rmdir "$D/stale.$$" 2>/dev/null || :; fi
-      mkdir "$D/lock" 2>/dev/null || { rmdir "$D/reaping"; echo '本批正在检测'; exit 0; }
+      mkdir "$D/lock" 2>/dev/null || { rmdir "$D/reaping"; echo '正在实时测速中…'; exit 0; }
       rmdir "$D/reaping"
     fi
-    # Recheck after owning the lock: two simultaneous requests must not probe twice.
-    last=$(cat "$D/last-start" 2>/dev/null || echo 0)
-    case "$last" in ''|*[!0-9]*) last=0 ;; esac
-    if [ "$((now-last))" -lt 180 ]; then rmdir "$D/lock"; echo '180 秒限频'; exit 0; fi
+    if [ "$((now-last))" -lt 3 ]; then rmdir "$D/lock"; echo '刚刚已发起测速，正在读取结果…'; exit 0; fi
     date +%s > "$D/last-start"
     /etc/homeproxy/scripts/hp-netq-worker.sh >"$D/worker.log" 2>&1 &
-    echo '已开始：国内直连、海外经当前主节点；本批轮询两个海外站点并实测两路出口 IP。'
+    echo '已启动实时测速：国内 4 站强制直连 + 海外 6 站按实际分流规则（同时抓取核心里这条连接真正走的分组）+ 两路出口 IP。'
     ;;
   *) echo '用法：hp-netq.sh [status|start]' >&2; exit 2 ;;
 esac
@@ -6421,7 +8575,7 @@ D=/tmp/homeproxy-netq
 [ -d "$D/lock" ] || exit 1
 echo $$ > "$D/lock/pid"
 trap 'rm -f "$D/lock/pid"; rmdir "$D/lock" 2>/dev/null || :' EXIT
-timeout 25 ucode /etc/homeproxy/scripts/hp-netq.uc run
+timeout 30 ucode /etc/homeproxy/scripts/hp-netq.uc run
 __HP_NETQ_WORKER_SH__
   cat > "$WORK/homeproxy-netq.js" <<'__HP_NETQ_NETQ_JS__'
 'use strict';
@@ -6430,72 +8584,187 @@ __HP_NETQ_WORKER_SH__
 'require poll';
 
 /* Client page only. No global theme mutation, no form recreation, no external
- * request from the browser. The router owns both measurement paths. */
+ * request from the browser. Domestic checks strictly go direct; overseas checks
+ * run in real time via Clash API against each site's dedicated HomeProxy group. */
 const SCRIPT='/etc/homeproxy/scripts/hp-netq.sh';
-const SITES=[['baidu','百度'],['qq','腾讯 QQ'],['youtube','YouTube'],['github','GitHub'],['google','Google'],['claude','Claude'],['cloudflare','Cloudflare']];
+const SITES=[['baidu','百度'],['qq','腾讯 QQ'],['taobao','淘宝'],['jd','京东'],['google','Google'],['youtube','YouTube'],['github','GitHub'],['chatgpt','ChatGPT'],['claude','Claude'],['cloudflare','Cloudflare']];
+const ICON={baidu:['#2932e1','du'],qq:['#12b7f5','Q'],taobao:['#ff5000','淘'],jd:['#e1251b','京'],google:['#4285f4','G'],youtube:['#ff0000','▶'],github:['#24292f','GH'],chatgpt:['#10a37f','AI'],claude:['#d97757','C'],cloudflare:['#f38020','CF']};
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;}
 const CSS=`
 .hp-netq{margin:14px 0 20px;padding:16px;min-width:0;border:1px solid #88bde5;border-radius:22px;background:linear-gradient(145deg,#ffffffb8,#d8ebfc86);box-shadow:inset 0 1px 1px #fff,0 5px 0 #739fbb22,0 8px 18px #275e8420;color:#203951}
-.hp-netq *{box-sizing:border-box}.hp-netq-head{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px}.hp-netq-head h3{font-size:15px;margin:0 auto 0 0;color:#166aab}.hp-netq button,.hp-netq-path{font:inherit;border:1px solid #409cdd;border-radius:999px;padding:7px 16px;background:linear-gradient(#f8fcff,#d5eafa);color:#176ca9;box-shadow:inset 0 1px 1px #fff,0 3px 5px #22639429}.hp-netq button{cursor:pointer}.hp-netq button:focus-visible{outline:2px solid #ed9a2b;outline-offset:3px}.hp-netq-head label{font-size:12px;display:flex;gap:5px;align-items:center}
-.hp-netq-path{display:block;font-size:12px;margin:10px 0;overflow-wrap:anywhere;line-height:1.7}.hp-netq-group{font-size:12px;color:#337cad;font-weight:600;margin:14px 4px 8px}.hp-netq-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.hp-netq .hp-netq-card{display:flex;min-width:0;min-height:70px;align-items:center;justify-content:space-between;gap:8px;border-radius:999px;padding:12px 20px;text-align:left;border:1px solid #81b4df;background:linear-gradient(145deg,#f9fcff,#cfe4f6);box-shadow:inset 0 1px 2px #fff,0 4px 0 #789fbb35,0 7px 12px #285b8020;color:inherit}.hp-netq .hp-netq-card.selected{border-color:#009d98;background:linear-gradient(140deg,#e8fff9,#9edfd4);box-shadow:inset 0 1px 2px #fff,0 4px 0 #008c7650,0 8px 14px #00847730}.hp-netq-card>span{min-width:0}.hp-netq-card strong{overflow-wrap:anywhere;font-size:13px}.hp-netq-card small{display:block;font-size:10px;color:#627b8b;margin-top:5px}.hp-netq-card b{font-size:19px;white-space:nowrap}.hp-netq-card i{font-style:normal;font-size:11px;margin-left:3px}.hp-netq-card .good{color:#009e7c}.hp-netq-card .warn{color:#c58117}.hp-netq-card .bad{color:#df4767}.hp-netq-card .muted{color:#71869a;font-size:12px}.hp-netq .hp-netq-exits{grid-template-columns:repeat(2,minmax(0,1fr))}.hp-netq-exits .hp-netq-card{flex-wrap:wrap}.hp-netq-ip{font-size:14px;font-weight:700;overflow-wrap:anywhere;flex:1 0 100%;font-family:monospace;color:#2571a6}.hp-netq-feedback,.hp-netq-summary{font-size:12px;line-height:1.7;margin:10px 4px;overflow-wrap:anywhere}.hp-netq details{margin-top:15px;border-top:1px solid #7aa6bd55;padding-top:10px;font-size:12px;line-height:1.8}.hp-netq summary{cursor:pointer;color:#237fb1}.hp-netq-detail{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit}.hp-netq .hp-netq-note{color:#5b7689}.hp-netq button:disabled{opacity:.6;cursor:wait}
-html[data-hp-mode="teal"] .hp-netq{background:linear-gradient(145deg,#073f43,#075e57);border-color:#6fcab3;color:#ecfff7}html[data-hp-mode="teal"] .hp-netq .hp-netq-card{background:linear-gradient(145deg,#0c595b,#087665);border-color:#6fcab3;color:#edfff8}html[data-hp-mode="teal"] .hp-netq .hp-netq-card.selected{background:linear-gradient(145deg,#168d78,#26a68c)}html[data-hp-mode="teal"] .hp-netq .hp-netq-path{background:#07584d;color:#c7fff1}html[data-hp-mode="teal"] .hp-netq h3,html[data-hp-mode="teal"] .hp-netq .hp-netq-group,html[data-hp-mode="teal"] .hp-netq summary,html[data-hp-mode="teal"] .hp-netq .hp-netq-ip{color:#c3f8ee}html[data-hp-mode="teal"] .hp-netq .good{color:#6dffc2}html[data-hp-mode="teal"] .hp-netq .warn{color:#ffd375}html[data-hp-mode="teal"] .hp-netq .bad{color:#ffa1b4}html[data-hp-mode="teal"] .hp-netq small,html[data-hp-mode="teal"] .hp-netq .hp-netq-note,html[data-hp-mode="teal"] .hp-netq .muted{color:#c1dbd4}
+.hp-netq *{box-sizing:border-box}.hp-netq-head{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px}.hp-netq-head h3{font-size:15px;margin:0 auto 0 0;color:#166aab}.hp-netq button,.hp-netq a.hp-netq-btn,.hp-netq-path{font:inherit;border:1px solid #409cdd;border-radius:999px;padding:7px 16px;background:linear-gradient(#f8fcff,#d5eafa);color:#176ca9;box-shadow:inset 0 1px 1px #fff,0 3px 5px #22639429;text-decoration:none}.hp-netq button,.hp-netq a.hp-netq-btn{cursor:pointer;font-size:12px;font-weight:600}.hp-netq button:focus-visible,.hp-netq a.hp-netq-btn:focus-visible{outline:2px solid #ed9a2b;outline-offset:3px}.hp-netq-head label{font-size:12px;display:flex;gap:5px;align-items:center}
+.hp-netq-path{display:block;font-size:12px;margin:10px 0;overflow-wrap:anywhere;line-height:1.7}.hp-netq-group{font-size:12px;color:#337cad;font-weight:600;margin:14px 4px 8px}.hp-netq-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.hp-netq .hp-netq-card{display:flex;min-width:0;min-height:72px;align-items:center;justify-content:space-between;gap:8px;border-radius:999px;padding:12px 18px;text-align:left;border:1px solid #81b4df;background:linear-gradient(145deg,#f9fcff,#cfe4f6);box-shadow:inset 0 1px 2px #fff,0 4px 0 #789fbb35,0 7px 12px #285b8020;color:inherit}.hp-netq .hp-netq-card.selected{border-color:#009d98;background:linear-gradient(140deg,#e8fff9,#9edfd4);box-shadow:inset 0 1px 2px #fff,0 4px 0 #008c7650,0 8px 14px #00847730}.hp-netq-card>span{min-width:0}.hp-netq-card strong{overflow-wrap:anywhere;font-size:13px}.hp-netq-card small{display:block;font-size:10px;color:#627b8b;margin-top:4px}.hp-netq-card b{font-size:19px;white-space:nowrap}.hp-netq-card i{font-style:normal;font-size:11px;margin-left:3px}.hp-netq-card .good{color:#009e7c}.hp-netq-card .warn{color:#c58117}.hp-netq-card .bad{color:#df4767}.hp-netq-card .muted{color:#71869a;font-size:12px}.hp-netq .hp-netq-exits{grid-template-columns:repeat(2,minmax(0,1fr))}.hp-netq-exits .hp-netq-card{flex-wrap:wrap}.hp-netq-ip{font-size:14px;font-weight:700;overflow-wrap:anywhere;flex:1 0 100%;font-family:monospace;color:#2571a6}.hp-netq-feedback,.hp-netq-summary{font-size:12px;line-height:1.7;margin:10px 4px;overflow-wrap:anywhere}.hp-netq details{margin-top:15px;border-top:1px solid #7aa6bd55;padding-top:10px;font-size:12px;line-height:1.8}.hp-netq summary{cursor:pointer;color:#237fb1}.hp-netq-detail{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit}.hp-netq .hp-netq-note{color:#5b7689}.hp-netq button:disabled{opacity:.6;cursor:wait}
+html[data-hp-mode="teal"] .hp-netq{background:linear-gradient(145deg,#073f43,#075e57);border-color:#6fcab3;color:#ecfff7}html[data-hp-mode="teal"] .hp-netq .hp-netq-card{background:linear-gradient(145deg,#0c595b,#087665);border-color:#6fcab3;color:#edfff8}html[data-hp-mode="teal"] .hp-netq .hp-netq-card.selected{background:linear-gradient(145deg,#168d78,#26a68c)}html[data-hp-mode="teal"] .hp-netq .hp-netq-path,html[data-hp-mode="teal"] .hp-netq a.hp-netq-btn,html[data-hp-mode="teal"] .hp-netq button{background:#07584d;color:#c7fff1;border-color:#6fcab3}html[data-hp-mode="teal"] .hp-netq h3,html[data-hp-mode="teal"] .hp-netq .hp-netq-group,html[data-hp-mode="teal"] .hp-netq summary,html[data-hp-mode="teal"] .hp-netq .hp-netq-ip{color:#c3f8ee}html[data-hp-mode="teal"] .hp-netq .good{color:#6dffc2}html[data-hp-mode="teal"] .hp-netq .warn{color:#ffd375}html[data-hp-mode="teal"] .hp-netq .bad{color:#ffa1b4}html[data-hp-mode="teal"] .hp-netq small,html[data-hp-mode="teal"] .hp-netq .hp-netq-note,html[data-hp-mode="teal"] .hp-netq .muted{color:#c1dbd4}
 @media(max-width:600px){.hp-netq{padding:12px}.hp-netq-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.hp-netq .hp-netq-exits{grid-template-columns:1fr}.hp-netq .hp-netq-card{padding:10px;gap:5px}.hp-netq-card b{font-size:17px}.hp-netq-head{align-items:flex-start}.hp-netq-head h3{flex-basis:100%}}
+`;
+const FLAG_SVG={
+CN:'<rect width="30" height="20" fill="#de2910"/><polygon points="6,3 7.2,6.6 11,6.6 8,8.8 9.1,12.4 6,10.2 2.9,12.4 4,8.8 1,6.6 4.8,6.6" fill="#ffde00"/>',
+HK:'<rect width="30" height="20" fill="#de2910"/><circle cx="15" cy="10" r="4.6" fill="#fff"/>',
+TW:'<rect width="30" height="20" fill="#fe0000"/><rect width="15" height="10" fill="#000095"/><circle cx="7.5" cy="5" r="3" fill="#fff"/>',
+JP:'<rect width="30" height="20" fill="#fff"/><circle cx="15" cy="10" r="6" fill="#bc002d"/>',
+SG:'<rect width="30" height="20" fill="#fff"/><rect width="30" height="10" fill="#ef3340"/><circle cx="7" cy="5" r="3.2" fill="#fff"/><circle cx="8.3" cy="5" r="3" fill="#ef3340"/>',
+KR:'<rect width="30" height="20" fill="#fff"/><path d="M9 10a6 6 0 0 1 12 0z" fill="#cd2e3a"/><path d="M9 10a6 6 0 0 0 12 0z" fill="#0047a0"/><path d="M3 3h5M3 5h5M22 15h5M22 17h5" stroke="#000" stroke-width="1"/>',
+US:'<rect width="30" height="20" fill="#fff"/><path d="M0 1.5h30M0 4.6h30M0 7.7h30M0 10.8h30M0 13.9h30M0 17h30M0 20h30" stroke="#b22234" stroke-width="1.54"/><rect width="13" height="10.8" fill="#3c3b6e"/>',
+GB:'<rect width="30" height="20" fill="#012169"/><path d="M0 0L30 20M30 0L0 20" stroke="#fff" stroke-width="4"/><path d="M0 0L30 20M30 0L0 20" stroke="#c8102e" stroke-width="1.6"/><path d="M15 0V20M0 10H30" stroke="#fff" stroke-width="6"/><path d="M15 0V20M0 10H30" stroke="#c8102e" stroke-width="3.6"/>',
+DE:'<rect width="30" height="20" fill="#ffce00"/><rect width="30" height="6.7" fill="#000"/><rect y="6.7" width="30" height="6.7" fill="#dd0000"/>',
+FR:'<rect width="30" height="20" fill="#fff"/><rect width="10" height="20" fill="#0055a4"/><rect x="20" width="10" height="20" fill="#ef4135"/>',
+NL:'<rect width="30" height="20" fill="#fff"/><rect width="30" height="6.7" fill="#ae1c28"/><rect y="13.3" width="30" height="6.7" fill="#21468b"/>',
+RU:'<rect width="30" height="20" fill="#fff"/><rect y="6.7" width="30" height="6.7" fill="#0039a6"/><rect y="13.3" width="30" height="6.7" fill="#d52b1e"/>',
+CA:'<rect width="30" height="20" fill="#fff"/><rect width="7.5" height="20" fill="#d52b1e"/><rect x="22.5" width="7.5" height="20" fill="#d52b1e"/><path d="M15 4l1.6 4 3-1-1 4.5 2 .5-4.6 4.2.4 2.8h-2.8l.4-2.8-4.6-4.2 2-.5-1-4.5 3 1z" fill="#d52b1e"/>',
+AU:'<rect width="30" height="20" fill="#00008b"/><circle cx="22" cy="13" r="2.2" fill="#fff"/><circle cx="22" cy="5" r="1.2" fill="#fff"/><circle cx="26" cy="9" r="1.2" fill="#fff"/><path d="M0 0h13v8H0z" fill="#012169"/><path d="M0 0L13 8M13 0L0 8" stroke="#fff" stroke-width="1.6"/><path d="M6.5 0V8M0 4H13" stroke="#c8102e" stroke-width="2"/>',
+IN:'<rect width="30" height="20" fill="#fff"/><rect width="30" height="6.7" fill="#ff9933"/><rect y="13.3" width="30" height="6.7" fill="#138808"/><circle cx="15" cy="10" r="2.4" fill="none" stroke="#000080" stroke-width=".8"/>',
+IT:'<rect width="30" height="20" fill="#fff"/><rect width="10" height="20" fill="#009246"/><rect x="20" width="10" height="20" fill="#ce2b37"/>',
+ES:'<rect width="30" height="20" fill="#aa151b"/><rect y="5" width="30" height="10" fill="#f1bf00"/>',
+VN:'<rect width="30" height="20" fill="#da251d"/><polygon points="15,4 16.8,9 22,9 17.8,12 19.4,17 15,14 10.6,17 12.2,12 8,9 13.2,9" fill="#ff0"/>',
+TH:'<rect width="30" height="20" fill="#a51931"/><rect y="3.3" width="30" height="13.4" fill="#f4f5f8"/><rect y="6.7" width="30" height="6.6" fill="#2d2a4a"/>',
+MY:'<rect width="30" height="20" fill="#cc0001"/><path d="M0 2.9h30M0 8.6h30M0 14.3h30" stroke="#fff" stroke-width="1.4"/><rect width="15" height="11" fill="#010066"/><circle cx="6.4" cy="5.5" r="3" fill="#fc0"/>',
+BR:'<rect width="30" height="20" fill="#009c3b"/><polygon points="15,2.5 27,10 15,17.5 3,10" fill="#ffdf00"/><circle cx="15" cy="10" r="4" fill="#002776"/>',
+TR:'<rect width="30" height="20" fill="#e30a17"/><circle cx="11" cy="10" r="4.6" fill="#fff"/><circle cx="12.3" cy="10" r="3.7" fill="#e30a17"/>'
+};
+function flag(code){
+ const c=String(code||'').toUpperCase(),w=el('span','hp-flag');
+ if(FLAG_SVG[c]){w.innerHTML='<svg viewBox="0 0 30 20" width="24" height="16" role="img" aria-label="'+c+'">'+FLAG_SVG[c]+'</svg>';}
+ else w.textContent=/^[A-Z]{2}$/.test(c)?c:'—';
+ if(!FLAG_SVG[c])w.classList.add('code');
+ return w;
+}
+const CSS2=`
+.hp-netq .hp-netq-ip{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;font-size:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.hp-flag{display:inline-flex;align-items:center;line-height:0}.hp-flag svg{border-radius:3px;box-shadow:0 0 0 1px #0003}
+.hp-flag.code{font:700 11px/1 ui-monospace,monospace;padding:3px 6px;border-radius:999px;background:#2d86d229;border:1px solid #2d86d266}
+.hp-netq-card.hp-site{display:flex;align-items:center;gap:10px;text-align:left}
+.hp-ico{flex:none;width:28px;height:28px;border-radius:8px;color:#fff;font:700 12px/28px system-ui,sans-serif;text-align:center;overflow:hidden}
+.hp-mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}.hp-netq .hp-mid strong{font-size:14px;white-space:normal;overflow-wrap:anywhere;line-height:1.15}
+.hp-grp{font-size:10px;line-height:1.25;color:#2b6f9e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html[data-hp-mode="teal"] .hp-grp{color:#a8f0df}
+.hp-netq .hp-netq-grid{grid-template-columns:repeat(auto-fit,minmax(215px,1fr))}
+.hp-netq .hp-dots{display:flex;gap:3px}.hp-netq .hp-dots i{display:block;flex:none;width:8px;height:8px;min-width:8px;border-radius:50%;background:#d5dde6;font-size:0;padding:0;margin:0}.hp-netq .hp-dots i.g{background:#1f9d62}.hp-netq .hp-dots i.w{background:#e79a0c}.hp-netq .hp-dots i.b,.hp-netq .hp-dots i.f{background:#e5484d}
+.hp-netq .hp-val{flex:none;display:flex;align-items:baseline;gap:2px;font-variant-numeric:tabular-nums}.hp-netq .hp-val b{font-size:17px}.hp-netq .hp-val i{font-style:normal;font-size:11px;opacity:.75;width:auto;height:auto}
+.hp-val b.good{color:#1c8a3a}.hp-val b.warn{color:#c98a0a}.hp-val b.bad{color:#e0604a}.hp-val b.muted{color:#7a8794}
 `;
 function attach(root){
  if(!root||root.querySelector('.hp-netq'))return;
- if(!document.getElementById('hp-netq-css')){const style=el('style');style.id='hp-netq-css';style.textContent=CSS;document.head.appendChild(style);}
- const box=el('section','hp-netq');box.setAttribute('aria-label','HomeProxy 当前节点网络检测');
- const head=el('div','hp-netq-head'),title=el('h3','','网络检测 · 国内直连 / 当前节点'),start=el('button','','检测一批'),label=el('label'),auto=el('input');auto.type='checkbox';start.type='button';
- label.append(auto,document.createTextNode('180 秒自动检测（默认关闭）'));head.append(title,start,label);
- const feedback=el('div','hp-netq-feedback','只读取已有结果，不自动发起外网检测。');feedback.setAttribute('role','status');
- const path=el('div','hp-netq-path','正在读取当前实际节点…'),summary=el('p','hp-netq-summary');
+ if(!document.getElementById('hp-netq-css')){const style=el('style');style.id='hp-netq-css';style.textContent=CSS+CSS2;document.head.appendChild(style);}
+ const box=el('section','hp-netq');box.setAttribute('aria-label','HomeProxy 实时网络质量检测');
+ const head=el('div','hp-netq-head'),title=el('h3','','网络质量 · 国内直连 / 专用分流组实时真连接'),start=el('button','','立即全量测速'),dash=el('a','hp-netq-btn','分组面板 (:9096)'),label=el('label'),auto=el('input');
+ auto.type='checkbox';start.type='button';dash.target='_blank';dash.rel='noopener noreferrer';
+ dash.href='http://'+(window.location.hostname||'10.0.0.1')+':9096/dashboard/#/groups';
+ try{auto.checked=localStorage.getItem('hp_netq_auto_v2')==='1';}catch(e){}
+ label.append(auto,document.createTextNode('30 秒实时自动刷新'));head.append(title,start,dash,label);
+ const feedback=el('div','hp-netq-feedback','正在读取核心状态与专用分流组…');feedback.setAttribute('role','status');
+ const path=el('div','hp-netq-path','正在读取主出站与专用分流组…'),summary=el('p','hp-netq-summary');
  const exits=el('div','hp-netq-grid hp-netq-exits'),cn=el('div','hp-netq-grid'),fg=el('div','hp-netq-grid');
- const details=el('details'),detailTitle=el('summary','','检测详情 / 口径与额度'),detail=el('pre','hp-netq-detail');
- const note=el('p','hp-netq-note','延迟为路由器经指定路径的 HTTPS GET 总耗时，非 ICMP ping。海外 204 必须状态 204 且空正文；GitHub / Claude 为首页 GET 200（不代表登录、地区或业务已解锁）。403 / 451 单列为网站受限，不判整个节点失效。出口 IP 来自两路独立 Cloudflare trace 回显，不是节点服务器 IP，也不保证与每个网站的出口相同。每批国内 2 站 + 海外轮转 2 站 + 两路出口各 1 次，五个海外站点需 3 批；540 秒后标历史。主动检测可能新增 Worker 代理请求；KV 取决于节点代码，不承诺零额度。不会切节点。');
- details.append(detailTitle,detail,note);box.append(head,feedback,path,exits,summary,el('div','hp-netq-group','国内 · 强制直连'),cn,el('div','hp-netq-group','海外五站 · 强制当前主节点'),fg,details);
+ const details=el('details'),detailTitle=el('summary','','检测详情 / 专用分流组映射与口径'),detail=el('pre','hp-netq-detail');
+ const note=el('p','hp-netq-note','国内 4 站与国内直连出口强制走大陆 DNS（china-dns / 223.5.5.5）+ WAN 直连，绝不经过代理核心解析；海外 6 站经路由器本机代理入口按实际分流规则访问（和局域网设备完全一样），同时从核心读取这条连接真正命中的规则和分组（负载均衡组 / 测速组 / 链式落地 / 主节点）；失败的站点再用核心 Clash API 测它的分组给出原因。延迟按 Passwall 的算法：只算一次请求往返，握手时间另列。');
+ details.append(detailTitle,detail,note);
+ box.append(head,feedback,path,exits,summary,el('div','hp-netq-group','国内四站 · 强制大陆 DNS + WAN 直连'),cn,el('div','hp-netq-group','海外六站 · 和局域网设备走同一套分流规则实测（失败时再用核心 Clash API 测它的专用组找原因）'),fg,details);
  const anchor=root.querySelector('#service_status');if(anchor)anchor.after(box);else root.prepend(box);
- let data={},selected='',lastSig='',reading=false,pending=false,lastStart=0;
+ let data={},selected='',lastSig='',reading=false,pending=false,lastStart=0,autoBooted=false;
+ function siteCard(r,isOverseas){
+  const c=el('button','hp-netq-card hp-site'+(selected===r.id?' selected':''));c.type='button';c.dataset.site=r.id;c.setAttribute('aria-pressed',String(selected===r.id));
+  const ic=ICON[r.id]||['#657080',String(r.name||'?').slice(0,1)],badge=el('span','hp-ico',ic[1]);badge.style.background=ic[0];
+  const stale=r.checked&&data.now-r.checked>540,valid=r.ms!=null&&Number.isFinite(Number(r.ms));
+  const dots=el('span','hp-dots'),hist=(r.history||[]).slice(-8);
+  for(let k=0;k<8;k++){const h=hist[k],d=el('i',!h?'e':h.state!=='pass'?'f':Number(h.ms)<300?'g':Number(h.ms)<800?'w':'b');d.title=h?(h.state==='pass'?h.ms+' ms':'失败'):'未取得样本';dots.appendChild(d);}
+  const mid=el('span','hp-mid'),nm=el('strong','',r.name);
+  const grpText=isOverseas?(r.group||'主节点'):'强制直连';
+  const grp=el('span','hp-grp',grpText+(r.via&&r.via!==r.outbound?' → '+r.via:''));
+  mid.append(nm,grp,dots);
+  const level=stale?'muted':r.state==='pass'?(r.ms<300?'good':r.ms<800?'warn':'bad'):r.state==='unknown'?'muted':'bad';
+  const word={restricted:'受限',http:'HTTP '+r.status,timeout:'超时',failed:'失败',unknown:'--',invalid:'无效'}[r.state];
+  const val=el('span','hp-val');if(r.state==='pass'&&valid){val.append(el('b',level,String(r.ms)),el('i','','ms'));}else val.append(el('b',level,word||'--'));
+  if(r.state==='restricted'&&valid)val.append(el('i','',' '+r.ms+'ms'));
+  c.append(badge,mid,val);
+  c.title=(stale?'历史样本\n':'')+(r.group?'测速分组：'+r.group+(r.outbound?' ('+r.outbound+')':'')+'\n':'')+(r.reason||'等待检测')+'\n'+(r.url||'')+(r.checked?'\n'+new Date(r.checked*1000).toLocaleString():'');
+  c.addEventListener('click',()=>{selected=r.id;box.querySelectorAll('[data-site]').forEach(n=>{n.classList.toggle('selected',n.dataset.site===selected);n.setAttribute('aria-pressed',String(n.dataset.site===selected));});});return c;
+ }
  function card(r,isExit){
   const c=el('button','hp-netq-card'+(selected===r.id?' selected':''));c.type='button';c.dataset.site=r.id;c.setAttribute('aria-pressed',String(selected===r.id));
-  const left=el('span'),status={pass:'HTTP '+(r.status||'通过'),restricted:'网站受限 · HTTP '+r.status,http:'HTTP '+r.status,timeout:'超时',failed:'连接失败',unknown:'未检测',invalid:'出口回显无效'}[r.state]||'未检测';
+  const left=el('span'),status={pass:'实测可达'+(r.org?' · '+(r.dc===true?'机房 IP · ':r.dc===false?'非机房 · ':'')+r.org:(r.colo?' · '+r.colo:'')),restricted:'网站受限 · HTTP '+r.status,http:'HTTP '+r.status,timeout:'超时',failed:'连接失败',unknown:'待实测',invalid:'出口回显无效'}[r.state]||'待实测';
   const stale=r.checked&&data.now-r.checked>540;
   left.append(el('strong','',r.name),el('small','',(stale?'历史 · ':'')+status));
   const value=el('span'),valid=r.ms!=null&&Number.isFinite(Number(r.ms)),level=stale?'muted':r.state==='pass'?(r.ms<300?'good':r.ms<800?'warn':'bad'):r.state==='unknown'?'muted':'bad';
   value.append(el('b',level,valid?String(r.ms):'—'),el('i','','ms'));c.append(left,value);
-  if(isExit)c.append(el('span','hp-netq-ip',r.ip||'出口 IP 待实测'));
+  if(isExit){const ipb=el('span','hp-netq-ip');if(r.ip){if(r.loc)ipb.append(flag(r.loc),el('span','',r.loc+(r.colo?' · '+r.colo:'')));ipb.append(el('b','',r.ip));}else ipb.textContent=r.state==='unknown'?'出口 IP 待实测':'出口 IP 未取到：'+(r.reason||'检测失败');c.append(ipb);}
   c.title=(r.reason||'等待检测')+'\n'+(r.url||'')+(r.checked?'\n'+new Date(r.checked*1000).toLocaleString():'');
   c.addEventListener('click',()=>{selected=r.id;box.querySelectorAll('[data-site]').forEach(n=>{n.classList.toggle('selected',n.dataset.site===selected);n.setAttribute('aria-pressed',String(n.dataset.site===selected));});});return c;
  }
  function draw(){
   start.disabled=pending||!!data.running;
-  const node=data.node||{},s=JSON.stringify([data.direct,data.proxy,data.exits,node,data.summary,data.ready,data.reason,(data.direct||[]).concat(data.proxy||[],data.exits||[]).map(r=>!!r.checked&&data.now-r.checked>540)]);
+  start.textContent=(pending||data.running)?'正在全量实测…':'立即全量测速';
+  const node=data.node||{};
+  /* 面板端口 = 核心 api 服务端口（默认 9096）。node.port 是只听本机的 Clash API（面板端口 +1），局域网打不开，不能当面板地址 */
+  const dsh=data.dash||{},dport=dsh.port||9096;dash.href='http://'+(window.location.hostname||'10.0.0.1')+':'+dport+'/dashboard/#/groups';
+  if(data.dash&&(!dsh.lan||!dsh.ui)){dash.textContent='分组面板未开放';dash.title='核心的面板服务现在只听本机：路由器上没有面板文件 /etc/homeproxy/dashboard/index.html。到「HomeProxy → 客户端设置 → 面板」下载/更新面板并重启 HomeProxy 后，用 :'+dport+' 打开（:'+(dport+1)+' 是只给本机用的 Clash API，局域网本来就打不开）';}
+  else{dash.textContent='分组面板 (:'+dport+')';dash.title='新标签页打开核心自带的分组面板';}
+  const s=JSON.stringify([data.direct,data.proxy,data.exits,node,data.summary,data.ready,data.reason,data.running,pending,(data.direct||[]).concat(data.proxy||[],data.exits||[]).map(r=>!!r.checked&&data.now-r.checked>540)]);
   if(s===lastSig)return;lastSig=s;
-  path.textContent=node.ok?'当前节点：'+node.tag+' · 服务器 '+node.server+':'+(node.port||'—')+' · SNI '+node.sni:'当前节点不可确认：'+(node.reason||'等待读取');
-  summary.textContent=data.ready?(data.summary||'等待主动检测'):data.reason||'检测路径尚未就绪';
-  const direct=data.direct||SITES.slice(0,2).map(t=>({id:t[0],name:t[1],state:'unknown'})),proxy=data.proxy||SITES.slice(2).map(t=>({id:t[0],name:t[1],state:'unknown'}));
-  cn.replaceChildren(...direct.map(r=>card(r,false)));fg.replaceChildren(...proxy.map(r=>card(r,false)));
+  path.textContent=node.ok?'全局默认出站：'+node.tag+(node.server&&node.server!=='动态分组调度'?' · 服务器 '+node.server+(node.port_num?':'+node.port_num:''):'')+' · 协议 '+node.protocol:'代理核心状态：'+(node.reason||'等待读取');
+  summary.textContent=data.ready?(data.summary||'点击「立即全量测速」实时并发检测全部站点'):(data.reason||'检测路径尚未就绪');
+  const direct=data.direct||SITES.slice(0,4).map(t=>({id:t[0],name:t[1],state:'unknown'})),proxy=data.proxy||SITES.slice(4).map(t=>({id:t[0],name:t[1],state:'unknown'}));
+  cn.replaceChildren(...direct.map(r=>siteCard(r,false)));fg.replaceChildren(...proxy.map(r=>siteCard(r,true)));
   exits.replaceChildren(...(data.exits||[{id:'exit-direct',name:'国内直连出口',state:'unknown'},{id:'exit-proxy',name:'当前节点出口',state:'unknown'}]).map(r=>card(r,true)));
-  detail.textContent=direct.concat(proxy,data.exits||[]).map(r=>(r.name||r.id)+' · '+(r.checked?new Date(r.checked*1000).toLocaleString():'未测')+' · '+(r.ms==null?'—':r.ms)+' ms · HTTP '+(r.status||'—')+' · '+(r.reason||'')+'\n'+(r.url||'')+'\n历史：'+(r.history||[]).map(h=>(h.state==='pass'?h.ms+' ms':h.state)+' @ '+new Date(h.checked*1000).toLocaleTimeString()).join(' / ')).join('\n\n');
+  detail.textContent=direct.concat(proxy,data.exits||[]).map(r=>(r.name||r.id)+(r.group?' ['+r.group+']':'')+' · '+(r.checked?new Date(r.checked*1000).toLocaleString():'未测')+' · '+(r.ms==null?'—':r.ms)+' ms · '+(r.reason||'')+'\n'+(r.url||'')+'\n历史：'+(r.history||[]).map(h=>(h.state==='pass'?h.ms+' ms':h.state)+' @ '+new Date(h.checked*1000).toLocaleTimeString()).join(' / ')).join('\n\n');
  }
  function read(){
   if(reading)return Promise.resolve();reading=true;
-  return fs.exec(SCRIPT,['status']).then(r=>{if(r.code)throw Error('读取失败');const next=JSON.parse(r.stdout||'{}');if(!next||next.schema!==1)throw Error('结果格式异常');data=next;if(!data.running)pending=false;draw();}).catch(()=>{feedback.textContent='读取失败，保留已有样本；不会回退其它出口。';}).finally(()=>{reading=false;});
+  return fs.exec(SCRIPT,['status']).then(r=>{if(r.code)throw Error('检测脚本退出码 '+r.code+(r.stderr?'：'+String(r.stderr).trim().slice(0,160):''));const next=JSON.parse(r.stdout||'{}');if(!next||next.schema!==1)throw Error('结果格式异常');data=next;if(!data.running)pending=false;draw();if(!autoBooted&&data.ready&&!data.running&&(!data.ts||data.now-data.ts>90)){autoBooted=true;return run();}}).catch((e)=>{const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent=(n==='PermissionError'||/permission|denied|access/i.test(m))?'读取状态失败：当前登录会话没有执行检测脚本的权限（会话是加入检测功能之前登录的）。请在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant 后刷新页面，或退出 LuCI 重新登录。':(n==='NotFoundError'||/not ?found|no such/i.test(m))?'读取状态失败：找不到检测脚本 /etc/homeproxy/scripts/hp-netq.sh，请重新运行一次 homeproxy-ui-layer.sh install。':(/timeout|timed out/i.test(m))?'读取状态超时：路由器忙（核心刚启动或订阅更新中），稍后会自动重试。':'读取状态失败：'+m;}).finally(()=>{reading=false;});
  }
  function run(){
   if(pending||data.running)return Promise.resolve();
-  if(!data.ready){feedback.textContent=data.reason||'当前节点或专用检测路径不可用，请先检查 HomeProxy。';return Promise.resolve();}
-  pending=true;lastStart=Date.now();draw();feedback.textContent='正在请求检测，可能新增代理连接…';
-  return fs.exec(SCRIPT,['start']).then(r=>{feedback.textContent=r.stdout||'已请求检测';pending=false;return read();}).catch(()=>{pending=false;draw();feedback.textContent='请求失败，未改动节点和分流规则。';});
+  if(!data.ready){feedback.textContent=data.reason||'HomeProxy 核心尚未就绪，请先启动 HomeProxy。';return Promise.resolve();}
+  pending=true;lastStart=Date.now();draw();feedback.textContent='正在并发实测国内 4 站（直连）+ 海外 6 站（各自专用分组真连接）+ 两路出口 IP…';
+  return fs.exec(SCRIPT,['start']).then(r=>{feedback.textContent=(r.stdout||'已启动实时全量测速').trim();return read();}).catch((e)=>{pending=false;draw();const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent='请求测速失败（未改动节点和分流规则）：'+((n==='PermissionError'||/permission|denied|access/i.test(m))?'当前登录会话没有启动检测脚本的权限，请退出 LuCI 重新登录，或在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant':(/timeout|timed out/i.test(m))?'路由器响应超时，稍后再试':(n?n+'：':'')+m);});
  }
- start.addEventListener('click',run);auto.addEventListener('change',()=>{feedback.textContent=auto.checked?'已开启页面可见时每 180 秒检测；可能产生代理请求。':'自动检测已关闭；已开始的本批会正常结束。';if(auto.checked)run();});
+ start.addEventListener('click',run);
+ auto.addEventListener('change',()=>{
+  try{localStorage.setItem('hp_netq_auto_v2',auto.checked?'1':'0');}catch(e){}
+  feedback.textContent=auto.checked?'已开启每 30 秒实时自动刷新测速。':'已关闭自动刷新；可随时手动点击「立即全量测速」。';
+  if(auto.checked)run();
+ });
  draw();read();
- poll.add(()=>{if(!box.isConnected||document.hidden)return Promise.resolve();return read().then(()=>{if(auto.checked&&data.ready&&!data.running&&!pending&&Date.now()-lastStart>=180000&&(!data.ts||data.now-data.ts>=180))return run();});},5);
+ poll.add(()=>{if(!box.isConnected||document.hidden)return Promise.resolve();return read().then(()=>{if(auto.checked&&data.ready&&!data.running&&!pending&&Date.now()-lastStart>=30000&&(!data.ts||data.now-data.ts>=28))return run();});},3);
 }
 return baseclass.extend({attach:attach});
 __HP_NETQ_NETQ_JS__
   cat > "$WORK/hp-netq-generator.txt" <<'__HP_NETQ_GENERATOR_UC__'
 /* HP_NETQ_PATH_V1: loopback-only measurement inbounds, forced before all split rules.
- * Does not edit UCI, existing nodes, subscriptions, or the user's rule list. */
+ * Also forces hp-netq-direct DNS resolution onto china-dns / default-dns so domestic
+ * checks never resolve overseas CDN IPs via proxy DNS. */
+/* HP_ROUTE_ORDER v2（保险）：「代理_仅IPv4域名」(proxy-ipv4-domain → 主节点) 不许排在面板分流规则 (app-rule-*) 前面。
+ * 正常安装时它本来就在分流规则之后；万一旧生成器 / 别的改动把它插到前面，这里挪到最后一条分流规则之后。
+ * 「直连_仅IPv4域名」保持在最前（和上游直连列表一样，直连优先）。 */
+function hp_ro_has_app(r) {
+ let rs = r.rule_set;
+ if (type(rs) == 'string') rs = [rs];
+ if (type(rs) != 'array') return false;
+ for (let t in rs) if (type(t) == 'string' && index(t, 'app-rule-') == 0) return true;
+ return false;
+}
+if (config.route && type(config.route.rules) == 'array') {
+ let hp_v4 = [], hp_rest = [], hp_last = -1, hp_first_v4 = -1, hp_first_app = -1, hp_i = 0;
+ for (let r in config.route.rules) {
+  if (type(r) == 'object' && r.action == 'route' && r.rule_set == 'proxy-ipv4-domain') {
+   if (hp_first_v4 < 0) hp_first_v4 = hp_i;
+   push(hp_v4, r);
+  } else {
+   push(hp_rest, r);
+   if (type(r) == 'object' && hp_ro_has_app(r)) {
+    if (hp_first_app < 0) hp_first_app = hp_i;
+    hp_last = length(hp_rest) - 1;
+   }
+  }
+  hp_i++;
+ }
+ if (length(hp_v4) && hp_last >= 0 && hp_first_v4 < hp_first_app) {
+  let hp_out = [];
+  for (let i = 0; i < length(hp_rest); i++) {
+   push(hp_out, hp_rest[i]);
+   if (i == hp_last) for (let v in hp_v4) push(hp_out, v);
+  }
+  config.route.rules = hp_out;
+ }
+}
 if (config.route && config.route.final && config.route.final != 'direct-out') {
  let used={},tags={};
  for (let i in config.inbounds || []) { used[i.listen_port]=true; tags[i.tag]=true; }
@@ -6510,8 +8779,17 @@ if (config.route && config.route.final && config.route.final != 'direct-out') {
    {inbound:'hp-netq-proxy',action:'route',outbound:config.route.final},
    ...(config.route.rules || [])
   ];
+  if (config.dns) {
+   let has_cn=false;
+   for (let s in config.dns.servers || []) if (s.tag == 'china-dns') has_cn=true;
+   config.dns.rules=[
+    {inbound:'hp-netq-direct',action:'route',server:has_cn?'china-dns':'default-dns'},
+    ...(config.dns.rules || [])
+   ];
+  }
  }
 }
+/* HP_NETQ_PATH end */
 __HP_NETQ_GENERATOR_UC__
   cat > "$WORK/hp-netq-acl.json" <<'__HP_NETQ_ACL__'
 {
@@ -6544,6 +8822,13 @@ hp_netq_stage() {
   fi
   if ! grep -Fq 'HP_NETQ_PATH_V1' "$WORK/generate_client.uc"; then
     insert_before_file "$WORK/generate_client.uc" "system('mkdir -p ' + RUN_DIR);" "$WORK/hp-netq-generator.txt" || fail 'HomeProxy 专用入口生成器锚点不匹配'
+  else
+    hp_sync_block "$WORK/generate_client.uc" 'HP_NETQ_PATH_V1' 'HP_NETQ_PATH end' "$WORK/hp-netq-generator.txt" '}' || fail 'HomeProxy 专用入口生成器旧版代码块升级失败'
+  fi
+  # ucode -c 查不出“引用未声明的函数”，这里直接核对：块只能有一份，旧版 hp_rs_* 函数不能有残留调用
+  [ "$(grep -cF 'HP_NETQ_PATH end' "$WORK/generate_client.uc")" = 1 ] || fail 'HomeProxy 专用入口生成器代码块重复/残缺'
+  if grep -q 'hp_rs_has_app(r)' "$WORK/generate_client.uc" && ! grep -q '^function hp_rs_has_app' "$WORK/generate_client.uc"; then
+    fail 'HomeProxy 生成器残留旧版 hp_rs_has_app 调用'
   fi
   for f in hp-netq.sh hp-netq-worker.sh; do sh -n "$WORK/$f" || fail 'HomeProxy 检测脚本预检失败'; done
   if command -v ucode >/dev/null 2>&1; then
@@ -6559,14 +8844,17 @@ hp_netq_install() {
   chmod 0755 "$HP_SCRIPT/hp-netq.uc" "$HP_SCRIPT/hp-netq.sh" "$HP_SCRIPT/hp-netq-worker.sh"
   cp "$WORK/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js"
   ln -sf '../custom-layer/homeproxy-netq.js' "$RESOURCE/homeproxy-netq.js"
-  cp "$WORK/hp-netq-acl.json" /usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json
+  mkdir -p "${HPL_ROOT:-}/usr/share/rpcd/acl.d"
+  cp "$WORK/hp-netq-acl.json" "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json"
   [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+  hp_session_regrant
   say 'HomeProxy 网络检测已安装：国内直连 / 海外当前主节点 / 两路实测出口 IP；默认不主动检测。'
   say '请手动重启一次 HomeProxy 载入仅本机监听的检测入口；未自动重启核心，未修改 UCI 节点、订阅或用户分流规则。'
 }
 # HP_NETQ_EMBED_END
 case "${1:-install}" in
   install) install ;;
+  regrant) hp_session_regrant ;;
   status|check) status ;;
   repair|fix) hp_clash_api_repair ;;
   ui-fix|theme-fix) ui_fix ;;

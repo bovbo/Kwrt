@@ -53,9 +53,9 @@ def patch_backend(s):
     b=s.index('\nlet cmd = ARGV[0]',a)
     s=s[:a]+'''function cmd_latencybg() {
         mkdirs();
-        if(pidalive(readpid())) { print('优选运行中，域名监测暂停，不复用扫描样本\\n');return 0; }
+        if(pidalive(readpid())) { print('优选主扫描运行中，请待扫描完成后再测\\n');return 0; }
         system(sq(SELF)+' latencyrun >/dev/null 2>&1 &');
-        print('已请求优选域名 DNS 在用 IP × 实际 SNI trace 监测，60 秒限频\\n');return 0;
+        print('已启动全部优选域名「写入 DNS 的在用 IP」全量真连接实测…\\n');return 0;
     }
 '''+s[b:]
     return s

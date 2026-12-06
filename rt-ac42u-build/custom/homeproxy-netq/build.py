@@ -20,14 +20,19 @@ def main():
         s=s.replace('if grep -Fq "\'require homeproxy-fastdeps\';" "$V/node.js"',
                     'if [ -x "$S/hp-netq.sh" ] &&\n     grep -Fq \'hpNetq.attach(node)\' "$V/client.js" &&\n     grep -Fq "\'require homeproxy-fastdeps\';" "$V/node.js"',1)
         s=s.replace('off() {\n','off() {\n  rm -f /usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json "$RESOURCE/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js" "$HP_SCRIPT/hp-netq.sh" "$HP_SCRIPT/hp-netq-worker.sh" "$HP_SCRIPT/hp-netq.uc"\n',1)
-    cleanup='  rm -f /usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json "$RESOURCE/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js" "$HP_SCRIPT/hp-netq.sh" "$HP_SCRIPT/hp-netq-worker.sh" "$HP_SCRIPT/hp-netq.uc"\n'
+    cleanup='  rm -f "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json" "$RESOURCE/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js" "$HP_SCRIPT/hp-netq.sh" "$HP_SCRIPT/hp-netq-worker.sh" "$HP_SCRIPT/hp-netq.uc"\n'
+    s=s.replace('  rm -f /usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json "$RESOURCE/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js" "$HP_SCRIPT/hp-netq.sh" "$HP_SCRIPT/hp-netq-worker.sh" "$HP_SCRIPT/hp-netq.uc"\n','')
     s=s.replace('off() {\n'+cleanup,'off() {\n')
     guard="  [ -d \"$BACKUP\" ] || fail '找不到 feature-original 备份目录，拒绝盲目回滚。'\n"
     if guard+cleanup not in s:
         assert s.count(guard)==1
         s=s.replace(guard,guard+cleanup)
-    if '# HP_NETQ_PREREQUISITES' not in s:
-        s=s.replace('install() {\n', 'install() {\n  # HP_NETQ_PREREQUISITES: fail before touching installed files.\n  for bin in curl timeout ucode; do command -v "$bin" >/dev/null 2>&1 || fail "网络检测依赖缺失：$bin"; done\n',1)
+    old_prereq='  # HP_NETQ_PREREQUISITES: fail before touching installed files.\n  for bin in curl timeout ucode; do command -v "$bin" >/dev/null 2>&1 || fail "网络检测依赖缺失：$bin"; done\n'
+    new_prereq='  # HP_NETQ_PREREQUISITES: fail before touching installed files on live router.\n  if [ -z "${HPL_ROOT:-}" ]; then for bin in curl timeout ucode; do command -v "$bin" >/dev/null 2>&1 || fail "网络检测依赖缺失：$bin"; done; fi\n'
+    if old_prereq in s:
+        s=s.replace(old_prereq,new_prereq,1)
+    elif '# HP_NETQ_PREREQUISITES' not in s:
+        s=s.replace('install() {\n', 'install() {\n'+new_prereq,1)
     block=START+'hp_netq_payloads() {\n'
     for src,out in [('netq.uc','hp-netq.uc'),('netq.sh','hp-netq.sh'),('worker.sh','hp-netq-worker.sh'),('netq.js','homeproxy-netq.js'),('generator.uc','hp-netq-generator.txt')]:
         delim='__HP_NETQ_'+src.upper().replace('.','_')+'__'
@@ -61,7 +66,8 @@ hp_netq_install() {
   chmod 0755 "$HP_SCRIPT/hp-netq.uc" "$HP_SCRIPT/hp-netq.sh" "$HP_SCRIPT/hp-netq-worker.sh"
   cp "$WORK/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js"
   ln -sf '../custom-layer/homeproxy-netq.js' "$RESOURCE/homeproxy-netq.js"
-  cp "$WORK/hp-netq-acl.json" /usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json
+  mkdir -p "${HPL_ROOT:-}/usr/share/rpcd/acl.d"
+  cp "$WORK/hp-netq-acl.json" "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json"
   [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
   say 'HomeProxy 网络检测已安装：国内直连 / 海外当前主节点 / 两路实测出口 IP；默认不主动检测。'
   say '请手动重启一次 HomeProxy 载入仅本机监听的检测入口；未自动重启核心，未修改 UCI 节点、订阅或用户分流规则。'

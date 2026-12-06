@@ -61,11 +61,11 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 : "${HIDDIFY_VERSION:=5.9.15}"
 : "${GO_BOOTSTRAP_VERSION:=go1.26.11}"                            # 只用于编译 host 端 golang 1.27
 
-# hiddify-core 功能标签：full = XiaoHaiSly Makefile 原样（去掉 naive / openvpn）；slim = 下面这组（MASQUE/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API），
+# hiddify-core 功能标签：full = XiaoHaiSly Makefile 保留 OpenVPN + MASQUE（仅去掉 naive）；slim = 下面这组（MASQUE/OpenVPN/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API），
 # 去掉 Tor / Tailscale / OpenConnect / sudoku / kcp / xdrive / acme 等；slim_tailscale = slim + Tailscale
 : "${HIDDIFY_BUILDS:=full slim}"     # 编译哪几个 hiddify-core IPK
 : "${HIDDIFY_EMBED:=none}"           # 固件里内置哪一个：none（默认，刷机后装 IPK）| full | slim
-HIDDIFY_TAGS_SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_masque,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
+HIDDIFY_TAGS_SLIM="badlinkname,tfogo_checklinkname0,with_low_memory,with_gvisor,with_quic,with_masque,with_openvpn,with_utls,with_wireguard,with_awg,with_clash_api,with_grpc,with_conntrack,with_dhcp"
 # HomeProxy Dashboard：full = 原样；slim = 去掉 5.7 MB emoji 字体；none = 不带
 : "${HP_DASHBOARD:=full}"
 
@@ -110,9 +110,9 @@ IB_DIR="$WORKDIR/ib"
 IPK_DIR="$OUTDIR/ipk"
 LOG_DIR="$OUTDIR/logs"
 UI_LAYER="$CUSTOM_DIR/homeproxy-ui-layer.sh"
-# CF 优选 IP 插件（你给的 v11.16.5 一键安装脚本，原样保存）+ 配套 mcis ARMv7 程序（gzip，原样保存）
+# CF 优选 IP 插件（v11.18.6 DNS 在用 IP 全量真连接实测版）+ 配套 mcis ARMv7 程序（gzip，原样保存）
 CFIP_INSTALLER="$CUSTOM_DIR/cfip-install.sh"
-CFIP_INSTALLER_SHA256="9ec5855d81b5c1fac5df209b3c5ef474a85a8a75a827e2070f018b0e0b8e9230"
+CFIP_INSTALLER_SHA256="13962639764038d88afc6ac1d91c3e47b766ca52bca5c89053cc9be1071fef2b"
 MCIS_GZ="$CUSTOM_DIR/mcis-armv7.gz"
 MCIS_GZ_SHA256="647177c9b07ce18969162de24e795732c44f607fd13de39975e5c043a55dce88"
 MCIS_VERSION="0.2.4-cfip5"
@@ -226,6 +226,19 @@ setup_sdk() {
   cp -a "$hp/hiddify-core" package/hiddify-core
   cp -a "$hp/luci-app-homeproxy" package/luci-app-homeproxy
 
+  # 我们自己的 hiddify-core 源码补丁（custom/hiddify-patches/*.patch，路径相对 hiddify-core 源码根目录，-p1）。
+  # 放进 OpenWrt 包的 patches/，每次 compile 前的 prepare 自动打；上游升级后对不上会直接编译失败（下面还会逐个校验）。
+  #   hiddify-openvpn-deadline.patch：hiddify-sing-box/protocol/openvpn/client.go —— OpenVPN 端点经 VLESS/WS 前置时
+  #   前置连接 SetReadDeadline 返回 invalid argument，sing-openvpn 握手/保活全靠读超时 → 连上就断（上游 v5.9.15 / v5 分支均未修）。
+  if ls "$CUSTOM_DIR"/hiddify-patches/*.patch >/dev/null 2>&1; then
+    mkdir -p package/hiddify-core/patches
+    cp "$CUSTOM_DIR"/hiddify-patches/*.patch package/hiddify-core/patches/
+    local rel; rel="$(sed -n 's/^PKG_RELEASE:=\([0-9][0-9]*\)$/\1/p' package/hiddify-core/Makefile)"
+    [ -n "$rel" ] || die "hiddify-core Makefile: PKG_RELEASE 不是整数，无法标记补丁版本"
+    sed -i "s/^PKG_RELEASE:=.*/PKG_RELEASE:=$((rel + 1))/" package/hiddify-core/Makefile
+    log "hiddify-core 源码补丁：$(cd package/hiddify-core/patches && ls *.patch | tr '\n' ' ')（PKG_RELEASE $rel → $((rel + 1))）"
+  fi
+
   # 记录原始运行依赖（写进手工打包的 IPK），再把 SDK 里的编译依赖收窄，
   # 避免为了编译一个 Go 程序把 firewall4 / kmod 等全部编一遍。
   python3 - "$HIDDIFY_EMBED" "$IPK_DIR" <<'PY'
@@ -300,12 +313,17 @@ import re, sys, pathlib
 profile, slim = sys.argv[1], sys.argv[2]
 src = pathlib.Path('package/hiddify-core/Makefile.hp-orig').read_text()
 if profile == 'full':
-    # XiaoHaiSly 的标签原样保留，只去掉 Naive 和 OpenVPN（MASQUE 必须保留）
+    # XiaoHaiSly 的标签保留 MASQUE + OpenVPN（仅去掉 Naive）
     cur = re.search(r'^GO_PKG_TAGS:=(.*)$', src, re.M)
-    tags = ','.join(t for t in cur.group(1).strip().split(',') if t and 'naive' not in t and 'openvpn' not in t)
+    tag_list = [t for t in cur.group(1).strip().split(',') if t and 'naive' not in t]
+    if 'with_openvpn' not in tag_list:
+        tag_list.append('with_openvpn')
+    tags = ','.join(tag_list)
 else:
     tags = slim + (',with_tailscale' if profile == 'slim_tailscale' else '')
-if 'with_masque' not in tags.split(','): sys.exit('hiddify-core 标签里没有 with_masque，拒绝编译')
+for req in ('with_masque', 'with_openvpn'):
+    if req not in tags.split(','):
+        sys.exit(f'hiddify-core 标签里缺少 {req}，拒绝编译')
 src, n = re.subn(r'^GO_PKG_TAGS:=.*$', 'GO_PKG_TAGS:=' + tags, src, count=1, flags=re.M)
 if n != 1: sys.exit('hiddify-core Makefile: GO_PKG_TAGS 替换失败')
 pathlib.Path('package/hiddify-core/Makefile').write_text(src)
@@ -370,6 +388,22 @@ pack_ipk() { # srcdir out name version arch depends conffiles_file description l
   rm -rf "$w"
   tar -xzOf "$out" ./control.tar.gz | tar -xzO ./control | grep -q "^Package: $name$" || die "IPK 结构校验失败：$out"
   echo "打包：$(basename "$out")  ($(du -h "$out" | cut -f1))"
+}
+
+# 确认 custom/hiddify-patches 里的补丁真的打进了这次编译（SDK 编译完会自动清掉 build_dir 源码，所以查编译日志）
+verify_hiddify_patches() { # 编译日志
+  ls "$CUSTOM_DIR"/hiddify-patches/*.patch >/dev/null 2>&1 || return 0
+  local log="$1" p f n
+  [ -f "$log" ] || die "找不到 hiddify-core 编译日志：$log"
+  grep -Eq 'FAILED|\.rej|Reversed \(or previously applied\) patch' "$log" && { grep -En 'FAILED|\.rej|Reversed' "$log" | head; die "hiddify-core 补丁有冲突（上游代码变了？请更新 custom/hiddify-patches）"; }
+  for p in "$CUSTOM_DIR"/hiddify-patches/*.patch; do
+    n="$(basename "$p")"
+    grep -q "^Applying .*/patches/$n" "$log" || die "补丁 $n 没有被应用（日志里没有 Applying）"
+    for f in $(sed -n 's#^+++ b/##p' "$p"); do
+      grep -qx "patching file $f" "$log" || die "补丁 $n 没有打进 $f"
+    done
+    echo "补丁已生效：$n"
+  done
 }
 
 pack_hiddify_built() { # profile
@@ -473,6 +507,7 @@ stage_sdk() {
     set_hiddify_tags "$prof"
     make package/hiddify-core/clean >/dev/null 2>&1 || true
     compile_pkg hiddify-core "hiddify-core-$prof"
+    verify_hiddify_patches "$LOG_DIR/hiddify-core-$prof.log"
     pack_hiddify_built "$prof"
   done
   compile_pkg luci-app-homeproxy
@@ -518,6 +553,7 @@ install_cfip() { # files_dir
   tar -tzf "$tmp/cfip.tgz" >/dev/null || die "cfip 插件包损坏"
   tar -xzf "$tmp/cfip.tgz" -C "$d" --no-same-owner
   chmod 755 "$d/usr/bin/cfip" "$d/usr/bin/cfip-bypass" "$d/etc/init.d/cfip" "$d/etc/hotplug.d/firewall/99-cfip-bypass"
+  [ ! -f "$d/usr/libexec/cfip-steady-curl" ] || chmod 755 "$d/usr/libexec/cfip-steady-curl"
   mkdir -p "$d/etc/config"
   install -m 0644 "$d/etc/cfip/config.default" "$d/etc/config/cfip"
   gzip -dc "$MCIS_GZ" > "$tmp/mcis" || die "mcis-armv7.gz 解压失败"
@@ -741,7 +777,11 @@ stage_verify() {
   else
     chk "hiddify-core 内置 $HIDDIFY_EMBED（ARM ELF）" 'file -L "$r/usr/bin/hiddify-core" | grep -q "ELF 32-bit.*ARM"'
   fi
-  chk "HomeProxy 一体化：主题/选择器模块"        '[ -s "$r/www/luci-static/resources/homeproxy-theme.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-urltest-selector.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-node-extras.js" ]'
+  chk "HomeProxy 一体化：主题/选择器模块"        '[ -s "$r/www/luci-static/resources/homeproxy-theme.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-urltest-selector.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-node-extras.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-netq.js" ]'
+  chk "HomeProxy 一体化：实时分组检测与叠加协议" '[ -x "$r/etc/homeproxy/scripts/hp-netq.uc" ] && grep -Fq HP_CHAIN_DETOUR_V1 "$r/etc/homeproxy/scripts/generate_client.uc"'
+  chk "HomeProxy 一体化：生成脚本修复块完整（hp_chain_meta / NETQ_PATH）" 'g="$r/etc/homeproxy/scripts/generate_client.uc"; grep -Fq "HP_CHAIN_DETOUR end" "$g" && grep -Fq "HP_NETQ_PATH end" "$g" && grep -Fq "const hp_chain_meta" "$g"'
+  chk "HomeProxy 一体化：会话权限补发 + 测速报错可见" 'grep -Fq hp_session_regrant "$UI_LAYER" && grep -Fq hp-scan.gen.err "$r/etc/homeproxy/scripts/hp_tunnel_scan.sh"'
+  chk "不产出 UPX 压缩的 IPK（运行时整体解压占内存）" '! ls "$IPK_DIR"/*_upx.ipk >/dev/null 2>&1'
   chk "HomeProxy 一体化：页面已接入"             'grep -Fq hpUrltestSelector.attach "$r/www/luci-static/resources/view/homeproxy/client.js"'
   chk "HomeProxy 一体化：开机自检服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-ui-layer >/dev/null 2>&1'
   chk "HomeProxy 一体化：订阅定时服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-subscription-scheduler >/dev/null 2>&1'
@@ -771,9 +811,9 @@ stage_verify() {
     echo "homeproxy=$HP_REPO@$HP_REF"
     echo "golang_feed=$PACKAGES_REPO@$PACKAGES_GOLANG_REF"
     echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
-    [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk（或 _full.ipk）传到路由器 /tmp，运行 opkg install /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
+    [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk 传到路由器 /tmp，运行 opkg install --force-space --force-reinstall /tmp/hiddify-core_*_slim.ipk && rm -f /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
     echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
-    echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.16.10+v11.17.0 mcis-only)"
+    echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.6 sni-trace-v2)"
     echo "mcis_gz_sha256=$MCIS_GZ_SHA256 ($MCIS_VERSION)"
     echo "custom_router_defaults_sha256=$(cat "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless} | sha256sum | cut -d' ' -f1)"
     echo "image_kib=$size"
