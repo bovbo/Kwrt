@@ -421,6 +421,50 @@ if (!M.__hpSaveIdx) {
 	};
 }
 
+/* HP_BG_RPC：LuCI 把所有发给路由器的请求（保存配置、提交应用、查服务状态）攒到「浏览器下一次刷新画面」才一起发
+ * （luci.js 里 requestAnimationFrame(flushRequestQueue)）。浏览器对切到后台的标签页完全不刷新画面，
+ * 所以点了「保存并应用」马上切走，请求就一直卡在浏览器里没发出去，切回来才发——路由器根本没收到。
+ * 这里：标签页在后台时，这类回调改用消息队列马上执行（后台不节流）；前台完全照旧。带限速，防止有循环刷新时空转。 */
+if (!window.__hpBgRaf && typeof window.requestAnimationFrame === 'function' && typeof MessageChannel === 'function') {
+	window.__hpBgRaf = true;
+	const origRaf = window.requestAnimationFrame.bind(window);
+	const origCancel = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : () => {};
+	const pend = new Map();
+	const mq = [];
+	let mc = null, winT = 0, winN = 0;
+	const drain = () => { const l = mq.splice(0); for (const f of l) { try { f(); } catch (e) { console.error(e); } } };
+	const kick = (run) => {
+		const n = Date.now();
+		if (n - winT > 1000) { winT = n; winN = 0; }
+		if (++winN > 30) { setTimeout(run, 250); return; }
+		mq.push(run);
+		if (!mc) { mc = new MessageChannel(); mc.port1.onmessage = drain; }
+		mc.port2.postMessage(0);
+	};
+	window.requestAnimationFrame = function(cb) {
+		let done = false, id = 0;
+		const run = (ts) => {
+			if (done) return;
+			done = true; pend.delete(id);
+			cb(typeof ts === 'number' ? ts : (window.performance ? performance.now() : Date.now()));
+		};
+		id = origRaf(run);
+		pend.set(id, { run: run, stop: () => { done = true; } });
+		if (document.hidden) kick(run);
+		return id;
+	};
+	window.cancelAnimationFrame = function(id) {
+		const p = pend.get(id);
+		if (p) { p.stop(); pend.delete(id); }
+		return origCancel(id);
+	};
+	/* 刚排上队、还没等到画面刷新就切走的，切走那一刻立即补发 */
+	document.addEventListener('visibilitychange', () => {
+		if (!document.hidden) return;
+		for (const p of Array.from(pend.values())) kick(p.run);
+	});
+}
+
 /* HP_BG_APPLY：「保存并应用」不再要求页面一直开着。
  * 原版是“带回滚”的应用：页面必须在 90 秒内不停发确认，否则路由器把配置回滚；浏览器把切走的标签页节流/冻结后，
  * 回来就一直“正在应用”，甚至改动被回滚。只改了 homeproxy 配置时，改为路由器端直接应用（不需要页面确认），
