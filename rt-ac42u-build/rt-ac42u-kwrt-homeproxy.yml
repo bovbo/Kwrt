@@ -1,16 +1,11 @@
 # 放到 .github/workflows/ 下使用；整个 rt-ac42u-build/ 目录（build.sh + custom/）放在仓库根目录
 # 产物：Kwrt 出厂软件包 + XiaoHaiSly luci-app-homeproxy（固件）+ hiddify-core v5.9.15 全功能 / 精简两个 IPK（均启用 with_masque + with_openvpn）
 #      + 我的自定义（HomeProxy 一体化界面层〔极光青 / 冰川蓝〕、叠加协议 /singbox 链式落地、专用分流组实时真连接检测、IPv6 中继、无线、root 密码、永久在线）
-#      + CF 优选 IP v11.18.6（DNS 在用 IP 全量真连接实测）+ mcis 0.2.4-cfip5（ARMv7）
+#      + CF 优选 IP v11.18.15（外部源先筛机房 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ mcis 0.2.4-cfip5（ARMv7）
 name: RT-AC42U Kwrt + HomeProxy + Hiddify 一体化固件
 
 on:
-  # 推送到 ac42u-build 分支自动构建（ac42u-fix / arena 分支已统一合并至 ac42u-build）
-  push:
-    branches: [ ac42u-build ]
-    paths:
-      - 'rt-ac42u-build/**'
-      - '.github/workflows/rt-ac42u-kwrt-homeproxy.yml'
+  # 推送不再自动构建：只在 Actions 页面手动点 Run workflow 编译（2026-12-07 按用户要求关闭 push 触发）
   workflow_dispatch:
     inputs:
       publish_release:

@@ -71,7 +71,7 @@ reboot
 ### GitHub Actions（推荐）
 1. 把 `rt-ac42u-build/` 整个目录放到仓库根目录。
 2. 把 `rt-ac42u-kwrt-homeproxy.yml` 放到 `.github/workflows/`。
-3. 推送到 `ac42u-build` 分支会**自动**构建；或者 Actions → “RT-AC42U Kwrt + HomeProxy + Hiddify 一体化固件” → Run workflow（需要发布就勾选 `publish_release`；GitHub 规定手动按钮只有默认分支里也有这个 yml 时才会出现）。
+3. 推送**不会**自动构建（已关闭 push 触发）；需要编译时手动：Actions → “RT-AC42U Kwrt + HomeProxy + Hiddify 一体化固件” → Run workflow（需要发布就勾选 `publish_release`；GitHub 规定手动按钮只有默认分支里也有这个 yml 时才会出现）。
 
 工作流只有这一种配置：XiaoHaiSly 的 hiddify-core（full 标签）+ 原版 Dashboard + 全部自定义。GitHub 的 ubuntu-24.04 机器有 16 GB 内存，full 标签编译大约 40–60 分钟。
 
