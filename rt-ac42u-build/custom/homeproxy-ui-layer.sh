@@ -629,10 +629,10 @@ function fixNodeLabels(proxyNodes, config) {
     });
   } catch (e) { console.error('[homeproxy-ui] fixNodeLabels', e); }
 }
-const LIST_OPT_RE = /^(main_)?(urltest|fallback|balancer)_nodes$/;
+const LIST_OPT_RE = /^((main_)?(urltest|fallback|balancer)_nodes|hp_ovpn_g[1-3]_bak)$/;  /* HP_OVPN_BAK_PICKER：测速组备用节点也用卡片/双栏选择器 */
 const TITLE_RE = /(URLTest|Fallback|Balancer|自动测速|故障转移|负载均衡).*(nodes|节点)/i;
 const MAX_ROWS = 300;
-const KIND_NAME = { urltest: '自动测速', fallback: '故障转移', balancer: '负载均衡' };
+const KIND_NAME = { urltest: '自动测速', fallback: '故障转移', balancer: '负载均衡', backup: '备用' };
 
 function toArr(v) {
   return Array.isArray(v) ? v.slice() : ((v != null && v !== '') ? [ v ] : []);
@@ -1167,6 +1167,7 @@ function listAdapter(data, inst, box, kind) {
 }
 
 function kindOf(name, cv) {
+  if (/^hp_ovpn_g[1-3]_bak$/.test(name || '')) return 'backup';
   let m = /(urltest|fallback|balancer)_nodes$/.exec(name || '');
   if (m) return m[1];
   const t = cv.querySelector('.cbi-value-title');
