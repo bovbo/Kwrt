@@ -5064,6 +5064,64 @@ __HP_OVPN_AUTO__
     insert_after_file "$G" 'function app_rule_outbound(cfg) {' "$WORK/ovpn-grp-hook.txt" || fail 'OpenVPN 多个测速组：分流出站锚点不匹配'
   fi
   grep -Fq 'function hp_ovpn_grp_outbound' "$G" && grep -Fq 'HP_OVPN_GRP_HOOK' "$G" || fail 'OpenVPN 多个测速组：生成器校验失败'
+  # HP_RULE_SEL_V1：Clash 面板按规则显示切换组（路由设置 → hp_rule_sel，默认开）
+  cat > "$WORK/rule-sel.txt" <<'__HP_RULE_SEL__'
+/* HP_RULE_SEL_V1：分流规则的节点选了「OpenVPN 自动测速组」（含 -家宽 / -视频 / -双跳）时，外面再套一个用规则名命名的
+ * 切换组「规则·规则名」：默认选原来的组（走法不变），也能在 Clash 面板里给这一条规则单独手动切，不影响其它规则。
+ * 手动选的记在缓存文件里，重启 / 更新订阅后还在。路由设置 →「Clash 面板按规则显示切换组」（hp_rule_sel，'0' = 关）。 */
+const HP_RULE_SEL_NAMES = { youtube: 'YouTube', tiktok: 'TikTok', telegram: 'Telegram', twitter: 'Twitter/X', google: 'Google', cloudflare: 'Cloudflare', github: 'GitHub', ai_noncn: 'AI 服务' };
+let hp_rule_sel_used = {};
+function hp_rule_sel_want(cfg) {
+	if (cfg.hp_rule_sel_skip || uci.get(uciconfig, ucimain, 'hp_rule_sel') === '0')
+		return false;
+	return !!match(cfg.node || '', /^hp-ovpn-auto(-[1-3])?$/);
+}
+/* orig = 原来的组（钩子里递归 app_rule_outbound 算出来再传进来：ucode 不能引用后面才定义的函数） */
+function hp_rule_sel_outbound(cfg, orig) {
+	let name = trim('' + (cfg.label || ''));
+	if (!length(name))
+		name = (cfg.source === 'custom') ? trim('' + (cfg.custom_service_name || '')) : (HP_RULE_SEL_NAMES[cfg.source] || '');
+	if (!length(name))
+		name = cfg['.name'];
+	let tag = '规则·' + name;
+	if (hp_rule_sel_used[tag] || outbound_tag_defined(tag))
+		tag += '-' + cfg['.name'];
+	if (hp_rule_sel_used[tag] || outbound_tag_defined(tag))
+		return orig;
+	hp_rule_sel_used[tag] = true;
+	let opts = [ orig ];
+	const add = (t) => { if (type(t) === 'string' && length(t) && index(opts, t) < 0 && outbound_tag_defined(t)) push(opts, t); };
+	const gm = match(cfg.node, /^hp-ovpn-auto-([1-3])$/);
+	if (gm) {
+		add(hp_ovpn_grp_ut[+gm[1]]);
+		add(hp_ovpn_bak_ut[+gm[1]]);
+	} else
+		add(hp_ovpn_auto_ut);
+	for (let t in [ main_out_tag, 'direct-out' ])
+		if (index(opts, t) < 0)
+			push(opts, t);
+	push(config.outbounds, {
+		type: 'selector',
+		tag: tag,
+		outbounds: opts,
+		default: orig,
+		interrupt_exist_connections: true
+	});
+	return tag;
+}
+/* HP_RULE_SEL end */
+
+__HP_RULE_SEL__
+  printf '%s\n' "	if (hp_rule_sel_want(cfg)) return hp_rule_sel_outbound(cfg, app_rule_outbound({ ...cfg, hp_rule_sel_skip: true })); /* HP_RULE_SEL_HOOK */" > "$WORK/rule-sel-hook.txt"
+  if ! grep -Fq 'HP_RULE_SEL_V1' "$G"; then
+    insert_before_file "$G" 'function app_rule_label(cfg) {' "$WORK/rule-sel.txt" || fail 'Clash 面板按规则显示切换组：生成器插入锚点不匹配'
+  else
+    hp_sync_block "$G" 'HP_RULE_SEL_V1' 'HP_RULE_SEL end' "$WORK/rule-sel.txt" || fail 'Clash 面板按规则显示切换组：旧版代码块升级失败'
+  fi
+  if ! grep -Fq 'HP_RULE_SEL_HOOK' "$G"; then
+    insert_after_file "$G" 'function app_rule_outbound(cfg) {' "$WORK/rule-sel-hook.txt" || fail 'Clash 面板按规则显示切换组：分流出站锚点不匹配'
+  fi
+  grep -Fq 'HP_RULE_SEL end' "$G" && grep -Fq 'HP_RULE_SEL_HOOK' "$G" || fail 'Clash 面板按规则显示切换组：生成器校验失败'
   # 严格模式（ucode -S）下引用未声明变量会直接让配置生成失败：链式前置必须和声明它的 helper 同版本
   if grep -Fq 'HP_CHAIN_DETOUR_V1' "$G"; then
     grep -Fq 'const hp_chain_meta = {};' "$G" || fail 'MASQUE：生成器里有链式前置但缺少 hp_chain_meta 声明（helper 未升级）'
@@ -9546,6 +9604,19 @@ __HP_OVPN_BAK3__
   if ! grep -Fq 'HP_OVPN_BAK3 fix' "$WORK/client.js"; then
     insert_before_file_regex "$WORK/client.js" "o[[:space:]]*=[[:space:]]*s[.]taboption[(]'routing',[[:space:]]*form[.]ListValue,[[:space:]]*'routing_mode'" "$WORK/ovpn-bak3.txt" || fail 'client.js 的路由设置锚点不匹配（备用节点保存修复）'
   fi
+  # HP_RULE_SEL_V1：路由设置里的开关
+  cat > "$WORK/rule-sel-ui.txt" <<'__HP_RULE_SEL_UI__'
+/* HP_RULE_SEL_UI global */ o = s.taboption('routing', form.Flag, 'hp_rule_sel', 'Clash 面板按规则显示切换组',
+			'分流规则的节点选了「OpenVPN 自动测速组」时，Clash 面板里每条规则多一个自己的切换组「规则·规则名」（例如「规则·油管视频」）。' +
+			'默认就选原来的组，走法不变；想让某一条规则临时改走 只测速组 / 只备用 / 主节点 / 直连，在面板里点一下就行，不影响其它规则，手动选的重启后还在。改完点「保存并应用」。默认开。');
+		o.default = '1';
+		o.rmempty = false;
+
+		
+__HP_RULE_SEL_UI__
+  if ! grep -Fq 'HP_RULE_SEL_UI global' "$WORK/client.js"; then
+    insert_before_file_regex "$WORK/client.js" "o[[:space:]]*=[[:space:]]*s[.]taboption[(]'routing',[[:space:]]*form[.]ListValue,[[:space:]]*'routing_mode'" "$WORK/rule-sel-ui.txt" || fail 'client.js 的路由设置锚点不匹配（按规则显示切换组）'
+  fi
   # 另一版的「测速组：备用节点」下拉框（HP_OVPN_BK_UI，选项 hp_ovpn_gN_backup）和卡片选择器重复：删掉，已选的并进 hp_ovpn_gN_bak
   if grep -Fq 'HP_OVPN_BK_UI global' "$WORK/client.js"; then
     _t="$WORK/bk-old.$$"
@@ -10453,6 +10524,12 @@ function resolve_rule_outbound(r,px,cfg,nodeLabels){
   }
  }
  let gm=match(r.node||'',/^hp-ovpn-auto-([1-3])$/);
+ if(r.node=='hp-ovpn-auto'||gm){
+  /* HP_RULE_SEL_V1：规则有自己的切换组「规则·规则名」时按它显示（describe_outbound 会顺着 now 找到实际节点） */
+  let sl=trim(r.label||'')||r._name;
+  for(let t in ['规则·'+sl,'规则·'+sl+'-'+r._name,'规则·'+title])
+   if(px[t]){let now=type(px[t].now)=='string'?px[t].now:'';return {tag:t,badge:title+' · 切换组'+(length(now)?'（当前：'+now+'）':''),title:title,mode:'切换组'};}
+ }
  if(gm){
   /* HP_OVPN_GRP_V1：家宽 / 视频 / 双跳 等多个测速组；组没建（关了 / 没挑到节点）时生成器改用了全部 OpenVPN 节点的测速组 */
   let gn=HP_MAIN['hp_ovpn_g'+gm[1]+'_name']||['家宽','视频','双跳'][+gm[1]-1];
