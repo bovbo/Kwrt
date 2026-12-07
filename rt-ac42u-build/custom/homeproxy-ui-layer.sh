@@ -5066,10 +5066,11 @@ __HP_OVPN_AUTO__
   grep -Fq 'function hp_ovpn_grp_outbound' "$G" && grep -Fq 'HP_OVPN_GRP_HOOK' "$G" || fail 'OpenVPN 多个测速组：生成器校验失败'
   # HP_RULE_SEL_V1：Clash 面板按规则显示切换组（路由设置 → hp_rule_sel，默认开）
   cat > "$WORK/rule-sel.txt" <<'__HP_RULE_SEL__'
-/* HP_RULE_SEL_V1：分流规则的节点选了「OpenVPN 自动测速组」（含 -家宽 / -视频 / -双跳）时，外面再套一个用规则名命名的
- * 切换组「规则·规则名」：默认选原来的组（走法不变），也能在 Clash 面板里给这一条规则单独手动切，不影响其它规则。
- * 手动选的记在缓存文件里，重启 / 更新订阅后还在。路由设置 →「Clash 面板按规则显示切换组」（hp_rule_sel，'0' = 关）。 */
-const HP_RULE_SEL_NAMES = { youtube: 'YouTube', tiktok: 'TikTok', telegram: 'Telegram', twitter: 'Twitter/X', google: 'Google', cloudflare: 'Cloudflare', github: 'GitHub', ai_noncn: 'AI 服务' };
+/* HP_RULE_SEL_V1：分流规则的节点选了「OpenVPN 自动测速组」（含 -家宽 / -视频 / -双跳）时，Clash 面板里给这条规则一张自己的卡片
+ * 「规则·规则名」（selector）：卡片里第一个是原来的自动组（默认就用它：自动选最快、挂了切备用），后面直接是这条规则能用的
+ * 节点（测速组的 OpenVPN 节点、备用节点、规则里另外挑的节点），各自显示延迟；点某个节点 = 这条规则固定用它，点回第一个恢复自动。
+ * 不多建测速组、不多测速。手动选的记在缓存文件里，重启 / 更新订阅后还在。路由设置 →「Clash 面板按规则显示」（hp_rule_sel，'0' = 关）。 */
+const HP_RULE_SEL_NAMES = { youtube: '油管视频', ai_noncn: 'AI 服务（非大陆）', github: '代码托管', cloudflare: '奈飞与CF网络', google: '谷歌', telegram: 'Telegram', twitter: 'Twitter/X', tiktok: 'TikTok' };
 let hp_rule_sel_used = {};
 /* 节点的标签名（reserved_out_tags，生成开始时就把所有节点的名字占好了）也要避开：不然后面才加进来的同名节点会被当成已存在 */
 function hp_rule_sel_taken(t) {
@@ -5080,47 +5081,33 @@ function hp_rule_sel_want(cfg) {
 		return false;
 	return !!match(cfg.node || '', /^hp-ovpn-auto(-[1-3])?$/);
 }
-const HP_RULE_SEL_OWN = { urltest: '独立测速组', fallback: '独立故障转移', balancer: '独立负载均衡' };
-function hp_rule_sel_own(cfg, name, kind) {
-	if (!length(cfg[kind + '_nodes']))
-		return null;
-	const nodes = valid_node_list(cfg[kind + '_nodes']);
-	if (!length(nodes))
-		return null;
-	let tag = HP_RULE_SEL_OWN[kind] + '-' + name;
-	if (hp_rule_sel_taken(tag))
-		tag += '-' + cfg['.name'];
-	if (hp_rule_sel_taken(tag))
-		return null;
-	const outs = map(nodes, (k) => node_out_tag(k));
-	if (kind === 'urltest')
-		push(config.outbounds, {
-			type: 'urltest',
-			tag,
-			outbounds: outs,
-			interval: strToTime(cfg.urltest_interval || '120'),
-			tolerance: strToInt(cfg.urltest_tolerance),
-			interrupt_exist_connections: strToBool(cfg.urltest_interrupt_exist_connections),
-			mode: strToBool(cfg.urltest_failover) ? 'failover' : null
-		});
-	else if (kind === 'fallback')
-		push(config.outbounds, {
-			type: 'fallback',
-			tag,
-			outbounds: outs,
-			blacklist_timeout: strToTime(cfg.fallback_blacklist_timeout)
-		});
-	else
-		push(config.outbounds, {
-			type: 'balancer',
-			tag,
-			outbounds: outs,
-			strategy: cfg.balancer_strategy || 'round-robin',
-			interrupt_exist_connections: strToBool(cfg.balancer_interrupt_exist_connections)
-		});
-	for (let id in nodes)
-		add_node_outbound(id);
-	return tag;
+/* 规则名：面板里填的名称；名称就是节点 ID（LuCI 自动填的 v / g / YouTube 这种）时用服务的中文名 */
+function hp_rule_sel_name(cfg) {
+	let name = trim('' + (cfg.label || ''));
+	if (name === cfg['.name'] && (cfg.source !== 'custom' || length(trim('' + (cfg.custom_service_name || '')))))
+		name = '';
+	if (!length(name))
+		name = (cfg.source === 'custom') ? trim('' + (cfg.custom_service_name || '')) : (HP_RULE_SEL_NAMES[cfg.source] || '');
+	return length(name) ? name : cfg['.name'];
+}
+function hp_rule_sel_find(tag) {
+	for (let o in config.outbounds)
+		if (o && o.tag === tag)
+			return o;
+	return null;
+}
+/* 把自动组摊开成节点：故障转移组 → 测速组 / 备用组 → 节点（main-out 不摊开） */
+function hp_rule_sel_flat(tag, out, depth) {
+	if (tag === main_out_tag || depth > 3)
+		return;
+	const o = hp_rule_sel_find(tag);
+	if (o && type(o.outbounds) === 'array' && index([ 'urltest', 'fallback', 'balancer', 'selector' ], o.type) >= 0) {
+		for (let m in o.outbounds)
+			hp_rule_sel_flat(m, out, depth + 1);
+		return;
+	}
+	if (depth > 0 && index(out, tag) < 0)
+		push(out, tag);
 }
 let hp_rule_sel_alias_tag = {};
 function hp_rule_sel_alias(name, target) {
@@ -5130,7 +5117,7 @@ function hp_rule_sel_alias(name, target) {
 	if (hp_rule_sel_taken(tag))
 		tag = name + '（规则切换）';
 	if (hp_rule_sel_taken(tag))
-		tag = null;
+		tag = '';
 	else
 		push(config.outbounds, { type: 'selector', tag, outbounds: [ target ], default: target });
 	hp_rule_sel_alias_tag[name] = tag;
@@ -5138,11 +5125,7 @@ function hp_rule_sel_alias(name, target) {
 }
 /* orig = 原来的组（钩子里递归 app_rule_outbound 算出来再传进来：ucode 不能引用后面才定义的函数） */
 function hp_rule_sel_outbound(cfg, orig) {
-	let name = trim('' + (cfg.label || ''));
-	if (!length(name))
-		name = (cfg.source === 'custom') ? trim('' + (cfg.custom_service_name || '')) : (HP_RULE_SEL_NAMES[cfg.source] || '');
-	if (!length(name))
-		name = cfg['.name'];
+	const name = hp_rule_sel_name(cfg);
 	let tag = '规则·' + name;
 	if (hp_rule_sel_used[tag] || hp_rule_sel_taken(tag))
 		tag += '-' + cfg['.name'];
@@ -5150,21 +5133,19 @@ function hp_rule_sel_outbound(cfg, orig) {
 		return orig;
 	hp_rule_sel_used[tag] = true;
 	let opts = [ orig ];
-	const add = (t) => { if (type(t) === 'string' && length(t) && index(opts, t) < 0 && outbound_tag_defined(t)) push(opts, t); };
-	const gm = match(cfg.node, /^hp-ovpn-auto-([1-3])$/);
-	if (gm) {
-		add(hp_ovpn_grp_ut[+gm[1]]);
-		add(hp_ovpn_bak_ut[+gm[1]]);
-	} else
-		add(hp_ovpn_auto_ut);
-	/* 规则里另外挑了节点的才建：独立测速组 / 独立故障转移 / 独立负载均衡（不挑 = 不建，不多占内存） */
-	for (let k in [ 'urltest', 'fallback', 'balancer' ])
-		add(hp_rule_sel_own(cfg, name, k));
-	/* 中文名的小组：保持与主节点一致 → main-out。不放直连（direct-out）：这些规则是要翻墙的网站，误点直连就打不开 / 暴露本地 IP */
-	for (let a in [ [ '保持与主节点一致', main_out_tag ] ]) {
-		const t = hp_rule_sel_alias(a[0], a[1]);
-		if (t) add(t);
-		else if (index(opts, a[1]) < 0) push(opts, a[1]);	/* 中文名被占用时退回原名 */
+	hp_rule_sel_flat(orig, opts, 0);
+	/* 规则里另外挑的节点（编辑规则 →「切换组备选节点」，可不填） */
+	if (length(cfg.urltest_nodes))
+		for (let id in valid_node_list(cfg.urltest_nodes)) {
+			add_node_outbound(id);
+			const t = node_out_tag(id);
+			if (index(opts, t) < 0 && outbound_tag_defined(t))
+				push(opts, t);
+		}
+	/* 最后一个：保持与主节点一致（main-out）。不放直连：这些规则是要翻墙的网站，误点直连会打不开、露出本地 IP */
+	if (orig !== main_out_tag) {
+		const a = hp_rule_sel_alias('保持与主节点一致', main_out_tag);
+		push(opts, length(a) ? a : main_out_tag);
 	}
 	push(config.outbounds, {
 		type: 'selector',
@@ -9672,15 +9653,15 @@ __HP_OVPN_BAK3__
   fi
   # HP_RULE_SEL_V1：路由设置里的开关
   cat > "$WORK/rule-sel-ui.txt" <<'__HP_RULE_SEL_UI__'
-/* HP_RULE_SEL_UI global */ o = s.taboption('routing', form.Flag, 'hp_rule_sel', 'Clash 面板按规则显示切换组',
-			'分流规则的节点选了「OpenVPN 自动测速组」时，Clash 面板里每条规则多一个自己的切换组「规则·规则名」（例如「规则·油管视频」）。' +
-			'默认就选原来的组，走法不变；想让某一条规则临时改走 只测速组 / 只备用 / 独立测速组 / 独立故障转移 / 独立负载均衡（在规则里另外挑节点才有）/ 保持与主节点一致，在面板里点一下就行（不放直连，免得误点），不影响其它规则，手动选的重启后还在。改完点「保存并应用」。默认开。');
+/* HP_RULE_SEL_UI global */ o = s.taboption('routing', form.Flag, 'hp_rule_sel', 'Clash 面板按规则显示',
+			'分流规则的节点选了「OpenVPN 自动测速组」时，Clash 面板里每条规则一张自己的卡片「规则·规则名」（例如「规则·油管视频」）：' +
+			'第一个是自动（默认，走法不变），后面是这条规则能用的节点和延迟；点某个节点 = 这条规则固定用它，点回第一个恢复自动，不影响其它规则，重启后还在。不放直连。改完点「保存并应用」。默认开。');
 		o.default = '1';
 		o.rmempty = false;
 
 		
 __HP_RULE_SEL_UI__
-  # HP_RULE_SEL_V1：规则里选了 OpenVPN 测速组时，也显示 独立测速组 / 独立故障转移 / 独立负载均衡 的节点（切换组备选，可不填）
+  # HP_RULE_SEL_V1：规则里选了 OpenVPN 测速组时，显示「面板卡片里的额外节点」（用 urltest_nodes 存，可不填）
   cat > "$WORK/rule-sel-rule.txt" <<'__HP_RULE_SEL_RULE__'
 /* HP_RULE_SEL_UI rule */ (function() {
 			if (uci.get('homeproxy', 'config', 'hp_rule_sel') === '0') return;
@@ -9697,23 +9678,17 @@ __HP_RULE_SEL_UI__
 					try { return fn.apply(this, arguments); } finally { this.optional = o; }
 				};
 			};
-			var first = null;
-			ss.children.forEach(function(c) {
-				if (!/^(urltest|fallback|balancer)_/.test(c.option || '')) return;
-				if (!first) first = c;
-				OV.forEach(function(v) { c.depends('node', v); });
-				if (/_nodes$/.test(c.option)) {
-					c.parse = asOptional(c.parse);
-					c.renderWidget = asOptional(c.renderWidget);
-				}
-			});
+			var first = ss.children.filter(function(c) { return c.option === 'urltest_nodes'; })[0];
 			if (!first) return;
-			var d = ss.option(form.DummyValue, '_hp_rule_sel_note', '切换组备选');
+			OV.forEach(function(v) { first.depends('node', v); });
+			first.parse = asOptional(first.parse);
+			first.renderWidget = asOptional(first.renderWidget);
+			var d = ss.option(form.DummyValue, '_hp_rule_sel_note', '面板卡片里的额外节点');
 			d.modalonly = true;
 			OV.forEach(function(v) { d.depends('node', v); });
 			d.cfgvalue = function() {
-				return '下面三组<b>可以不填</b>。挑了节点的，Clash 面板「规则·规则名」里多一个选项：<b>独立测速组-规则名 / 独立故障转移-规则名 / 独立负载均衡-规则名</b>，' +
-					'平时还是走上面选的 OpenVPN 测速组，想换时在面板里点一下。没挑的不建，不多占内存。';
+				return 'Clash 面板里这条规则有自己的卡片「规则·规则名」：第一个是自动（默认），后面是测速组 / 备用节点里的节点，点哪个就固定用哪个。' +
+					'下面的列表<b>可以不填</b>；填了的节点也放进这张卡片里可点（平时不用，不多测速）。';
 			};
 			d.rawhtml = true;
 			ss.children.splice(ss.children.indexOf(first), 0, ss.children.pop());
@@ -9721,6 +9696,14 @@ __HP_RULE_SEL_UI__
 
 		
 __HP_RULE_SEL_RULE__
+  # 升级：旧版的两段先删掉再插新的（client.js 是在原文件上改的，不删的话重装还是旧的）
+  for _m in 'HP_RULE_SEL_UI rule|		})();' 'HP_RULE_SEL_UI global|		o.rmempty = false;'; do
+    _k="${_m%%|*}"; _e="${_m#*|}"
+    grep -Fq "/* $_k */" "$WORK/client.js" || continue
+    _t="$WORK/rule-sel-old.$$"
+    awk -v k="/* $_k */" -v e="$_e" 'index($0, k) == 1 { skip = 1 } skip { if ($0 == e) skip = 0; next } { print } END { if (skip) exit 49 }' "$WORK/client.js" > "$_t" || { rm -f "$_t"; fail "client.js：旧版「$_k」没找全，无法升级"; }
+    cat "$_t" > "$WORK/client.js"; rm -f "$_t"
+  done
   if ! grep -Fq 'HP_RULE_SEL_UI rule' "$WORK/client.js"; then
     insert_before_file "$WORK/client.js" '/* Application routing end */' "$WORK/rule-sel-rule.txt" || fail 'client.js 的分流规则结尾锚点不匹配（切换组备选）'
   fi
@@ -10635,10 +10618,14 @@ function resolve_rule_outbound(r,px,cfg,nodeLabels){
  }
  let gm=match(r.node||'',/^hp-ovpn-auto-([1-3])$/);
  if(r.node=='hp-ovpn-auto'||gm){
-  /* HP_RULE_SEL_V1：规则有自己的切换组「规则·规则名」时按它显示（describe_outbound 会顺着 now 找到实际节点） */
-  let sl=trim(r.label||'')||r._name;
-  for(let t in ['规则·'+sl,'规则·'+sl+'-'+r._name,'规则·'+title])
-   if(px[t]){let now=type(px[t].now)=='string'?px[t].now:'';return {tag:t,badge:title+' · 切换组'+(length(now)?'（当前：'+now+'）':''),title:title,mode:'切换组'};}
+  /* HP_RULE_SEL_V1：规则有自己的卡片「规则·规则名」时按它显示（describe_outbound 会顺着 now 找到实际节点） */
+  let SN={youtube:'油管视频',ai_noncn:'AI 服务（非大陆）',github:'代码托管',cloudflare:'奈飞与CF网络',google:'谷歌',telegram:'Telegram',twitter:'Twitter/X',tiktok:'TikTok'};
+  let sl=trim(r.label||''),cn=trim(r.custom_service_name||'');
+  if(sl==r._name&&(r.source!='custom'||length(cn)))sl='';
+  if(!length(sl))sl=r.source=='custom'?cn:(SN[r.source]||'');
+  if(!length(sl))sl=r._name;
+  for(let t in ['规则·'+sl,'规则·'+sl+'-'+r._name])
+   if(px[t]){let now=type(px[t].now)=='string'?px[t].now:'';return {tag:t,badge:title+' · 规则卡片'+(length(now)?'（当前：'+now+'）':''),title:title,mode:'规则卡片'};}
  }
  if(gm){
   /* HP_OVPN_GRP_V1：家宽 / 视频 / 双跳 等多个测速组；组没建（关了 / 没挑到节点）时生成器改用了全部 OpenVPN 节点的测速组 */
