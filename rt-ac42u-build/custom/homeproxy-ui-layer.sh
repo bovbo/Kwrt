@@ -9293,21 +9293,23 @@ __HP_OVPN_GRP_GLOBAL__
   fi
 
   # HP_OVPN_BAK_UI：每个 OpenVPN 测速组可单独选「备用节点」（挂了先切备用节点，再退回主节点）
+  # 旧版（下拉勾选框）备用节点选项：先整块删掉，换成和「独立测速组」同款的卡片 / 双栏选择器
+  if grep -Fq 'HP_OVPN_BAK_UI global' "$WORK/client.js"; then
+    _t="$WORK/bak-old.$$"
+    awk 'index($0, "/* HP_OVPN_BAK_UI global */") == 1 { skip = 1 } skip { if ($0 == "\t\t});") skip = 0; next } { print } END { if (skip) exit 49 }' "$WORK/client.js" > "$_t" || { rm -f "$_t"; fail 'client.js：旧版备用节点选项没找全，无法升级'; }
+    cat "$_t" > "$WORK/client.js"; rm -f "$_t"
+  fi
   cat > "$WORK/ovpn-bak-global.txt" <<'__HP_OVPN_BAK_GLOBAL__'
-/* HP_OVPN_BAK_UI global */ [ 1, 2, 3 ].forEach(function(i) {
-			var dn = [ '家宽', '视频', '双跳' ][i - 1];
-			var o = s.taboption('routing', form.MultiValue, 'hp_ovpn_g' + i + '_bak', '测速组 ' + i + '：备用节点',
+/* HP_OVPN_BAK2 global */ [ 1, 2, 3 ].forEach(function(i) {
+			var o = s.taboption('routing', hp.CBIStaticList, 'hp_ovpn_g' + i + '_bak', '测速组 ' + i + '：备用节点',
 				'这一组的 OpenVPN 节点全都连不上时，先切到这里选的几个节点（例如 MASQUE / WARP），它们也都不通，才退回主节点（规则里关了「退回主节点」就只走 OpenVPN + 这里的备用节点）。可以选任意节点，建议选 MASQUE。同样受「隧道节点上限」限制。不选 = 照旧直接退回主节点。');
-			if (typeof add_node_values === 'function') add_node_values(o); else Object.keys(proxy_nodes).forEach(function(k) { o.value(k, proxy_nodes[k]); });
+			Object.keys(proxy_nodes).forEach(function(k) { o.value(k, proxy_nodes[k]); });
 			o.rmempty = true;
 			o.retain = true;
-			o.placeholder = '不设备用节点';
 			o.depends({ hp_ovpn_groups: '1', ['hp_ovpn_g' + i + '_on']: '1' });
 		});
-
-		
 __HP_OVPN_BAK_GLOBAL__
-  if ! grep -Fq 'HP_OVPN_BAK_UI global' "$WORK/client.js"; then
+  if ! grep -Fq 'HP_OVPN_BAK2 global' "$WORK/client.js"; then
     insert_before_file_regex "$WORK/client.js" "o[[:space:]]*=[[:space:]]*s[.]taboption[(]'routing',[[:space:]]*form[.]ListValue,[[:space:]]*'routing_mode'" "$WORK/ovpn-bak-global.txt" || fail 'client.js 的路由设置锚点不匹配（OpenVPN 测速组备用节点）'
   fi
   cat > "$WORK/ovpn-bak-rule.txt" <<'__HP_OVPN_BAK_RULE__'
