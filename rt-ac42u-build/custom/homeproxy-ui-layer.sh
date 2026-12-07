@@ -9705,7 +9705,8 @@ __HP_RULE_SEL_RULE__
     cat "$_t" > "$WORK/client.js"; rm -f "$_t"
   done
   if ! grep -Fq 'HP_RULE_SEL_UI rule' "$WORK/client.js"; then
-    insert_before_file "$WORK/client.js" '/* Application routing end */' "$WORK/rule-sel-rule.txt" || fail 'client.js 的分流规则结尾锚点不匹配（切换组备选）'
+    # 锚点用代码不用注释：固件里的 client.js 是压缩过的（注释全删、多句挤一行）
+    insert_before_file "$WORK/client.js" "s.tab('dashboard'" "$WORK/rule-sel-rule.txt" || fail 'client.js 的分流规则结尾锚点不匹配（面板卡片额外节点）'
   fi
   if ! grep -Fq 'HP_RULE_SEL_UI global' "$WORK/client.js"; then
     insert_before_file_regex "$WORK/client.js" "o[[:space:]]*=[[:space:]]*s[.]taboption[(]'routing',[[:space:]]*form[.]ListValue,[[:space:]]*'routing_mode'" "$WORK/rule-sel-ui.txt" || fail 'client.js 的路由设置锚点不匹配（按规则显示切换组）'
