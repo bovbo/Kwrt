@@ -440,8 +440,10 @@ if (!ui.changes.__hpBgApply) {
 		return { running: running, pids: pids.sort().join(','), names: names };
 	});
 
-	let box = null, hideT = null;
+	let box = null, hideT = null, shownAt = 0, shownKind = '';
+	const hm = () => { const d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
 	const toast = (text, kind, sticky) => {
+		shownAt = Date.now(); shownKind = kind || 'info';
 		if (!box || !box.isConnected) {
 			box = document.createElement('div');
 			box.id = 'hp-bgapply-toast';
@@ -459,7 +461,7 @@ if (!ui.changes.__hpBgApply) {
 		box.style.background = colors[0]; box.style.borderColor = colors[1];
 		box.lastChild.textContent = text;
 		clearTimeout(hideT);
-		if (!sticky) hideT = setTimeout(() => { if (box) box.remove(); }, 12000);
+		if (!sticky) hideT = setTimeout(() => { if (box) box.remove(); }, 8000);
 	};
 
 	let timer = null, job = null;
@@ -467,15 +469,18 @@ if (!ui.changes.__hpBgApply) {
 	const poll = () => {
 		if (!job) return;
 		clearTimeout(timer);
-		const sec = Math.round((Date.now() - job.t0) / 1000);
+		const sec = Math.round((Date.now() - job.t0) / 1000), tReq = Date.now();
 		svcState().then((st) => {
 			if (!job) return;
+			/* 标签页被浏览器冻结时，查询会卡在半路，回来才返回：这时「用时」不准，改说「离开期间已完成」 */
+			const late = Date.now() - tReq > 15000;
 			if (st.running && st.pids && st.pids !== job.pid0) {
-				toast('HomeProxy 配置已应用，服务已重启并在运行（用时 ' + sec + ' 秒）。', 'done');
+				toast(late ? '✓ HomeProxy 早已应用完成，服务在运行（在你离开这个页面期间完成，现在 ' + hm() + '）。'
+					: '✓ HomeProxy 配置已应用，服务已重启并在运行（用时 ' + sec + ' 秒，' + hm() + ' 完成）。', 'done');
 				return finish();
 			}
-			if (st.running && sec >= 45) {
-				toast('HomeProxy 配置已应用，服务在运行。', 'done');
+			if (st.running && (sec >= 45 || late)) {
+				toast('✓ HomeProxy 配置已应用，服务在运行（' + hm() + '）。', 'done');
 				return finish();
 			}
 			if (!st.running && !st.names.length && sec >= 30 && !job.wasRunning) {
@@ -491,7 +496,12 @@ if (!ui.changes.__hpBgApply) {
 		});
 	};
 	const start = (j) => { job = j; try { sessionStorage.setItem(KEY, JSON.stringify(j)); } catch (e) {} timer = setTimeout(poll, 3000); };
-	document.addEventListener('visibilitychange', () => { if (!document.hidden && job) poll(); });
+	document.addEventListener('visibilitychange', () => {
+		if (document.hidden) return;
+		if (job) return poll();
+		/* 已经完成的提示别一直挂着：切回来时超过 15 秒的「已完成」直接收起 */
+		if (box && box.isConnected && shownKind === 'done' && Date.now() - shownAt > 15000) box.remove();
+	});
 	window.addEventListener('focus', () => { if (job) poll(); });
 	/* 页面被刷新/被浏览器丢弃后重新打开：接着显示上一次后台应用的结果 */
 	try {
