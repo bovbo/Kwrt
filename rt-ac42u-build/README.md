@@ -200,7 +200,7 @@ opkg install --force-reinstall /tmp/hiddify-core_*_full.ipk
 
 热修复（不用重刷）：
 - `homeproxy-ui-layer.sh` sha256 `9df507faad748162b0ae6275d4f0110fae9da0dc78dec3d34e477b92b6974999`
-- `cfip-install.sh` (v11.18.21) sha256 `f6d03a0b95368fa603bdcf4743bb6b430c2349cf72e6fceff1d52ffc9e5f1962`
+- `cfip-install.sh` (v11.18.22) sha256 `78261e57ace351b764521acc3065c1b2f2fd60046a58e8be1d0532b39c1c4977`
 
 ## 2026-12-05 合并与增强（ac42u-build + ac42u-fix + arena 全量合并）
 - **hiddify-core 双核心启用 `with_openvpn` + `with_masque`**：`_slim.ipk` 与 `_full.ipk` 均编译原生 `openvpn-client` 端点与 `MASQUE/WARP` 支持，配合 `fusion-sub-worker` 的 `/singbox` 订阅即可一键导入 `CFPilot (VLESS+WS+ECH) → VPNGate (OpenVPN 住宅落地)` 链式叠加协议，生成器自动装配前置 `hp-front-*` 测速组并规避 `detour` 与 `routing_mark` 冲突，同时纳入 256MB 内存每组最多 3 条隧道保护。
