@@ -1,0 +1,93 @@
+diff --git a/hiddify-sing-box/protocol/group/urltest.go b/hiddify-sing-box/protocol/group/urltest.go
+--- a/hiddify-sing-box/protocol/group/urltest.go
++++ b/hiddify-sing-box/protocol/group/urltest.go
+@@ -159,6 +159,40 @@
+ func (s *URLTest) PerformUpdateCheck() {
+ 	s.group.performUpdateCheck()
+ }
++
++// SelectOutbound switches the group to the given member at once, like a selector. //H
++// The switch is one-shot: nothing is pinned and nothing is stored, so the next //H
++// automatic check (performUpdateCheck) selects by delay again as before. //H
++func (s *URLTest) SelectOutbound(tag string) bool { //H
++	var detour adapter.Outbound            //H
++	for _, it := range s.group.outbounds { //H
++		if it.Tag() == tag { //H
++			detour = it //H
++			break       //H
++		} //H
++	} //H
++	if detour == nil { //H
++		return false //H
++	} //H
++	s.group.updateAccess.Lock()                                                                   //H
++	defer s.group.updateAccess.Unlock()                                                           //H
++	var updated bool                                                                              //H
++	if common.Contains(detour.Network(), N.NetworkTCP) && s.group.selectedOutboundTCP != detour { //H
++		s.group.selectedOutboundTCP = detour //H
++		updated = true                       //H
++	} //H
++	if common.Contains(detour.Network(), N.NetworkUDP) && s.group.selectedOutboundUDP != detour { //H
++		s.group.selectedOutboundUDP = detour //H
++		updated = true                       //H
++	} //H
++	if !updated { //H
++		return true //H
++	} //H
++	s.group.interruptGroup.Interrupt(s.group.interruptExternalConnections) //H
++	s.group.signalSelection()                                              //H
++	s.group.history.NotifyUpdated()                                        //H
++	return true                                                            //H
++} //H
+ 
+ func (s *URLTest) InterfaceUpdated(ctx context.Context) {
+ 	group := s.group
+diff --git a/hiddify-sing-box/daemon/started_service.go b/hiddify-sing-box/daemon/started_service.go
+--- a/hiddify-sing-box/daemon/started_service.go
++++ b/hiddify-sing-box/daemon/started_service.go
+@@ -613,7 +613,7 @@
+ 		var g Group
+ 		g.Tag = iGroup.Tag()
+ 		g.Type = iGroup.Type()
+-		_, g.Selectable = iGroup.(*group.Selector)
++		_, g.Selectable = iGroup.(interface{ SelectOutbound(string) bool }) //H: selector and urltest groups are selectable
+ 		if selected := iGroup.Selected(N.NetworkTCP); selected != nil {
+ 			g.Selected = selected.Tag()
+ 		}
+@@ -776,11 +776,11 @@
+ 	outboundGroup, isLoaded := boxService.outboundManager.Outbound(request.GroupTag)
+ 	if !isLoaded {
+-		return nil, status.Error(codes.NotFound, "selector not found: "+request.GroupTag)
++		return nil, status.Error(codes.NotFound, "group not found: "+request.GroupTag) //H
+ 	}
+-	selector, isSelector := outboundGroup.(*group.Selector)
+-	if !isSelector {
+-		return nil, status.Error(codes.InvalidArgument, "outbound is not a selector: "+request.GroupTag)
++	selector, isSelectable := outboundGroup.(interface{ SelectOutbound(string) bool }) //H: selector and urltest groups
++	if !isSelectable {                                                                 //H
++		return nil, status.Error(codes.InvalidArgument, "outbound is not selectable: "+request.GroupTag) //H
+ 	}
+ 	if !selector.SelectOutbound(request.OutboundTag) {
+-		return nil, status.Error(codes.NotFound, "outbound not found in selector: "+request.OutboundTag)
++		return nil, status.Error(codes.NotFound, "outbound not found in group: "+request.OutboundTag) //H
+ 	}
+diff --git a/hiddify-sing-box/experimental/clashapi/proxies.go b/hiddify-sing-box/experimental/clashapi/proxies.go
+--- a/hiddify-sing-box/experimental/clashapi/proxies.go
++++ b/hiddify-sing-box/experimental/clashapi/proxies.go
+@@ -174,13 +174,13 @@
+ 	proxy := r.Context().Value(CtxKeyProxy).(adapter.Outbound)
+-	selector, ok := proxy.(*group.Selector)
++	selector, ok := proxy.(interface{ SelectOutbound(string) bool }) //H: selector and urltest groups
+ 	if !ok {
+ 		render.Status(r, http.StatusBadRequest)
+-		render.JSON(w, r, newError("Must be a Selector"))
++		render.JSON(w, r, newError("Must be a selectable group")) //H
+ 		return
+ 	}
+ 
+ 	if !selector.SelectOutbound(req.Name) {
+ 		render.Status(r, http.StatusBadRequest)
+-		render.JSON(w, r, newError("Selector update error: not found"))
++		render.JSON(w, r, newError("Group update error: not found")) //H
+ 		return
+ 	}
