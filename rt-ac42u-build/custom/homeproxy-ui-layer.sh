@@ -2917,47 +2917,48 @@ exit 0
 __HP_PAYLOAD_SUBSCRIPTION_UPDATE_STATUS_SH__
   cat > "$WORK/update_subscription_schedule.sh" <<'__HP_PAYLOAD_UPDATE_SUBSCRIPTION_SCHEDULE_SH__'
 #!/bin/sh
-# Build per-subscription cron entries. auto_update is the master switch.
+# Each subscription uses its own weekdays/hours; the global switch enables all schedules.
+# Read UCI lists with OpenWrt's list API, not `uci show` (which puts multiple URLs on one line).
+. /lib/functions.sh
 CRON=/etc/crontabs/root
 TMP="/tmp/homeproxy-sub-cron.$$"
 NEW="/tmp/homeproxy-sub-new.$$"
-SHOW="/tmp/homeproxy-sub-uci.$$"
+trap 'rm -f "$TMP" "$NEW"' EXIT HUP INT TERM
 mkdir -p /etc/crontabs
 [ -f "$CRON" ] || : > "$CRON"
-uci -q show homeproxy > "$SHOW" 2>/dev/null || :
+config_load homeproxy || exit 1
 : > "$NEW"
-AUTO=$(uci -q get homeproxy.subscription.auto_update 2>/dev/null)
-if [ "$AUTO" = 1 ]; then
-  grep "^homeproxy\.subscription\.subscription_url=" "$SHOW" | while IFS= read -r line; do
-    value=${line#*=}
-    value=$(printf '%s' "$value" | sed "s/^'//; s/'$//")
-    [ -n "$value" ] || continue
-    base=${value%%#*}
-    hash=$(printf '%s' "$base" | md5sum 2>/dev/null | awk '{print $1}')
-    echo "$hash" | grep -Eq '^[0-9a-f]{32}$' || continue
-    hours=$(uci -q get "homeproxy.subscription.sub_hours_$hash" 2>/dev/null | tr -d ' ')
-    [ -n "$hours" ] || continue
-    echo "$hours" | grep -Eq '^[0-9,]+$' || continue
-    valid=1
-    old_ifs=$IFS; IFS=,
-    for h in $hours; do
-      [ -n "$h" ] || { valid=0; break; }
-      [ "$h" -ge 0 ] 2>/dev/null && [ "$h" -le 23 ] 2>/dev/null || { valid=0; break; }
-    done
-    IFS=$old_ifs
-    [ "$valid" = 1 ] || continue
-    days=$(sed -n "s/^homeproxy\.subscription\.sub_week_$hash='\([0-6]\)'$/\1/p" "$SHOW" | tr '\n' ',' | sed 's/,$//')
-    [ -n "$days" ] || days='0,1,2,3,4,5,6'
-    printf '0 %s * * %s /etc/homeproxy/scripts/update_subscription_one.sh %s >/dev/null 2>&1 #hp-sub-%s\n' "$hours" "$days" "$hash" "$hash" >> "$NEW"
+add_subscription_schedule() {
+  local value="$1" base hash hours days valid h old_ifs
+  [ -n "$value" ] || return 0
+  base=${value%%#*}
+  hash=$(printf '%s' "$base" | md5sum | awk '{print $1}')
+  echo "$hash" | grep -Eq '^[0-9a-f]{32}$' || return 0
+  config_get hours subscription "sub_hours_$hash"
+  hours=$(printf '%s' "$hours" | tr -d ' ')
+  [ -n "$hours" ] || return 0
+  echo "$hours" | grep -Eq '^[0-9]+(,[0-9]+)*$' || return 0
+  valid=1; old_ifs=$IFS; IFS=,
+  for h in $hours; do
+    [ "$h" -ge 0 ] 2>/dev/null && [ "$h" -le 23 ] 2>/dev/null || { valid=0; break; }
   done
-fi
+  IFS=$old_ifs
+  [ "$valid" = 1 ] || return 0
+  config_get days subscription "sub_week_$hash"
+  days=$(printf '%s' "$days" | tr ' ' ',' | sed 's/,,*/,/g; s/^,//; s/,$//')
+  [ -n "$days" ] || days='0,1,2,3,4,5,6'
+  echo "$days" | grep -Eq '^[0-6](,[0-6])*$' || return 0
+  grep -Fq "#hp-sub-$hash" "$NEW" && return 0
+  printf '0 %s * * %s [ "$(uci -q get homeproxy.subscription.auto_update)" = 1 ] && /etc/homeproxy/scripts/start_subscription_update.sh %s >/dev/null 2>&1 #hp-sub-%s\n' "$hours" "$days" "$hash" "$hash" >> "$NEW"
+}
+config_get_bool auto subscription auto_update 0
+[ "$auto" = 1 ] && config_list_foreach subscription subscription_url add_subscription_schedule
 grep -v '#hp-sub-' "$CRON" > "$TMP" || :
 cat "$NEW" >> "$TMP"
 if ! cmp -s "$CRON" "$TMP"; then
-  cp "$TMP" "$CRON"
+  cp "$TMP" "$CRON" || exit 1
   /etc/init.d/cron restart >/dev/null 2>&1 || true
 fi
-rm -f "$TMP" "$NEW" "$SHOW"
 __HP_PAYLOAD_UPDATE_SUBSCRIPTION_SCHEDULE_SH__
   cat > "$WORK/ipv4-domain-ui-insert.txt" <<'__HP_PAYLOAD_IPV4_DOMAIN_UI_INSERT_TXT__'
 /* HP ipv4-only domain list UI */
@@ -7174,43 +7175,48 @@ __HP_UPDATE_STATUS__
 
   cat > "$WORK/update_subscription_schedule.sh" <<'__HP_UPDATE_SCHEDULE__'
 #!/bin/sh
-# Per-subscription schedules; the global auto_update option is the master switch.
+# Each subscription uses its own weekdays/hours; the global switch enables all schedules.
+# Read UCI lists with OpenWrt's list API, not `uci show` (which puts multiple URLs on one line).
+. /lib/functions.sh
 CRON=/etc/crontabs/root
 TMP="/tmp/homeproxy-sub-cron.$$"
 NEW="/tmp/homeproxy-sub-new.$$"
-SHOW="/tmp/homeproxy-sub-uci.$$"
+trap 'rm -f "$TMP" "$NEW"' EXIT HUP INT TERM
 mkdir -p /etc/crontabs
 [ -f "$CRON" ] || : > "$CRON"
-uci -q show homeproxy > "$SHOW" 2>/dev/null || :
+config_load homeproxy || exit 1
 : > "$NEW"
-AUTO=$(uci -q get homeproxy.subscription.auto_update 2>/dev/null)
-if [ "$AUTO" = 1 ]; then
-  grep "^homeproxy\.subscription\.subscription_url=" "$SHOW" | while IFS= read -r line; do
-    value=${line#*=}
-    value=$(printf '%s' "$value" | sed "s/^'//; s/'$//")
-    [ -n "$value" ] || continue
-    base=${value%%#*}
-    hash=$(printf '%s' "$base" | md5sum 2>/dev/null | awk '{print $1}')
-    echo "$hash" | grep -Eq '^[0-9a-f]{32}$' || continue
-    hours=$(uci -q get "homeproxy.subscription.sub_hours_$hash" 2>/dev/null | tr -d ' ')
-    [ -n "$hours" ] || continue
-    echo "$hours" | grep -Eq '^[0-9]+(,[0-9]+)*$' || continue
-    valid=1; old_ifs=$IFS; IFS=,
-    for h in $hours; do
-      [ "$h" -ge 0 ] 2>/dev/null && [ "$h" -le 23 ] 2>/dev/null || { valid=0; break; }
-    done
-    IFS=$old_ifs
-    [ "$valid" = 1 ] || continue
-    days=$(grep "^homeproxy\.subscription\.sub_week_$hash=" "$SHOW" | sed "s/^[^=]*='//; s/'$//; s/' '/,/g" | tr ' ' ',' | tr '\n' ',' | sed 's/,,*/,/g; s/,$//')
-    [ -n "$days" ] || days='0,1,2,3,4,5,6'
-    echo "$days" | grep -Eq '^[0-6](,[0-6])*$' || continue
-    printf '0 %s * * %s /etc/homeproxy/scripts/start_subscription_update.sh %s >/dev/null 2>&1 #hp-sub-%s\n' "$hours" "$days" "$hash" "$hash" >> "$NEW"
+add_subscription_schedule() {
+  local value="$1" base hash hours days valid h old_ifs
+  [ -n "$value" ] || return 0
+  base=${value%%#*}
+  hash=$(printf '%s' "$base" | md5sum | awk '{print $1}')
+  echo "$hash" | grep -Eq '^[0-9a-f]{32}$' || return 0
+  config_get hours subscription "sub_hours_$hash"
+  hours=$(printf '%s' "$hours" | tr -d ' ')
+  [ -n "$hours" ] || return 0
+  echo "$hours" | grep -Eq '^[0-9]+(,[0-9]+)*$' || return 0
+  valid=1; old_ifs=$IFS; IFS=,
+  for h in $hours; do
+    [ "$h" -ge 0 ] 2>/dev/null && [ "$h" -le 23 ] 2>/dev/null || { valid=0; break; }
   done
-fi
+  IFS=$old_ifs
+  [ "$valid" = 1 ] || return 0
+  config_get days subscription "sub_week_$hash"
+  days=$(printf '%s' "$days" | tr ' ' ',' | sed 's/,,*/,/g; s/^,//; s/,$//')
+  [ -n "$days" ] || days='0,1,2,3,4,5,6'
+  echo "$days" | grep -Eq '^[0-6](,[0-6])*$' || return 0
+  grep -Fq "#hp-sub-$hash" "$NEW" && return 0
+  printf '0 %s * * %s [ "$(uci -q get homeproxy.subscription.auto_update)" = 1 ] && /etc/homeproxy/scripts/start_subscription_update.sh %s >/dev/null 2>&1 #hp-sub-%s\n' "$hours" "$days" "$hash" "$hash" >> "$NEW"
+}
+config_get_bool auto subscription auto_update 0
+[ "$auto" = 1 ] && config_list_foreach subscription subscription_url add_subscription_schedule
 grep -v '#hp-sub-' "$CRON" > "$TMP" || :
 cat "$NEW" >> "$TMP"
-if ! cmp -s "$CRON" "$TMP"; then cp "$TMP" "$CRON"; /etc/init.d/cron restart >/dev/null 2>&1 || true; fi
-rm -f "$TMP" "$NEW" "$SHOW"
+if ! cmp -s "$CRON" "$TMP"; then
+  cp "$TMP" "$CRON" || exit 1
+  /etc/init.d/cron restart >/dev/null 2>&1 || true
+fi
 __HP_UPDATE_SCHEDULE__
 
   cat > "$WORK/hp_deferred_restart.sh" <<'__HP_DEFERRED_RESTART__'
