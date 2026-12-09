@@ -12,7 +12,7 @@
 #                 → 编译 luci-app-homeproxy，构建时把 custom/homeproxy-ui-layer.sh
 #                   （界面美化 + URLTest 抽样 + 单订阅更新 + Clash API 修复）直接打进 IPK
 #                 → 手工打包成 opkg IPK（25.12 SDK 默认出 APK，Kwrt 用 opkg）
-#   阶段 2  ib  ：Kwrt 官方 ImageBuilder（内核 6.12.118，kmod 与 Kwrt 在线源一致）
+#   阶段 2  ib  ：Kwrt 官方 ImageBuilder（内核 6.12.121，kmod 与 Kwrt 在线源一致）
 #                 → 出厂软件包 + HomeProxy + Vantage + custom/ 里的自定义；默认不带 hiddify-core（HIDDIFY_EMBED=none）
 #                   原因：固件只读区是 xz 大块压缩，83MB 的核心放在里面每次启动要读一两分钟（内存紧时反复解压），
 #                   装在可写区（UBIFS）只要几秒；不内置还让固件小 20MB、可写区多 20MB
@@ -43,7 +43,7 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 : "${PROFILE:=asus_rt-ac42u}"
 : "${TARGET:=ipq40xx/generic}"
 : "${ARCH_PKG:=arm_cortex-a7_neon-vfpv4}"
-: "${EXPECTED_KERNEL:=6.12.118}"
+: "${EXPECTED_KERNEL:=6.12.121}"
 
 # Kwrt ImageBuilder（滚动更新的文件，同目录 sha256sums 校验完整性）
 : "${KWRT_BASE:=https://dl.openwrt.ai/releases/25.12}"

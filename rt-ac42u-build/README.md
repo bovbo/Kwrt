@@ -6,7 +6,7 @@
 |---|---|
 | 设备 | ASUS RT-AC42U / RT-ACRH17 / RT-AC2200（`asus_rt-ac42u`） |
 | Target / 架构 | `ipq40xx/generic` / `arm_cortex-a7_neon-vfpv4`（GOARCH=arm GOARM=7） |
-| 内核 | 6.12.118（Kwrt 官方 ImageBuilder 自带，kmod 与 Kwrt 在线源一致） |
+| 内核 | 6.12.121（Kwrt 官方 ImageBuilder 自带，构建时校验 kmod 版本） |
 | 包格式 | opkg IPK |
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout |
 | HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 固定提交 `1a3a937` |
@@ -37,7 +37,7 @@ rt-ac42u-build/
   custom/homeproxy-ui-layer.sh install ───────┴──▶ luci-app-homeproxy_*_all.ipk（界面层已打进去）+ zh-cn
         （用 BusyBox ash 在暂存目录里跑你的脚本：锚点对不上就直接构建失败）
 
-阶段 2：Kwrt ImageBuilder（6.12.118）
+阶段 2：Kwrt ImageBuilder（6.12.121）
   出厂软件包 + HomeProxy（不含 hiddify-core）+ Vantage + custom/router-defaults + 永久在线
   + CF 优选 IP（从 cfip-install.sh 解出插件）+ /usr/bin/mcis
   make image PROFILE=asus_rt-ac42u
@@ -141,7 +141,7 @@ opkg install --force-reinstall /tmp/hiddify-core_*_full.ipk
 | `HIDDIFY_EMBED` | `none` | 固件内置哪一个：`none`（刷机后装 IPK，启动快）/`full`/`slim`（内置，开机即用但启动要两分钟） |
 | `HP_DASHBOARD` | `full` | `full`/`slim`（去掉 5.7 MB emoji 字体）/`none` |
 | `HP_REF` / `PACKAGES_GOLANG_REF` | 固定提交 | 升级 HomeProxy / Go 时修改 |
-| `EXPECTED_KERNEL` | `6.12.118` | Kwrt 升级内核后修改 |
+| `EXPECTED_KERNEL` | `6.12.121` | Kwrt 升级内核后确认并修改 |
 | `MAX_IMAGE_KIB` | `81920` | 镜像上限 |
 
 ## 已验证（2026-11-30，本沙箱）
