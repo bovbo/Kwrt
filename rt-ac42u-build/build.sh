@@ -124,17 +124,35 @@ in_list() { local x="$1"; shift; local y; for y in "$@"; do [ "$x" = "$y" ] && r
 
 # 下载并按 sha256sums 校验
 fetch_verified() { # url sumsurl dest
-  local url="$1" sums="$2" dest="$3" name expected actual
+  local url="$1" sums="$2" dest="$3" name expected actual attempt
   name="$(basename "$url")"
-  if [ ! -s "$dest" ]; then
-    curl -fL --retry 5 --retry-delay 5 -o "$dest.part" "$url"
-    mv "$dest.part" "$dest"
-  fi
   expected="$(curl -fsSL --retry 3 "$sums" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1}')"
   [ -n "$expected" ] || die "sha256sums 里没有 $name"
-  actual="$(sha256sum "$dest" | cut -d' ' -f1)"
-  [ "$expected" = "$actual" ] || { rm -f "$dest"; die "$name sha256 不匹配：期望 $expected 实际 $actual"; }
-  echo "$name sha256 OK ($actual)"
+  if [ -s "$dest" ]; then
+    actual="$(sha256sum "$dest" | cut -d' ' -f1)"
+    if [ "$expected" = "$actual" ]; then
+      echo "$name sha256 OK ($actual，使用缓存)"
+      return 0
+    fi
+    warn "$name 缓存与当前 sha256sums 不符，删除旧缓存并重新下载"
+    rm -f "$dest"
+  fi
+  # 上游滚动发布时，清单与下载文件可能在请求间更新；重新获取清单并最多重试一次。
+  for attempt in 1 2; do
+    rm -f "$dest.part"
+    curl -fL --retry 5 --retry-delay 5 -o "$dest.part" "$url" || { rm -f "$dest.part"; die "$name 下载失败"; }
+    expected="$(curl -fsSL --retry 3 "$sums" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1}')"
+    [ -n "$expected" ] || { rm -f "$dest.part"; die "sha256sums 里没有 $name"; }
+    actual="$(sha256sum "$dest.part" | cut -d' ' -f1)"
+    if [ "$expected" = "$actual" ]; then
+      mv "$dest.part" "$dest"
+      echo "$name sha256 OK ($actual)"
+      return 0
+    fi
+    rm -f "$dest.part"
+    [ "$attempt" = 1 ] && warn "$name 下载后校验不符，重新获取一次" || break
+  done
+  die "$name sha256 不匹配：期望 $expected 实际 $actual（重新下载后仍不一致，已停止）"
 }
 
 preflight() {
