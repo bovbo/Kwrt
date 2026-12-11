@@ -1433,7 +1433,7 @@ function usageOf(cv, name, kind) {
   let m = /^hp_ovpn_g([1-3])_bak$/.exec(name || '');
   if (m) {
     const gn = uci.get(ST.config, 'config', 'hp_ovpn_g' + m[1] + '_name') || [ '家宽', '视频', '双跳' ][+m[1] - 1];
-    return { usage: 'OpenVPN 测速组 ' + m[1] + '「' + gn + '」的备用节点', note: '分流规则选了「OpenVPN 自动测速组-' + gn + '」时：本组 OpenVPN 全挂 → 先切到这里 → 再退回主节点' };
+    return { usage: 'OpenVPN 测速组 ' + m[1] + '「' + gn + '」的备用节点', note: '分流规则选了「OpenVPN 自动测速组-' + gn + '」时：这里和本组一起测速选快的 → 两组都判死才退回主节点' };
   }
   if (/^main_/.test(name || '')) return { usage: '主节点 · ' + (KN[kind] || ''), note: '所有没被分流规则单独指定的流量都走这里' };
   const id = String(cv.id || '');
@@ -2483,11 +2483,18 @@ function attachWeekPickers(root) {
   });
 }
 
+/* HP_SUB_NODE_DELETE_V1：批量选择条改成可重挂（节点表格是切标签时才渲染的，原来只在 attach 时试一次、
+ * 那时一行都没有就永远不出现）；另外把「订阅已删除的孤儿节点」单独分成一个范围，方便一键清掉。 */
 function attachBatchSelector(root, config, map) {
-  if (root.dataset.hpBatchSelect === '1') return;
-  const rows = Array.from(root.querySelectorAll('tr[data-section-id]'));
+  /* HP_SUB_NODE_DELETE_V1.1：只认 node 类型的行。订阅设置那一节的行同样带 data-section-id，
+   * 不过滤的话操作条会被塞进订阅标签里，节点这边只剩勾选框、看不到删除按钮（实机已证实）。 */
+  const nodeIds = new Set();
+  try { uci.sections(config, 'node', (sec) => nodeIds.add(sec['.name'])); } catch (e) { }
+  const rows = Array.from(root.querySelectorAll('tr[data-section-id]')).filter((r) => nodeIds.has(r.getAttribute('data-section-id')));
   if (!rows.length) return;
-  root.dataset.hpBatchSelect = '1';
+  if (rows.every((r) => r.querySelector('.hp-node-checkbox-cell'))) return;
+  const oldBar = root.querySelector('.hp-node-batchbar');
+  if (oldBar) oldBar.remove();
   const css = document.createElement('style');
   css.textContent = `.hp-node-batchbar{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:8px 0 12px}.hp-node-batchbar button{cursor:pointer}.hp-node-batchbar .hp-count{font-weight:800;margin-left:auto}.hp-node-check{width:16px;height:16px;cursor:pointer}.hp-node-checkbox-cell{width:32px;text-align:center}.hp-grp-hide{display:none !important}.hp-node-scope{min-width:220px;max-width:100%}`;
   root.appendChild(css);
@@ -2512,7 +2519,8 @@ function attachBatchSelector(root, config, map) {
   const groupOf = (id) => {
     let g = '';
     try { g = uci.get(config, id, 'grouphash') || ''; } catch (e) { }
-    return (g && known.has(g)) ? g : '_manual';
+    if (g && known.has(g)) return g;
+    return g ? '_orphan' : '_manual';
   };
   const inScope = (id) => scope === '' || groupOf(id) === scope;
   const scopeSel = document.createElement('select');
@@ -2522,6 +2530,7 @@ function attachBatchSelector(root, config, map) {
   rows.forEach((row) => { const g = groupOf(row.getAttribute('data-section-id')); gcount[g] = (gcount[g] || 0) + 1; });
   addOpt('', '范围：全部节点（' + rows.length + '）');
   addOpt('_manual', '范围：手动添加（' + (gcount._manual || 0) + '）');
+  if (gcount._orphan) addOpt('_orphan', '范围：孤儿节点（订阅已删除）（' + gcount._orphan + '）');
   subs.forEach((i) => addOpt(i.hash, '范围：订阅 ' + i.title + '（' + (gcount[i.hash] || 0) + '）'));
   bar.appendChild(scopeSel);
   function applyScope() {
@@ -2634,6 +2643,16 @@ function attach(root, config, map) {
     new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; run(); }); }).observe(document.body, { childList: true, subtree: true });
   }
   attachBatchSelector(root, config, map);
+  /* HP_SUB_NODE_DELETE_V1：节点表格随标签切换重新渲染，批量选择条要跟着补挂（和星期选择器同款做法） */
+  if (!window.__hpBatchWatch && window.MutationObserver) {
+    window.__hpBatchWatch = true;
+    let bq = false;
+    new MutationObserver(() => {
+      if (bq) return;
+      bq = true;
+      requestAnimationFrame(() => { bq = false; try { attachBatchSelector(root, config, map); } catch (e) { } });
+    }).observe(document.body, { childList: true, subtree: true });
+  }
 }
 
 return baseclass.extend({ addSubscriptionControls, attach, startAllUpdate, installLinkImport });
@@ -3947,6 +3966,7 @@ __HP_MASQUE_SHARE__
 /* HP_CLASH_YAML_V1：Clash / Mihomo YAML 订阅（如 CFNext 家宽 /woo/sub/clash）→ HomeProxy 节点。
  * 只解析 proxies / proxy-groups 两段（外加带 & 锚点的段落）；
  * vless/vmess/trojan/ss/hysteria2/tuic 转成分享链接走原来的解析器（skip-cert-verify 另外补上），
+ * masque 转 masque:// 链接（key/peer/addr/addr6/sni/mtu）走 MASQUE 链接解析（HP_CLASH_YAML_MASQUE_V1）；
  * openvpn / wireguard / socks5 / http 转成 hiddify-core 端点/出站 JSON；dialer-proxy 变成 detour（前置）。 */
 function hp_cy_strip(s) {
 	let q = '', n = length(s);
@@ -4400,6 +4420,21 @@ function hp_cy_proxy(p) {
 		if (length(hp_cy_s(p.username))) { o.username = hp_cy_s(p.username); o.password = hp_cy_s(p.password); }
 		if (tls) o.tls = { enabled: true, server_name: sni, insecure: insecure };
 		return { obj: o };
+	}
+	if (t === 'masque') {
+		/* HP_CLASH_YAML_MASQUE_V1：clash 的 masque 节点（EC 密钥对 + 本地地址）拼成 masque:// 链接，
+		 * 走现成的 MASQUE 链接解析；拥塞控制 / remote-dns-resolve / dns 列表没有链接参数，不带。 */
+		const priv = hp_cy_s(p['private-key']), pub = hp_cy_s(p['public-key']);
+		if (!length(priv) || !length(pub)) return { skip: 'masque missing keys' };
+		const stripmask = (v) => split(hp_cy_s(v), '/')[0];
+		let q = [ 'key=' + urlencode(priv), 'peer=' + urlencode(pub), 'scanner=0' ];
+		if (length(stripmask(p.ip))) push(q, 'addr=' + urlencode(stripmask(p.ip)));
+		if (length(stripmask(p.ipv6))) push(q, 'addr6=' + urlencode(stripmask(p.ipv6)));
+		if (sni) push(q, 'sni=' + urlencode(hp_cy_s(sni)));
+		const mmtu = int(p.mtu || 0);
+		if (mmtu >= 576 && mmtu <= 9000) push(q, 'mtu=' + mmtu);
+		if (insecure) push(q, 'insecure=1');
+		return { link: 'masque://' + host + ':' + port + '?' + join('&', q) + frag, insecure: insecure };
 	}
 	return { skip: 'unsupported type ' + t };
 }
@@ -5001,8 +5036,9 @@ function hp_ovpn_grp_pick(i) {
 	return out;
 }
 /* HP_OVPN_BAK_V1：每个测速组可以单独选「备用节点」（路由设置 → 测速组 N：备用节点，hp_ovpn_gN_bak，可选任意节点，例如 MASQUE / WARP）。
- * 测速组里的 OpenVPN 全挂了先切到这几个备用节点（自成一个自动测速组「OpenVPN备用节点组-名称」），备用也都不通，
- * 规则开了「退回主节点」才走主节点；规则关了退回主节点就只走 OpenVPN + 备用节点。没选备用节点 = 照旧。 */
+ * 备用节点自成一个自动测速组「OpenVPN备用节点组-名称」。HP_OVPN_BAK_UT_V1 起：主组和备用组一起测速选快的
+ * （「OpenVPN主备测速组-名称」），两个组都判死才退主节点（规则开了「退回主节点」时）；规则关了退回主节点
+ * 就只在主组 + 备用组之间选快的。没选备用节点 = 照旧。 */
 let hp_ovpn_bak_ut = {};
 const HP_OVPN_BAK_TAG = 'OpenVPN备用节点组';
 function hp_ovpn_bak_outbound(i) {
@@ -5086,15 +5122,33 @@ function hp_ovpn_grp_outbound(cfg) {
 	const bk = hp_ovpn_bak_outbound(i), nomain = (cfg.hp_ovpn_fallback === '0');
 	if (nomain && !length(bk))
 		return ut;
-	const ft = HP_OVPN_OUT_TAG + substr(ut, length(HP_OVPN_UT_TAG)) + (nomain ? '（不退主节点）' : '');
+	/* HP_OVPN_BAK_UT_V1：选了备用节点时，主组和备用组先一起测速选快的（组名「OpenVPN主备测速组-名称」，
+	 * 备用从全灭替补变轮换主力）；两个组都判死，才轮到外层故障转移退主节点。没选备用 = 照旧。
+	 * 比的是两个组各自当前选中节点的延迟（组测自己的成员，外层不混编节点），容差沿用测速组容差压来回跳。 */
+	let head = ut;
+	if (length(bk)) {
+		const pt = 'OpenVPN主备测速组' + substr(ut, length(HP_OVPN_UT_TAG));
+		if (!outbound_tag_defined(pt)) {
+			const iv2 = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_interval'), tl2 = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_tolerance');
+			push(config.outbounds, {
+				type: 'urltest',
+				tag: pt,
+				outbounds: [ ut, bk ],
+				interval: strToTime(match('' + (iv2 || ''), /^[0-9]+$/) ? iv2 : '300'),
+				tolerance: match('' + (tl2 || ''), /^[0-9]+$/) ? +tl2 : 150
+			});
+			hp_ep_cap_log(sprintf('%s 与备用组一起测速选快的（组名：%s）。', ut, pt));
+		}
+		head = pt;
+		if (nomain)
+			return head;
+	}
+	const ft = HP_OVPN_OUT_TAG + substr(ut, length(HP_OVPN_UT_TAG));
 	if (!outbound_tag_defined(ft)) {
-		let chain = [ ut ];
-		if (length(bk)) push(chain, bk);
-		if (!nomain) push(chain, main_out_tag);
 		push(config.outbounds, {
 			type: 'fallback',
 			tag: ft,
-			outbounds: chain,
+			outbounds: [ head, main_out_tag ],
 			blacklist_timeout: '2m'
 		});
 	}
@@ -5425,6 +5479,25 @@ hp_defer_ok() {
 	[ "$(uci -q get "$CONF.config.hp_failopen")" != "0" ] && [ -x "$HP_DIR/scripts/hp_guard.sh" ] && [ "$server_enabled" != "1" ]
 }
 
+# HP_FAILCLOSED：fail-closed 模式（uci set homeproxy.config.hp_fail_mode=closed 开启；默认 open=原直连保护行为）
+hp_fail_closed() {
+	[ "$(uci -q get "$CONF.config.hp_fail_mode")" = "closed" ]
+}
+# HP_FAILCLOSED：国内直连版 dnsmasq 配置（核心不可用期间用）：只用配置里的国内 DNS 纯 IP 条目，不经过核心
+hp_cn_dns_conf() {
+	local s ips=""
+	for s in $(uci -q get "$CONF.dns.china_dns_server" 2>/dev/null); do
+		case "$s" in *[!0-9a-fA-F.:]*) continue ;; esac
+		ips="$ips $s"
+	done
+	[ -n "$ips" ] || ips=" 223.5.5.5 119.29.29.29 180.76.76.76"
+	{
+		echo "# HP_FAILCLOSED: domestic-only DNS while the core is unavailable (auto-restored on recovery)"
+		echo "no-resolv"
+		for s in $ips; do echo "server=$s"; done
+	} > "$1"
+}
+
 __HP_FS_S1__
   cat > "$WORK/fs/s2.txt" <<'__HP_FS_S2__'
 	# HP_FAST_START：reload 时已经生成好的新配置（2 分钟内有效）直接用，不再生成第二遍
@@ -5442,7 +5515,15 @@ __HP_FS_S2__
 		fi
 __HP_FS_S3__
   cat > "$WORK/fs/s5.txt" <<'__HP_FS_S5__'
-		if hp_defer_ok; then
+		if hp_fail_closed; then
+			# HP_FAILCLOSED：启动窗口不撤接管——DNS 先切国内直连版、防火墙照常生效，核心 DNS 就绪后由守护换回
+			mkdir -p "$RUN_DIR/failclosed"
+			[ -e "$DNSMASQ_DIR/redirect-dns.conf" ] && cp "$DNSMASQ_DIR/redirect-dns.conf" "$RUN_DIR/failclosed/redirect-dns.conf"
+			hp_cn_dns_conf "$DNSMASQ_DIR/redirect-dns.conf"
+			date +%s > "$RUN_DIR/failclosed/since"
+			: > "$RUN_DIR/failclosed/boot"
+			/etc/init.d/dnsmasq restart >"/dev/null" 2>&1
+		elif hp_defer_ok; then
 			# HP_FAST_START：DNS 转发等核心 DNS 就绪后由直连保护一次性生效
 			mkdir -p "$RUN_DIR/failopen"
 			for hp_f in redirect-dns.conf proxy_list.conf; do
@@ -5734,6 +5815,8 @@ DNSMASQ_DIR="$1"
 RUN_DIR='/var/run/homeproxy'
 LOG="$RUN_DIR/homeproxy.log"
 ST="$RUN_DIR/failopen"
+STC="$RUN_DIR/failclosed"
+FMODE=$(uci -q get homeproxy.config.hp_fail_mode); [ "$FMODE" = "closed" ] || FMODE=open
 PORT=$(uci -q get homeproxy.infra.dns_port); PORT=${PORT:-5333}
 FAILN=3
 OKN=2
@@ -5800,8 +5883,58 @@ failopen() {
 	log "$1 → 已切到直连保护：国内照常上网，外网暂时不通；核心恢复后自动切回代理。"
 }
 
+# HP_FAILCLOSED：国内直连版 dnsmasq 配置（只用配置里的国内 DNS 纯 IP 条目）
+hp_cn_dns_conf_guard() {
+	local s ips=""
+	for s in $(uci -q get homeproxy.dns.china_dns_server 2>/dev/null); do
+		case "$s" in *[!0-9a-fA-F.:]*) continue ;; esac
+		ips="$ips $s"
+	done
+	[ -n "$ips" ] || ips=" 223.5.5.5 119.29.29.29 180.76.76.76"
+	{
+		echo "# HP_FAILCLOSED: domestic-only DNS while the core is unavailable (auto-restored on recovery)"
+		echo "no-resolv"
+		for s in $ips; do echo "server=$s"; done
+	} > "$1"
+}
+
+# HP_FAILCLOSED：核心故障时不撤防火墙接管（被接管的外网流量到不了核心就被拒绝），只把 DNS 换成国内直连版
+failclose() {
+	stopping && return 1
+	mkdir -p "$STC"
+	if [ -e "$DNSMASQ_DIR/redirect-dns.conf" ] && grep -Eq "127\.0\.0\.1[# ]$PORT" "$DNSMASQ_DIR/redirect-dns.conf" 2>/dev/null; then
+		cp "$DNSMASQ_DIR/redirect-dns.conf" "$STC/redirect-dns.conf"
+		hp_cn_dns_conf_guard "$DNSMASQ_DIR/redirect-dns.conf"
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1
+	else
+		log "redirect-dns.conf 不像是指向核心 DNS 的配置，保险起见不改它（防火墙接管还在，外网流量照样出不去，只是 DNS 也跟着等核心）。"
+	fi
+	date +%s > "$STC/since"
+	log "$1 → 已切到断网保护（fail-closed）：防火墙接管保留，外网绝不直连；DNS 只走国内服务器。核心恢复后自动切回。"
+}
+
+failenter() {
+	if [ "$FMODE" = "closed" ]; then failclose "$1"; else failopen "$1"; fi
+}
+
 restore() {
-	stopping && { rm -rf "$ST"; return 1; }
+	stopping && { rm -rf "$ST" "$STC"; return 1; }
+	if [ -d "$STC" ]; then
+		local isboot= s tnow
+		[ -f "$STC/boot" ] && isboot=1
+		s=$(cat "$STC/since" 2>/dev/null); tnow=$(date +%s)
+		if [ -s "$STC/redirect-dns.conf" ]; then
+			cat "$STC/redirect-dns.conf" > "$DNSMASQ_DIR/redirect-dns.conf"
+			/etc/init.d/dnsmasq restart >/dev/null 2>&1
+		fi
+		rm -rf "$STC"
+		if [ -n "$isboot" ]; then
+			log "hiddify-core 就绪（核心初始化 $((tnow - ${s:-$tnow})) 秒，期间防火墙接管一直在、外网零直连，DNS 走国内服务器）→ 开始代理。"
+		else
+			log "hiddify-core 恢复响应 → 已切回代理（断网保护持续 $((tnow - ${s:-$tnow})) 秒，期间外网零直连）。"
+		fi
+		return 0
+	fi
 	isboot=; [ -f "$ST/boot" ] && isboot=1
 	tnow=$(date +%s); ta=$(cat "$ST/t_api" 2>/dev/null)
 	[ -s "$ST/fw4_post.nft" ] && cat "$ST/fw4_post.nft" > "$RUN_DIR/fw4_post.nft"
@@ -5878,6 +6011,7 @@ tunnel_health() {
 
 mode=normal
 [ -d "$ST" ] && mode=failopen
+[ -d "$STC" ] && mode=failopen
 up=0
 last_h=0
 boot=1
@@ -5913,9 +6047,9 @@ while :; do
 		fails=$((fails + 1))
 		if [ "$mode" = normal ]; then
 			if [ "$boot" = 1 ]; then
-				failopen 'hiddify-core 启动中，DNS 还没就绪' && mode=failopen
+				failenter 'hiddify-core 启动中，DNS 还没就绪' && mode=failopen
 			elif [ "$fails" -ge "$FAILN" ]; then
-				failopen "hiddify-core 的 DNS 连续 $fails 次无响应（核心卡住 / 崩溃 / 内存不足）" && mode=failopen
+				failenter "hiddify-core 的 DNS 连续 $fails 次无响应（核心卡住 / 崩溃 / 内存不足）" && mode=failopen
 			fi
 		fi
 		# 核心进程没了（配置错误 / 崩溃 / 内存不足被杀）：把核心自己报的错误记下来，只记一次
@@ -6045,10 +6179,13 @@ if (type(mo) === 'object' && type(mo.all) === 'array' && length(mo.all) && (+st.
 		print('ROTATE\n');
 }
 
-/* HP_OVPN_REFILL：分流规则用的「OpenVPN 自动测速组」测得通的少于 N 个（面板：客户端设置 → 路由设置 → OpenVPN 节点自动补充）
- *   还有没启用过的 OpenVPN 节点 → OVPN_ROTATE：重新生成配置换一批（刚测不通的已记为不通，排到最后）
- *   没有可换的              → OVPN_RESUB <订阅哈希…>：重新拉取这些 OpenVPN 节点所在的订阅（VPNGate 服务器几小时就换一批）
- * 组里还有没测过的成员时不动（刚启动 / 刚换过，等测完再说）；冷却时间由 hp_guard.sh 控制。 */
+/* HP_OVPN_REFILL：分流规则用的「OpenVPN 自动测速组」自动补充（面板：客户端设置 → 路由设置 → OpenVPN 节点自动补充）
+ * HP_OVPN_REFILL_V2（保持满员）：满足任一条就补充，不再只看「测得通少于 N 个」：
+ *   ① 测得通的少于 hp_ovpn_refill_min（生存线，默认 2；设 0 = 整体只记录不补充，和以前一样）；
+ *   ② 组里有已确认测不通的成员（连续失败达到次数才算；只失败过一两次的不算死、也不再堵门）；
+ *   ③ 组没满员（成员数 < 隧道节点上限）、成员全测得通、且没有可换的备用节点 → 拉订阅补人。
+ *   补充动作：还有没启用过的节点 → OVPN_ROTATE 换一批；没有可换的 → OVPN_RESUB 重新拉订阅。
+ *   例外：全组一个都没测过（刚启动 / 刚换过）时不动，等测完再说。冷却时间由 hp_guard.sh 控制。 */
 function uget(o) {
 	const f = popen(sprintf('uci -q get homeproxy.config.%s', o), 'r');
 	if (!f) return null;
@@ -6065,11 +6202,13 @@ if (type(st.ovpn_groups) === 'array')
 if (uget('hp_ovpn_refill') !== '0' && length(ogroups)) {
 	const mv = uget('hp_ovpn_refill_min');
 	const minv = match('' + (mv || ''), /^[0-9]+$/) ? +mv : 2;
+	const cv = uget('hp_tunnel_cap');
+	const capn = match('' + (cv || ''), /^[0-9]+$/) ? +cv : 3;	/* 0 = 不限：不按满员判断 */
 	let rot = null, rsub = null, hs = {};
 	for (let G in ogroups) {
 		const og = px[G.tag];
 		if (!(type(og) === 'object' && type(og.all) === 'array' && length(og.all))) continue;
-		let ok = 0, untested = 0;
+		let ok = 0, untested = 0, deadn = 0;
 		for (let m in og.all) {
 			const h = (type(px[m]) === 'object') ? px[m].history : null;
 			const hr = length(st.tags[m]) ? health[st.tags[m]] : null;
@@ -6078,10 +6217,19 @@ if (uget('hp_ovpn_refill') !== '0' && length(ogroups)) {
 			else if (alive(px[m]))
 				ok++;
 			else if (type(hr) === 'object' && hr.s !== 'bad' && +hr.f > 0 && +hr.f < failn)
-				untested++;	/* 刚测不通一次、还没到连续次数：先不补充，等下次测完 */
+				untested++;	/* 只失败过一两次：还没确认不通，不算死的，也不堵门 */
+			else
+				deadn++;	/* 已确认测不通 */
 		}
-		if (!(minv > 0 && ok < minv && ok < length(og.all) && !untested)) continue;
 		const spare = +st.spare[G.where] || 0;
+		let act = false;
+		if (minv > 0) {
+			if (ok < minv && ok < length(og.all)) act = true;	/* 生存线：测得通太少 */
+			if (deadn > 0) act = true;	/* 组里有确认死的：换掉 */
+			if (capn > 0 && length(og.all) < capn && !spare && ok === length(og.all)) act = true;	/* 全通但组没满、池子也没货：拉订阅补人 */
+		}
+		if (ok === 0 && untested === length(og.all)) act = false;	/* 一个都没测过：刚启动 / 刚换过，等测完再说 */
+		if (!act) continue;
 		if (spare > 0) {
 			if (!rot) rot = [ ok, length(og.all), spare ];
 			continue;
@@ -6464,7 +6612,7 @@ __HP_TUN_SCAN_SH__
   grep -Fq 'HP_FAILOPEN' "$HP_INITD" && return 0
   _t="$WORK/initd-guard.$$"
   awk '
-    !a && $0 == "start_service() {" { print; getline; print; print "\trm -rf \"$RUN_DIR/hp-guard.stop\" \"$RUN_DIR/failopen\"  # HP_FAILOPEN"; a = 1; next }
+    !a && $0 == "start_service() {" { print; getline; print; print "\trm -rf \"$RUN_DIR/hp-guard.stop\" \"$RUN_DIR/failopen\"  # HP_FAILOPEN"; print "\trm -rf \"$RUN_DIR/failclosed\"; rm -f /etc/nftables.d/hp-blackhole.nft  # HP_FAILCLOSED：撤掉上次停止留下的黑洞（接管随后由本服务重建）"; a = 1; next }
     !b && $0 == "\tprocd_open_instance \"log-cleaner\"" {
       print "\t# HP_FAILOPEN：直连保护（核心卡死 / 崩溃 / 启动慢时国内不断网）；uci set homeproxy.config.hp_failopen=0 可关闭"
       print "\tlocal hp_failopen"
@@ -6484,11 +6632,121 @@ __HP_TUN_SCAN_SH__
       print "\tmkdir -p \"$RUN_DIR\"; touch \"$RUN_DIR/hp-guard.stop\""
       print "\t[ -s \"$RUN_DIR/hp-guard.pid\" ] && kill \"$(cat \"$RUN_DIR/hp-guard.pid\")\" 2>\"/dev/null\""
       print "\trm -rf \"$RUN_DIR/failopen\" \"$RUN_DIR/hp-guard.pid\" \"$RUN_DIR/hp-guard.probe\""
+      print "\t# HP_FAILCLOSED：fail-closed 模式下停止服务也绝不直连——装上黑洞（只放行国内/内网转发），下次启动自动撤"
+      print "\tif [ \"$(uci -q get \"$CONF.config.hp_fail_mode\")\" = \"closed\" ] && [ -x \"$HP_DIR/scripts/hp_blackhole.sh\" ]; then"
+      print "\t\tsh \"$HP_DIR/scripts/hp_blackhole.sh\" >/dev/null 2>&1 && fw4 reload >/dev/null 2>&1"
+      print "\tfi"
+      print "\trm -rf \"$RUN_DIR/failclosed\""
       c = 1; next
     }
     { print }
     END { if (!a || !b || !c) exit 51 }' "$HP_INITD" > "$_t" || { rm -f "$_t"; say '警告：启动脚本锚点不匹配，未装直连保护（HP_FAILOPEN）'; return 0; }
   cat "$_t" > "$HP_INITD"; rm -f "$_t"
+}
+
+# HP_FAILCLOSED：停机黑洞生成脚本（独立文件，停止服务时由 init 调用）
+hp_failclosed_files() {
+  cat > "$WORK/hp_blackhole.sh" <<'__HP_BLACKHOLE__'
+#!/bin/sh
+# HP_FAILCLOSED: generate /etc/nftables.d/hp-blackhole.nft — while HomeProxy is stopped,
+# forwarded traffic may only reach domestic/private addresses; everything else is dropped.
+# The file is removed automatically when HomeProxy starts again.
+D=/etc/nftables.d
+F=$D/hp-blackhole.nft
+R=/etc/homeproxy/resources
+mkdir -p "$D"
+L4=""; L6=""
+for f in "$R"/*.txt; do
+  [ -f "$f" ] || continue
+  case "$(basename "$f" | tr 'A-Z' 'a-z')" in *china*|*chnroute*|*cn_ip*|*china_ip*|*_cn_*|*cn-*) ;; *) continue ;; esac
+  L4="$L4 $(grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$' "$f" 2>/dev/null | tr '\n' ' ')"
+  L6="$L6 $(grep -E '^[0-9a-fA-F:]+/[0-9]+$' "$f" 2>/dev/null | tr '\n' ' ')"
+L4=$(echo $L4 | tr ' ' '\n' | sort -u | tr '\n' ' ')
+L6=$(echo $L6 | tr ' ' '\n' | sort -u | tr '\n' ' ')
+done
+N4=$(echo $L4 | wc -w); N6=$(echo $L6 | wc -w)
+{
+  echo "# HP_FAILCLOSED blackhole (cn4=$N4 cn6=$N6); removed automatically when HomeProxy starts"
+  echo "table inet hp_blackhole {"
+  [ "$N4" -gt 0 ] && echo "  set cn4 { type ipv4_addr; flags interval; elements = { $(echo $L4 | sed 's/ /, /g') } }"
+  [ "$N6" -gt 0 ] && echo "  set cn6 { type ipv6_addr; flags interval; elements = { $(echo $L6 | sed 's/ /, /g') } }"
+  echo "  chain fwd {"
+  echo "    type filter hook forward priority -10; policy accept;"
+  echo "    ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4 } accept"
+  [ "$N4" -gt 0 ] && echo "    ip daddr @cn4 accept"
+  echo "    ip6 daddr { ::1/128, fe80::/10, fc00::/7, ff00::/8 } accept"
+  [ "$N6" -gt 0 ] && echo "    ip6 daddr @cn6 accept"
+  echo "    drop"
+  echo "  }"
+  echo "}"
+} > "$F"
+echo "hp-blackhole: $F written (cn4=$N4 cn6=$N6)"
+__HP_BLACKHOLE__
+  sh -n "$WORK/hp_blackhole.sh" || fail 'hp_blackhole.sh 语法预检失败'
+  cp "$WORK/hp_blackhole.sh" "$HP_SCRIPT/hp_blackhole.sh"
+  chmod 0755 "$HP_SCRIPT/hp_blackhole.sh"
+}
+
+# HP_FAILCLOSED：给已经装过 HP_FAILOPEN / HP_FAST_START 的 init 补装 fail-closed（全新安装走各补丁本体，不进这里）
+hp_init_failclosed_upgrade() {
+  [ -f "$HP_INITD" ] || return 0
+  grep -Fq 'HP_FAILCLOSED' "$HP_INITD" && return 0
+  grep -Fq 'HP_FAILOPEN' "$HP_INITD" || return 0
+  mkdir -p "$WORK/fc"
+  cat > "$WORK/fc/fc.awk" <<'__HP_FC_AWK__'
+!u1 && $0 == "\trm -rf \"$RUN_DIR/hp-guard.stop\" \"$RUN_DIR/failopen\"  # HP_FAILOPEN" {
+  print "\t# HP_FAILCLOSED：fail-closed 帮手（升级补装）"
+  print "\thp_fail_closed() {"
+  print "\t\t[ \"$(uci -q get \"$CONF.config.hp_fail_mode\")\" = \"closed\" ]"
+  print "\t}"
+  print "\thp_cn_dns_conf() {"
+  print "\t\tlocal s ips=\"\""
+  print "\t\tfor s in $(uci -q get \"$CONF.dns.china_dns_server\" 2>/dev/null); do"
+  print "\t\t\tcase \"$s\" in *[!0-9a-fA-F.:]*) continue ;; esac"
+  print "\t\t\tips=\"$ips $s\""
+  print "\t\tdone"
+  print "\t\t[ -n \"$ips\" ] || ips=\" 223.5.5.5 119.29.29.29 180.76.76.76\""
+  print "\t\t{"
+  print "\t\t\techo \"# HP_FAILCLOSED: domestic-only DNS (auto-restored)\""
+  print "\t\t\techo \"no-resolv\""
+  print "\t\t\tfor s in $ips; do echo \"server=$s\"; done"
+  print "\t\t} > \"$1\""
+  print "\t}"
+  print
+  print "\trm -rf \"$RUN_DIR/failclosed\"; rm -f /etc/nftables.d/hp-blackhole.nft  # HP_FAILCLOSED"
+  u1 = 1; next
+}
+!u2 && $0 == "\t\tif hp_defer_ok; then" {
+  print "\t\tif hp_fail_closed; then"
+  print "\t\t\t# HP_FAILCLOSED：启动窗口不撤接管——DNS 先切国内直连版、防火墙照常生效，核心 DNS 就绪后由守护换回"
+  print "\t\t\tmkdir -p \"$RUN_DIR/failclosed\""
+  print "\t\t\t[ -e \"$DNSMASQ_DIR/redirect-dns.conf\" ] && cp \"$DNSMASQ_DIR/redirect-dns.conf\" \"$RUN_DIR/failclosed/redirect-dns.conf\""
+  print "\t\t\thp_cn_dns_conf \"$DNSMASQ_DIR/redirect-dns.conf\""
+  print "\t\t\tdate +%s > \"$RUN_DIR/failclosed/since\""
+  print "\t\t\t: > \"$RUN_DIR/failclosed/boot\""
+  print "\t\t\t/etc/init.d/dnsmasq restart >/dev/null 2>&1"
+  print "\t\telif hp_defer_ok; then"
+  u2 = 1; next
+}
+!u4 && $0 == "\trm -rf \"$RUN_DIR/failopen\" \"$RUN_DIR/hp-guard.pid\" \"$RUN_DIR/hp-guard.probe\"" {
+  print
+  print "\t# HP_FAILCLOSED：fail-closed 模式下停止服务也绝不直连——装上黑洞（只放行国内/内网转发），下次启动自动撤"
+  print "\tif [ \"$(uci -q get \"$CONF.config.hp_fail_mode\")\" = \"closed\" ] && [ -x \"$HP_DIR/scripts/hp_blackhole.sh\" ]; then"
+  print "\t\tsh \"$HP_DIR/scripts/hp_blackhole.sh\" >/dev/null 2>&1 && fw4 reload >/dev/null 2>&1"
+  print "\tfi"
+  print "\trm -rf \"$RUN_DIR/failclosed\""
+  u4 = 1; next
+}
+{ print }
+END { if (!u1 || !u2 || !u4) { printf "missing:%s%s%s\n", u1?"":" u1", u2?"":" u2", u4?"":" u4" > "/dev/stderr"; exit 52 } }
+__HP_FC_AWK__
+  _t="$WORK/initd-fc.$$"
+  if awk -f "$WORK/fc/fc.awk" "$HP_INITD" > "$_t" 2>"$WORK/fc/err" && sh -n "$_t"; then
+    cat "$_t" > "$HP_INITD"
+  else
+    say "警告：fail-closed 升级补丁锚点不匹配，未装（HP_FAILCLOSED）$(cat "$WORK/fc/err" 2>/dev/null)"
+  fi
+  rm -f "$_t"
 }
 
 subscription_layer_extend() {
@@ -7813,6 +8071,7 @@ function urlencode(v) {
 /* HP_CLASH_YAML_V1：Clash / Mihomo YAML 订阅（如 CFNext 家宽 /woo/sub/clash）→ HomeProxy 节点。
  * 只解析 proxies / proxy-groups 两段（外加带 & 锚点的段落）；
  * vless/vmess/trojan/ss/hysteria2/tuic 转成分享链接走原来的解析器（skip-cert-verify 另外补上），
+ * masque 转 masque:// 链接（key/peer/addr/addr6/sni/mtu）走 MASQUE 链接解析（HP_CLASH_YAML_MASQUE_V1）；
  * openvpn / wireguard / socks5 / http 转成 hiddify-core 端点/出站 JSON；dialer-proxy 变成 detour（前置）。 */
 function hp_cy_strip(s) {
 	let q = '', n = length(s);
@@ -8266,6 +8525,21 @@ function hp_cy_proxy(p) {
 		if (length(hp_cy_s(p.username))) { o.username = hp_cy_s(p.username); o.password = hp_cy_s(p.password); }
 		if (tls) o.tls = { enabled: true, server_name: sni, insecure: insecure };
 		return { obj: o };
+	}
+	if (t === 'masque') {
+		/* HP_CLASH_YAML_MASQUE_V1：clash 的 masque 节点（EC 密钥对 + 本地地址）拼成 masque:// 链接，
+		 * 走现成的 MASQUE 链接解析；拥塞控制 / remote-dns-resolve / dns 列表没有链接参数，不带。 */
+		const priv = hp_cy_s(p['private-key']), pub = hp_cy_s(p['public-key']);
+		if (!length(priv) || !length(pub)) return { skip: 'masque missing keys' };
+		const stripmask = (v) => split(hp_cy_s(v), '/')[0];
+		let q = [ 'key=' + urlencode(priv), 'peer=' + urlencode(pub), 'scanner=0' ];
+		if (length(stripmask(p.ip))) push(q, 'addr=' + urlencode(stripmask(p.ip)));
+		if (length(stripmask(p.ipv6))) push(q, 'addr6=' + urlencode(stripmask(p.ipv6)));
+		if (sni) push(q, 'sni=' + urlencode(hp_cy_s(sni)));
+		const mmtu = int(p.mtu || 0);
+		if (mmtu >= 576 && mmtu <= 9000) push(q, 'mtu=' + mmtu);
+		if (insecure) push(q, 'insecure=1');
+		return { link: 'masque://' + host + ':' + port + '?' + join('&', q) + frag, insecure: insecure };
 	}
 	return { skip: 'unsupported type ' + t };
 }
@@ -9528,7 +9802,7 @@ __HP_OVPN_UI_GLOBAL__
   fi
   cat > "$WORK/ovpn-ui-refill.txt" <<'__HP_OVPN_UI_REFILL__'
 /* HP_OVPN_REFILL_UI */ o = s.taboption('routing', form.Flag, 'hp_ovpn_refill', 'OpenVPN 节点自动补充',
-			'「OpenVPN 自动测速组」里测得通的节点少于下面的个数时自动补充：先换上还没用过的 OpenVPN 节点（核心热重载）；没有可换的就重新拉取这些节点所在的订阅，换新的 VPNGate 服务器（更新完自动应用，不断网）。每 5 分钟检查一次。组里最多放几个由「隧道节点上限」决定。默认开。');
+			'「OpenVPN 自动测速组」保持满员：测得通的少于下面的个数、或组里有测不通的节点、或组没满员又没有可换的节点时，自动补充：先换上还没用过的 OpenVPN 节点（核心热重载）；没有可换的就重新拉取这些节点所在的订阅，换新的 VPNGate 服务器（更新完自动应用，不断网）。每 5 分钟检查一次。组里最多放几个由「隧道节点上限」决定。默认开。');
 		o.default = '1';
 		o.rmempty = false;
 
@@ -9689,7 +9963,7 @@ __HP_OVPN_GRP_GLOBAL__
   cat > "$WORK/ovpn-bak-global.txt" <<'__HP_OVPN_BAK_GLOBAL__'
 /* HP_OVPN_BAK2 global */ [ 1, 2, 3 ].forEach(function(i) {
 			var o = s.taboption('routing', hp.CBIStaticList, 'hp_ovpn_g' + i + '_bak', '测速组 ' + i + '：备用节点',
-				'这一组的 OpenVPN 节点全都连不上时，先切到这里选的几个节点（例如 MASQUE / WARP），它们也都不通，才退回主节点（规则里关了「退回主节点」就只走 OpenVPN + 这里的备用节点）。可以选任意节点，建议选 MASQUE。同样受「隧道节点上限」限制。不选 = 照旧直接退回主节点。');
+				'这里选的节点自成一个备用测速组，和这一组的 OpenVPN 一起测速、谁快走谁（不再是全挂才顶上）；两个组都连不上，才退回主节点（规则里关了「退回主节点」就只在两组之间选）。可以选任意节点，建议选 MASQUE。同样受「隧道节点上限」限制。不选 = 照旧直接退回主节点。');
 			Object.keys(proxy_nodes).forEach(function(k) { o.value(k, proxy_nodes[k]); });
 			o.rmempty = true;
 			o.retain = true;
@@ -10127,6 +10401,8 @@ __HP_CHAIN_FRONT_FMT_UI__
   hp_init_nil_log
   hp_init_guard
   hp_init_fast2
+  hp_failclosed_files
+  hp_init_failclosed_upgrade
   hp_init_v20
   hp_init_v21
   # Preflight all patched files before replacing any live source.
