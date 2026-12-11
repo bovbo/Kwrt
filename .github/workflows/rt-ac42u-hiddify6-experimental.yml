@@ -67,10 +67,26 @@ jobs:
       - name: ARM 核心启动冒烟检查（非真机测试）
         run: |
           set -eu
-          BIN=rt-ac42u-build/work/verify/root/usr/bin/hiddify-core
+          IMG=$(find rt-ac42u-build/out/firmware -maxdepth 1 -name '*sysupgrade.bin' -print -quit)
+          test -n "$IMG"
+          mkdir -p /tmp/hiddify-smoke
+          tar -xf "$IMG" -C /tmp/hiddify-smoke
+          SQUASH=$(find /tmp/hiddify-smoke -type f -name root -print -quit)
+          test -n "$SQUASH"
+          unsquashfs -quiet -no-xattrs -d /tmp/hiddify-smoke/rootfs "$SQUASH" lib usr/bin/hiddify-core
+          BIN=/tmp/hiddify-smoke/rootfs/usr/bin/hiddify-core
           test -x "$BIN"
-          qemu-arm-static -cpu cortex-a7 "$BIN" version | tee /tmp/hiddify-version.txt
+          qemu-arm-static -cpu cortex-a7 -L /tmp/hiddify-smoke/rootfs "$BIN" version | tee /tmp/hiddify-version.txt
           grep -q '6.0.0' /tmp/hiddify-version.txt
+
+      - name: 防火墙依赖检查（不满足时禁止发布）
+        run: |
+          set -eu
+          LOG=rt-ac42u-build/out/logs/imagebuilder.log
+          if grep -E 'cannot find dependency .* for firewall4|Cannot satisfy the following dependencies for firewall4' "$LOG"; then
+            echo 'Firewall dependency unresolved; this image is not cleared for release.' >&2
+            exit 1
+          fi
 
       - name: 上传固件、核心包和构建日志
         uses: actions/upload-artifact@v4
