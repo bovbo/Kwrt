@@ -1,20 +1,12 @@
 # Place this file on the repository DEFAULT branch (currently 25.12):
 # .github/workflows/rt-ac42u-kwrt-homeproxy.yml
-# Run this workflow on branch 25.12. It checks out ac42u-build for source.
-# The resulting sysupgrade image embeds the selected hiddify-core profile.
-name: RT-AC42U Kwrt + HomeProxy + Hiddify 真一体化固件
+# Run this workflow on branch 25.12. It checks out ac42u-hiddify-6 for source.
+# The sysupgrade image does not embed hiddify-core; the slim IPK is separate.
+name: RT-AC42U Kwrt + HomeProxy（Hiddify 6 核心独立安装）
 
 on:
   workflow_dispatch:
     inputs:
-      core_profile:
-        description: '内置 Hiddify 核心：slim 精简（含 MASQUE、OpenVPN）或 full 全功能'
-        type: choice
-        required: true
-        default: slim
-        options:
-          - slim
-          - full
       publish_release:
         description: '构建并校验成功后发布 Release'
         type: boolean
@@ -32,15 +24,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
-      - name: 检出实际固件构建分支 ac42u-build
+      - name: 检出Hiddify 6 专用构建分支 ac42u-hiddify-6
         uses: actions/checkout@v4
         with:
-          ref: ac42u-build
+          ref: ac42u-hiddify-6
 
       - name: 确认构建源码和目标
         run: |
           set -eu
           git rev-parse HEAD
+          git show -s --format=%s HEAD
           test -s rt-ac42u-build/build.sh
           grep -E 'EXPECTED_KERNEL:=|HIDDIFY_VERSION:=|HP_REF:=' rt-ac42u-build/build.sh
 
@@ -49,7 +42,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential clang flex bison g++ gawk gettext git \
             libncurses-dev libssl-dev python3 python3-setuptools rsync swig unzip zlib1g-dev \
-            file wget curl zstd xz-utils jq binutils perl busybox-static squashfs-tools
+            file wget curl zstd xz-utils jq binutils perl busybox-static squashfs-tools qemu-user-static
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
           df -h /
           free -g
@@ -64,18 +57,53 @@ jobs:
           key: ac42u-${{ hashFiles('rt-ac42u-build/build.sh') }}
           restore-keys: ac42u-
 
-      - name: 编译并校验内置核心的一体化固件
+      - name: 编译不内置核心的固件和独立核心 IPK
         env:
-          HIDDIFY_BUILDS: full slim
-          HIDDIFY_EMBED: ${{ inputs.core_profile }}
+          HIDDIFY_BUILDS: slim
+          HIDDIFY_EMBED: none
           HP_DASHBOARD: full
         run: bash rt-ac42u-build/build.sh
+
+      - name: 核实固件不含核心，并测试独立核心 IPK（非真机测试）
+        run: |
+          set -eu
+          IMG=$(find rt-ac42u-build/out/firmware -maxdepth 1 -name '*sysupgrade.bin' -print -quit)
+          MANIFEST=$(find rt-ac42u-build/out/firmware -maxdepth 1 -name '*.manifest' -print -quit)
+          IPK=$(find rt-ac42u-build/out/ipk -maxdepth 1 -name 'hiddify-core_*_slim.ipk' -print -quit)
+          test -n "$IMG" && test -n "$MANIFEST" && test -n "$IPK"
+          if grep -q '^hiddify-core - ' "$MANIFEST"; then
+            echo 'ERROR: firmware manifest contains hiddify-core' >&2; exit 1
+          fi
+          mkdir -p /tmp/hiddify-smoke
+          tar -xf "$IMG" -C /tmp/hiddify-smoke
+          SQUASH=$(find /tmp/hiddify-smoke -type f -name root -print -quit)
+          test -n "$SQUASH"
+          unsquashfs -ll "$SQUASH" > /tmp/hiddify-smoke/list.txt
+          if grep -q 'squashfs-root/usr/bin/hiddify-core$' /tmp/hiddify-smoke/list.txt; then
+            echo 'ERROR: hiddify-core binary is embedded in firmware' >&2; exit 1
+          fi
+          unsquashfs -quiet -no-xattrs -d /tmp/hiddify-smoke/rootfs "$SQUASH" lib
+          tar -xzOf "$IPK" ./data.tar.gz | tar -xz -C /tmp/hiddify-smoke/rootfs ./usr/bin/hiddify-core
+          BIN=/tmp/hiddify-smoke/rootfs/usr/bin/hiddify-core
+          test -x "$BIN"
+          qemu-arm-static -cpu cortex-a7 -L /tmp/hiddify-smoke/rootfs "$BIN" version | tee /tmp/hiddify-version.txt
+          grep -q '6.0.0' /tmp/hiddify-version.txt
+          HP_SMOKE_ROOT=/tmp/hiddify-smoke/rootfs python3 rt-ac42u-build/tests/hiddify6-arm-smoke.py
+
+      - name: 防火墙依赖检查（不满足时禁止发布）
+        run: |
+          set -eu
+          LOG=rt-ac42u-build/out/logs/imagebuilder.log
+          if grep -E 'Unknown package|cannot find dependency|Cannot install package|Cannot satisfy the following dependencies|Collected errors' "$LOG"; then
+            echo 'Firewall dependency unresolved; this image is not cleared for release.' >&2
+            exit 1
+          fi
 
       - name: 上传固件、核心包和构建日志
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rt-ac42u-kwrt-homeproxy-hiddify-integrated
+          name: rt-ac42u-kwrt-homeproxy-hiddify-separate
           path: |
             rt-ac42u-build/out/firmware/*
             rt-ac42u-build/out/ipk/*.ipk
@@ -92,12 +120,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: rt-ac42u-kwrt-homeproxy-hiddify-integrated
+          name: rt-ac42u-kwrt-homeproxy-hiddify-separate
           path: rel
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: rt-ac42u-integrated-${{ github.run_number }}
-          name: RT-AC42U Kwrt + HomeProxy + Hiddify 真一体化 #${{ github.run_number }}
+          name: RT-AC42U Kwrt + HomeProxy（Hiddify 6 单独安装） #${{ github.run_number }}
           body_path: rel/firmware/build-info.txt
           files: |
             rel/firmware/*
