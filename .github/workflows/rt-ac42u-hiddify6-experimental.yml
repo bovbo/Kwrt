@@ -7,14 +7,6 @@ name: RT-AC42U Kwrt + HomeProxy + Hiddify 6 真一体化固件
 on:
   workflow_dispatch:
     inputs:
-      core_profile:
-        description: '内置 Hiddify 核心：slim 精简（含 MASQUE、OpenVPN）或 full 全功能'
-        type: choice
-        required: true
-        default: slim
-        options:
-          - slim
-          - full
       publish_release:
         description: '构建并校验成功后发布 Release'
         type: boolean
@@ -67,8 +59,8 @@ jobs:
 
       - name: 编译并校验内置核心的一体化固件
         env:
-          HIDDIFY_BUILDS: full slim
-          HIDDIFY_EMBED: ${{ inputs.core_profile }}
+          HIDDIFY_BUILDS: slim
+          HIDDIFY_EMBED: slim
           HP_DASHBOARD: full
         run: bash rt-ac42u-build/build.sh
 
