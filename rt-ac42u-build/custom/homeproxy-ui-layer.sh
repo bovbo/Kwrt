@@ -9938,6 +9938,8 @@ __HP_OVPN_GRP_RULE__
 				var t; try { var x = new URL(u); t = x.hash ? decodeURIComponent(x.hash.slice(1)) : x.hostname + (x.pathname.length > 1 ? x.pathname.slice(0, 24) : ''); } catch (e) { return; }
 				o.value(hp.calcStringMD5(u.replace(/#.*$/, '')), t);
 			});
+			var hpOrigTransformChoices = o.transformChoices;
+			o.transformChoices = function() { return hpOrigTransformChoices.call(this) || {}; };
 			o.placeholder = '不按订阅';
 			o.depends({ hp_ovpn_groups: '1', ['hp_ovpn_g' + i + '_on']: '1' });
 
