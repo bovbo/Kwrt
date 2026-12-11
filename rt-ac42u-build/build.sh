@@ -712,6 +712,37 @@ stage_ib() {
   echo "ImageBuilder 内核：$kver"
   [ "$kver" = "$EXPECTED_KERNEL" ] || die "Kwrt IB 内核是 $kver，不是 $EXPECTED_KERNEL（Kwrt 已升级内核，确认后改 EXPECTED_KERNEL）"
 
+  # Compatibility metadata for upstream packages removed/merged by OpenWrt.
+  # nft-nat6 was an empty meta package merged into nft-nat starting in kernel
+  # 5.1 (OpenWrt commit 534e256c029bc47920d8b2544a43e568491b1af2).
+  # Never shadow a real upstream package, and keep the actual NAT dependencies.
+  local compat feed_core feed_luci need_nat need_luci
+  compat="$(mktemp -d "$WORKDIR/.compat.XXXXXX")"
+  mkdir -p "$compat/empty"
+  feed_core="$compat/core.Packages.gz"; feed_luci="$compat/luci.Packages.gz"
+  curl -fsSL --retry 3 "$base/$kver/Packages.gz" -o "$feed_core" || die "Cannot inspect kernel package feed"
+  curl -fsSL --retry 3 "$KWRT_BASE/packages/$ARCH_PKG/luci/Packages.gz" -o "$feed_luci" || die "Cannot inspect LuCI package feed"
+  gzip -t "$feed_core" && gzip -t "$feed_luci" || die "Package feed is corrupt"
+  gzip -dc "$feed_core" > "$compat/core.Packages"
+  gzip -dc "$feed_luci" > "$compat/luci.Packages"
+  grep -qx 'Package: kmod-nft-nat' "$compat/core.Packages" || die "Actual nft-nat package missing"
+  grep -qx 'Package: kmod-nf-nat6' "$compat/core.Packages" || die "Actual nf-nat6 package missing"
+  if ! grep -qx 'Package: kmod-nft-nat6' "$compat/core.Packages"; then
+    [ "$kver" = 6.12.121 ] || die "Review nft NAT compatibility for new kernel"
+    pack_ipk "$compat/empty" "$IB_DIR/packages/kmod-nft-nat6_${kver}-r1_${ARCH_PKG}.ipk" \
+      kmod-nft-nat6 "${kver}-r1" "$ARCH_PKG" "kmod-nft-nat, kmod-nf-nat6" '' \
+      'Compatibility metadata only; actual nft-nat and nf-nat6 required' 0
+    echo "nft NAT compatibility metadata added; actual modules required"
+  fi
+  if ! grep -qx 'Package: luci-i18n-base-zh-cn' "$compat/core.Packages" && \
+     ! grep -qx 'Package: luci-i18n-base-zh-cn' "$compat/luci.Packages"; then
+    pack_ipk "$compat/empty" "$IB_DIR/packages/luci-i18n-base-zh-cn_1.0-1_all.ipk" \
+      luci-i18n-base-zh-cn 1.0-1 all luci-base '' \
+      'Compatibility metadata only; luci-base must contain Chinese translation' 0
+    echo "LuCI language compatibility metadata added; translation will be checked"
+  fi
+  rm -rf "$compat"
+
   ls "$IPK_DIR"/luci-app-homeproxy_*.ipk >/dev/null 2>&1 \
     || die "out/ipk 里没有 luci-app-homeproxy 的 IPK，先运行 STAGES=sdk"
   local b
@@ -751,7 +782,7 @@ stage_ib() {
   fi
   # Kwrt 的 IB 对 opkg install 用了 "|| true"，失败不会中断，必须看日志和 manifest
   grep -E 'Unknown package|Cannot install|cannot find dependency|Collected errors|incompatible with the architectures' \
-    "$LOG_DIR/imagebuilder.log" && warn "opkg 报告了错误（见上），下面用 manifest 判定"
+    "$LOG_DIR/imagebuilder.log" && die "opkg reported an unresolved package or dependency"
 
   stage_verify "$bin" "${pkgs[@]}"
 }
@@ -818,6 +849,8 @@ stage_verify() {
   chk "CF 优选 IP：mcis $MCIS_VERSION（ARM）"     'file -L "$r/usr/bin/mcis" | grep -q "ELF 32-bit.*ARM" && grep -aqF "$MCIS_VERSION" "$r/usr/bin/mcis"'
   chk "CF 优选 IP：服务已启用 + 首次开机脚本"      'ls "$r"/etc/rc.d/S*cfip >/dev/null 2>&1 && [ -x "$r/etc/uci-defaults/zzzz-cfip" ]'
   chk "CF 优选 IP：依赖 ucode/fs/curl/nft"         '[ -x "$r/usr/bin/ucode" ] && [ -e "$r/usr/lib/ucode/fs.so" ] && [ -x "$r/usr/bin/curl" ] && [ -x "$r/usr/sbin/nft" ]'
+  chk "IPv6 NAT 兼容依赖已安装" 'grep -q "^kmod-nft-nat6 - " "$manifest" && grep -q "^kmod-nf-nat6 - " "$manifest" && grep -q "^kmod-nft-nat - " "$manifest"'
+  chk "LuCI 中文基础翻译文件" '[ -s "$r/usr/lib/lua/luci/i18n/base.zh-cn.lmo" ]'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'
   [ $fail = 0 ] || die "固件校验失败（解包内容保留在 $x）"
@@ -834,6 +867,7 @@ stage_verify() {
     echo "homeproxy=$HP_REPO@$HP_REF"
     echo "golang_feed=$PACKAGES_REPO@$PACKAGES_GOLANG_REF"
     echo "hiddify=$HIDDIFY_VERSION source=hiddify/hiddify-core package=XiaoHaiSly ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
+    echo "compat_metadata=if upstream packages are missing, nft-nat6 is empty and requires nft-nat + nf-nat6; luci i18n is empty and base translation is checked"
     [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk 传到路由器 /tmp，运行 opkg install --force-space --force-reinstall /tmp/hiddify-core_*_slim.ipk && rm -f /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
     echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
     echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.35 countdown-stays + shortage-reason + settings-block + capsules-on-overview; v11.18.22 overview-matches-mockup + monitor-progress; v11.18.21 deal-owned-no-drop + quota-reason-fix; v11.18.20 colo-chip-contrast + mcis-heartbeat + quota-log-wording + no-infinite-pulse; v11.18.19 procd-respawn + watchdog + split-v4v6-quota + split-pools + sni-all + dark-glacier-theme + v11.18.15 ext-colo-first + chip-cards + plain-text + ip-count + dom-latency-card + mon-custom-sni + dns-count-guard + hp-sni-cache + start-confirm + sync-settle + sni-trace-v2 + mon-heal + inuse-final + dl-cooldown + ip-share)"
