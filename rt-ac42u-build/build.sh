@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # RT-AC42U 一体化固件：Kwrt 25.12 出厂软件包
-#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core v5.9.15 全功能 / 精简两个 IPK，默认不内置）
+#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core v6.0.0 全功能 / 精简两个 IPK，构建器选择内置）
 #                     + 我的自定义（HomeProxy 一体化界面层、IPv6 中继、无线、root 密码、永久在线）
 # 设备：ASUS RT-AC42U / RT-ACRH17 / RT-AC2200（ipq40xx/generic，ARMv7 Cortex-A7）
 #
@@ -58,7 +58,7 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 : "${HP_REF:=1a3a9379c64478f7cb92ecfc53c58d24cf95196a}"        # 2026-11-29，hiddify-core 5.9.15
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
 : "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
-: "${HIDDIFY_VERSION:=5.9.15}"
+: "${HIDDIFY_VERSION:=6.0.0}"
 : "${GO_BOOTSTRAP_VERSION:=go1.26.11}"                            # 只用于编译 host 端 golang 1.27
 
 # hiddify-core 功能标签：full = XiaoHaiSly Makefile 保留 OpenVPN + MASQUE（仅去掉 naive）；slim = 下面这组（MASQUE/OpenVPN/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API），
@@ -238,11 +238,16 @@ setup_sdk() {
   if [ ! -d "$hp/.git" ]; then git clone "$HP_REPO" "$hp"; fi
   git -C "$hp" fetch -q origin "$HP_REF" 2>/dev/null || git -C "$hp" fetch -q origin
   git -C "$hp" checkout -q --detach "$HP_REF"
-  grep -q "^PKG_VERSION:=$HIDDIFY_VERSION\$" "$hp/hiddify-core/Makefile" \
-    || die "XiaoHaiSly@$HP_REF 的 hiddify-core 不是 $HIDDIFY_VERSION"
+  # Retain the known HomeProxy package integration; this experimental branch
+  # intentionally updates its Hiddify source tag to v6.0.0 after import.
+  grep -q '^PKG_VERSION:=5.9.15$' "$hp/hiddify-core/Makefile" \
+    || die "HomeProxy package baseline changed; review Hiddify 6 integration"
   rm -rf package/hiddify-core package/luci-app-homeproxy
   cp -a "$hp/hiddify-core" package/hiddify-core
   cp -a "$hp/luci-app-homeproxy" package/luci-app-homeproxy
+  sed -i "s/^PKG_VERSION:=5\.9\.15$/PKG_VERSION:=$HIDDIFY_VERSION/" package/hiddify-core/Makefile
+  grep -q "^PKG_VERSION:=$HIDDIFY_VERSION\$" package/hiddify-core/Makefile \
+    || die "Unable to set requested Hiddify version"
 
   # 我们自己的 hiddify-core 源码补丁（custom/hiddify-patches/*.patch，路径相对 hiddify-core 源码根目录，-p1）。
   # 放进 OpenWrt 包的 patches/，每次 compile 前的 prepare 自动打；上游升级后对不上会直接编译失败（下面还会逐个校验）。
@@ -828,7 +833,7 @@ stage_verify() {
     echo "openwrt_sdk=$SDK_FILE"
     echo "homeproxy=$HP_REPO@$HP_REF"
     echo "golang_feed=$PACKAGES_REPO@$PACKAGES_GOLANG_REF"
-    echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
+    echo "hiddify=$HIDDIFY_VERSION source=hiddify/hiddify-core package=XiaoHaiSly ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
     [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk 传到路由器 /tmp，运行 opkg install --force-space --force-reinstall /tmp/hiddify-core_*_slim.ipk && rm -f /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
     echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
     echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.35 countdown-stays + shortage-reason + settings-block + capsules-on-overview; v11.18.22 overview-matches-mockup + monitor-progress; v11.18.21 deal-owned-no-drop + quota-reason-fix; v11.18.20 colo-chip-contrast + mcis-heartbeat + quota-log-wording + no-infinite-pulse; v11.18.19 procd-respawn + watchdog + split-v4v6-quota + split-pools + sni-all + dark-glacier-theme + v11.18.15 ext-colo-first + chip-cards + plain-text + ip-count + dom-latency-card + mon-custom-sni + dns-count-guard + hp-sni-cache + start-confirm + sync-settle + sni-trace-v2 + mon-heal + inuse-final + dl-cooldown + ip-share)"
