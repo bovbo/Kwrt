@@ -1,0 +1,104 @@
+# Place this file on the repository DEFAULT branch (currently 25.12):
+# .github/workflows/rt-ac42u-kwrt-homeproxy.yml
+# Run this workflow on branch 25.12. It checks out ac42u-build for source.
+# The resulting sysupgrade image embeds the selected hiddify-core profile.
+name: RT-AC42U Kwrt + HomeProxy + Hiddify 真一体化固件
+
+on:
+  workflow_dispatch:
+    inputs:
+      core_profile:
+        description: '内置 Hiddify 核心：slim 精简（含 MASQUE、OpenVPN）或 full 全功能'
+        type: choice
+        required: true
+        default: slim
+        options:
+          - slim
+          - full
+      publish_release:
+        description: '构建并校验成功后发布 Release'
+        type: boolean
+        default: false
+
+concurrency:
+  group: rt-ac42u-integrated-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: 检出实际固件构建分支 ac42u-build
+        uses: actions/checkout@v4
+        with:
+          ref: ac42u-build
+
+      - name: 确认构建源码和目标
+        run: |
+          set -eu
+          git rev-parse HEAD
+          test -s rt-ac42u-build/build.sh
+          grep -E 'EXPECTED_KERNEL:=|HIDDIFY_VERSION:=|HP_REF:=' rt-ac42u-build/build.sh
+
+      - name: 安装编译依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential clang flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev python3 python3-setuptools rsync swig unzip zlib1g-dev \
+            file wget curl zstd xz-utils jq binutils perl busybox-static squashfs-tools
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h /
+          free -g
+
+      - name: 缓存下载文件
+        uses: actions/cache@v4
+        with:
+          path: |
+            rt-ac42u-build/work/*.tar.zst
+            rt-ac42u-build/work/*.tar.gz
+            rt-ac42u-build/work/sdk/dl
+          key: ac42u-${{ hashFiles('rt-ac42u-build/build.sh') }}
+          restore-keys: ac42u-
+
+      - name: 编译并校验内置核心的一体化固件
+        env:
+          HIDDIFY_BUILDS: full slim
+          HIDDIFY_EMBED: ${{ inputs.core_profile }}
+          HP_DASHBOARD: full
+        run: bash rt-ac42u-build/build.sh
+
+      - name: 上传固件、核心包和构建日志
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rt-ac42u-kwrt-homeproxy-hiddify-integrated
+          path: |
+            rt-ac42u-build/out/firmware/*
+            rt-ac42u-build/out/ipk/*.ipk
+            rt-ac42u-build/out/ipk/SHA256SUMS
+            rt-ac42u-build/out/logs/*
+          retention-days: 30
+
+  release:
+    needs: build
+    if: ${{ inputs.publish_release && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rt-ac42u-kwrt-homeproxy-hiddify-integrated
+          path: rel
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: rt-ac42u-integrated-${{ github.run_number }}
+          name: RT-AC42U Kwrt + HomeProxy + Hiddify 真一体化 #${{ github.run_number }}
+          body_path: rel/firmware/build-info.txt
+          files: |
+            rel/firmware/*
+            rel/ipk/*.ipk
