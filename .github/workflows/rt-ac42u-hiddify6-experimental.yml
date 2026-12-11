@@ -78,12 +78,13 @@ jobs:
           test -x "$BIN"
           qemu-arm-static -cpu cortex-a7 -L /tmp/hiddify-smoke/rootfs "$BIN" version | tee /tmp/hiddify-version.txt
           grep -q '6.0.0' /tmp/hiddify-version.txt
+          HP_SMOKE_ROOT=/tmp/hiddify-smoke/rootfs python3 rt-ac42u-build/tests/hiddify6-arm-smoke.py
 
       - name: 防火墙依赖检查（不满足时禁止发布）
         run: |
           set -eu
           LOG=rt-ac42u-build/out/logs/imagebuilder.log
-          if grep -E 'cannot find dependency .* for firewall4|Cannot satisfy the following dependencies for firewall4' "$LOG"; then
+          if grep -E 'Unknown package|cannot find dependency|Cannot install package|Cannot satisfy the following dependencies|Collected errors' "$LOG"; then
             echo 'Firewall dependency unresolved; this image is not cleared for release.' >&2
             exit 1
           fi
