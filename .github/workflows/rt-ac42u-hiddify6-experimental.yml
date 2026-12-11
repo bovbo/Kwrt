@@ -1,8 +1,8 @@
 # Place this file on the repository DEFAULT branch (currently 25.12):
-# .github/workflows/rt-ac42u-kwrt-homeproxy.yml
+# .github/workflows/rt-ac42u-hiddify6-experimental.yml
 # Run this workflow on branch 25.12. It checks out ac42u-hiddify-6 for source.
-# The resulting sysupgrade image embeds the selected hiddify-core profile.
-name: RT-AC42U Kwrt + HomeProxy + Hiddify 6 真一体化固件
+# The sysupgrade image does not embed hiddify-core; the slim IPK is separate.
+name: RT-AC42U Hiddify 6 验证（核心独立安装）
 
 on:
   workflow_dispatch:
@@ -57,23 +57,33 @@ jobs:
           key: ac42u-${{ hashFiles('rt-ac42u-build/build.sh') }}
           restore-keys: ac42u-
 
-      - name: 编译并校验内置核心的一体化固件
+      - name: 编译不内置核心的固件和独立核心 IPK
         env:
           HIDDIFY_BUILDS: slim
-          HIDDIFY_EMBED: slim
+          HIDDIFY_EMBED: none
           HP_DASHBOARD: full
         run: bash rt-ac42u-build/build.sh
 
-      - name: ARM 核心启动冒烟检查（非真机测试）
+      - name: 核实固件不含核心，并测试独立核心 IPK（非真机测试）
         run: |
           set -eu
           IMG=$(find rt-ac42u-build/out/firmware -maxdepth 1 -name '*sysupgrade.bin' -print -quit)
-          test -n "$IMG"
+          MANIFEST=$(find rt-ac42u-build/out/firmware -maxdepth 1 -name '*.manifest' -print -quit)
+          IPK=$(find rt-ac42u-build/out/ipk -maxdepth 1 -name 'hiddify-core_*_slim.ipk' -print -quit)
+          test -n "$IMG" && test -n "$MANIFEST" && test -n "$IPK"
+          if grep -q '^hiddify-core - ' "$MANIFEST"; then
+            echo 'ERROR: firmware manifest contains hiddify-core' >&2; exit 1
+          fi
           mkdir -p /tmp/hiddify-smoke
           tar -xf "$IMG" -C /tmp/hiddify-smoke
           SQUASH=$(find /tmp/hiddify-smoke -type f -name root -print -quit)
           test -n "$SQUASH"
-          unsquashfs -quiet -no-xattrs -d /tmp/hiddify-smoke/rootfs "$SQUASH" lib usr/bin/hiddify-core
+          unsquashfs -ll "$SQUASH" > /tmp/hiddify-smoke/list.txt
+          if grep -q 'squashfs-root/usr/bin/hiddify-core$' /tmp/hiddify-smoke/list.txt; then
+            echo 'ERROR: hiddify-core binary is embedded in firmware' >&2; exit 1
+          fi
+          unsquashfs -quiet -no-xattrs -d /tmp/hiddify-smoke/rootfs "$SQUASH" lib
+          tar -xzOf "$IPK" ./data.tar.gz | tar -xz -C /tmp/hiddify-smoke/rootfs ./usr/bin/hiddify-core
           BIN=/tmp/hiddify-smoke/rootfs/usr/bin/hiddify-core
           test -x "$BIN"
           qemu-arm-static -cpu cortex-a7 -L /tmp/hiddify-smoke/rootfs "$BIN" version | tee /tmp/hiddify-version.txt
@@ -93,7 +103,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rt-ac42u-kwrt-homeproxy-hiddify-integrated
+          name: rt-ac42u-kwrt-homeproxy-hiddify-separate
           path: |
             rt-ac42u-build/out/firmware/*
             rt-ac42u-build/out/ipk/*.ipk
@@ -110,12 +120,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: rt-ac42u-kwrt-homeproxy-hiddify-integrated
+          name: rt-ac42u-kwrt-homeproxy-hiddify-separate
           path: rel
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: rt-ac42u-integrated-${{ github.run_number }}
-          name: RT-AC42U Kwrt + HomeProxy + Hiddify 真一体化 #${{ github.run_number }}
+          name: RT-AC42U Kwrt + HomeProxy（Hiddify 6 单独安装） #${{ github.run_number }}
           body_path: rel/firmware/build-info.txt
           files: |
             rel/firmware/*
