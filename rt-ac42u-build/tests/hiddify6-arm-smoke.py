@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory(prefix='local-core-smoke-') as d:
     if not z:break
     response+=z
   assert b'local-ok' in response
-  print('ARM QEMU: embedded 6.0.0 start, URLTest manual select and loopback proxy PASS')
+  print('ARM QEMU: Hiddify 6.0.0 start, URLTest manual select and loopback proxy PASS')
  finally:
   proc.terminate()
   try:proc.wait(timeout=5)
