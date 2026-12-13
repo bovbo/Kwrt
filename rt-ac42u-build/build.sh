@@ -111,8 +111,8 @@ IPK_DIR="$OUTDIR/ipk"
 LOG_DIR="$OUTDIR/logs"
 UI_LAYER="$CUSTOM_DIR/homeproxy-ui-layer.sh"
 # CF 优选 IP 插件（v11.18.15：外部源先筛机房再测速 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ 配套 mcis ARMv7 程序（gzip，原样保存）
-CFIP_INSTALLER="$CUSTOM_DIR/cfip-install.sh"
-CFIP_INSTALLER_SHA256="c4f91f5546e13103f7a42acda3f775aa20d91817226b5689bdad906aaa6fc6a1"
+CFIP_INSTALLER="$CUSTOM_DIR/cfip-install-v11.18.72.sh"
+CFIP_INSTALLER_SHA256="8ef8748960cb1767caffa03994c6ca5518873ae47ea25edeb350d9eb5519c807"
 MCIS_GZ="$CUSTOM_DIR/mcis-armv7.gz"
 MCIS_GZ_SHA256="647177c9b07ce18969162de24e795732c44f607fd13de39975e5c043a55dce88"
 MCIS_VERSION="0.2.4-cfip5"
@@ -568,7 +568,7 @@ stage_sdk() {
 # CF 优选 IP：从安装脚本里取出内嵌的插件包解到固件里，等同于在路由器上执行安装脚本
 install_cfip() { # files_dir
   local d="$1" tmp
-  echo "$CFIP_INSTALLER_SHA256  $CFIP_INSTALLER" | sha256sum -c --quiet - || die "custom/cfip-install.sh 校验失败（换了新版请同时改 CFIP_INSTALLER_SHA256）"
+  echo "$CFIP_INSTALLER_SHA256  $CFIP_INSTALLER" | sha256sum -c --quiet - || die "CFIP 安装脚本缺失或校验失败（更新文件时请同时修改文件名和 CFIP_INSTALLER_SHA256）"
   echo "$MCIS_GZ_SHA256  $MCIS_GZ" | sha256sum -c --quiet - || die "custom/mcis-armv7.gz 校验失败（换了新版请同时改 MCIS_GZ_SHA256）"
   tmp="$(mktemp -d)"
   tr -d '\r' < "$CFIP_INSTALLER" | sed -n "/^cat > \/tmp\/cfip.b64 <<'CFIP_B64_EOF'$/,/^CFIP_B64_EOF$/p" | sed '1d;$d' | base64 -d > "$tmp/cfip.tgz" \
@@ -870,7 +870,7 @@ stage_verify() {
     echo "compat_metadata=if upstream packages are missing, nft-nat6 is empty and requires nft-nat + nf-nat6; luci i18n is empty and base translation is checked"
     [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk 传到路由器 /tmp，运行 opkg install --force-space --force-reinstall /tmp/hiddify-core_*_slim.ipk && rm -f /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
     echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
-    echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.35 countdown-stays + shortage-reason + settings-block + capsules-on-overview; v11.18.22 overview-matches-mockup + monitor-progress; v11.18.21 deal-owned-no-drop + quota-reason-fix; v11.18.20 colo-chip-contrast + mcis-heartbeat + quota-log-wording + no-infinite-pulse; v11.18.19 procd-respawn + watchdog + split-v4v6-quota + split-pools + sni-all + dark-glacier-theme + v11.18.15 ext-colo-first + chip-cards + plain-text + ip-count + dom-latency-card + mon-custom-sni + dns-count-guard + hp-sni-cache + start-confirm + sync-settle + sni-trace-v2 + mon-heal + inuse-final + dl-cooldown + ip-share)"
+    echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.72)"
     echo "mcis_gz_sha256=$MCIS_GZ_SHA256 ($MCIS_VERSION)"
     echo "custom_router_defaults_sha256=$(cat "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless} | sha256sum | cut -d' ' -f1)"
     echo "image_kib=$size"
