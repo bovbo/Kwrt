@@ -9807,6 +9807,7 @@ install() {
   write_payloads
   hp_netq_payloads
   hp_ai_video_payloads
+  hp_customsite_payloads
   hp_score_payloads
   hp_cards_payloads
   write_embedded_theme "$WORK/homeproxy-theme.js" || fail "内嵌主题解码失败"
@@ -10520,6 +10521,10 @@ __HP_CHAIN_FRONT_FMT_UI__
   hp_init_failclosed_upgrade
   hp_init_v20
   hp_init_v21
+  hp_ai_video_stage
+  hp_customsite_stage
+  hp_score_stage
+  hp_cards_stage
   # Preflight all patched files before replacing any live source.
   grep -Fq "'require homeproxy-theme';" "$WORK/client.js" || fail 'client.js 主题依赖校验失败'
   grep -Fq "'require homeproxy-theme';" "$WORK/node.js" || fail 'node.js 主题依赖校验失败'
@@ -10609,10 +10614,6 @@ __HP_CORE_VERSION_CACHED__
   hp_no_quota_probe
 
   hp_netq_stage
-  hp_ai_video_stage
-  hp_customsite_stage
-  hp_score_stage
-  hp_cards_stage
 
   # Commit patched sources only after preflight passed.
   cp -p "$WORK/client.js" "$VIEW/client.js"
