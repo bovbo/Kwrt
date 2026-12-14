@@ -23,6 +23,9 @@
 #   custom/router-defaults/network      IPv6 中继网络配置
 #   custom/router-defaults/dhcp         IPv6 中继 DHCP/DNS 配置
 #   custom/router-defaults/wireless     无线配置
+#   custom/customsite.json              用户自定义直连规则（domain / domain_suffix /
+#                                       domain_keyword / domain_regex / ip_cidr），
+#                                       构建时转成 /etc/homeproxy/resources/customsite.txt
 #
 # 用法：
 #   ./build.sh                  # 全部阶段（GitHub Actions 就是这样跑）
@@ -543,6 +546,19 @@ stage_sdk() {
     full) ;;
   esac
   apply_ui_layer "$hp_stage"
+
+  # customsite：用户自定义直连规则。custom/customsite.json（{"version":1,"rules":[...]}）
+  # 在这里转换成生成器读取的 resources/customsite.txt（每行 "<type>=<value>"），
+  # 让规则随固件一起落地；没有这个文件时只建空清单。
+  local cs_src="$CUSTOM_DIR/customsite.json" cs_dst="$hp_stage/etc/homeproxy/resources/customsite.txt"
+  mkdir -p "$(dirname "$cs_dst")"
+  if [ -s "$cs_src" ]; then
+    python3 "$CUSTOM_DIR/customsite_to_txt.py" "$cs_src" "$cs_dst"
+  else
+    : > "$cs_dst"
+    echo 'customsite: no custom/customsite.json, empty list installed'
+  fi
+
   pack_ipk "$hp_stage" "$IPK_DIR/luci-app-homeproxy_${hp_ver}-r${hp_rel}_all.ipk" \
     luci-app-homeproxy "${hp_ver}-r${hp_rel}" all "$(cat "$IPK_DIR/luci-app-homeproxy.depends")" \
     "$IPK_DIR/luci-app-homeproxy.conffiles" "HomeProxy LuCI (XiaoHaiSly, Hiddify Core) + custom UI layer" 1
@@ -801,6 +817,9 @@ stage_verify() {
   chk "HomeProxy 一体化：会话权限补发 + 测速报错可见" 'grep -Fq hp_session_regrant "$UI_LAYER" && grep -Fq hp-scan.gen.err "$r/etc/homeproxy/scripts/hp_tunnel_scan.sh"'
   chk "不产出 UPX 压缩的 IPK（运行时整体解压占内存）" '! ls "$IPK_DIR"/*_upx.ipk >/dev/null 2>&1'
   chk "HomeProxy 一体化：页面已接入"             'grep -Fq hpUrltestSelector.attach "$r/www/luci-static/resources/view/homeproxy/client.js"'
+  chk "HomeProxy 一体化：卡片排版与评分模块"     '[ -s "$r/www/luci-static/resources/homeproxy-cards.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-score.js" ] && [ -x "$r/etc/homeproxy/scripts/hp-cards.sh" ] && [ -x "$r/etc/homeproxy/scripts/hp-score.sh" ] && grep -Fq hpCards.attach "$r/www/luci-static/resources/view/homeproxy/client.js" && grep -Fq hpScore.attach "$r/www/luci-static/resources/view/homeproxy/client.js"'
+  chk "HomeProxy 一体化：零边缘探针与无额度测速" '[ -s "$r/etc/homeproxy/scripts/hp-score.uc" ] && grep -Fq zero_edge_probe "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq generate_204 "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq /cdn-cgi/trace "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq HP_NO_QUOTA_PROBE "$r/usr/share/rpcd/ucode/luci.homeproxy"'
+  chk "HomeProxy 一体化：customsite 直连规则"     '[ -e "$r/etc/homeproxy/resources/customsite.txt" ] && grep -Fq HP_CUSTOMSITE_V1 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq customsite "$r/usr/share/rpcd/ucode/luci.homeproxy"'
   chk "HomeProxy 一体化：开机自检服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-ui-layer >/dev/null 2>&1'
   chk "HomeProxy 一体化：订阅定时服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-subscription-scheduler >/dev/null 2>&1'
   chk "HomeProxy 一体化：维护脚本与 custom/ 一致" 'cmp -s "$UI_LAYER" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"'
