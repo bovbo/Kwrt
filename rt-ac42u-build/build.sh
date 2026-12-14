@@ -122,7 +122,9 @@ MCIS_VERSION="0.2.4-cfip5"
 
 log()  { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33mWARN: %s\033[0m\n' "$*" >&2; }
-die()  { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+die()  { printf '::error::%s\n' "$*" >&2; printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+# 把未捕获的失败也变成 annotation（Actions 运行页可见，日志下载不可用时仍能定位）
+trap 'printf "::error::build.sh 第 %s 行命令失败（退出码 %s）\n" "$LINENO" "$?" >&2' ERR
 in_list() { local x="$1"; shift; local y; for y in "$@"; do [ "$x" = "$y" ] && return 0; done; return 1; }
 
 # 下载并按 sha256sums 校验
