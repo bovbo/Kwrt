@@ -229,39 +229,42 @@ html body #maincontent #view .cbi-section-node, html body #maincontent #view .cb
 html body #maincontent #view .cbi-section-node > div, html body #maincontent #view .cbi-section-node [data-tab] { min-width: 0 !important; max-width: 100% !important; }
 
 /* HP_NODE_PILL：当前节点 = 空心渐变描边胶囊（#be93c5→#7bc6cc），字色跟延迟一致（<800ms 绿 / <1500ms 黄 / 其余和测速未通过 红）；
-   延迟 = 同款空心渐变胶囊 + 渐变发光描边，数字加粗、字色跟延迟状态（绿 / 黄 / 红，和节点名同色）。描边用遮罩挖空的伪元素画，胶囊本身透明。 */
+   延迟 = 同款渐变描边胶囊 + 渐变发光描边，数字加粗、字色跟延迟状态（绿 / 黄 / 红，和节点名同色）。描边用遮罩挖空的伪元素画；
+   胶囊底改为中性磨砂填充（浅色 #e9edf4 / 深色 #3a4552），不纯白也不纯黑，白天黑夜都保持可读。 */
 html body #maincontent #view p#service_status span[style*="font-size:0.9em"] { --hpg: linear-gradient(to right, #be93c5, #7bc6cc); line-height: 2; }
 html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay), html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay {
   position: relative; display: inline-block; isolation: isolate; vertical-align: baseline;
-  border: 0 !important; border-radius: 999px !important; background: transparent !important; box-shadow: none !important;
+  border: 0 !important; border-radius: 999px !important; background-color: transparent !important; background-image: none !important; box-shadow: none !important;
 }
 html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong::before, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)::before, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay::before, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)::after, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.6px; pointer-events: none;
   background: var(--hpg); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)::after, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay::after { inset: -2px; padding: 3.5px; filter: blur(5px); opacity: 1; z-index: -1; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)::after, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay::after { inset: -2px; padding: 3.5px; filter: blur(6px); opacity: .55; z-index: -1; }
 html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong {
   margin: 0 2px 0 6px; padding: 1px 13px; font-weight: 700 !important; text-shadow: none !important;
 }
 html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay), html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay {
   margin-left: 8px !important; padding: 0 11px !important; font-weight: 900 !important; letter-spacing: .2px; font-variant-numeric: tabular-nums;
-  box-shadow: -3px 0 10px -3px rgba(190,147,197,.9), 3px 0 10px -3px rgba(123,198,204,.95) !important;
+  box-shadow: -3px 0 10px -3px rgba(190,147,197,.55), 3px 0 10px -3px rgba(123,198,204,.6) !important;
 }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay), html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { background-color: #e9edf4 !important; }
+:root[data-hp-mode="teal"] html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay), :root[data-hp-mode="teal"] html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { background-color: rgba(58,68,82,.95) !important; }
 html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay) { background-image: none !important; text-shadow: none !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="16a34a"] { color: #12b85a !important; -webkit-text-fill-color: #12b85a !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="d97706"] { color: #e09a00 !important; -webkit-text-fill-color: #e09a00 !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="dc2626"] { color: #f04848 !important; -webkit-text-fill-color: #f04848 !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="16a34a"] { color: #3dff8f !important; -webkit-text-fill-color: #3dff8f !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="d97706"] { color: #ffd43b !important; -webkit-text-fill-color: #ffd43b !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="dc2626"] { color: #ff6b6b !important; -webkit-text-fill-color: #ff6b6b !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="16a34a"] { color: #0b7439 !important; -webkit-text-fill-color: #0b7439 !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="d97706"] { color: #9a5800 !important; -webkit-text-fill-color: #9a5800 !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="dc2626"] { color: #b91c1c !important; -webkit-text-fill-color: #b91c1c !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="16a34a"] { color: #5ee6a0 !important; -webkit-text-fill-color: #5ee6a0 !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="d97706"] { color: #f5c451 !important; -webkit-text-fill-color: #f5c451 !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="dc2626"] { color: #fca5a5 !important; -webkit-text-fill-color: #fca5a5 !important; }
 html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { text-shadow: none !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="16a34a"]) > strong { color: #12b85a !important; -webkit-text-fill-color: #12b85a !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="d97706"]) > strong { color: #e09a00 !important; -webkit-text-fill-color: #e09a00 !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="dc2626"]) > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span.hp-nodelay) > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { color: #f04848 !important; -webkit-text-fill-color: #f04848 !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="16a34a"]) > strong { color: #3dff8f !important; -webkit-text-fill-color: #3dff8f !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="d97706"]) > strong { color: #ffd43b !important; -webkit-text-fill-color: #ffd43b !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="dc2626"]) > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span.hp-nodelay) > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { color: #ff6b6b !important; -webkit-text-fill-color: #ff6b6b !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay) { text-shadow: 0 0 6px currentColor !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="16a34a"]) > strong { color: #0b7439 !important; -webkit-text-fill-color: #0b7439 !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="d97706"]) > strong { color: #9a5800 !important; -webkit-text-fill-color: #9a5800 !important; }
+html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="dc2626"]) > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span.hp-nodelay) > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { color: #b91c1c !important; -webkit-text-fill-color: #b91c1c !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="16a34a"]) > strong { color: #5ee6a0 !important; -webkit-text-fill-color: #5ee6a0 !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="d97706"]) > strong { color: #f5c451 !important; -webkit-text-fill-color: #f5c451 !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="dc2626"]) > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span.hp-nodelay) > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { color: #fca5a5 !important; -webkit-text-fill-color: #fca5a5 !important; }
+:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay) { text-shadow: 0 0 4px currentColor !important; }
 `;
 		(document.head || document.documentElement).appendChild(stN);
 	}
