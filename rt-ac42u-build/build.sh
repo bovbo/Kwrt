@@ -94,7 +94,7 @@ PKGS_EXTRA=(
   luci-theme-vantage luci-app-vantage luci-app-vantage-traffic
   # XiaoHaiSly HomeProxy 及运行依赖（hiddify-core 的运行依赖也都在这里，刷机后离线 opkg install 核心 IPK 不用联网）
   luci-app-homeproxy luci-i18n-homeproxy-zh-cn
-  firewall4 kmod-nft-tproxy kmod-nft-queue kmod-inet-diag ca-bundle flock ucode-mod-digest unzip
+  firewall4 kmod-nft-nat6 kmod-nft-tproxy kmod-nft-queue kmod-inet-diag ca-bundle flock ucode-mod-digest unzip
   # 自定义界面层要用：Kwrt 的 busybox 没有 base64（解内嵌主题）和 timeout（Clash API 3 秒超时）
   coreutils-base64 coreutils-timeout
   # CF 优选 IP 插件依赖（tar / gzip 用 busybox 自带的）
@@ -746,8 +746,11 @@ stage_ib() {
   defaults="$(sed -n 's/^Default Packages: //p' <<<"$info")"
   profile_pkgs="$(awk -v p="$PROFILE:" '$1==p{f=1; next} f && /^ *Packages:/{sub(/^ *Packages: */, ""); print; exit}' <<<"$info")"
   [ -n "$defaults" ] || die "make info 没有给出默认包列表"
+  # HP_REBUILD_V3: firewall4/hiddify transitive deps must stay, else offline opkg
+  # install of core IPK fails: cannot find dependency kmod-nft-nat6 for firewall4
+  local keep_deps="kmod-nft-nat6 kmod-nft-nat kmod-nft-core kmod-nft-tproxy kmod-nft-queue kmod-inet-diag nftables-json libnftables"
   for p in $defaults $profile_pkgs; do
-    in_list "$p" "${pkgs[@]}" "${PKGS_KEEP[@]}" || in_list "-$p" "${removed[@]}" || removed+=("-$p")
+    in_list "$p" "${pkgs[@]}" "${PKGS_KEEP[@]}" $keep_deps $hc_deps || in_list "-$p" "${removed[@]}" || removed+=("-$p")
   done
   echo "从 IB 默认包中去掉（不在出厂清单里）：${removed[*]:-无}"
 
@@ -793,7 +796,8 @@ stage_verify() {
   grep -q "^kernel - ${EXPECTED_KERNEL}" "$manifest" || { echo "内核不是 $EXPECTED_KERNEL"; fail=1; }
   grep -q '^sing-box - ' "$manifest" && { echo "装进了 sing-box（Kwrt 源里的 homeproxy 版本），不是 XiaoHaiSly 版"; fail=1; }
   if [ "$HIDDIFY_EMBED" = none ] && grep -q '^hiddify-core - ' "$manifest"; then echo "HIDDIFY_EMBED=none 但固件里装进了 hiddify-core"; fail=1; fi
-  grep -E '^(luci-app-homeproxy|hiddify-core|kernel|luci-theme-vantage) - ' "$manifest"
+  grep -q '^kmod-nft-nat6 - ' "$manifest" || { echo "manifest 缺少 kmod-nft-nat6（firewall4 依赖，core IPK 离线安装会失败）"; fail=1; }
+  grep -E '^(luci-app-homeproxy|hiddify-core|kernel|luci-theme-vantage|kmod-nft-nat6|firewall4) - ' "$manifest"
 
   # 解开 squashfs，逐项确认自定义真的在固件里
   log "检查固件内容"

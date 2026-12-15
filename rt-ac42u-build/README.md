@@ -11,7 +11,7 @@
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout |
 | HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 固定提交 `bca5d944`（上游降级 5.9.15 前一提交，hiddify-core 6.0.0；lee 不跟降级） |
 | Hiddify Core | v6.0.0+lee补丁（不跟上游降级 5.9.15），**用 XiaoHaiSly 仓库里的 `hiddify-core/Makefile` 编译**（Go 1.27），出两个 IPK：`_full`（全功能标签）和 `_slim`（精简标签）。**默认不内置进固件**，刷机后装其中一个（见下面「刷机后安装核心」） |
-| 自定义 | HomeProxy 一体化界面层（按理想图例：冰川蓝〔默认〕/ 极光青）、IPv6 中继、无线、root 密码 root、永久在线 |
+| 自定义 | HomeProxy 界面重构 V7（CF 优选 IP v11.18.77 风格：大项小项全可拖自动接合、说明跟随对应项；Passwall 4 站手动点测，海外经当前出站真测每轮最多扣 3 次 10W）、IPv6 中继、无线、root 密码 root、永久在线 |
 | CF 优选 IP | v11.18.77 插件（LuCI：服务 → CF 优选 IP）+ mcis 0.2.4-cfip5（ARMv7），开机即用 |
 
 ## 目录
@@ -32,7 +32,7 @@ rt-ac42u-build/
 ## 流程
 ```
 阶段 1：OpenWrt 25.12.6 SDK
-  XiaoHaiSly@bca5d944 ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_6.0.0-r1_arm_cortex-a7_neon-vfpv4_{full,slim}.ipk
+  XiaoHaiSly@bca5d944 ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_6.0.0-r2_arm_cortex-a7_neon-vfpv4_{full,slim}.ipk
                       └─ luci-app-homeproxy ──┐
   custom/homeproxy-ui-layer.sh install ───────┴──▶ luci-app-homeproxy_*_all.ipk（界面层已打进去）+ zh-cn
         （用 BusyBox ash 在暂存目录里跑你的脚本：锚点对不上就直接构建失败）
@@ -124,7 +124,7 @@ RT-AC42U 只有 234 MB 内存，核心 83 MB，实测（2026-12-02，同一个�
 full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay 估计剩约 60 MiB。
 
 ## 刷机后安装核心
-产物 `ipk/` 里有两个核心：`hiddify-core_6.0.0-r1_arm_cortex-a7_neon-vfpv4_slim.ipk`（推荐，节点类型 vless / vmess / ss / anytls / MASQUE / WARP / WireGuard / Hysteria2 / TUIC / Reality 都支持）和 `_full.ipk`（全功能）。
+产物 `ipk/` 里有两个核心：`hiddify-core_6.0.0-r2_arm_cortex-a7_neon-vfpv4_slim.ipk`（推荐，节点类型 vless / vmess / ss / anytls / MASQUE / WARP / WireGuard / Hysteria2 / TUIC / Reality 都支持）和 `_full.ipk`（全功能）。
 ```sh
 # 传到 /tmp 后：
 opkg install /tmp/hiddify-core_*_slim.ipk && rm /tmp/hiddify-core_*.ipk

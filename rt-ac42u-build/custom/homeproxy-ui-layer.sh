@@ -1146,6 +1146,39 @@ html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has
 		].join('\n');
 		(document.head || document.documentElement).appendChild(stN);
 	}
+
+	/* HP_REBUILD_V3（2026-12-15 lee 三图：照搬旧错拼接不行，搬 CFIP v77 排版）
+	   有框=可填、无框=说明；全宽自适应无右侧/左侧大空白；胶囊统一；不截断。 */
+	if (!document.getElementById('hp-rebuild-v3-css')) {
+		const stV3 = document.createElement('style');
+		stV3.id = 'hp-rebuild-v3-css';
+		stV3.textContent = [
+			'html body #maincontent #view,html body #maincontent #view .cbi-map,html body #maincontent #view .cbi-section,html body #maincontent #view .cbi-section-node,html body #maincontent #view .cbi-tabcontainer,html body #maincontent #view [data-tab]{width:100% !important;max-width:100% !important;min-width:0 !important;box-sizing:border-box !important}',
+			/* 说明：去框去底，小号灰青常规，左细线；不再像填写框 */
+			'html body #maincontent #view .cbi-value-description,html body #maincontent #view .cbi-map-descr,html body #maincontent #view .cbi-section-descr,html body #maincontent #view .cbi-tab-descr{background:transparent !important;background-image:none !important;border:0 !important;border-left:3px solid #12bfc4 !important;border-radius:0 !important;box-shadow:none !important;padding:2px 0 2px 10px !important;margin:6px 0 0 !important;font-size:12.5px !important;font-weight:400 !important;line-height:1.55 !important;color:#5b7689 !important;-webkit-text-fill-color:#5b7689 !important;white-space:normal !important;overflow:visible !important;text-overflow:clip !important;overflow-wrap:anywhere !important;max-height:none !important;width:100% !important;box-sizing:border-box !important}',
+			':root[data-hp-mode="teal"] body #maincontent #view .cbi-value-description,:root[data-hp-mode="teal"] body #maincontent #view .cbi-map-descr{color:#9fc6c0 !important;-webkit-text-fill-color:#9fc6c0 !important}',
+			/* 填写：16px 粗、42px 高、2px 青边；占位灰青斜体 */
+			'html body #maincontent #view .cbi-value-field input[type=text],html body #maincontent #view .cbi-value-field input[type=password],html body #maincontent #view .cbi-value-field input[type=number],html body #maincontent #view .cbi-value-field input[type=url],html body #maincontent #view .cbi-value-field select,html body #maincontent #view .cbi-value-field textarea,html body #maincontent #view .cbi-value-field .cbi-dropdown{min-height:42px !important;font-size:16px !important;font-weight:700 !important;border:2px solid #12bfc4 !important;border-radius:18px !important;width:100% !important;max-width:100% !important;box-sizing:border-box !important}',
+			'html body #maincontent #view .cbi-value-field input::placeholder,html body #maincontent #view .cbi-value-field textarea::placeholder{font-size:13px !important;font-weight:400 !important;font-style:italic !important;color:#7d93a8 !important;-webkit-text-fill-color:#7d93a8 !important}',
+			'html body #maincontent #view .cbi-value-field input:disabled,html body #maincontent #view .cbi-value-field select:disabled{opacity:.55 !important}',
+			/* 表单行：标签列收窄固定，字段吃满；DNS 不再左侧大空白 */
+			'html body #maincontent #view .cbi-value{display:grid !important;grid-template-columns:190px minmax(0,1fr) !important;column-gap:12px !important;align-items:start !important;width:100% !important;box-sizing:border-box !important}',
+			'html body #maincontent #view .cbi-value>.cbi-value-title{width:190px !important;max-width:190px !important;min-width:0 !important;margin:0 !important;box-sizing:border-box !important;white-space:normal !important;overflow-wrap:anywhere !important}',
+			'html body #maincontent #view .cbi-value>.cbi-value-field{width:100% !important;min-width:0 !important;justify-self:stretch !important;text-align:left !important}',
+			'html body #maincontent #view .cbi-value>.cbi-value-description{grid-column:2 !important}',
+			/* 动态列表/DNS 胶囊：左对齐全宽，× 固定右侧，长字断行不挤 */
+			'html body #maincontent #view .cbi-dynlist{display:flex !important;flex-wrap:wrap !important;justify-content:flex-start !important;align-items:center !important;gap:8px !important;width:100% !important;max-width:100% !important;margin:0 !important;box-sizing:border-box !important}',
+			'html body #maincontent #view .cbi-dynlist>.item{position:relative !important;flex:1 1 320px !important;max-width:100% !important;min-width:0 !important;margin:0 !important;padding-right:46px !important;border-radius:18px !important;box-sizing:border-box !important;overflow:visible !important}',
+			'html body #maincontent #view .cbi-dynlist>.item>span{display:block !important;min-width:0 !important;max-width:100% !important;white-space:normal !important;overflow:visible !important;text-overflow:clip !important;overflow-wrap:anywhere !important;word-break:break-all !important}',
+			'html body #maincontent #view .cbi-dynlist>.add-item{flex:1 1 100% !important;width:100% !important;max-width:100% !important;margin:0 !important;box-sizing:border-box !important}',
+			/* 节点页表格撑满 */
+			'html body #maincontent #view table{width:100% !important;max-width:100% !important;table-layout:auto !important;box-sizing:border-box !important}',
+			'html body #maincontent #view table th,html body #maincontent #view table td{white-space:normal !important;overflow-wrap:anywhere !important;vertical-align:middle !important}',
+			'html body #maincontent #view .cbi-section-table-titles,html body #maincontent #view .cbi-section-table-descr{width:100% !important}',
+			'@media(max-width:760px){html body #maincontent #view .cbi-value{grid-template-columns:minmax(0,1fr) !important}html body #maincontent #view .cbi-value>.cbi-value-title{width:100% !important;max-width:100% !important}html body #maincontent #view .cbi-value>.cbi-value-description{grid-column:1 !important}html body #maincontent #view .cbi-dynlist>.item{flex-basis:100% !important}}'
+		].join('\n');
+		(document.head || document.documentElement).appendChild(stV3);
+	}
 	/* HP_LAYOUT6 开关归位：主题把开关放 tabs/悬浮时，搬到状态行右端；无状态行则放标签栏右端 */
 	if (!window.__hpLayout6Toggle) {
 		window.__hpLayout6Toggle = true;
@@ -8026,7 +8059,7 @@ __HP_FETCH_ONLY__
     [ "$(grep -Fc 'function fetch_subscription(url, ua)' "$WORK/update_subscriptions.uc")" = 1 ] || fail '订阅拉取函数重复或缺失'
     grep -Fq 'HP_SUB_FETCH_PROXY_V1' "$WORK/update_subscriptions.uc" || fail '订阅拉取经主代理标记缺失'
     ! grep -Fq 'hp-netq-public' "$WORK/update_subscriptions.uc" || fail '订阅更新器仍残留测速克隆隧道依赖'
-    say '订阅拉取经现有主代理组重试 3 次（本机订阅本地拉取），失败保留旧节点；测速仍公共204直连'
+    say '订阅拉取经现有主代理组重试 3 次（本机订阅本地拉取），失败保留旧节点；测速仍零边缘直连'
   elif ! grep -Fq 'function fetch_subscription(url, ua)' "$WORK/update_subscriptions.uc"; then
     insert_before_file "$WORK/update_subscriptions.uc" 'function parse_uri(uri) {' "$WORK/updater-fetch-insert.txt" || fail '订阅更新器解析函数锚点不匹配'
   fi
@@ -12288,7 +12321,7 @@ status() {
   grep -Fq 'hpCards.attach(node)' "$VIEW/client.js" 2>/dev/null && echo 'client.js: 卡片自定义排版（拖动/调宽/隐藏，布局存路由器）[正常]' || echo 'client.js: 卡片自定义排版 [未接入]'
   grep -Fq '/* HP_URLTEST_INTERVAL_30M:' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && echo 'generate_client.uc: 自动测速统一 30 分钟/空闲 60 分钟 [正常]' || echo 'generate_client.uc: 自动测速间隔 [旧版]'
   grep -Fq 'HP_RESFIX_V1' "$HP_SCRIPT/update_resources.sh" 2>/dev/null && echo 'update_resources.sh: 资源下载直连重试+镜像轮换（不经隧道/Worker） [正常]' || echo 'update_resources.sh: [未接入]'
-  grep -Fq 'HP_RESFIX_V1' "$RPC" 2>/dev/null && echo 'luci.homeproxy RPC: 谷歌检查公共204四地址轮换直连 [正常]' || echo 'luci.homeproxy RPC: 谷歌检查 [旧版]'
+  grep -Fq 'HP_RESFIX_V1' "$RPC" 2>/dev/null && echo 'luci.homeproxy RPC: 谷歌检查公共204直连 [正常]' || echo 'luci.homeproxy RPC: 谷歌检查 [旧版]'
   grep -Fq 'all_subscription_urls' "$HP_SCRIPT/update_subscriptions.uc" && echo 'update_subscriptions.uc: 单订阅隔离更新 [正常]' || echo 'update_subscriptions.uc: [未接入]'
   grep -Fql 'start_subscription_update.sh' /usr/share/rpcd/acl.d/*.json 2>/dev/null && echo 'rpcd ACL: 订阅更新脚本执行权限 [正常]' || echo 'rpcd ACL: 订阅更新脚本执行权限 [缺失]'
   grep -Fq 'baseclass.extend' "$CUSTOM/homeproxy-urltest-selector.js" 2>/dev/null && echo 'homeproxy-urltest-selector.js: 模块返回类 [正常]' || echo 'homeproxy-urltest-selector.js: [需重装]'
@@ -12456,40 +12489,33 @@ __HP_THEME_EMBEDDED_BLOCK__
 hp_netq_payloads() {
   cat > "$WORK/hp-netq.uc" <<'__HP_NETQ_NETQ_UC__'
 #!/usr/bin/ucode
-/* HomeProxy real-time network quality:
- *  - CN 4 sites + CN exit: strict Mainland direct DNS + direct WAN (never via proxy)
- *  - Overseas 6 sites: public generate_204 four-address pool, direct from the
- *    router WAN (google/gstatic/youtube/cp.cloudflare, rotated every run and
- *    per card, one retry on the next pool address). No MASQUE/WARP tunnel,
- *    no Worker, 0 of lee's 10W requests; direct failure is shown as failure.
- *  - Overseas exit echo is also direct. No hold-connections, no Clash delay
- *    re-tests: those were extra requests through the current node. */
+/* HomeProxy real-time network quality (Passwall status-page model):
+ *  - 4 connectivity cards exactly as Passwall: Aliyun + Google + GitHub +
+ *    YouTube, each probing its own real URL with a HEAD request.
+ *  - Aliyun probes router WAN direct. Google/GitHub/YouTube probe through
+ *    the current outbound via a loopback SOCKS inbound forced to route.final
+ *    (lee approved 2026-12-15): exactly one HEAD each, at most 3 Worker/KV
+ *    requests per round when the current node is a CF Worker. Manual only,
+ *    like Passwall: no auto probe on page open, no periodic probing.
+ *  - Latency = time_starttransfer - time_pretransfer (Passwall algorithm). */
 import {readfile,writefile,rename,unlink,stat,open,readlink,mkdir,popen} from 'fs';
 
 const TMP='/tmp/homeproxy-netq',RESULT=TMP+'/result.json';
 const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+/* Passwall 状态页同款 4 张连通卡（Openwrt-Passwall/openwrt-passwall
+ * status.htm + connect_status，2026-12-15 核对）：阿里云 / Google /
+ * GitHub / YouTube，有几个用几个，不再自编海外三站。每张卡真测自己
+ * 的实际地址，不拿公共 204 冒充站点。阿里云直连；海外三站经当前
+ * 出站 SOCKS 真测（lee 2026-12-15 决定），每站只发 1 个 HEAD、不重试
+ * 不换址，每轮最多扣 3 次 Worker 额度；延迟算法与 Passwall 相同。
+ * 与 Passwall 一样只点测：打开页面不自动测、不定时测，闲置扣 0/天。 */
 const CN=[
- ['baidu','百度','https://www.baidu.com/',0,'www.baidu.com'],
- ['qq','腾讯 QQ','https://im.qq.com/',0,'im.qq.com'],
- ['taobao','淘宝','https://www.taobao.com/',0,'www.taobao.com'],
- ['jd','京东','https://www.jd.com/',0,'www.jd.com']
+ ['aliyun','阿里云','https://www.aliyun.com/',0,'www.aliyun.com']
 ];
 const FG=[
  ['google','Google','https://www.google.com/generate_204'],
- ['youtube','YouTube','https://www.youtube.com/generate_204'],
- ['github','GitHub','https://github.com/robots.txt'],
- ['chatgpt','ChatGPT','https://chatgpt.com/favicon.ico'],
- ['claude','Claude','https://claude.ai/favicon.ico'],
- ['cloudflare','Cloudflare','https://cp.cloudflare.com/generate_204']
-];
-/* generate_204 公共测速地址池（lee 纠正：原来公共 204 好好的，不要改不能通的隧道）：
- * 海外六站全部直连测这四个公共地址，每轮轮换起点、六张卡错开取址，
- * 第一个失败换池中下一个重试一次；不经隧道、不经 Worker、不扣 10W。 */
-const PROBE_POOL=[
- 'https://www.google.com/generate_204',
- 'https://www.gstatic.com/generate_204',
- 'https://www.youtube.com/generate_204',
- 'https://cp.cloudflare.com/generate_204'
+ ['github','GitHub','https://github.com/'],
+ ['youtube','YouTube','https://www.youtube.com/generate_204']
 ];
 const BUILTIN_NAMES={
  youtube:'YouTube',
@@ -12826,10 +12852,12 @@ function hp_public(c){
 }
 
 function measure_info(p,ctx){
- /* lee 纠正（2026-12-14）：取消 MASQUE/WARP 隧道依赖，海外六站恢复公共
-  * generate_204 四地址轮换直连；不经 Worker、扣额度 0，失败如实显示。 */
- return {mode:'direct204',tag:'direct-out',kind:'公共204直连',quota_per_run:0,
-  label:'公共 generate_204 四地址轮换直连（不经隧道/Worker，不扣10W）'};
+ /* lee 决定（2026-12-15）：海外三站经当前出站 SOCKS 真测，接受每轮
+  * 最多扣 3 次 Worker 额度（每站 1 个 HEAD，不重试、不换址）。 */
+ let tag=ctx&&ctx.ok?(ctx.active_tag||ctx.final_tag):'当前出站';
+ return {mode:'passwall-proxy',tag:tag,kind:'Passwall同款真延迟经当前出站',quota_per_run:3,
+  proxy:p?p.proxy:null,
+  label:'Passwall同款实际站点经当前出站真测（每轮最多扣3次10W）'};
 }
 function measure_targets(measure){
  let t={};
@@ -12838,10 +12866,11 @@ function measure_targets(measure){
 }
 function paths(h){
  if(h.error)return {ok:true,dedicated:false,has_cn_dns_rule:false,direct:null,proxy:null,mixed:null,
-  note:'核心未运行：国内/海外都走路由器直连公共地址实测（不经隧道/Worker）'};
- let cfg=h.cfg,inbs=cfg.inbounds||[],dPort=null,mPort=null,hasCnDnsRule=false;
+  note:'核心未运行：阿里云直连实测，海外三站无法经当前出站真测（如实失败，不回退直连冒充）'};
+ let cfg=h.cfg,inbs=cfg.inbounds||[],dPort=null,pPort=null,mPort=null,hasCnDnsRule=false;
  for(let i in inbs){
   if(i.tag=='hp-netq-direct'&&i.listen_port)dPort=int(i.listen_port);
+  else if(i.tag=='hp-netq-proxy'&&i.listen_port)pPort=int(i.listen_port);
   else if(i.type=='mixed'&&i.listen_port&&!length(i.users||[]))mPort=int(i.listen_port);
  }
  for(let r in ((cfg.dns||{}).rules||[])){
@@ -12852,12 +12881,11 @@ function paths(h){
   dedicated:!!dPort,
   has_cn_dns_rule:hasCnDnsRule,
   direct:dPort?('http://127.0.0.1:'+dPort):null,
-  proxy:null,
+  proxy:pPort?('socks5h://127.0.0.1:'+pPort):null,
   mixed:mPort?('socks5h://127.0.0.1:'+mPort):null,
-  note:(dPort&&hasCnDnsRule)?'':'提示：重启一次 HomeProxy 后将启用国内独立检测入口；海外六站始终公共 204 直连'
+  note:pPort?'':'提示：重启一次 HomeProxy 后将启用当前出站专用 SOCKS 检测入口；在此之前海外三站如实失败，不回退直连'
  };
 }
-
 function resolve_cn_ipv4(host){
  let out=sh('nslookup '+sq(host)+' 223.5.5.5 2>/dev/null || nslookup '+sq(host)+' 119.29.29.29 2>/dev/null');
  let seen=false;
@@ -12882,19 +12910,19 @@ function empty_rows(list,reason,targets){
  });
 }
 function empty_exit(kind,measure){
- let name=kind=='direct'?'国内直连出口':'海外出口（公共直连，不扣10W）';
+ let name=kind=='direct'?'国内直连出口':'公共直连出口（回显不经出站，不扣10W）';
  return {id:'exit-'+kind,name:name,state:'unknown',ip:null,ms:null,reason:'等待实时测速'};
 }
 function recent(r){return r.checked&&time()-r.checked<=540;}
 function summary(rows,ctx,p){
- if(!ctx.ok)return '核心状态：'+ctx.reason+'；海外六站仍公共 204 直连实测（不经隧道/Worker）';
+ if(!ctx.ok)return '核心状态：'+ctx.reason+'；海外三站无法经当前出站真测（如实失败）';
  let r=filter(rows,(x)=>recent(x)),passList=filter(r,(x)=>x.state=='pass');
  if(length(r)){
   let m=measure_info(p,ctx);
   let base='海外实时真连接通过 '+length(passList)+'/'+length(r)+' 站（'+m.label+'）';
   return (p&&length(p.note))?(base+' · '+p.note):base;
  }
- let m2=measure_info(p,ctx);return ((p&&length(p.note))?p.note+' · ':'')+'点击「立即全量测速」实测国内 4 站（直连）+ 海外 6 站 + 两路出口 IP；海外走'+m2.label;
+ let m2=measure_info(p,ctx);return ((p&&length(p.note))?p.note+' · ':'')+'点击「立即全量测速」实测国内 1 站（直连）+ 海外 3 站 + 两路出口 IP；海外走'+m2.label;
 }
 
 /* Passwall 同款计时：只发 HEAD、不下载正文；延迟 = time_starttransfer - time_pretransfer
@@ -12967,24 +12995,19 @@ function overseas_exit_cmd(){
 }
 
 function fg_real_cmd(job){
- /* 海外六站：公共 generate_204 四地址轮换、路由器 WAN 直连（--proxy '' 明确
-  * 不走任何代理/隧道/Worker）；第一个地址失败换池中下一个重试一次，
-  * 两个都失败就如实失败，不回退隧道、不回退当前节点。 */
+ /* 海外三站：真测卡片自己的实际地址，经当前出站专用 SOCKS 入站
+  * (hp-netq-proxy，生成器强制 route.final)。每站只发 1 个 HEAD：
+  * 不重试、不换址、不回退直连，每轮最多扣 3 次 Worker 额度。
+  * 入站不存在时直接写失败 meta，不发任何请求。 */
  let id='fr_'+job.id;
- let base='curl -q --http1.1 --silent --head --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=https')+' -A '+sq(UA)+
+ let meta=sq(TMP+'/'+id+'.meta');
+ if(!job.proxy)
+  return 'printf "000 0 0 7\n" >'+meta;
+ let base='curl -q --http1.1 --silent --head --proxy '+sq(job.proxy)+' --noproxy '+sq('')+' --proto '+sq('=https')+' -A '+sq(UA)+
   ' --connect-timeout 3 --max-time 5 --output /dev/null'+
   ' --write-out '+sq(PW_FMT)+' ';
- let meta=sq(TMP+'/'+id+'.meta');
- let urls=(type(job.urls)=='array'&&length(job.urls))?job.urls:[job.url];
- if(length(urls)>1)
-  return base+sq(urls[0])+' >'+meta+' 2>/dev/null; rc=$?; set -- $(cat '+meta+' 2>/dev/null); '+
-   'if [ "$rc" != "0" ] || [ "${1:-0}" -lt 200 ] || [ "${1:-0}" -ge 600 ]; then '+
-   base+sq(urls[1])+' >'+meta+' 2>/dev/null; rc=$?; fi; printf " %s
-" "$rc" >>'+meta;
- return base+sq(urls[0])+' >'+meta+' 2>/dev/null; printf " %s
-" "$?" >>'+meta;
+ return base+sq(job.url)+' >'+meta+' 2>/dev/null; printf " %s\n" "$?" >>'+meta;
 }
-
 function parse_cn_job(job){
  let r=pw_meta(job.id);
  return {
@@ -13045,18 +13068,18 @@ function parse_overseas_exit(measure){
  let pass=rc==0&&code==200&&!!okIp,dc=is_dc_org(org);
  let kind=dc===true?'机房/数据中心 IP（不是住宅）':dc===false?'非常见机房网段（ISP/住宅类，纯净度要另查）':'';
  return {
-  id:id,name:'海外出口（公共直连，不扣10W）',url:src=='ipinfo'?PROXY_EXIT_URL:PROXY_EXIT_FALLBACK,status:code,rc:rc,checked:time(),
+  id:id,name:'公共直连出口（回显不经出站，不扣10W）',url:src=='ipinfo'?PROXY_EXIT_URL:PROXY_EXIT_FALLBACK,status:code,rc:rc,checked:time(),
   ip:okIp,loc:okIp?loc:null,colo:okIp?colo:null,org:okIp?org:null,dc:okIp?dc:null,ms:pass?ms:null,
   state:pass?'pass':rc==28?'timeout':'failed',
   hs:pass?t.hs:null,
-  reason:pass?('公共直连出口 IP（不经隧道/Worker，不扣10W） '+okIp+(org?' · '+org:'')+(length(kind)?' · '+kind:'')+' · 请求往返 '+ms+' ms · 首次握手 '+t.hs+' ms'):('海外出口回显失败（直连）：'+pw_rc_text(rc)+' · 不经隧道/Worker，不扣10W')
+  reason:pass?('公共直连出口 IP（回显直连不经出站，不扣10W） '+okIp+(org?' · '+org:'')+(length(kind)?' · '+kind:'')+' · 请求往返 '+ms+' ms · 首次握手 '+t.hs+' ms'):('公共直连出口回显失败：'+pw_rc_text(rc)+' · 回显直连，不扣10W')
  };
 }
 
 function parse_fg_job(job,real){
  let via=job.active||'';
  let viaNote=(via&&via!=job.outbound)?(' → '+via):'';
- let quotaNote=' · 公共 204 直连测的，不经隧道/Worker，不扣10W';
+ let quotaNote=' · Passwall同款实际站点经当前出站真测，本轮最多扣3次10W';
  let out={
   id:job.id,name:job.name,url:job.url,
   status:real.code,rc:real.rc,checked:time(),
@@ -13064,8 +13087,8 @@ function parse_fg_job(job,real){
   group:job.badge,outbound:job.outbound,via:via,
   measure_mode:job.measure_mode,quota_per_run:job.quota_per_run,
   state:real.ok?'pass':(real.rc==28)?'timeout':'failed',
-  reason:real.ok?('公共 204 直连可达 (HTTP '+real.code+') · 请求往返 '+real.ms+' ms · 首次握手 '+real.hs+' ms · ['+job.badge+']'+quotaNote)
-   :('公共 204 直连失败：'+pw_rc_text(real.rc)+' · ['+job.badge+']'+quotaNote+'（如实显示，不回退隧道/Worker）')
+  reason:real.ok?('实际站点经当前出站可达 (HTTP '+real.code+') · 请求往返 '+real.ms+' ms · 首次握手 '+real.hs+' ms · ['+job.badge+']'+quotaNote)
+   :('实际站点经当前出站失败：'+pw_rc_text(real.rc)+' · ['+job.badge+']'+quotaNote+'（如实显示，不回退直连）')
  };
  return out;
 }
@@ -13077,6 +13100,10 @@ function read_status(){
  let j=hp_json(readfile(RESULT)),load=hp_load_context(),p=paths(load.h),ctx=load.ctx;
  let measure=measure_info(p,ctx),targets=measure_targets(measure);
  if(!j.schema)j={schema:1,direct:empty_rows(CN,'等待直连实测',null),proxy:empty_rows(FG,'等待海外实测（'+measure.label+'）',targets),exits:[empty_exit('direct'),empty_exit('proxy',measure)]};
+ if(length(j.direct||[])!=length(CN)||(j.direct&&j.direct[0]&&j.direct[0].id!='aliyun'))
+  j.direct=empty_rows(CN,'已切换 Passwall 同款4站，点击立即全量测速',null);
+ if(length(j.proxy||[])!=length(FG))
+  j.proxy=empty_rows(FG,'已切换 Passwall 同款4站，点击立即全量测速（'+measure.label+'）',targets);
  if(!status_identity(j,ctx,p)&&ctx.ok){
   j.proxy=empty_rows(FG,'配置或测速路径已更新，点击立即全量测速（'+measure.label+'）',targets);
   if(j.exits)j.exits=map(j.exits,(r)=>r.id=='exit-proxy'?empty_exit('proxy',measure):r);
@@ -13107,9 +13134,6 @@ function with_history(r,oldList){
 
 function run_batch(){
  mkdir(TMP,0700);
- /* 测速地址池轮换计数：每次全量测速前进一位，重启后从头轮（不影响正确性） */
- let rot=int(trim(readfile(TMP+'/probe-rotate')||'0'))%4;if(rot<0)rot=0;
- writefile(TMP+'/probe-rotate',''+(rot+1));
  let before=hp_load_context(),h=before.h,ctx=before.ctx,p=paths(h),prev=hp_json(readfile(RESULT));
  if(!p.ok){print(p.reason+'\n');return;}
  let measure=measure_info(p,ctx);
@@ -13131,17 +13155,13 @@ function run_batch(){
 
  let fgJobs=[];
  {
-  /* 海外六站：公共 generate_204 四地址轮换直连。每轮起点前进一位，
-   * 六张卡按序号错开取址（四地址全用上），失败换下一个池地址重试一次。
-   * 不经 MASQUE 隧道、不经 Worker，核心没跑也能测，失败如实显示。 */
-  let fgIdx=0;
+  /* 海外三站：每张卡真测自己的实际地址，经当前出站 SOCKS。
+   * 每站 1 个 HEAD，每轮最多扣 3 次 Worker 额度。 */
   for(let t in FG){
-   let urls=[PROBE_POOL[(rot+fgIdx)%4],PROBE_POOL[(rot+fgIdx+1)%4]];
-   let hm=match(urls[0],/^https:\/\/([^\/:]+)/);
-   let j={id:t[0],name:t[1],url:urls[0],urls:urls,host:hm?lc(hm[1]):'',outbound:'direct-out',badge:measure.label,
-    active:'公共204直连',rot:rot,
+   let hm=match(t[2],/^https:\/\/([^\/:]+)/);
+   let j={id:t[0],name:t[1],url:t[2],urls:[t[2]],host:hm?lc(hm[1]):'',proxy:p.proxy,outbound:measure.tag,badge:measure.label,
+    active:ctx.ok?(ctx.active_tag||ctx.final_tag):'当前出站不可用',
     measure_mode:measure.mode,quota_per_run:measure.quota_per_run};
-   fgIdx++;
    push(fgJobs,j);
    unlink(TMP+'/fr_'+j.id+'.meta');
    push(script,'( '+fg_real_cmd(j)+' ) & PIDS="$PIDS $!"');
@@ -13210,7 +13230,7 @@ case "${1:-status}" in
     if [ "$((now-last))" -lt 3 ]; then rmdir "$D/lock"; echo '刚刚已发起测速，正在读取结果…'; exit 0; fi
     date +%s > "$D/last-start"
     /etc/homeproxy/scripts/hp-netq-worker.sh >"$D/worker.log" 2>&1 &
-    echo '已启动实时测速：国内 4 站强制直连 + 海外 6 站公共 generate_204 四地址轮换直连（不经隧道/Worker，不扣10W，失败如实显示）+ 两路出口 IP。'
+    echo '已启动实时测速：国内 1 站强制直连 + 海外 3 站Passwall同款实际站点经当前出站真测（每轮最多扣3次10W，失败如实显示）+ 两路出口 IP。'
     ;;
   *) echo '用法：hp-netq.sh [status|start]' >&2; exit 2 ;;
 esac
@@ -13231,12 +13251,18 @@ __HP_NETQ_WORKER_SH__
 'require fs';
 'require poll';
 
-/* Client page only. Domestic checks strictly go direct; overseas checks use
- * the public generate_204 four-address pool direct from the router WAN
- * (no MASQUE tunnel, no Worker, 0 requests; failure shown as failure). */
+/* Client page only. Aliyun strictly direct; Google/GitHub/YouTube probe
+ * their real URLs through the current outbound SOCKS (one HEAD each, at
+ * most 3 Worker requests per manual round). Manual only like Passwall:
+ * page open does not auto-probe; status poll only reads cached results. */
 const SCRIPT='/etc/homeproxy/scripts/hp-netq.sh';
-const SITES=[['baidu','百度'],['qq','腾讯 QQ'],['taobao','淘宝'],['jd','京东'],['google','Google'],['youtube','YouTube'],['github','GitHub'],['chatgpt','ChatGPT'],['claude','Claude'],['cloudflare','Cloudflare']];
-const ICON={baidu:['#2932e1','du'],qq:['#12b7f5','Q'],taobao:['#ff5000','淘'],jd:['#e1251b','京'],google:['#4285f4','G'],youtube:['#ff0000','▶'],github:['#24292f','GH'],chatgpt:['#10a37f','AI'],claude:['#d97757','C'],cloudflare:['#f38020','CF']};
+const SITES=[['aliyun','阿里云'],['google','Google'],['github','GitHub'],['youtube','YouTube']];
+const ICON={
+ aliyun:['#f76e05','<svg viewBox="0 0 24 24" width="24" height="24"><path fill="#fff" d="M4 7l5-2v14l-5-2zm16 0l-5-2v14l5-2zM9 11h6v2H9z"/></svg>'],
+ google:['#fff','<svg viewBox="0 0 24 24" width="24" height="24"><path fill="#4285f4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4a4.6 4.6 0 0 1-2 3v2.6h3.2c1.9-1.8 3-4.4 3-7.5z"/><path fill="#34a853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.6c-.9.6-2 1-3.4 1a6 6 0 0 1-5.7-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#fbbc05" d="M6.3 13.9a6 6 0 0 1 0-3.8V7.5H3.1a10 10 0 0 0 0 9z"/><path fill="#ea4335" d="M12 6c1.5 0 2.9.5 3.9 1.5l2.9-2.9A10 10 0 0 0 3.1 7.5l3.2 2.6A6 6 0 0 1 12 6z"/></svg>'],
+ github:['#24292f','<svg viewBox="0 0 24 24" width="24" height="24"><path fill="#fff" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.2-3.4-1.2a2.7 2.7 0 0 0-1.1-1.5c-.9-.6.1-.6.1-.6a2.1 2.1 0 0 1 1.6 1 2.2 2.2 0 0 0 3 .9 2.2 2.2 0 0 1 .6-1.4c-2.2-.3-4.6-1.1-4.6-5a3.9 3.9 0 0 1 1-2.7 3.6 3.6 0 0 1 .1-2.6s.8-.3 2.8 1a9.4 9.4 0 0 1 5 0c2-1.3 2.8-1 2.8-1a3.6 3.6 0 0 1 .1 2.6 3.9 3.9 0 0 1 1 2.7c0 3.9-2.4 4.7-4.6 5a2.4 2.4 0 0 1 .7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></svg>'],
+ youtube:['#ff0000','<svg viewBox="0 0 24 24" width="24" height="24"><rect x="2" y="5" width="20" height="14" rx="4" fill="#fff" opacity=".22"/><path fill="#fff" d="M10 8.5v7l6-3.5z"/></svg>']
+};
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;}
 const CSS=`
 .hp-netq{margin:14px 0 20px;padding:16px;min-width:0;border:1px solid #88bde5;border-radius:22px;background:linear-gradient(145deg,#ffffffb8,#d8ebfc86);box-shadow:inset 0 1px 1px #fff,0 5px 0 #739fbb22,0 8px 18px #275e8420;color:#203951}
@@ -13281,7 +13307,7 @@ const CSS2=`
 .hp-flag{display:inline-flex;align-items:center;line-height:0}.hp-flag svg{border-radius:3px;box-shadow:0 0 0 1px #0003}
 .hp-flag.code{font:700 11px/1 ui-monospace,monospace;padding:3px 6px;border-radius:999px;background:#2d86d229;border:1px solid #2d86d266}
 .hp-netq-card.hp-site{display:flex;align-items:center;gap:10px;text-align:left}
-.hp-ico{flex:none;width:28px;height:28px;border-radius:8px;color:#fff;font:700 12px/28px system-ui,sans-serif;text-align:center;overflow:hidden}
+.hp-ico{flex:none;width:28px;height:28px;border-radius:8px;color:#fff;font:700 12px/28px system-ui,sans-serif;text-align:center;overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.hp-ico svg{display:block;width:24px;height:24px}
 .hp-mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}.hp-netq .hp-mid strong{font-size:14px;white-space:normal;overflow-wrap:anywhere;line-height:1.15}
 .hp-grp{font-size:11px;line-height:1.3;color:#2b6f9e;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:normal}
 html[data-hp-mode="teal"] .hp-grp{color:#a8f0df}
@@ -13298,36 +13324,36 @@ html[data-hp-mode="teal"] .hp-grp{color:#a8f0df}
 .hp-netq .hp-netq-grid{grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr))}
 .hp-netq{margin-bottom:16px}.hp-netq .hp-netq-note{padding-bottom:0;margin-bottom:0}
 html body #maincontent{padding-bottom:24px}
-/* HP_LAYOUT6: overseas 6 = 6 cols wide / 3+3 mid / 2 narrow, never 4+2 with right blank; domestic 4 even */
-.hp-netq .hp-netq-fg{grid-template-columns:repeat(3,minmax(0,1fr))}
-.hp-netq .hp-netq-cn{grid-template-columns:repeat(4,minmax(0,1fr))}
+/* HP_PASSWALL4: Passwall status 4 cards in one row (Aliyun/Google/GitHub/YouTube) */
+.hp-netq .hp-netq-pw{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.hp-netq .hp-netq-cn,.hp-netq .hp-netq-fg{display:contents}
 .hp-netq .hp-netq-exits{grid-template-columns:repeat(2,minmax(0,1fr))}
-@media(min-width:1500px){.hp-netq .hp-netq-fg{grid-template-columns:repeat(6,minmax(0,1fr))}}@media(min-width:1080px) and (max-width:1499px){.hp-netq .hp-netq-fg{grid-template-columns:repeat(3,minmax(0,1fr))}}.hp-netq .hp-netq-card{min-height:56px;padding:8px 12px}.hp-netq .hp-ico{width:24px;height:24px;font-size:11px;line-height:24px}
-@media(max-width:899px){.hp-netq .hp-netq-fg{grid-template-columns:repeat(2,minmax(0,1fr))}.hp-netq .hp-netq-cn{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:560px){.hp-netq .hp-netq-fg,.hp-netq .hp-netq-cn,.hp-netq .hp-netq-exits{grid-template-columns:1fr}}
+.hp-netq .hp-netq-card{min-height:56px;padding:8px 12px}.hp-netq .hp-ico{width:28px;height:28px}
+@media(max-width:899px){.hp-netq .hp-netq-pw{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.hp-netq .hp-netq-pw,.hp-netq .hp-netq-exits{grid-template-columns:1fr}}
 .hp-netq .hp-netq-card{height:100%}
 `;
 function attach(root){
  if(!root||root.querySelector('.hp-netq'))return;
  if(!document.getElementById('hp-netq-css')){const style=el('style');style.id='hp-netq-css';style.textContent=CSS+CSS2;document.head.appendChild(style);}
  const box=el('section','hp-netq');box.setAttribute('aria-label','HomeProxy 实时网络质量检测');
- const head=el('div','hp-netq-head'),title=el('h3','','网络质量 · 国内直连 / 海外公共204直连（不扣10W）'),start=el('button','','立即全量测速'),dash=el('a','hp-netq-btn','分组面板 (:9096)');
+ const head=el('div','hp-netq-head'),title=el('h3','','网络质量 · Passwall同款4站真延迟（海外经当前出站·每轮最多扣3次）'),start=el('button','','立即全量测速'),dash=el('a','hp-netq-btn','分组面板 (:9096)');
  start.type='button';dash.target='_blank';dash.rel='noopener noreferrer';
  dash.href='http://'+(window.location.hostname||'10.0.0.1')+':9096/dashboard/#/groups';
  head.append(title,start,dash); /* HP_UI_FIX: no 30s auto-refresh checkbox, manual only */
- const feedback=el('div','hp-netq-feedback','正在读取核心状态与公共204直连路径…');feedback.setAttribute('role','status');
+ const feedback=el('div','hp-netq-feedback','正在读取核心状态与当前出站真测路径…');feedback.setAttribute('role','status');
  const path=el('div','hp-netq-path','正在读取主出站与海外测速路径…'),summary=el('p','hp-netq-summary');
- const exits=el('div','hp-netq-grid hp-netq-exits'),cn=el('div','hp-netq-grid hp-netq-cn'),fg=el('div','hp-netq-grid hp-netq-fg');
+ const exits=el('div','hp-netq-grid hp-netq-exits'),cn=el('div','hp-netq-cn'),fg=el('div','hp-netq-fg'),pw=el('div','hp-netq-pw');pw.append(cn,fg);
  const details=el('details'),detailTitle=el('summary','','检测详情 / 海外测速路径与请求额度口径'),detail=el('pre','hp-netq-detail');
- const note=el('p','hp-netq-note','国内 4 站与国内直连出口强制走大陆 DNS + WAN 直连，不扣额度。海外 6 站恢复公共 generate_204 四地址轮换直连（google/gstatic/youtube/cp.cloudflare，每轮轮换、失败换下一个地址重试一次），不经 MASQUE/WARP 隧道、不经过你的 CF Worker 节点，每轮扣 0 次 10W 请求额度；直连不通就如实显示失败，不回退隧道或当前节点。零边缘脚本模式全局生效：不发起 WebSocket/代理请求，只用公共测速地址 generate_204；延迟按 Passwall 算法只算一次请求往返，握手另列。');
+ const note=el('p','hp-netq-note','Passwall 状态页同款 4 张卡：阿里云（国内直连）+ Google/GitHub/YouTube（海外经当前出站 SOCKS 真测），每张真测自己的实际地址，代表当前出口真通。海外每站只发 1 个 HEAD、不重试，每轮最多扣 3 次 10W 请求额度（当前节点不是 CF Worker 时不扣）。和 Passwall 一样只点测：打开页面不自动测、不定时测，闲置每天扣 0 次；状态每 3 秒只读缓存结果。延迟按 Passwall 算法：HEAD 请求，延迟=首字节时间-握手完成时间，握手另列。');
  details.append(detailTitle,detail,note);
- const fgTitle=el('div','hp-netq-group','海外六站 · 公共204四地址轮换直连（不扣10W）');
- box.append(head,feedback,path,exits,summary,el('div','hp-netq-group','国内四站 · 强制大陆 DNS + WAN 直连'),cn,fgTitle,fg,details);
+ const fgTitle=el('div','hp-netq-group','Passwall同款连通检测 · 阿里云直连 / Google·GitHub·YouTube 经当前出站（每轮最多扣3次10W）');
+ box.append(head,feedback,path,exits,summary,fgTitle,pw,details);
  const stEl=root.querySelector('#status_bar')||root.querySelector('#service_status');const anchor=(stEl&&stEl.closest&&stEl.closest('#hp-mainfront'))||stEl;if(anchor)anchor.after(box);else root.prepend(box); /* HP_LAYOUT_FIX: netq outside status_bar; status merged into mainfront panel, netq after panel */
  let data={},selected='',lastSig='',reading=false,pending=false,lastStart=0,autoTried=false;
  function siteCard(r,isOverseas){
   const c=el('button','hp-netq-card hp-site'+(selected===r.id?' selected':''));c.type='button';c.dataset.site=r.id;c.setAttribute('aria-pressed',String(selected===r.id));
-  const ic=ICON[r.id]||['#657080',String(r.name||'?').slice(0,1)],badge=el('span','hp-ico',ic[1]);badge.style.background=ic[0];
+  const ic=ICON[r.id]||['#657080',String(r.name||'?').slice(0,1)],badge=el('span','hp-ico');if(String(ic[1]).startsWith('<svg'))badge.innerHTML=ic[1];else badge.textContent=ic[1];badge.style.background=ic[0];
   const stale=r.checked&&data.now-r.checked>540,valid=r.ms!=null&&Number.isFinite(Number(r.ms));
   const dots=el('span','hp-dots'),hist=(r.history||[]).slice(-8);
   for(let k=0;k<8;k++){const h=hist[k],d=el('i',!h?'e':h.state!=='pass'?'f':Number(h.ms)<=120?'g':Number(h.ms)<=400?'w':'b');d.title=h?(h.state==='pass'?h.ms+' ms':'失败'):'未取得样本';dots.appendChild(d);}
@@ -13357,8 +13383,8 @@ function attach(root){
  function draw(){
   start.disabled=pending||!!data.running;
   const measure=data.measure||{};
-  start.textContent=(pending||data.running)?'正在全量实测…':'立即全量测速（海外公共204直连·不扣10W）';
-  fgTitle.textContent='海外六站 · 公共 generate_204 四地址轮换直连（不经隧道/Worker，不扣10W）';
+  start.textContent=(pending||data.running)?'正在全量实测…':'立即全量测速（海外经当前出站·每轮最多扣3次）';
+  fgTitle.textContent='Passwall同款连通检测 · 阿里云直连 / Google·GitHub·YouTube 经当前出站（每轮最多扣3次10W）';
   const node=data.node||{};
   /* 面板端口 = 核心 api 服务端口（默认 9096）。node.port 是只听本机的 Clash API（面板端口 +1），局域网打不开，不能当面板地址 */
   const dsh=data.dash||{},dport=dsh.port||9096;dash.href='http://'+(window.location.hostname||'10.0.0.1')+':'+dport+'/dashboard/#/groups';
@@ -13366,21 +13392,21 @@ function attach(root){
   else{dash.textContent='分组面板 (:'+dport+')';dash.title='新标签页打开核心自带的分组面板';}
   const s=JSON.stringify([data.direct,data.proxy,data.exits,node,data.measure,data.summary,data.ready,data.reason,data.running,pending,(data.direct||[]).concat(data.proxy||[],data.exits||[]).map(r=>!!r.checked&&data.now-r.checked>540)]);
   if(s===lastSig)return;lastSig=s;
-  path.textContent=node.ok?'全局默认出站：'+node.tag+(node.server&&node.server!=='动态分组调度'?' · 服务器 '+node.server+(node.port_num?':'+node.port_num:''):'')+' · 协议 '+node.protocol+' · 海外测速：'+(measure.label||'公共204直连（不扣10W）'):'代理核心状态：'+(node.reason||'等待读取');
-  summary.textContent=/未找到|公共隧道/.test(data.summary||data.reason||'')?'旧测速结果已作废，点「立即全量测速」用公共204直连重测（不扣10W）':(data.ready?(data.summary||'点击「立即全量测速」实时并发检测全部站点'):(data.reason||'检测路径尚未就绪'));
-  const direct=data.direct||SITES.slice(0,4).map(t=>({id:t[0],name:t[1],state:'unknown'})),proxy=data.proxy||SITES.slice(4).map(t=>({id:t[0],name:t[1],state:'unknown'}));
+  path.textContent=node.ok?'全局默认出站：'+node.tag+(node.server&&node.server!=='动态分组调度'?' · 服务器 '+node.server+(node.port_num?':'+node.port_num:''):'')+' · 协议 '+node.protocol+' · 海外测速：'+(measure.label||'Passwall同款经当前出站真测（每轮最多扣3次10W）'):'代理核心状态：'+(node.reason||'等待读取');
+  summary.textContent=/未找到|公共隧道/.test(data.summary||data.reason||'')?'旧测速结果已作废，点「立即全量测速」经当前出站重测（每轮最多扣3次10W）':(data.ready?(data.summary||'点击「立即全量测速」实时并发检测全部站点'):(data.reason||'检测路径尚未就绪'));
+  const direct=data.direct||SITES.slice(0,1).map(t=>({id:t[0],name:t[1],state:'unknown'})),proxy=data.proxy||SITES.slice(1).map(t=>({id:t[0],name:t[1],state:'unknown'}));
   cn.replaceChildren(...direct.map(r=>siteCard(r,false)));fg.replaceChildren(...proxy.map(r=>siteCard(r,true)));
-  exits.replaceChildren(...(data.exits||[{id:'exit-direct',name:'国内直连出口',state:'unknown'},{id:'exit-proxy',name:'海外出口（公共直连，不扣10W）',state:'unknown'}]).map(r=>card(r,true)));
-  detail.textContent=direct.concat(proxy,data.exits||[]).map(r=>{if(/未找到|公共隧道/.test((r.group||'')+(r.reason||''))){r=Object.assign({},r,{group:'公共204直连',reason:'旧结果已作废，重新测速'});}return (r.name||r.id)+(r.group?' ['+r.group+']':'')+' · '+(r.checked?new Date(r.checked*1000).toLocaleString():'未测')+' · '+(r.ms==null?'—':r.ms)+' ms · '+(r.reason||'')+'\n'+(r.url||'')+'\n历史：'+(r.history||[]).map(h=>(h.state==='pass'?h.ms+' ms':h.state)+' @ '+new Date(h.checked*1000).toLocaleTimeString()).join(' / ');}).join('\n\n');
+  exits.replaceChildren(...(data.exits||[{id:'exit-direct',name:'国内直连出口',state:'unknown'},{id:'exit-proxy',name:'公共直连出口（回显不经出站，不扣10W）',state:'unknown'}]).map(r=>card(r,true)));
+  detail.textContent=direct.concat(proxy,data.exits||[]).map(r=>{if(/未找到|公共隧道/.test((r.group||'')+(r.reason||''))){r=Object.assign({},r,{group:'Passwall同款经当前出站真测',reason:'旧结果已作废，重新测速'});}return (r.name||r.id)+(r.group?' ['+r.group+']':'')+' · '+(r.checked?new Date(r.checked*1000).toLocaleString():'未测')+' · '+(r.ms==null?'—':r.ms)+' ms · '+(r.reason||'')+'\n'+(r.url||'')+'\n历史：'+(r.history||[]).map(h=>(h.state==='pass'?h.ms+' ms':h.state)+' @ '+new Date(h.checked*1000).toLocaleTimeString()).join(' / ');}).join('\n\n');
  }
  function read(){
   if(reading)return Promise.resolve();reading=true;
-  return fs.exec(SCRIPT,['status']).then(r=>{if(r.code)throw Error('检测脚本退出码 '+r.code+(r.stderr?'：'+String(r.stderr).trim().slice(0,160):''));const next=JSON.parse(r.stdout||'{}');if(!next||next.schema!==1)throw Error('结果格式异常');data=next;if(!data.running)pending=false;draw();if(!autoTried&&data.ready&&!data.running){const rows=(data.proxy||[]).concat(data.direct||[]);if(!rows.length||rows.some(r=>!r.checked||data.now-r.checked>540||r.state==='unknown')){autoTried=true;feedback.textContent='打开页面自动测一次（海外公共204直连，不经隧道/Worker，不扣10W），正在实测…';setTimeout(run,300);}}}).catch((e)=>{const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent=(n==='PermissionError'||/permission|denied|access/i.test(m))?'读取状态失败：当前登录会话没有执行检测脚本的权限（会话是加入检测功能之前登录的）。请在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant 后刷新页面，或退出 LuCI 重新登录。':(n==='NotFoundError'||/not ?found|no such/i.test(m))?'读取状态失败：找不到检测脚本 /etc/homeproxy/scripts/hp-netq.sh，请重新运行一次 homeproxy-ui-layer.sh install。':(/timeout|timed out/i.test(m))?'读取状态超时：路由器忙（核心刚启动或订阅更新中），稍后会自动重试。':'读取状态失败：'+m;}).finally(()=>{reading=false;});
+  return fs.exec(SCRIPT,['status']).then(r=>{if(r.code)throw Error('检测脚本退出码 '+r.code+(r.stderr?'：'+String(r.stderr).trim().slice(0,160):''));const next=JSON.parse(r.stdout||'{}');if(!next||next.schema!==1)throw Error('结果格式异常');data=next;if(!data.running)pending=false;draw();/* Passwall 同款只点测：打开页面不自动测、不定时测，避免无谓扣额度 */}).catch((e)=>{const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent=(n==='PermissionError'||/permission|denied|access/i.test(m))?'读取状态失败：当前登录会话没有执行检测脚本的权限（会话是加入检测功能之前登录的）。请在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant 后刷新页面，或退出 LuCI 重新登录。':(n==='NotFoundError'||/not ?found|no such/i.test(m))?'读取状态失败：找不到检测脚本 /etc/homeproxy/scripts/hp-netq.sh，请重新运行一次 homeproxy-ui-layer.sh install。':(/timeout|timed out/i.test(m))?'读取状态超时：路由器忙（核心刚启动或订阅更新中），稍后会自动重试。':'读取状态失败：'+m;}).finally(()=>{reading=false;});
  }
  function run(){
   if(pending||data.running)return Promise.resolve();
   if(!data.ready){feedback.textContent=data.reason||'HomeProxy 核心尚未就绪，请先启动 HomeProxy。';return Promise.resolve();}
-  pending=true;lastStart=Date.now();draw();feedback.textContent='正在实测国内 4 站（直连）+ 海外 6 站（公共204四地址轮换直连，不经隧道/Worker，不扣10W）+ 两路出口 IP…';
+  pending=true;lastStart=Date.now();draw();feedback.textContent='正在实测阿里云（直连）+ 海外 3 站（经当前出站真测，本轮最多扣3次10W）+ 两路出口 IP…';
   return fs.exec(SCRIPT,['start']).then(r=>{feedback.textContent=(r.stdout||'已启动实时全量测速').trim();return read();}).catch((e)=>{pending=false;draw();const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent='请求测速失败（未改动节点和分流规则）：'+((n==='PermissionError'||/permission|denied|access/i.test(m))?'当前登录会话没有启动检测脚本的权限，请退出 LuCI 重新登录，或在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant':(/timeout|timed out/i.test(m))?'路由器响应超时，稍后再试':(n?n+'：':'')+m);});
  }
  start.addEventListener('click',run);
@@ -13390,25 +13416,37 @@ function attach(root){
 return baseclass.extend({attach:attach});
 __HP_NETQ_NETQ_JS__
   cat > "$WORK/hp-netq-generator.txt" <<'__HP_NETQ_GENERATOR_UC__'
-/* HP_NETQ_PATH_V1: loopback-only domestic measurement inbound, forced before
- * all split rules. HP_NETQ_DIRECT204_V2 (lee 2026-12-14): overseas checks no
- * longer use a MASQUE/WARP tunnel inbound or a cloned tunnel endpoint; they
- * probe the public generate_204 four-address pool direct from the router WAN
- * in hp-netq.uc (no Worker, quota 0, failure shown honestly). Only the
- * domestic direct inbound remains, with china-dns resolution. */
+/* HP_NETQ_PATH_V1: loopback-only measurement inbounds, forced before all
+ * split rules. hp-netq-direct -> direct-out (Aliyun, china-dns).
+ * hp-netq-proxy -> route.final, the current outbound (lee 2026-12-15:
+ * Google/GitHub/YouTube real-site HEAD via current outbound SOCKS, one
+ * request each, at most 3 Worker/KV requests per manual round). */
 if (config.route && config.route.final && config.route.final != 'direct-out') {
  let used={},tags={};
  for (let i in config.inbounds || []) { used[i.listen_port]=true; tags[i.tag]=true; }
+ config.inbounds=config.inbounds || [];
  if (!tags['hp-netq-direct']) {
   let port=5341;
   while (used[port]) port++;
-  config.inbounds=config.inbounds || [];
+  used[port]=true;
   push(config.inbounds,{type:'mixed',tag:'hp-netq-direct',listen:'127.0.0.1',listen_port:port});
   config.route.rules=[{inbound:'hp-netq-direct',action:'route',outbound:'direct-out'},...(config.route.rules || [])];
   if (config.dns) {
    let has_cn=false;
    for (let srv in config.dns.servers || []) if (srv.tag == 'china-dns') has_cn=true;
    config.dns.rules=[{inbound:'hp-netq-direct',action:'route',server:has_cn?'china-dns':'default-dns'},...(config.dns.rules || [])];
+  }
+ }
+ if (!tags['hp-netq-proxy']) {
+  let port=5342;
+  while (used[port]) port++;
+  used[port]=true;
+  push(config.inbounds,{type:'mixed',tag:'hp-netq-proxy',listen:'127.0.0.1',listen_port:port});
+  config.route.rules=[{inbound:'hp-netq-proxy',action:'route',outbound:config.route.final},...(config.route.rules || [])];
+  if (config.dns) {
+   let has_def=false;
+   for (let srv in config.dns.servers || []) if (srv.tag == 'default-dns') has_def=true;
+   if (has_def) config.dns.rules=[{inbound:'hp-netq-proxy',action:'route',server:'default-dns'},...(config.dns.rules || [])];
   }
  }
 }
@@ -13475,7 +13513,7 @@ hp_netq_install() {
   cp "$WORK/hp-netq-acl.json" "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json"
   [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
   hp_session_regrant
-  say 'HomeProxy 网络检测已安装：国内直连 / 海外公共 generate_204 四地址轮换直连（不经隧道/Worker，不扣10W，失败如实显示）/ 两路实测出口 IP。'
+  say 'HomeProxy 网络检测已安装：国内直连 / 海外Passwall同款实际站点经当前出站真测（每轮最多扣3次10W，失败如实显示）/ 两路实测出口 IP。'
   say '请手动保存并应用一次 HomeProxy，旧的公共隧道检测入口/克隆端点随新生成配置消失；未自动重启核心。'
 }
 # HP_NETQ_EMBED_END
@@ -14296,7 +14334,8 @@ __HP_CARDS_SH__
 'require fs';
 /* HP_CARDS_V1 客户端页卡片自定义排版：拖动排序/调宽/隐藏，布局存路由器 */
 const SCRIPT = '/etc/homeproxy/scripts/hp-cards.sh';
-const LSKEY = 'hp-cards-layout-v1';
+const LSKEY = 'hp-cards-layout-v5'; /* HP_REBUILD_V5 */
+const LOCKED_FULL = {}; /* HP_REBUILD_V5: no locked tracks, Vantage pack */
 const COLORS = ['#3a86ff', '#ff4d6d', '#06d6a0', '#f5a524', '#7b2ff7', '#12bfc4', '#ff6b35', '#e0409a'];
 const CSS = `
 #hp-cards-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%;box-sizing:border-box;margin:0 0 10px;padding:8px 10px;border:2px solid #12bfc4;border-radius:18px;background:var(--hp-card,rgba(255,255,255,.82));color:var(--hp-ink,#0b2a4a)}
@@ -14381,6 +14420,31 @@ const CSS = `
 .hp-netq .hp-netq-fg .hp-netq-card,.hp-netq .hp-netq-cn .hp-netq-card{border-radius:999px!important;min-height:54px!important}
 .modal .modal-title,.modal header{background:linear-gradient(90deg,#3a86ff,#12bfc4)!important;color:#06283d!important;border-radius:18px 18px 0 0!important}
 @media(max-width:760px){#view .cbi-value{grid-template-columns:minmax(0,1fr)!important}}
+
+/* HP_REBUILD_V3 cards: full width, no right blank, headline descr unboxed */
+#hp-cardboard{grid-template-columns:repeat(4,minmax(0,1fr))!important;width:100%!important}
+#hp-cardboard .hp-cardwrap[data-locked="1"]{grid-column:span 4!important}
+#hp-headline{display:block!important;width:100%!important;box-sizing:border-box!important}
+#hp-headline h2{display:inline-flex!important;width:auto!important;max-width:100%!important}
+#hp-headline .cbi-map-descr{display:block!important;width:100%!important;max-width:100%!important;flex:none!important;background:transparent!important;border:0!important;border-left:3px solid #12bfc4!important;border-radius:0!important;padding:2px 0 2px 10px!important;margin:6px 0 0!important;font-size:12.5px!important;font-weight:400!important;color:#5b7689!important;white-space:normal!important;overflow:visible!important;overflow-wrap:anywhere!important;box-sizing:border-box!important}
+#hp-headline #status_bar{display:flex!important;flex-wrap:wrap!important;width:100%!important;margin-top:8px!important}
+#view .cbi-value{grid-template-columns:190px minmax(0,1fr)!important}
+#view .cbi-value-field>input[type=text],#view .cbi-value-field>input[type=url],#view .cbi-value-field>select,#view .cbi-value-field>.cbi-dropdown,#view .cbi-value-field>.cbi-dynlist{width:100%!important;max-width:100%!important}
+#view .cbi-dynlist{justify-content:flex-start!important;width:100%!important}
+#view .cbi-dynlist>.item{flex:1 1 320px!important;margin:0!important;padding-right:46px!important;border-radius:18px!important}
+#view .cbi-value-description{background:transparent!important;border:0!important;border-left:3px solid #12bfc4!important;border-radius:0!important;font-size:12.5px!important;font-weight:400!important;color:#5b7689!important;padding:2px 0 2px 10px!important}
+@media(max-width:760px){#view .cbi-value{grid-template-columns:minmax(0,1fr)!important}}
+/* HP_REBUILD_V5 Vantage pack: absolute free placement, auto splice */
+#hp-cardboard{display:block!important;position:relative!important}
+#hp-cardboard .hp-cardwrap{position:absolute!important;transition:left .18s ease,top .18s ease,width .18s ease}
+#hp-cardboard .hp-cardwrap.hp-dragging{transition:none!important;z-index:10000}
+#hp-cardboard .hp-ghost{position:absolute;border:2px dashed #e0409a;border-radius:18px;background:rgba(224,64,154,.08);box-sizing:border-box;pointer-events:none;z-index:1}
+#hp-cardboard.editing .hp-subdrag{cursor:grab!important;outline:2px dashed rgba(18,191,196,.55);outline-offset:2px}
+#hp-cardboard.editing .cbi-value.hp-subdrag{outline:2px dashed rgba(224,64,154,.5);outline-offset:2px;border-radius:18px}
+#hp-cardboard .hp-sub-ph{border:2px dashed #e0409a;border-radius:999px;box-sizing:border-box;flex:none}
+#view .hp-netq-grid,#view .hp-score-rows{display:flex!important;flex-wrap:wrap!important;gap:8px!important}
+#view .hp-netq-card{flex:1 1 180px!important}
+#view .hp-score-row{flex:1 1 320px!important}
 `;
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; if (tag === 'button') n.type = 'button'; return n; }
 function sid(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'card'; }
@@ -14396,7 +14460,7 @@ function attach(root) {
   const btnDone = el('button', 'hp-cards-done', '完成并保存');
   const btnCancel = el('button', null, '取消');
   const btnReset = el('button', null, '复位');
-  const status = el('span', 'hp-cards-status', '点「自定义排版」拖动手柄排序、调宽、隐藏卡片');
+  const status = el('span', 'hp-cards-status', '点「自定义排版」大项小项全可拖自动接合，说明跟随对应项');
   btnDone.style.display = 'none'; btnCancel.style.display = 'none'; btnReset.style.display = 'none';
   toolbar.append(title, btnEdit, btnDone, btnCancel, btnReset, status);
   const board = el('div'); board.id = 'hp-cardboard';
@@ -14424,7 +14488,7 @@ function attach(root) {
     if (hl && hl.nextSibling !== toolbar && toolbar.parentElement === map) { /* board stays in map, headline already first */ }
   } else { root.insertBefore(board, root.firstChild); root.insertBefore(toolbar, board); }
 
-  let state = { order: [], hidden: {}, span: {} };
+  let state = { order: [], hidden: {}, span: {}, col: {} };
   let defaults = [];
   let editing = false, snapshot = null, applying = false, saveWhere = '路由器';
   const wraps = () => Array.prototype.slice.call(board.querySelectorAll(':scope > .hp-cardwrap'));
@@ -14433,10 +14497,11 @@ function attach(root) {
     const o = wraps().map(w => w.dataset.cardId);
     const h = o.filter(id => state.hidden[id]);
     const w = o.filter(id => state.span[id] && state.span[id] !== 4).map(id => id + '=' + state.span[id]);
-    return 'o:' + o.join(',') + ';h:' + h.join(',') + ';w:' + w.join(',');
+    const c = o.filter(id => state.col[id]).map(id => id + '=' + state.col[id]);
+    return 'o:' + o.join(',') + ';h:' + h.join(',') + ';w:' + w.join(',') + ';c:' + c.join(',');
   }
   function parse(s) {
-    const out = { order: [], hidden: {}, span: {} };
+    const out = { order: [], hidden: {}, span: {}, col: {} };
     String(s || '').split(';').forEach(part => {
       const i = part.indexOf(':'); if (i < 0) return;
       const k = part.slice(0, i), v = part.slice(i + 1);
@@ -14444,37 +14509,52 @@ function attach(root) {
       if (k === 'o') out.order = v.split(',').filter(Boolean);
       if (k === 'h') v.split(',').filter(Boolean).forEach(id => { out.hidden[id] = 1; });
       if (k === 'w') v.split(',').forEach(p => { const a = p.split('='); const n = parseInt(a[1], 10); if (a[0] && n >= 1 && n <= 4) out.span[a[0]] = n; });
+      if (k === 'c') v.split(',').forEach(p => { const a = p.split('='); const n = parseInt(a[1], 10); if (a[0] && n >= 0 && n <= 3) out.col[a[0]] = n; });
     });
     return out;
   }
   function refreshBars() {
     wraps().forEach((w, i) => {
       w.style.setProperty('--hpc', COLORS[i % COLORS.length]);
+      w.dataset.locked = '';
       w.dataset.span = String(state.span[w.dataset.cardId] || 4);
       w.classList.toggle('hp-card-hidden', !!state.hidden[w.dataset.cardId]);
       const hb = w.querySelector('.hp-hidebtn');
       if (hb) hb.textContent = state.hidden[w.dataset.cardId] ? '显示' : '隐藏';
       const wb = w.querySelector('.hp-widthval');
-      if (wb) wb.textContent = '宽 ' + (state.span[w.dataset.cardId] || 4) + '/4';
+      if (wb) wb.textContent = '宽 ' + (state.span[w.dataset.cardId] || 4) + '/4 · 列 ' + ((state.col[w.dataset.cardId]||0)+1);
     });
   }
-  function applyLayout() {
-    const list = wraps();
-    const rank = (w) => {
-      const oi = state.order.indexOf(w.dataset.cardId);
-      if (oi >= 0) return oi;
-      /* HP_REBUILD_V2 复核：旧保存排版里没有片头卡时默认排第一，不落到最后；
-         用户保存过含片头的顺序后按保存的走 */
-      if (w.dataset.cardId === 'headline') return -1;
-      const di = defaults.indexOf(w.dataset.cardId);
-      return 1000 + (di >= 0 ? di : 999);
-    };
-    const sorted = list.slice().sort((a, b) => rank(a) - rank(b));
-    if (sorted.some((w, i) => w !== list[i])) {
-      applying = true;
-      sorted.forEach(w => board.appendChild(w));
-      applying = false;
-    }
+  function colsNow(){ const bw=board.clientWidth||root.clientWidth||1200; return bw>1100?4:bw>700?2:1; }
+  function pack(items,cols,gap){ /* Vantage layout.pack: column bottoms, stretch short column */
+    const bottoms=Array(cols).fill(0),last=Array(cols).fill(null),rects={};
+    const stretch=(col,top)=>{ const id=last[col],r=id&&rects[id]; if(!r)return; const g=top-bottoms[col]; if(g<=0)return;
+      for(let j=r.c;j<r.c+r.w;j++) if(last[j]!==id) return; r.h+=g;
+      for(let j=r.c;j<r.c+r.w;j++) if(last[j]===id) bottoms[j]=r.top+r.h+gap; };
+    items.forEach(it=>{ const w=Math.max(1,Math.min(cols,it.w|0)),at=Math.max(0,Math.min(cols-w,it.c|0)); let top=0;
+      for(let i=at;i<at+w;i++) top=Math.max(top,bottoms[i]);
+      for(let i=at;i<at+w;i++) stretch(i,top);
+      rects[it.id]={c:at,w:w,top:top,h:Math.max(0,it.h||0)};
+      for(let i=at;i<at+w;i++){bottoms[i]=top+rects[it.id].h+gap;last[i]=it.id;} });
+    const end=Math.max.apply(null,bottoms.concat([0]));
+    for(let c=0;c<cols;c++) stretch(c,end);
+    return {rects:rects,height:Math.max(0,Math.max.apply(null,bottoms.concat([0]))-gap)};
+  }
+  let lastRects={}, dragId=null;
+  function applyLayout(){
+    const list=wraps(), rank=w=>{const oi=state.order.indexOf(w.dataset.cardId); if(oi>=0)return oi;
+      if(w.dataset.cardId==='headline')return -1; const di=defaults.indexOf(w.dataset.cardId); return 1000+(di>=0?di:999);};
+    const sorted=list.slice().sort((a,b)=>rank(a)-rank(b));
+    if(sorted.some((w,i)=>w!==list[i])){applying=true;sorted.forEach(w=>board.appendChild(w));applying=false;}
+    const cols=colsNow(),gap=12,bw=board.clientWidth||root.clientWidth||1200,step=(bw+gap)/cols;
+    const shown=sorted.filter(w=>editing||!state.hidden[w.dataset.cardId]);
+    shown.forEach(w=>{const id=w.dataset.cardId,span=Math.min(cols,state.span[id]||4);
+      w.style.width=(span*step-gap)+'px'; w.style.display='';});
+    sorted.filter(w=>!shown.includes(w)).forEach(w=>{w.style.display='none';});
+    const items=shown.map(w=>({id:w.dataset.cardId,c:Math.min(cols-Math.min(cols,state.span[w.dataset.cardId]||4),state.col[w.dataset.cardId]||0),w:Math.min(cols,state.span[w.dataset.cardId]||4),h:w.offsetHeight}));
+    const p=pack(items,cols,gap); lastRects=p.rects; board.style.height=p.height+'px';
+    shown.forEach(w=>{const r=p.rects[w.dataset.cardId]; if(!r||w.dataset.cardId===dragId)return;
+      w.style.left=(r.c*step)+'px'; w.style.top=r.top+'px';});
     refreshBars();
   }
   function syncOrder() { state.order = wraps().map(w => w.dataset.cardId); }
@@ -14482,52 +14562,68 @@ function attach(root) {
     const list = wraps(), i = list.indexOf(w), j = i + dir;
     if (j < 0 || j >= list.length) return;
     if (dir < 0) board.insertBefore(w, list[j]); else board.insertBefore(list[j], w);
-    syncOrder(); refreshBars();
+    syncOrder(); applyLayout();
   }
-  function startDrag(ev, w) {
-    if (!editing || ev.button != null && ev.button !== 0) return;
-    ev.preventDefault();
-    const rect = w.getBoundingClientRect();
-    const ph = el('div', 'hp-card-ph');
-    ph.style.height = rect.height + 'px';
-    ph.style.gridColumn = 'span ' + (state.span[w.dataset.cardId] || 4);
-    board.insertBefore(ph, w);
-    const dx = ev.clientX - rect.left, dy = ev.clientY - rect.top;
-    w.classList.add('hp-dragging');
-    w.style.position = 'fixed'; w.style.left = rect.left + 'px'; w.style.top = rect.top + 'px';
-    w.style.width = rect.width + 'px'; w.style.height = rect.height + 'px';
-    w.style.zIndex = '10000'; w.style.pointerEvents = 'none'; w.style.overflow = 'hidden';
-    const onMove = (e) => {
-      w.style.left = (e.clientX - dx) + 'px'; w.style.top = (e.clientY - dy) + 'px';
-      const under = document.elementFromPoint(e.clientX, e.clientY);
-      let target = under && under.closest ? under.closest('#hp-cardboard > .hp-cardwrap') : null;
-      if (!target) { /* HP_REBUILD_V2: drop into blank grid area -> nearest card, dense flow auto-splices */
-        const br = board.getBoundingClientRect();
-        if (e.clientX >= br.left && e.clientX <= br.right && e.clientY >= br.top && e.clientY <= br.bottom) {
-          let best = 1e18;
-          wraps().forEach(c => { if (c === w) return; const r = c.getBoundingClientRect();
-            const d = Math.pow(e.clientX - (r.left + r.width / 2), 2) + Math.pow(e.clientY - (r.top + r.height / 2), 2);
-            if (d < best) { best = d; target = c; } });
-        }
-      }
-      if (target && target !== w) {
-        const r = target.getBoundingClientRect();
-        const after = (e.clientY > r.top + r.height / 2) || (Math.abs(e.clientY - (r.top + r.height / 2)) <= r.height / 2 && e.clientX > r.left + r.width / 2);
-        board.insertBefore(ph, after ? target.nextSibling : target);
-      }
+  function startDrag(ev,w){ /* Vantage dragMove: pointer -> column + target, live repack, ghost */
+    if(!editing||(ev.button!=null&&ev.button!==0))return; ev.preventDefault();
+    const id=w.dataset.cardId,rect=w.getBoundingClientRect(),br0=board.getBoundingClientRect();
+    const gx=ev.clientX-rect.left,gy=ev.clientY-rect.top; dragId=id;
+    const ghost=el('div','hp-ghost'); board.appendChild(ghost);
+    w.classList.add('hp-dragging'); w.style.width=rect.width+'px';
+    const onMove=e=>{ const br=board.getBoundingClientRect(),cols=colsNow(),gap=12,step=(br.width+gap)/cols;
+      const x=e.clientX-br.left-gx,y=e.clientY-br.top-gy;
+      w.style.left=x+'px'; w.style.top=y+'px';
+      const span=Math.min(cols,state.span[id]||4);
+      state.col[id]=Math.max(0,Math.min(cols-span,Math.round(x/step)));
+      const px=e.clientX-br.left,py=e.clientY-br.top; let target=null,after=false;
+      wraps().forEach(c=>{ if(c===w||state.hidden[c.dataset.cardId])return; const r=lastRects[c.dataset.cardId]; if(!r)return;
+        const rx=r.c*step,rw=r.w*step-gap;
+        if(px>=rx&&px<=rx+rw&&py>=r.top&&py<=r.top+r.h){target=c;after=py>r.top+r.h/2;} });
+      if(target){ const list=wraps(),from=list.indexOf(w); board.removeChild(w);
+        const ref=after?target.nextSibling:target; board.insertBefore(w,ref); syncOrder(); }
+      applyLayout(); const r=lastRects[id];
+      if(r){ghost.style.left=(r.c*step)+'px';ghost.style.top=r.top+'px';ghost.style.width=(r.w*step-gap)+'px';ghost.style.height=r.h+'px';}
+      if(e.clientY<64)window.scrollBy(0,-8); else if(e.clientY>window.innerHeight-64)window.scrollBy(0,8);
     };
-    const onUp = () => {
-      document.removeEventListener('pointermove', onMove);
-      document.removeEventListener('pointerup', onUp);
-      document.removeEventListener('pointercancel', onUp);
-      board.insertBefore(w, ph); ph.remove();
-      w.classList.remove('hp-dragging');
-      ['position', 'left', 'top', 'width', 'height', 'zIndex', 'pointerEvents', 'overflow'].forEach(p => { w.style[p] = ''; });
-      syncOrder(); refreshBars();
-    };
-    document.addEventListener('pointermove', onMove);
-    document.addEventListener('pointerup', onUp);
-    document.addEventListener('pointercancel', onUp);
+    const onUp=()=>{ document.removeEventListener('pointermove',onMove);document.removeEventListener('pointerup',onUp);document.removeEventListener('pointercancel',onUp);
+      ghost.remove(); dragId=null; w.classList.remove('hp-dragging'); syncOrder(); applyLayout(); };
+    document.addEventListener('pointermove',onMove);document.addEventListener('pointerup',onUp);document.addEventListener('pointercancel',onUp);
+  }
+
+  function subId(n){ if(n.dataset.hpSubId)return n.dataset.hpSubId;
+    const base=n.dataset.name||n.id||((n.querySelector('.cbi-value-title')||n).textContent||'').trim().slice(0,40);
+    let h=0; for(let i=0;i<base.length;i++)h=(h*31+base.charCodeAt(i))>>>0;
+    n.dataset.hpSubId='s'+h.toString(36); return n.dataset.hpSubId; }
+  function subParentKey(n){ const w=n.closest('.hp-cardwrap'); return (w?w.dataset.cardId:'root')+'/'+(n.parentElement?n.parentElement.className:''); }
+  function saveSub(){ try{ const map=JSON.parse(localStorage.getItem('hp-sub-order-v5')||'{}');
+    root.querySelectorAll('.hp-subdrag').forEach(n=>{ const k=subParentKey(n); map[k]=map[k]||[];
+      const id=subId(n); if(!map[k].includes(id))map[k].push(id); });
+    root.querySelectorAll('.hp-subdrag').forEach(n=>{ const k=subParentKey(n);
+      map[k]=Array.prototype.slice.call(n.parentElement.children).filter(c=>c.classList&&c.classList.contains('hp-subdrag')).map(subId); });
+    localStorage.setItem('hp-sub-order-v5',JSON.stringify(map)); }catch(e){} }
+  function restoreSub(){ try{ const map=JSON.parse(localStorage.getItem('hp-sub-order-v5')||'{}');
+    Object.keys(map).forEach(k=>{ const nodes=Array.prototype.slice.call(root.querySelectorAll('.hp-subdrag')).filter(n=>subParentKey(n)===k);
+      if(nodes.length<2)return; const parent=nodes[0].parentElement;
+      map[k].forEach(id=>{ const n=nodes.find(x=>subId(x)===id); if(n&&n.parentElement===parent)parent.appendChild(n); }); });
+  }catch(e){} }
+  function subDrag(node){ /* small cards/capsules: drag within flex group, placeholder auto-splices */
+    if(node.dataset.hpSub)return; node.dataset.hpSub='1'; node.classList.add('hp-subdrag');
+    node.addEventListener('pointerdown',ev=>{ if(!editing||(ev.button!=null&&ev.button!==0))return;
+      if(ev.target.closest('input,select,textarea,a,.cbi-button-remove'))return;
+      ev.preventDefault(); const r=node.getBoundingClientRect(),ph=el('div','hp-sub-ph');
+      ph.style.width=r.width+'px';ph.style.height=r.height+'px'; node.parentElement.insertBefore(ph,node);
+      const dx=ev.clientX-r.left,dy=ev.clientY-r.top;
+      Object.assign(node.style,{position:'fixed',left:r.left+'px',top:r.top+'px',width:r.width+'px',zIndex:10001,pointerEvents:'none'});
+      const mv=e=>{node.style.left=(e.clientX-dx)+'px';node.style.top=(e.clientY-dy)+'px';
+        const under=document.elementFromPoint(e.clientX,e.clientY);
+        const t=under&&under.closest?under.closest('.hp-subdrag'):null;
+        if(t&&t!==node&&t.parentElement){const tr=t.getBoundingClientRect();
+          const after=e.clientX>tr.left+tr.width/2||e.clientY>tr.top+tr.height/2;
+          t.parentElement.insertBefore(ph,after?t.nextSibling:t);} };
+      const up=()=>{document.removeEventListener('pointermove',mv);document.removeEventListener('pointerup',up);
+        ph.parentElement.insertBefore(node,ph);ph.remove();
+        ['position','left','top','width','zIndex','pointerEvents'].forEach(k=>node.style[k]=''); saveSub(); applyLayout();};
+      document.addEventListener('pointermove',mv);document.addEventListener('pointerup',up); });
   }
   function wrapCard(node, id, name) {
     const w = el('div', 'hp-cardwrap'); w.dataset.cardId = id;
@@ -14543,9 +14639,9 @@ function attach(root) {
     const hide = el('button', 'hp-hidebtn', '隐藏');
     up.addEventListener('click', ev => { ev.preventDefault(); move(w, -1); });
     down.addEventListener('click', ev => { ev.preventDefault(); move(w, 1); });
-    narrower.addEventListener('click', ev => { ev.preventDefault(); state.span[id] = Math.max(1, (state.span[id] || 4) - 1); refreshBars(); });
-    wider.addEventListener('click', ev => { ev.preventDefault(); state.span[id] = Math.min(4, (state.span[id] || 4) + 1); refreshBars(); });
-    hide.addEventListener('click', ev => { ev.preventDefault(); if (state.hidden[id]) delete state.hidden[id]; else state.hidden[id] = 1; refreshBars(); });
+    narrower.addEventListener('click', ev => { ev.preventDefault(); state.span[id] = Math.max(1, (state.span[id] || 4) - 1); applyLayout(); });
+    wider.addEventListener('click', ev => { ev.preventDefault(); state.span[id] = Math.min(4, (state.span[id] || 4) + 1); applyLayout(); });
+    hide.addEventListener('click', ev => { ev.preventDefault(); if (state.hidden[id]) delete state.hidden[id]; else state.hidden[id] = 1; applyLayout(); });
     bar.append(handle, el('span', 'hp-cardname', name), up, down, narrower, widthVal, wider, hide);
     w.appendChild(bar);
     board.appendChild(w);
@@ -14666,7 +14762,7 @@ function attach(root) {
       secN++;
       let nm = name;
       if (!nm) { const t = sec.querySelector('.cbi-tabmenu > li > a, .cbi-value-title'); nm = t ? (t.textContent || '').trim().slice(0, 24) : ''; }
-      add(sec, 'sec-' + sid(sec.id || nm || ('s' + secN)), nm || ('设置分区 ' + secN), 10 + secN);
+      const sidv='sec-' + sid(sec.id || nm || ('s' + secN)); add(sec, sidv, nm || ('设置分区 ' + secN), 10 + secN); if(!state.span[sidv])state.span[sidv]=2; if(state.col[sidv]==null)state.col[sidv]=(secN%2)*2;
     });
     found.sort((a, b) => a.rank - b.rank);
     let changed = false;
@@ -14680,7 +14776,9 @@ function attach(root) {
       if (defaults.indexOf(id) < 0) defaults.push(id);
       changed = true;
     });
-    if (changed) {
+    /* HP_REBUILD_V5 subdivide: tab panels + OpenVPN as own cards; capsules sub-drag */
+    root.querySelectorAll('.cbi-value, .cbi-tabmenu > li, .cbi-dynlist > .item, .hp-netq-card, .hp-score-row, .hp-main-card, .cbi-section > h3, .cbi-section-node, .hp-ovpn-card').forEach(subDrag); restoreSub();
+    if (true) { /* HP_REBUILD_V5 always repack */
       const rankOf = (id) => id === 'headline' ? -1 : id === 'mainfront' ? 0 : id === 'netq' ? 1 : id === 'score' ? 2 : 10 + defaults.indexOf(id);
       defaults.sort((a, b) => rankOf(a) - rankOf(b));
       applyLayout();
@@ -14707,7 +14805,7 @@ function attach(root) {
   });
   btnReset.addEventListener('click', ev => {
     ev.preventDefault();
-    state = { order: defaults.slice(), hidden: {}, span: {} };
+    state = { order: defaults.slice(), hidden: {}, span: {}, col: {} };
     snapshot = clone(state); applyLayout();
     try { localStorage.removeItem(LSKEY); } catch (e) {}
     fs.exec(SCRIPT, ['reset']).then(() => { saveWhere = '路由器'; status.textContent = '已复位为默认排版（布局存路由器）'; })
@@ -14757,6 +14855,7 @@ function attach(root) {
     }).observe(root, { childList: true, subtree: true });
   }
   [400, 1200, 3000].forEach(t => setTimeout(collectSoon, t));
+  window.addEventListener('resize', () => { if (!editing) applyLayout(); }); /* HP_REBUILD_V5 */
 }
 return baseclass.extend({ attach: attach });
 __HP_CARDS_JS__
