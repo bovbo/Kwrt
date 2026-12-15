@@ -1,6 +1,6 @@
 #!/bin/sh
 # 临时试用另一个 hiddify-core（不刷机、不改只读分区，重启路由器自动还原）
-#   试用：sh /tmp/hp-core-try.sh /tmp/hiddify-core_5.9.15-r1_arm_cortex-a7_neon-vfpv4_slim.ipk
+#   试用：sh /tmp/hp-core-try.sh /tmp/hiddify-core_6.0.0-r1_arm_cortex-a7_neon-vfpv4_slim.ipk
 #   或者电脑上先用 7-Zip 取出 usr/bin/hiddify-core，直接传到 /root/hiddify-core.try，再：sh /tmp/hp-core-try.sh /root/hiddify-core.try
 #   还原：sh /tmp/hp-core-try.sh undo
 #   状态：sh /tmp/hp-core-try.sh status
