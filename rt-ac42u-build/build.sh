@@ -58,7 +58,7 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 
 # 源码固定到提交，保证可复现（升级时改这里）
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
-: "${HP_REF:=1a3a9379c64478f7cb92ecfc53c58d24cf95196a}"        # 2026-11-29，hiddify-core 5.9.15
+: "${HP_REF:=00a6d960f447360d95cb04776e6114202b0bd2dd}"        # 2026-12-15，hiddify-core 5.9.15
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
 : "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
 : "${HIDDIFY_VERSION:=5.9.15}"
