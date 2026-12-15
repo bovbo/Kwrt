@@ -1,0 +1,12 @@
+diff --git a/hiddify-sing-box/replace/tailscale/wgengine/magicsock/magicsock.go b/hiddify-sing-box/replace/tailscale/wgengine/magicsock/magicsock.go
+--- a/hiddify-sing-box/replace/tailscale/wgengine/magicsock/magicsock.go
++++ b/hiddify-sing-box/replace/tailscale/wgengine/magicsock/magicsock.go
+@@ -1953,7 +1953,7 @@ func looksLikeInitiationMsg(b []byte) bool {
+ // message, otherwise it returns false.
+ func looksLikeInitiationMsg(b []byte) bool {
+ 	return (len(b) == device.MessageInitiationSize || len(b) == device.MessageHybridInitiationSize) &&
+-		b[0] == device.MessageInitiationType
++		b[0] == byte(device.MessageInitiationType) //H: 6.0.0 wireguard-go made it uint32 var; first byte is its low byte
+ }
+ 
+ // receiveIP is the shared bits of ReceiveIPv4 and ReceiveIPv6.
