@@ -23,12 +23,12 @@ diff --git a/hiddify-sing-box/protocol/group/urltest.go b/hiddify-sing-box/proto
 +	s.group.updateAccess.Lock()                                                                   //H
 +	defer s.group.updateAccess.Unlock()                                                           //H
 +	var updated bool                                                                              //H
-+	if common.Contains(detour.Network(), N.NetworkTCP) && s.group.selectedOutboundTCP != detour { //H
-+		s.group.selectedOutboundTCP = detour //H
++	if common.Contains(detour.Network(), N.NetworkTCP) && s.group.selectedOutboundTCP.Load() != detour { //H
++		s.group.selectedOutboundTCP.Store(detour) //H
 +		updated = true                       //H
 +	} //H
-+	if common.Contains(detour.Network(), N.NetworkUDP) && s.group.selectedOutboundUDP != detour { //H
-+		s.group.selectedOutboundUDP = detour //H
++	if common.Contains(detour.Network(), N.NetworkUDP) && s.group.selectedOutboundUDP.Load() != detour { //H
++		s.group.selectedOutboundUDP.Store(detour) //H
 +		updated = true                       //H
 +	} //H
 +	if !updated { //H
