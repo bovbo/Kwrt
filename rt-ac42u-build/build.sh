@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # RT-AC42U 一体化固件：Kwrt 25.12 出厂软件包
-#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core v5.9.15 全功能 / 精简两个 IPK，默认不内置）
+#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core v6.0.0+lee补丁 全功能 / 精简两个 IPK，默认不内置）
 #                     + 我的自定义（HomeProxy 一体化界面层、IPv6 中继、无线、root 密码、永久在线）
 # 设备：ASUS RT-AC42U / RT-ACRH17 / RT-AC2200（ipq40xx/generic，ARMv7 Cortex-A7）
 #
@@ -58,10 +58,10 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 
 # 源码固定到提交，保证可复现（升级时改这里）
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
-: "${HP_REF:=00a6d960f447360d95cb04776e6114202b0bd2dd}"        # 2026-12-15，hiddify-core 5.9.15
+: "${HP_REF:=bca5d944af21f5f54bec0c113d94381de74f2b8d}"        # 上游降级 5.9.15 前一提交，hiddify-core 6.0.0（lee 明确不跟降级，6.0.0 有 lee 增强补丁）
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
 : "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
-: "${HIDDIFY_VERSION:=5.9.15}"
+: "${HIDDIFY_VERSION:=6.0.0}"
 : "${GO_BOOTSTRAP_VERSION:=go1.26.11}"                            # 只用于编译 host 端 golang 1.27
 
 # hiddify-core 功能标签：full = XiaoHaiSly Makefile 保留 OpenVPN + MASQUE（仅去掉 naive）；slim = 下面这组（MASQUE/OpenVPN/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API），
@@ -252,7 +252,7 @@ setup_sdk() {
   # 我们自己的 hiddify-core 源码补丁（custom/hiddify-patches/*.patch，路径相对 hiddify-core 源码根目录，-p1）。
   # 放进 OpenWrt 包的 patches/，每次 compile 前的 prepare 自动打；上游升级后对不上会直接编译失败（下面还会逐个校验）。
   #   hiddify-openvpn-deadline.patch：hiddify-sing-box/protocol/openvpn/client.go —— OpenVPN 端点经 VLESS/WS 前置时
-  #   前置连接 SetReadDeadline 返回 invalid argument，sing-openvpn 握手/保活全靠读超时 → 连上就断（上游 v5.9.15 / v5 分支均未修）。
+  #   前置连接 SetReadDeadline 返回 invalid argument，sing-openvpn 握手/保活全靠读超时 → 连上就断（上游 v6.0.0 未修，lee 补丁）。
   if ls "$CUSTOM_DIR"/hiddify-patches/*.patch >/dev/null 2>&1; then
     mkdir -p package/hiddify-core/patches
     cp "$CUSTOM_DIR"/hiddify-patches/*.patch package/hiddify-core/patches/
