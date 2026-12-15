@@ -12112,6 +12112,12 @@ __HP_CORE_VERSION_CACHED__
     cat "$WORK/luci.homeproxy.noquota" > "$WORK/luci.homeproxy"
     rm -f "$WORK/luci.homeproxy.noquota"
     say 'RPC：当前节点即时 HTTP 测速已停用（不扣 Worker），延迟看零边缘脚本评分'
+  elif ! grep -Fq 'HP_NO_QUOTA_PROBE' "$WORK/luci.homeproxy"; then
+    # 上游已无 /delay 即时探针：打标记证明已核查，固件校验认这个标记
+    awk 'NR==1 { print; print "/* HP_NO_QUOTA_PROBE: upstream has no /delay HTTP probe; delay from zero-edge score only */"; next } { print }' "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.noquota" || fail 'RPC 无额度标记失败'
+    cat "$WORK/luci.homeproxy.noquota" > "$WORK/luci.homeproxy"
+    rm -f "$WORK/luci.homeproxy.noquota"
+    say 'RPC：上游已无即时 HTTP 测速探针（不扣 Worker），延迟看零边缘脚本评分'
   fi
   if command -v ucode >/dev/null 2>&1 && ! ucode -c -o "$WORK/luci.homeproxy.dp.ucb" "$WORK/luci.homeproxy" >"$WORK/rpc-dp.log" 2>&1; then
     cat "$WORK/rpc-dp.log" >&2; fail 'luci.homeproxy 语法检查失败，未改动'
@@ -12173,7 +12179,7 @@ __HP_CORE_VERSION_CACHED__
   cp "$WORK/hp_chain_sub.uc" "$HP_SCRIPT/hp_chain_sub.uc"
   chmod 0755 "$HP_SCRIPT/hp_chain_sub.uc"
   # 本地双跳订阅的设置节（只建空节，不覆盖已有前置订阅）
-  if ! uci -q get homeproxy.hp_chain >/dev/null 2>&1; then
+  if command -v uci >/dev/null 2>&1 && ! uci -q get homeproxy.hp_chain >/dev/null 2>&1; then
     uci -q set homeproxy.hp_chain=hp_chain && uci -q commit homeproxy || true
   fi
   hp_default_rules_install
