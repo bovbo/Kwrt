@@ -94,7 +94,7 @@ PKGS_EXTRA=(
   luci-theme-vantage luci-app-vantage luci-app-vantage-traffic
   # XiaoHaiSly HomeProxy 及运行依赖（hiddify-core 的运行依赖也都在这里，刷机后离线 opkg install 核心 IPK 不用联网）
   luci-app-homeproxy luci-i18n-homeproxy-zh-cn
-  firewall4 kmod-nft-nat6 kmod-nft-tproxy kmod-nft-queue kmod-inet-diag ca-bundle flock ucode-mod-digest unzip
+  firewall4 kmod-nft-nat kmod-nft-nat6 kmod-nft-tproxy kmod-nft-queue kmod-inet-diag ca-bundle flock ucode-mod-digest unzip
   # 自定义界面层要用：Kwrt 的 busybox 没有 base64（解内嵌主题）和 timeout（Clash API 3 秒超时）
   coreutils-base64 coreutils-timeout
   # CF 优选 IP 插件依赖（tar / gzip 用 busybox 自带的）
@@ -573,6 +573,18 @@ stage_sdk() {
   else
     warn "没有生成 luci-i18n-homeproxy-zh-cn（界面会是英文）"
   fi
+  # kmod-nft-nat6: upstream merged IPv4/IPv6 nft NAT into kmod-nft-nat (kernel >=5.1)
+  # and removed the empty kmod-nft-nat6 package in 2022, but Kwrt's firewall4 still
+  # Depends on it, so it is absent from the Kwrt ImageBuilder feed (Unknown package)
+  # and offline core IPK install fails. There is no .ko to compile: the NAT6 code
+  # already lives in kmod-nft-nat. Build the empty compatibility IPK in the SDK
+  # stage (same pack_ipk path as the other IPKs), depending on kmod-nft-nat so the
+  # real functionality is pulled in, and let the IB stage install it into firmware.
+  local nat6_root="$WORKDIR/kmod-nft-nat6-root"
+  rm -rf "$nat6_root"; mkdir -p "$nat6_root"
+  pack_ipk "$nat6_root" "$IPK_DIR/kmod-nft-nat6_${EXPECTED_KERNEL}-r1_${ARCH_PKG}.ipk" \
+    kmod-nft-nat6 "${EXPECTED_KERNEL}-r1" "$ARCH_PKG" "kmod-nft-nat" "" \
+    "Netfilter IPv6 NAT compatibility package (functionality merged into kmod-nft-nat)" 0
   ( cd "$IPK_DIR" && sha256sum ./*.ipk > SHA256SUMS && cat SHA256SUMS )
 }
 
@@ -731,7 +743,10 @@ stage_ib() {
   for b in $HIDDIFY_BUILDS; do
     ls "$IPK_DIR"/hiddify-core_*_"$b".ipk >/dev/null 2>&1 || die "out/ipk 里没有 hiddify-core_*_$b.ipk，先运行 STAGES=sdk"
   done
-  rm -f packages/hiddify-core_*.ipk
+  ls "$IPK_DIR"/kmod-nft-nat6_*.ipk >/dev/null 2>&1 \
+    || die "out/ipk 里没有 kmod-nft-nat6 IPK，先运行 STAGES=sdk"
+  rm -f packages/hiddify-core_*.ipk packages/kmod-nft-nat6_*.ipk
+  cp "$IPK_DIR"/kmod-nft-nat6_*.ipk packages/
   cp "$IPK_DIR"/luci-app-homeproxy_*.ipk packages/
   cp "$IPK_DIR"/luci-i18n-homeproxy-zh-cn_*.ipk packages/ 2>/dev/null || true
   # 两个核心 IPK 包名、版本相同，只放要内置的那一个进 IB，免得 opkg 随便挑
@@ -797,7 +812,8 @@ stage_verify() {
   grep -q '^sing-box - ' "$manifest" && { echo "装进了 sing-box（Kwrt 源里的 homeproxy 版本），不是 XiaoHaiSly 版"; fail=1; }
   if [ "$HIDDIFY_EMBED" = none ] && grep -q '^hiddify-core - ' "$manifest"; then echo "HIDDIFY_EMBED=none 但固件里装进了 hiddify-core"; fail=1; fi
   grep -q '^kmod-nft-nat6 - ' "$manifest" || { echo "manifest 缺少 kmod-nft-nat6（firewall4 依赖，core IPK 离线安装会失败）"; fail=1; }
-  grep -E '^(luci-app-homeproxy|hiddify-core|kernel|luci-theme-vantage|kmod-nft-nat6|firewall4) - ' "$manifest"
+  grep -q '^kmod-nft-nat - ' "$manifest" || { echo "manifest 缺少 kmod-nft-nat（nft NAT6 实际功能所在包）"; fail=1; }
+  grep -E '^(luci-app-homeproxy|hiddify-core|kernel|luci-theme-vantage|kmod-nft-nat|kmod-nft-nat6|firewall4) - ' "$manifest"
 
   # 解开 squashfs，逐项确认自定义真的在固件里
   log "检查固件内容"
