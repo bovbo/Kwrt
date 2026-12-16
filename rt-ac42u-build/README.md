@@ -32,6 +32,13 @@ rt-ac42u-build/
         └── wireless                 # ASUS_10_5G / ASUS_10_2G，sae-mixed
 ```
 
+## 当前构建验证状态（2026-12-17）
+
+- Run #66 的 SDK / HomeProxy / Hiddify Core 6.1.0 编译和 ImageBuilder 固件生成已完成；失败发生在 QEMU 验证步骤的旧版本号检查（工作流仍要求 6.0.0），不是核心编译失败。
+- 已修复：验证脚本从 `build.sh` 读取预期版本，并与核心实际输出比较；ARM smoke test 的成功提示也不再写死旧版本。
+- 新的完整 Actions 运行尚未完成；在 QEMU smoke test、防火墙依赖检查和产物核验全部通过前，不得标记固件可刷。
+- ImageBuilder 日志另有 `luci-i18n-base-zh-cn` 缺包警告。HomeProxy 的简体中文翻译包和 Dashboard `zh-Hans` 显示层已打包；全局 LuCI 基础页面的中文翻译尚未由本轮产物证明，需单独确认。
+
 ## 流程
 ```
 阶段 1：OpenWrt 25.12.6 SDK
@@ -62,7 +69,7 @@ rt-ac42u-build/
 | 默认密码 root | 首次开机 `passwd root`（Kwrt 自己的默认设置也是 root） |
 | 永久在线 | `luci.sauth.sessiontime=2147483`（rpcd 计时器上限约 24.8 天，每次打开 LuCI 都会重新计时）；Kwrt 的 LuCI 本身就发持久 Cookie；`/etc/init.d/ac42u-rpcd-sessions` 让 rpcd 把会话存到闪存上的 `/etc/rpcd/sessions`。重启、rpcd 重载、保留配置升级之后都不用重新登录。不需要改 rpcd 源码。 |
 | 默认主题 Vantage | 每次开机确认 `luci.main.mediaurlbase=/luci-static/vantage` |
-| HomeProxy 界面按理想图例 | 内嵌主题 v25：冰川蓝 = 淡蓝磨砂卡片 + 深色字（默认），极光青 = 深祖母绿 + 青色光晕，页面右侧开关一键切换（浏览器记住选择）。状态胶囊只包住“HomeProxy (hiddify-core v6.1.0) 运行中”，当前节点在下一行；分区标签是分段胶囊组；订阅组卡片是厚玻璃块（选中发蓝光）；全部加入 = 青色、全部移除 = 玻璃、清空已选 = 鲑红。顺带修了版本号显示成 `vv6.0.0` 的问题（官方二进制自己带 v），描述翻成中文。 |
+| HomeProxy 界面按理想图例 | 内嵌主题 v25：冰川蓝 = 淡蓝磨砂卡片 + 深色字（默认），极光青 = 深祖母绿 + 青色光晕，页面右侧开关一键切换（浏览器记住选择）。状态胶囊只包住“HomeProxy (hiddify-core v6.1.0) 运行中”，当前节点在下一行；分区标签是分段胶囊组；订阅组卡片是厚玻璃块（选中发蓝光）；全部加入 = 青色、全部移除 = 玻璃、清空已选 = 鲑红。顺带修了版本号显示成 `vv6.1.0` 的问题（官方二进制自己带 v），描述翻成中文。 |
 | CF 优选 IP 插件 | 构建时从 `custom/cfip-install-v11.18.77.sh` 解出内嵌的插件包放进固件（和在路由器上执行安装脚本得到的文件一样）；`/etc/config/cfip` 来自 `config.default`；`/usr/bin/mcis` 来自 `custom/mcis-armv7.gz`；服务开机自启（定时守护 + 20 秒后补 HomeProxy 放行规则，防火墙重载时 hotplug 自动补回）；首次开机脚本 `zzzz-cfip` 预填 6 个外部优选源（和安装脚本一样，只做一次）。依赖 ucode / ucode-mod-fs / curl / ca-bundle / coreutils-base64 都在固件里。 |
 
 “首次开机”的意思：第一次刷这个固件时写入（标记 `system.@system[0].ac42u_custom=1`）。之后保留配置升级，**不会**再覆盖你在 LuCI 里改过的网络、无线和密码。
@@ -79,13 +86,13 @@ reboot
 2. 把 `rt-ac42u-kwrt-homeproxy.yml` 放到 `.github/workflows/`。
 3. 推送**不会**自动构建（已关闭 push 触发）；需要编译时手动：Actions → “RT-AC42U Kwrt + HomeProxy（Hiddify 6 核心独立安装）” → Run workflow（需要发布就勾选 `publish_release`；GitHub 规定手动按钮只有默认分支里也有这个 yml 时才会出现）。
 
-工作流只有这一种配置：XiaoHaiSly 的 hiddify-core（full 标签）+ 原版 Dashboard + 全部自定义。GitHub 的 ubuntu-24.04 机器有 16 GB 内存，full 标签编译大约 40–60 分钟。
+当前工作流配置：`HIDDIFY_BUILDS=slim`、`HIDDIFY_EMBED=none`、`HP_DASHBOARD=full`，即编译 slim 版独立核心 IPK，固件不内置核心，Dashboard 使用原生简体中文词典和中文显示层。不要把该配置误读为 full 核心或原版英文 Dashboard。
 
 ### 本地
 ```bash
 sudo apt-get install -y build-essential clang flex bison g++ gawk gettext git \
   libncurses-dev libssl-dev python3 python3-setuptools rsync swig unzip zlib1g-dev \
-  file wget curl zstd xz-utils jq binutils perl busybox-static squashfs-tools
+  file wget curl zstd xz-utils jq binutils perl busybox-static squashfs-tools qemu-user-static
 ./build.sh                # 全部阶段
 STAGES=ib ./build.sh      # 只改了 custom/router-defaults 时，重新合成固件即可
 ```
