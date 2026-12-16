@@ -1,6 +1,14 @@
 #!/bin/sh
 # Unified HomeProxy UI + maintenance repair + URLTest pool + subscription manager integration.
+# Default action: ui-fix (UI modules + persistent script + Google-check RPC V30落盘).
+# Explicit install is the original full integration and may change configuration.
 # Based on XiaoHaiSly/luci-app-homeproxy main; UI, generated-config, RPC API and subscription extensions.
+# Added on top: movable/adaptive cards (hp-cards), zero-edge public generate_204 + real-SNI
+# TLS/trace scoring (hp-score), no-quota live-delay removal, AI-domain rules via the
+# AI service group / foreign-video rule (HP_AI_DOMAINS_V3, no clone group) and customsite.json direct rules (HP_CUSTOMSITE_V1,
+# custom/customsite.json -> /etc/homeproxy/resources/customsite.txt at build time).
+# 2026-12-15 merge: corrected local rebuild layer (HP_REBUILD_V2, sha256 781abfc8)
+# + arena branch customsite (branch-only feature preserved).
 set -eu
 
 BASE='/etc/homeproxy/custom-layer'
@@ -17,11 +25,25 @@ UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
 HP_INITD='/etc/init.d/homeproxy'
 HP_CRONTAB='/etc/crontabs/root'
+HP_LAYER_VERSION='lee-20261216.12'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
 say() { printf '[homeproxy-ui] %s\n' "$*"; }
 fail() { say "错误：$*" >&2; rm -rf "$WORK"; exit 1; }
+# 生效版本号：全部组件标记齐全才算装好；缺任何一处就是半装，报错不报成功。
+hp_verify_installed() {
+  _hp_missing=''
+  grep -Fq "HP_LAYER_VERSION='$HP_LAYER_VERSION'" "$CUSTOM/homeproxy-theme.js" 2>/dev/null || _hp_missing="$_hp_missing 界面主题"
+  grep -Fq 'HP_GOOGLE_CORE_V30' "$RPC" 2>/dev/null || _hp_missing="$_hp_missing 谷歌检查RPC"
+  grep -Fq 'HP_AI_DOMAINS_V3' "$HP_SCRIPT/generate_client.uc" 2>/dev/null || _hp_missing="$_hp_missing 分流生成器"
+  grep -Fq 'ai-video-out' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && _hp_missing="$_hp_missing 克隆组残留"
+  grep -Fq 'HP_MAIN_MANUAL' "$HP_SCRIPT/generate_client.uc" 2>/dev/null || _hp_missing="$_hp_missing 主节点自动/手动开关"
+  grep -Fq 'hpCards.attach(node)' "$VIEW/client.js" 2>/dev/null || _hp_missing="$_hp_missing 客户端卡片"
+  cmp -s "$0" "$PERSIST" 2>/dev/null || _hp_missing="$_hp_missing 持久化脚本"
+  [ -z "$_hp_missing" ] || fail "半装未生效：缺$_hp_missing。版本号 $HP_LAYER_VERSION 不算生效，请重装本文件后看页面版本号。"
+  say "已生效版本号：$HP_LAYER_VERSION（界面/谷歌检查/分流/卡片/持久化全部落盘）"
+}
 
 write_payloads() {
   cat > "$WORK/homeproxy-fastdeps.js" <<'__HP_PAYLOAD_HOMEPROXY_FASTDEPS_JS__'
@@ -32,9 +54,6 @@ write_payloads() {
 'require ui';
 'require rpc';
 'require request';
-
-/* HomeProxy 加速补丁：LuCI 表单联动检查时，每个选项都会 querySelectorAll 整个页面，
- * 节点多时是 O(节点×选项×DOM) 的卡死。这里在一次 checkDepends 期间建立索引，查表代替搜索。 */
 const M = form.Map.prototype;
 if (!M.__hpFastDeps) {
 	M.__hpFastDeps = true;
@@ -66,13 +85,10 @@ if (!M.__hpFastDeps) {
 	};
 }
 
-/* HP_FASTDEPS_V2：上面的索引只省掉了 DOM 搜索；剩下的大头是 cbid() 里的 String.format 和 lookupOption()。
- * 2000 节点实测加载期最长卡顿 2.8s → 见 README。 */
 if (!M.__hpFastDepsV2) {
-	M.__hpFastDepsV2 = true;
-	/* lookupOption：同一次联动检查里，DOM 不变，结果可以按 (名字, section, config) 复用。 */
-	const origLookup = M.lookupOption;
-	M.lookupOption = function(name, section_id, config_name) {
+M.__hpFastDepsV2 = true;
+const origLookup = M.lookupOption;
+M.lookupOption = function(name, section_id, config_name) {
 		const idx = this.__hpIdx;
 		if (!idx || typeof name != 'string') return origLookup.call(this, name, section_id, config_name);
 		/* 与原版相同的结果，只是不用 String.format，并直接查索引 */
@@ -86,9 +102,8 @@ if (!M.__hpFastDepsV2) {
 		lk.set(id, r);
 		return r;
 	};
-	/* cbid()：结果只取决于 config / section_id / option，按实例缓存。 */
-	const AV = form.AbstractValue && form.AbstractValue.prototype;
-	if (AV && typeof AV.cbid == 'function') {
+const AV = form.AbstractValue && form.AbstractValue.prototype;
+if (AV && typeof AV.cbid == 'function') {
 		const origCbid = AV.cbid;
 		AV.cbid = function(section_id) {
 			if (section_id == null || section_id === '') return origCbid.call(this, section_id);
@@ -100,9 +115,8 @@ if (!M.__hpFastDepsV2) {
 			return v;
 		};
 	}
-	/* 表格操作列宽：原版给每一行的单元格写内联宽度（2000 行 = 2000 次样式失效）；改为表格上一个 CSS 变量。 */
-	const TS = form.TableSection && form.TableSection.prototype;
-	if (TS && typeof TS.stabilizeActionColumnWidth == 'function') {
+const TS = form.TableSection && form.TableSection.prototype;
+if (TS && typeof TS.stabilizeActionColumnWidth == 'function') {
 		TS.stabilizeActionColumnWidth = function(tableEl) {
 			if (!tableEl || !tableEl.querySelector) return;
 			const divs = tableEl.querySelectorAll('td.cbi-section-actions > div');
@@ -120,8 +134,7 @@ if (!M.__hpFastDepsV2) {
 			}
 		};
 	}
-	/* 超长订阅地址 / 密钥（几百字符没有空格）不再把整页横向撑宽：单行省略，悬停看全文。 */
-	if (!document.getElementById('hp-fastdeps-css')) {
+if (!document.getElementById('hp-fastdeps-css')) {
 		const st = document.createElement('style');
 		st.id = 'hp-fastdeps-css';
 		st.textContent = [
@@ -136,142 +149,7 @@ if (!M.__hpFastDepsV2) {
 		].join('\n');
 		(document.head || document.documentElement).appendChild(st);
 	}
-	/* HP_NEON3D：与 HP_RAINBOW 互补（3D 文字 / 标题 / 输入框彩线 / 极光青可读性 / 超长地址根因）；点击展开交给 HP_DYNLIST_WRAP */
-	if (!document.getElementById('hp-neon3d-css')) {
-		const stN = document.createElement('style');
-		stN.id = 'hp-neon3d-css';
-		stN.textContent = `/* HP_NEON3D（与 HP_RAINBOW 互补）：HP_RAINBOW 负责双色线框；这里补 3D 立体文字、标题、输入框/列表彩线、极光青可读性、超长地址根因 */
-html body #maincontent #view { --n1:#1fc48a; --n2:#3b9cff; --n3:#a26bff; --n4:#ff5f86; --n5:#f5a524; --n6:#12bfc4; --n7:#ff7a45; --n8:#6f7dff; }
-html body #maincontent #view .cbi-value:nth-child(8n+1) { --hc: var(--n2); }
-html body #maincontent #view .cbi-value:nth-child(8n+2) { --hc: var(--n3); }
-html body #maincontent #view .cbi-value:nth-child(8n+3) { --hc: var(--n1); }
-html body #maincontent #view .cbi-value:nth-child(8n+4) { --hc: var(--n5); }
-html body #maincontent #view .cbi-value:nth-child(8n+5) { --hc: var(--n4); }
-html body #maincontent #view .cbi-value:nth-child(8n+6) { --hc: var(--n6); }
-html body #maincontent #view .cbi-value:nth-child(8n+7) { --hc: var(--n7); }
-html body #maincontent #view .cbi-value:nth-child(8n+8) { --hc: var(--n8); }
-
-/* 页面标题 / 分区标题：单线贴边胶囊（HP_ONELINE） */
-html body #maincontent #view > .cbi-map > h2,
-html body #maincontent #view .cbi-section > h3,
-html body #maincontent #view .cbi-section > legend {
-  display: inline-block !important; padding: 4px 18px !important; border-radius: 16px !important; margin: 0 0 12px !important;
-  background: linear-gradient(180deg, rgba(255,255,255,.95), rgba(228,240,252,.78)) !important;
-  border: 2px solid var(--hpa) !important; min-height: 0 !important; height: auto !important; line-height: 1.35 !important;
-  box-shadow: 0 6px 14px -9px rgba(0,0,0,.45) !important;
-}
-html body #maincontent #view > .cbi-map > h2 { --hpa: #3a86ff; --hpb: #06d6a0; }
-html body #maincontent #view .cbi-section > h3, html body #maincontent #view .cbi-section > legend { --hpa: #7b2ff7; --hpb: #4cc9f0; }
-
-/* 输入框 / 下拉框 / 列表项：所在行的颜色单线包边（不加大面积光晕，节点多时也不卡） */
-html body #maincontent #view .cbi-value-field select,
-html body #maincontent #view .cbi-value-field input[type=text],
-html body #maincontent #view .cbi-value-field input[type=password],
-html body #maincontent #view .cbi-value-field input[type=number],
-html body #maincontent #view .cbi-value-field textarea,
-html body #maincontent #view .cbi-value-field .cbi-dropdown:not(.cbi-button) {
-  border: 2px solid color-mix(in srgb, var(--hc, #3b9cff) 75%, #fff) !important;
-  box-shadow: inset 0 2px 4px rgba(25,95,190,.14) !important;
-}
-html body #maincontent #view .cbi-dynlist > .item {
-  border: 2px solid color-mix(in srgb, var(--hc, #3b9cff) 70%, #fff) !important;
-  box-shadow: inset 0 2px 1px rgba(255,255,255,.9), 0 4px 10px -6px rgba(10,50,110,.4) !important;
-}
-html body #maincontent #view .cbi-dynlist > .item:nth-child(4n+2) { border-color: color-mix(in srgb, var(--n3) 70%, #fff) !important; }
-html body #maincontent #view .cbi-dynlist > .item:nth-child(4n+3) { border-color: color-mix(in srgb, var(--n1) 70%, #fff) !important; }
-html body #maincontent #view .cbi-dynlist > .item:nth-child(4n+4) { border-color: color-mix(in srgb, var(--n5) 70%, #fff) !important; }
-html body #maincontent #view .cbi-value-description { border-left: 3px solid var(--hc, #3b9cff) !important; padding: 2px 0 2px 9px !important; }
-html body #maincontent #view .hp-us-node { border: 1.5px solid color-mix(in srgb, var(--n2) 45%, #fff) !important; }
-html body #maincontent #view .hp-us-node:nth-child(4n+2) { border-color: color-mix(in srgb, var(--n3) 45%, #fff) !important; }
-html body #maincontent #view .hp-us-node:nth-child(4n+3) { border-color: color-mix(in srgb, var(--n1) 45%, #fff) !important; }
-html body #maincontent #view .hp-us-node:nth-child(4n+4) { border-color: color-mix(in srgb, var(--n5) 45%, #fff) !important; }
-
-/* 3D 立体文字（冰川蓝：白色高光 + 深色投影） */
-html body #maincontent #view > .cbi-map > h2 {
-  color: #0b2a4a !important;
-  text-shadow: 0 2px 6px rgba(10,40,90,.25) !important;
-}
-html body #maincontent #view .cbi-map-descr, html body #maincontent #view .cbi-value-title,
-html body #maincontent .cbi-tabmenu > li:not(.cbi-tab) > a,
-html body #maincontent #view .hp-us summary, html body #maincontent #view .hp-us-group:not(.on) .hp-us-group-name,
-html body #maincontent #view .hp-us-group:not(.on) .hp-us-group-sub, html body #maincontent #view .cbi-section > h3,
-html body #maincontent #view .cbi-section > legend, html body #maincontent #view .hp-us-pane h4,
-html body #maincontent #view #service_status span[style*="font-size:0.9em"] {
-  text-shadow: 0 1px 2px rgba(12,45,95,.18) !important;
-}
-html body #maincontent #view .cbi-value-description { text-shadow: none !important; }
-html body #maincontent .cbi-tabmenu > li.cbi-tab > a,
-html body #maincontent #view .hp-us-group.on, html body #maincontent #view .hp-us-group.on *, html body #maincontent #view .hp-us-help {
-  text-shadow: 0 1px 2px rgba(0,30,80,.30) !important;
-}
-
-/* 极光青（深色底）：浅色胶囊会和浅色文字糊在一起，改成深色玻璃 + 浅色字 + 彩色光晕 */
-:root[data-hp-mode="teal"] body #maincontent #view > .cbi-map > h2,
-:root[data-hp-mode="teal"] body #maincontent #view .cbi-value-title,
-:root[data-hp-mode="teal"] body #maincontent #view .cbi-section > h3,
-:root[data-hp-mode="teal"] body #maincontent #view .cbi-section > legend {
-  background: linear-gradient(180deg, rgba(255,255,255,.16) 0%, rgba(255,255,255,.05) 60%, rgba(0,0,0,.12) 100%) !important;
-}
-:root[data-hp-mode="teal"] body #maincontent #view .cbi-map-descr, :root[data-hp-mode="teal"] body #maincontent #view .cbi-value-title,
-:root[data-hp-mode="teal"] body #maincontent .cbi-tabmenu > li:not(.cbi-tab) > a,
-:root[data-hp-mode="teal"] body #maincontent #view .hp-us summary, :root[data-hp-mode="teal"] body #maincontent #view .hp-us summary *,
-:root[data-hp-mode="teal"] body #maincontent #view .hp-us-group:not(.on) *, :root[data-hp-mode="teal"] body #maincontent #view .cbi-section > h3,
-:root[data-hp-mode="teal"] body #maincontent #view .cbi-section > legend, :root[data-hp-mode="teal"] body #maincontent #view .hp-us-pane h4,
-:root[data-hp-mode="teal"] body #maincontent #view .cbi-value-description,
-:root[data-hp-mode="teal"] body #maincontent #view #service_status span[style*="font-size:0.9em"] {
-  text-shadow: 0 1px 2px rgba(0,0,0,.40) !important;
-}
-:root[data-hp-mode="teal"] body #maincontent #view .cbi-value-title { color: #eafffb !important; -webkit-text-fill-color: #eafffb !important; }
-:root[data-hp-mode="teal"] body #maincontent #view > .cbi-map > h2 { color: #eafffb !important; text-shadow: 0 2px 8px rgba(0,0,0,.45) !important; }
-
-/* 超长订阅地址的根因：分区容器是 display:table，会按内容扩宽（max-width 对表格无效） */
-html body #maincontent #view .cbi-section-node, html body #maincontent #view .cbi-section-node-tabbed { display: flow-root !important; width: auto !important; max-width: 100% !important; min-width: 0 !important; box-sizing: border-box; }
-html body #maincontent #view .cbi-section-node > div, html body #maincontent #view .cbi-section-node [data-tab] { min-width: 0 !important; max-width: 100% !important; }
-
-/* HP_NODE_PILL：当前节点 = 空心渐变描边胶囊（#be93c5→#7bc6cc），字色跟延迟一致（<800ms 绿 / <1500ms 黄 / 其余和测速未通过 红）；
-   延迟 = 同款空心渐变胶囊 + 渐变发光描边，数字加粗、字色跟延迟状态（绿 / 黄 / 红，和节点名同色）。描边用遮罩挖空的伪元素画，胶囊本身透明。 */
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] { --hpg: linear-gradient(to right, #be93c5, #7bc6cc); line-height: 2; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay), html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay {
-  position: relative; display: inline-block; isolation: isolate; vertical-align: baseline;
-  border: 0 !important; border-radius: 999px !important; background: transparent !important; box-shadow: none !important;
-}
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong::before, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)::before, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay::before, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)::after, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay::after {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.6px; pointer-events: none;
-  background: var(--hpg); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-}
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)::after, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay::after { inset: -2px; padding: 3.5px; filter: blur(5px); opacity: 1; z-index: -1; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong {
-  margin: 0 2px 0 6px; padding: 1px 13px; font-weight: 700 !important; text-shadow: none !important;
-}
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay), html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay {
-  margin-left: 8px !important; padding: 0 11px !important; font-weight: 900 !important; letter-spacing: .2px; font-variant-numeric: tabular-nums;
-  box-shadow: -3px 0 10px -3px rgba(190,147,197,.9), 3px 0 10px -3px rgba(123,198,204,.95) !important;
-}
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay) { background-image: none !important; text-shadow: none !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="16a34a"] { color: #12b85a !important; -webkit-text-fill-color: #12b85a !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="d97706"] { color: #e09a00 !important; -webkit-text-fill-color: #e09a00 !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="dc2626"] { color: #f04848 !important; -webkit-text-fill-color: #f04848 !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="16a34a"] { color: #3dff8f !important; -webkit-text-fill-color: #3dff8f !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="d97706"] { color: #ffd43b !important; -webkit-text-fill-color: #ffd43b !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay)[style*="dc2626"] { color: #ff6b6b !important; -webkit-text-fill-color: #ff6b6b !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { text-shadow: none !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="16a34a"]) > strong { color: #12b85a !important; -webkit-text-fill-color: #12b85a !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="d97706"]) > strong { color: #e09a00 !important; -webkit-text-fill-color: #e09a00 !important; }
-html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="dc2626"]) > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span.hp-nodelay) > strong, html body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { color: #f04848 !important; -webkit-text-fill-color: #f04848 !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="16a34a"]) > strong { color: #3dff8f !important; -webkit-text-fill-color: #3dff8f !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="d97706"]) > strong { color: #ffd43b !important; -webkit-text-fill-color: #ffd43b !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span[style*="dc2626"]) > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has(> span.hp-nodelay) > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay { color: #ff6b6b !important; -webkit-text-fill-color: #ff6b6b !important; }
-:root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > strong, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span.hp-nodelay, :root[data-hp-mode="teal"] body #maincontent #view p#service_status span[style*="font-size:0.9em"] > span[style*="font-weight:bold"]:not(.hp-nodelay) { text-shadow: 0 0 6px currentColor !important; }
-`;
-		(document.head || document.documentElement).appendChild(stN);
-	}
-	document.addEventListener('mouseover', (ev) => {
-		const sp = ev.target && ev.target.closest && ev.target.closest('.cbi-dynlist>.item>span');
-		if (sp && !sp.title && sp.scrollWidth > sp.clientWidth) sp.title = '点击展开全文';
-	}, { passive: true });
-	/* HP_DYNLIST_WRAP：超长订阅地址默认单行省略，点一下换行显示全文，再点收回。
-	 * 限宽按“视口右边缘 - 列表左边缘”算成像素：主题给的 max-width:100% 是相对父元素，父元素自己被撑宽就失效。 */
-	if (!document.getElementById('hp-dlwrap-css')) {
+if (!document.getElementById('hp-dlwrap-css')) {
 		const st2 = document.createElement('style');
 		st2.id = 'hp-dlwrap-css';
 		st2.textContent = [
@@ -285,7 +163,7 @@ html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has
 		].join('\n');
 		(document.head || document.documentElement).appendChild(st2);
 	}
-	const hpClampDyn = () => {
+const hpClampDyn = () => {
 		const vw = document.documentElement.clientWidth || window.innerWidth || 0;
 		if (!vw) return;
 		document.querySelectorAll('#view .cbi-dynlist').forEach((dl) => {
@@ -296,21 +174,21 @@ html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has
 			if (dl.__hpMax !== max) { dl.__hpMax = max; dl.style.setProperty('--hp-dlmax', max + 'px'); }
 		});
 	};
-	let hpClampQ = false;
-	const hpClampSoon = () => { if (hpClampQ) return; hpClampQ = true; requestAnimationFrame(() => { hpClampQ = false; try { hpClampDyn(); } catch (e) {} }); };
-	window.addEventListener('resize', hpClampSoon, { passive: true });
-	document.addEventListener('click', (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.cbi-tabmenu')) setTimeout(hpClampSoon, 50); }, true);
-	document.addEventListener('cbi-dynlist-change', hpClampSoon, true);
-	const hpWatchView = () => {
+let hpClampQ = false;
+const hpClampSoon = () => { if (hpClampQ) return; hpClampQ = true; requestAnimationFrame(() => { hpClampQ = false; try { hpClampDyn(); } catch (e) {} }); };
+window.addEventListener('resize', hpClampSoon, { passive: true });
+document.addEventListener('click', (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.cbi-tabmenu')) setTimeout(hpClampSoon, 50); }, true);
+document.addEventListener('cbi-dynlist-change', hpClampSoon, true);
+const hpWatchView = () => {
 		const v = document.getElementById('view');
 		if (!v || v.__hpDlWatch || !window.MutationObserver) return;
 		v.__hpDlWatch = true;
 		new MutationObserver(hpClampSoon).observe(v, { childList: true, subtree: true });
 		hpClampSoon();
 	};
-	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hpWatchView); else hpWatchView();
-	setTimeout(hpWatchView, 800);
-	document.addEventListener('click', (ev) => {
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hpWatchView); else hpWatchView();
+setTimeout(hpWatchView, 800);
+document.addEventListener('click', (ev) => {
 		const it = ev.target && ev.target.closest && ev.target.closest('#view .cbi-dynlist>.item');
 		const sp = it && it.querySelector(':scope>span');
 		if (!sp) return;
@@ -320,87 +198,8 @@ html body #maincontent #view p#service_status span[style*="font-size:0.9em"]:has
 		if (!it.classList.contains('hp-wrap') && sp.scrollWidth <= sp.clientWidth + 1) return;
 		it.classList.toggle('hp-wrap');
 	}, true);
-	/* HP_RAINBOW：面板上没选中的文字块都套多色 3D 线框（选中的保持原样：标签页当前项、已选订阅组卡片）。 */
-	if (!document.getElementById('hp-rainbow-css')) {
-		const st3 = document.createElement('style');
-		st3.id = 'hp-rainbow-css';
-		const pal = [ [ '#ff4d6d', '#ffb703' ], [ '#06d6a0', '#4cc9f0' ], [ '#7b2ff7', '#f72585' ], [ '#fb5607', '#ffbe0b' ],
-			[ '#3a86ff', '#8338ec' ], [ '#2ec4b6', '#e71d36' ], [ '#ff006e', '#3a86ff' ], [ '#80ed99', '#ff9f1c' ] ];
-		/* HP_ONELINE：单线贴边（不再是 彩线 + 白缝 + 彩线 的三层框） */
-		const ring = 'border:2px solid var(--hpa) !important;box-shadow:0 6px 14px -9px rgba(0,0,0,.45) !important';
-		const rows = [];
-		const P = 'html body #maincontent #view ';
-		const tabs = 'html body #maincontent .cbi-tabmenu>li:not(.cbi-tab):not(.active)>a,html body #maincontent ul.tabs>li:not(.active):not(.selected)>a';
-		const targets = [
-			P + '.cbi-map-descr', P + '#service_status span[style*="font-size:0.9em"]',
-			P + '.cbi-value-title', P + '.hp-us summary', P + '.hp-us .hp-us-help', P + '.hp-us-group:not(.on)', tabs
-		];
-		rows.push(targets.join(',') + '{' + ring + ';transition:box-shadow .2s,transform .2s}');
-		rows.push(P + '.cbi-map-descr{--hpa:' + pal[0][0] + ';--hpb:' + pal[0][1] + ';border-radius:14px !important;padding:6px 14px !important;display:inline-block !important}');
-		rows.push(P + '#service_status{--hpa:' + pal[1][0] + ';--hpb:' + pal[1][1] + '}');
-		rows.push(P + '#service_status span[style*="font-size:0.9em"]{--hpa:' + pal[3][0] + ';--hpb:' + pal[3][1] + ';display:inline-block;margin-top:8px;padding:3px 12px;border-radius:999px}');
-		rows.push(P + '.cbi-value-title{align-self:center;padding:4px 12px !important;margin-right:14px !important;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.9),rgba(228,240,252,.75)) !important}');
-		rows.push(P + '.hp-us summary{--hpa:' + pal[4][0] + ';--hpb:' + pal[4][1] + ';border-radius:999px !important}');
-		rows.push(P + '.hp-us .hp-us-help{--hpa:' + pal[5][0] + ';--hpb:' + pal[5][1] + ';border-radius:999px !important}');
-		rows.push(tabs + '{border-radius:999px !important}');
-		rows.push('html body #maincontent .cbi-tabmenu,html body #maincontent ul.tabs{gap:14px 12px !important;padding:9px 11px !important}');
-		for (let i = 0; i < pal.length; i++) {
-			const v = '--hpa:' + pal[i][0] + ';--hpb:' + pal[i][1];
-			const n = ':nth-child(' + pal.length + 'n+' + (i + 1) + ')';
-			rows.push('html body #maincontent .cbi-tabmenu>li' + n + '>a,html body #maincontent ul.tabs>li' + n + '>a{' + v + '}');
-			rows.push(P + '.hp-us-group' + n + '{' + v + '}');
-			rows.push(P + '.cbi-value' + n + ' > .cbi-value-title{' + v + '}');
-		}
-		rows.push(P + '.hp-us-group:not(.on):hover,' + tabs.split(',').map((x) => x.replace('>a', ':hover>a')).join(',') + '{transform:translateY(-2px)}');
-		st3.textContent = rows.join('\n');
-		(document.head || document.documentElement).appendChild(st3);
-	}
-	/* HP_ONELINE：所有胶囊 / 卡片 / 按钮 / 徽标统一单线贴边；去掉多余外框；文字不叠影 */
-	if (!document.getElementById('hp-oneline-css')) {
-		const st4 = document.createElement('style');
-		st4.id = 'hp-oneline-css';
-		const C = [ '#3a86ff', '#ff4d6d', '#06d6a0', '#f5a524', '#7b2ff7', '#12bfc4', '#ff7a45', '#e0409a' ];
-		const P = 'html body #maincontent #view ';
-		const r = [
-			/* 二级标签栏（路由设置 / DNS 设置…）外面的大框去掉 */
-			'html body #maincontent #view ul.cbi-tabmenu{background:none !important;border:0 !important;box-shadow:none !important;padding:4px 2px !important;backdrop-filter:none !important}',
-			/* 状态行（运行中 + 切换开关）外面的长方框去掉 */
-			P + '#service_status{box-shadow:none !important;border:0 !important;outline:0 !important}',
-			/* 选中的订阅组卡片 / 选中的标签：同样单线，不叠光圈 */
-			P + '.hp-us-group.on{border:2px solid #1f7ae0 !important}',
-			'html body #maincontent .cbi-tabmenu>li.cbi-tab>a{border:2px solid #4f5bd5 !important}',
-			/* 状态页分区标题（连接检查 / 资源管理）：紧凑胶囊 */
-			P + '.cbi-section>h3:not([name]){display:inline-block !important;width:auto !important}',
-			/* 按钮：单线贴边，颜色跟所在行 */
-			P + '.cbi-button,html body #maincontent .cbi-page-actions .cbi-button{border:2px solid color-mix(in srgb,var(--hb,var(--hc,#3a86ff)) 85%,#000) !important}',
-			P + '.cbi-button-negative,' + P + '.cbi-button-remove,' + P + '.cbi-button-reset,html body #maincontent .cbi-page-actions .cbi-button-reset{--hb:#e5484d}',
-			'html body #maincontent .cbi-page-actions .cbi-button-save,html body #maincontent .cbi-page-actions .cbi-button-apply,html body #maincontent .cbi-page-actions .cbi-dropdown{--hb:#1f7ae0}',
-			/* 状态页徽标（未检查 / 版本号）：单线贴边 */
-			P + 'output strong[style*="color:green"]{border:2px solid #12a150 !important}',
-			P + 'output strong[style*="color:gray"]{border:2px solid #8aa0b8 !important}',
-			P + 'output strong[style*="color:red"]{border:2px solid #e5484d !important}',
-			/* 顶部面包屑 / 页面标签（主题用内联样式画的胶囊）：用贴边描边盖住原来的白边 */
-			'html body .vt-crumbs [data-hpc],html body .vt-pagetabs [data-hpc]{outline:2px solid var(--ho,#3a86ff) !important;outline-offset:-1px !important}',
-			'html body .vt-crumbs [data-hpc="a"],html body .vt-pagetabs [data-hpc="a"]{--ho:#1668c7}',
-			/* 面包屑当前页按钮：悬停 / 点开下拉时主题会给外层按钮刷一块白底（胶囊外面多出一个白方块） */
-			'html body .vt-crumbs .vt-crumb-current,html body .vt-crumbs .vt-crumb-current:hover,html body .vt-crumbs .vt-crumb-current:focus,html body .vt-crumbs .vt-crumb-current:focus-visible,html body .vt-crumbs .vt-crumb-current:active,html body .vt-crumbs .vt-crumb-current[aria-expanded="true"]{background:transparent !important;box-shadow:none !important;outline:0 !important}',
-			'html body .vt-crumbs .vt-crumb-current:hover>[data-hpc],html body .vt-crumbs .vt-crumb-current[aria-expanded="true"]>[data-hpc]{filter:brightness(1.08)}',
-			/* 实心按钮（蓝 / 红）用同色系深一档的线，不配撞色 */
-			P + '.hp-us .cbi-button-action{--hb:#1f7ae0}',
-			P + '.hp-us .cbi-button-negative{--hb:#e5484d}',
-			/* 极光青下日志标题看不清 */
-			':root[data-hp-mode="teal"] body #maincontent #view h3[name]{color:#eafffb !important;-webkit-text-fill-color:#eafffb !important;text-shadow:0 1px 2px rgba(0,0,0,.4) !important}'
-		];
-		for (let i = 0; i < 4; i++) {
-			r.push('html body .vt-pagetabs>a[data-hpc="i"]:nth-of-type(4n+' + (i + 1) + '),html body .vt-crumbs>a[data-hpc="i"]:nth-of-type(4n+' + (i + 1) + '){--ho:' + C[i + 1] + '}');
-			r.push(P + 'h3[name] .cbi-button:nth-of-type(4n+' + (i + 1) + '),' + P + '.hp-us .cbi-button:not(.cbi-button-action):not(.cbi-button-negative):nth-of-type(4n+' + (i + 1) + '){--hb:' + C[(i * 2 + 1) % 8] + '}');
-		}
-		st4.textContent = r.join('\n');
-		(document.head || document.documentElement).appendChild(st4);
-	}
 }
 
-/* HP_SAVE_INDEX：保存时 map.parse() 对每个节点×选项调用 formvalue()/isActive()，每次都搜索整页 DOM；同步阶段复用索引。 */
 if (!M.__hpSaveIdx) {
 	M.__hpSaveIdx = true;
 	const origParse = M.parse;
@@ -421,10 +220,6 @@ if (!M.__hpSaveIdx) {
 	};
 }
 
-/* HP_BG_RPC：LuCI 把所有发给路由器的请求（保存配置、提交应用、查服务状态）攒到「浏览器下一次刷新画面」才一起发
- * （luci.js 里 requestAnimationFrame(flushRequestQueue)）。浏览器对切到后台的标签页完全不刷新画面，
- * 所以点了「保存并应用」马上切走，请求就一直卡在浏览器里没发出去，切回来才发——路由器根本没收到。
- * 这里：标签页在后台时，这类回调改用消息队列马上执行（后台不节流）；前台完全照旧。带限速，防止有循环刷新时空转。 */
 if (!window.__hpBgRaf && typeof window.requestAnimationFrame === 'function' && typeof MessageChannel === 'function') {
 	window.__hpBgRaf = true;
 	const origRaf = window.requestAnimationFrame.bind(window);
@@ -465,10 +260,6 @@ if (!window.__hpBgRaf && typeof window.requestAnimationFrame === 'function' && t
 	});
 }
 
-/* HP_BG_APPLY：「保存并应用」不再要求页面一直开着。
- * 原版是“带回滚”的应用：页面必须在 90 秒内不停发确认，否则路由器把配置回滚；浏览器把切走的标签页节流/冻结后，
- * 回来就一直“正在应用”，甚至改动被回滚。只改了 homeproxy 配置时，改为路由器端直接应用（不需要页面确认），
- * 立刻关掉遮罩，右下角提示后台进度；切走再回来会立即刷新状态；不再整页重载。改了其他配置（网络等）仍走原版安全流程。 */
 if (!ui.changes.__hpBgApply) {
 	ui.changes.__hpBgApply = true;
 	const KEY = 'hp-bg-apply';
@@ -581,8 +372,6 @@ if (!ui.changes.__hpBgApply) {
 	};
 }
 
-/* 点击跟随：表单重画（保存/应用/切换后 renderContents）和整页刷新（应用配置、更新订阅后 reload）
- * 都会把页面高度清零，滚动位置跳回页头。这里重画前锁住高度、画完回到原位置；刷新前记下位置，载入后恢复。 */
 if (!M.__hpKeepScroll) {
 	M.__hpKeepScroll = true;
 	const se = () => document.scrollingElement || document.documentElement;
@@ -623,6 +412,120 @@ if (!M.__hpKeepScroll) {
 	}
 }
 
+if (!window.__hpV26Hook && /homeproxy/.test(location.pathname)) {
+	window.__hpV26Hook = 1;
+	let hpV26Reason = '';
+	const hpV26Find = (o) => {
+		if (!o || typeof o !== 'object') return '';
+		if (typeof o.result === 'boolean' && typeof o.reason === 'string' && o.reason) return o.reason;
+		for (const k in o) { const r = hpV26Find(o[k]); if (r) return r; }
+		return '';
+	};
+	const hpV26Annotate = () => {
+		try {
+			if (!hpV26Reason) return;
+			const labels = document.querySelectorAll('#view *');
+			for (const el of labels) {
+				if (el.children.length || (el.textContent || '').trim() !== '谷歌') continue;
+				let row = el;
+				for (let i = 0; i < 6 && row.parentElement; i++) {
+					row = row.parentElement;
+					if (/通过|未通过|失败/.test(row.textContent || '') && /检查/.test(row.textContent || '')) break;
+				}
+				if (!row || !/检查/.test(row.textContent || '')) continue;
+				let tag = row.querySelector('.hp-v26-reason');
+				if (!tag) {
+					tag = document.createElement('span');
+					tag.className = 'hp-v26-reason';
+					tag.style.cssText = 'margin-left:8px;font-weight:800;color:#d92d20;-webkit-text-fill-color:#d92d20';
+					row.appendChild(tag);
+				}
+				if (tag.textContent !== hpV26Reason) tag.textContent = hpV26Reason;
+				return;
+			}
+		} catch (e) {}
+	};
+	try {
+		const hpV26Fetch = window.fetch;
+		if (hpV26Fetch) window.fetch = function () {
+			const pr = hpV26Fetch.apply(this, arguments);
+			try {
+				pr.then((r) => {
+					try {
+						r.clone().text().then((t) => {
+							try {
+								if (t.indexOf('reason') < 0) return;
+								const found = hpV26Find(JSON.parse(t));
+								if (found) { hpV26Reason = found; hpV26Annotate(); setTimeout(hpV26Annotate, 300); }
+							} catch (e) {}
+						});
+					} catch (e) {}
+				});
+			} catch (e) {}
+			return pr;
+		};
+	} catch (e) {}
+	try {
+		new MutationObserver(() => hpV26Annotate()).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+	} catch (e) {}
+}
+
+
+/* HP_DOMAIN_VALUE_CHECK_V2: the four domain lists accept one full hostname
+   per line. This wraps the existing LuCI validator; files are never altered
+   automatically. Reject short keywords because the generator uses substring
+   matches and even one letter could otherwise affect unrelated traffic. */
+if (form.TextValue && !form.TextValue.prototype.__hpDomainValueCheckV2) {
+  const proto=form.TextValue.prototype, oldValidator=proto.getValidator;
+  const opts=['_proxy_domain_list','_direct_domain_list','_proxy_ipv4_domain_list','_direct_ipv4_domain_list'];
+  function fullDomain(v) {
+    if (v.length>253 || !/^[A-Za-z0-9.-]+$/.test(v)) return false;
+    const parts=v.split('.');
+    if (parts.length<2) return false;
+    for (const part of parts)
+      if (!part || part.length>63 || !/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(part)) return false;
+    const tld=parts[parts.length-1];
+    return tld.length>=2 && /^[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]$/.test(tld);
+  }
+  proto.getValidator=function(section_id) {
+    const original=oldValidator.call(this,section_id);
+    if (!this.map || this.map.config !== 'homeproxy' || opts.indexOf(this.option)<0) return original;
+    return function(value) {
+      const lines=String(value||'').split(/\r?\n/);
+      for (let i=0;i<lines.length;i++) {
+        const v=lines[i].trim();
+        if (v && !fullDomain(v)) return '第 '+(i+1)+' 行不是完整域名。请每行填写一个域名，例如 example.com；不能填单个字母、数字或 IP 地址。';
+      }
+      return original(value);
+    };
+  };
+  /* Validate before Map.parse() starts any write, even when a textarea never
+     received keyup/blur or a saved tab is currently hidden. */
+  const oldParse=M.parse;
+  M.parse=function(...args) {
+    if (this.config === 'homeproxy' && this.root && this.root.querySelectorAll) {
+      for (const option of opts) {
+        const rows=this.root.querySelectorAll('[data-name="'+option+'"]');
+        for (const row of rows) {
+          const field=row.querySelector('textarea'); if(!field || field.disabled) continue;
+          const lines=String(field.value||'').split(/\r?\n/);
+          for(let i=0;i<lines.length;i++) {
+            const v=lines[i].trim();
+            if(v && !fullDomain(v)) {
+              const names={'_proxy_domain_list':'代理域名列表','_direct_domain_list':'直连域名列表','_proxy_ipv4_domain_list':'代理仅 IPv4 域名','_direct_ipv4_domain_list':'直连仅 IPv4 域名'};
+              const msg=names[option]+'第 '+(i+1)+' 行不是完整域名，请填写如 example.com，不能填写单个字母、数字或 IP 地址。';
+              field.classList.add('cbi-input-invalid');field.setAttribute('data-tooltip',msg);field.setAttribute('data-tooltip-style','error');
+              return Promise.reject(new TypeError(msg));
+            }
+          }
+        }
+      }
+    }
+    return oldParse.apply(this,args);
+  };
+  proto.__hpDomainValueCheckV2=true;
+}
+
 return baseclass.extend({});
 __HP_PAYLOAD_HOMEPROXY_FASTDEPS_JS__
   cat > "$WORK/homeproxy-urltest-selector.js" <<'__HP_PAYLOAD_HOMEPROXY_URLTEST_SELECTOR_JS__'
@@ -641,8 +544,11 @@ __HP_PAYLOAD_HOMEPROXY_FASTDEPS_JS__
 
 const ST = { config: 'homeproxy', hashFn: null, proxyNodes: {}, root: null, pool: null, timer: null, started: false, health: {}, renders: [] };
 
-/* HP_PICK_SMART_V1：重复节点 / 出口在中国的节点，判断方法和生成器 hp_ep_cap 一致：
- *   重复 = 除名字、订阅组以外的配置完全相同（hp_tun_key）；
+/* HP_PICK_SMART_V1：重复节点 / 出口在中国的节点。
+ *   重复 = 别名/名称、所属订阅组（项目）连同全部配置都完全相同（hpDupKey）。
+ *   lee 纠正（2026-12-14）：9 个域名用在几十个项目里，已用别名名称区分，
+ *   不同别名不是重复：一键入选不跳过，卡片不显示「与其它组相同」警告。
+ *   hpTunKey 只作每日实测健康记录指纹，不再作重复判定。
  *   中国 = 名字带 (CN) / [CN] / 🇨🇳 / CN 开头，或每日实测记录（/etc/homeproxy/tunnel-health.json）7 天内测出出口在中国。 */
 const HP_CN_RE = /\([Cc][Nn]\)|（CN）|\[CN\]|🇨🇳|^[ \t]*CN([ \t_|-]|$)/;
 function hpTunKey(s) {
@@ -654,6 +560,17 @@ function hpTunKey(s) {
     v = String(v == null ? '' : v);
     if (n === 'masque_link') v = v.replace(/#.*$/, '');
     k.push(n + '=' + v);
+  });
+  return k.join('&');
+}
+function hpDupKey(s, label, groupTitle) {
+  const k = [ 'label=' + String(label || (s && s.label) || ''), 'group=' + String(groupTitle || ''), 'grouphash=' + String((s && s.grouphash) || '') ];
+  Object.keys(s || {}).sort().forEach((n) => {
+    if (n.charAt(0) === '.') return;
+    let v = s[n];
+    if (Array.isArray(v)) v = v.join(',');
+    /* masque_link 的 #别名也算进去，不截掉 */
+    k.push(n + '=' + String(v == null ? '' : v));
   });
   return k.join('&');
 }
@@ -815,12 +732,12 @@ function injectCss() {
 .hp-us summary:before{content:'▸';display:inline-block;margin-right:8px;transition:transform .15s}
 .hp-us details[open] summary:before{transform:rotate(90deg)}
 .hp-us-help{opacity:.8;font-size:.92em;margin:2px 0 10px;line-height:1.5}
-.hp-us-groups{display:grid !important;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin:8px 0 12px}
-.hp-us-group{display:flex !important;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--border-color,#8886);border-radius:10px;background:var(--background-color,#fff);color:inherit;cursor:pointer;min-width:0;user-select:none}
+.hp-us-groups{display:grid !important;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:8px;margin:8px 0 12px;align-items:stretch !important}
+.hp-us-group{display:flex !important;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--border-color,#8886);border-radius:10px;background:var(--background-color,#fff);color:inherit;cursor:pointer;min-width:0;user-select:none;height:100% !important;min-height:0 !important;align-self:stretch !important;box-sizing:border-box}
 .hp-us-group:hover{border-color:var(--primary-color,#16a085)}
 .hp-us-group.on{border:2px solid var(--primary-color,#16a085);background:color-mix(in srgb,var(--primary-color,#16a085) 12%,var(--background-color,#fff))}
-.hp-us-group-name{display:block;font-weight:700;white-space:normal;word-break:break-word;overflow-wrap:break-word;line-height:1.3}
-.hp-us-group-sub{display:block;opacity:.75;font-size:.88em}
+.hp-us-group-name{display:block;font-weight:700;font-size:15px !important;white-space:normal;word-break:normal;overflow-wrap:anywhere;line-height:1.3}
+.hp-us-group-sub{display:block;opacity:.85;font-size:13px !important;line-height:1.35}
 .hp-us-take{display:flex !important;align-items:center;gap:6px;font-size:.88em}
 .hp-us-take input{width:72px !important;min-width:0 !important;max-width:72px !important;margin:0 !important;padding:4px 6px !important;height:auto !important}
 .hp-us-toolbar{display:flex !important;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
@@ -853,8 +770,11 @@ function injectCss() {
 .hp-us-group.cur{outline:3px solid #f08c00;outline-offset:1px}
 .hp-us-allcard .hp-us-group-name{color:#a33f00}
 .hp-us-group-warn{color:#b35c00;opacity:1 !important;font-weight:700}
-.hp-us-cardbtn{align-self:flex-start;margin:2px 0 0 !important;padding:2px 12px !important;font-size:.86em !important;border:1px solid #1c7ed6 !important;border-radius:999px !important;background:#e7f5ff !important;color:#1864ab !important;cursor:pointer}
-.hp-us-cardbtn.off{border-color:#e03131 !important;background:#fff5f5 !important;color:#c92a2a !important}
+.hp-us-cardbtn{align-self:flex-start;margin:auto 0 0 !important;-webkit-text-fill-color:#fff !important;padding:5px 16px !important;font-size:14px !important;font-weight:800 !important;border:2px solid #0b5fa5 !important;border-radius:999px !important;background:#0b5fa5 !important;color:#fff !important;text-shadow:none !important;opacity:1 !important;cursor:pointer;line-height:1.3 !important;height:auto !important;min-height:0 !important}
+.hp-us-cardbtn:hover{background:#084a82 !important;border-color:#084a82 !important;color:#fff !important}
+.hp-us-cardbtn.off{border-color:#b42318 !important;background:#b42318 !important;color:#fff !important}
+.hp-us-cardbtn.off:hover{background:#8f1d13 !important;border-color:#8f1d13 !important}
+html body #maincontent #view .hp-us button.hp-us-cardbtn,html body #maincontent #view .hp-us button.hp-us-cardbtn.off{color:#fff !important;-webkit-text-fill-color:#fff !important;text-shadow:none !important;opacity:1 !important}
 .hp-us-flag{font-size:.74em;font-weight:800;padding:0 6px;border-radius:6px;border:1px solid;white-space:nowrap}
 .hp-us-flag.cn{color:#c92a2a;border-color:#e03131;background:#fff5f5}
 .hp-us-flag.dup{color:#b35c00;border-color:#f08c00;background:#fff8ec}
@@ -890,16 +810,31 @@ function loadData() {
     const id = s['.name'];
     const label = hpFixLabel(ST.proxyNodes[id] || s.label || s.address || id, s);
     const g = (s.grouphash && byHash[s.grouphash]) ? byHash[s.grouphash] : manual;
-    const key = hpTunKey(s);
+    const key = hpDupKey(s, label, g.title);
     const tun = hpIsTunnel(s);
-    const n = { id, label: String(label), rawLabel: String(s.label || ''), type: hpRealType(s), tun, group: g, key, fp: hpFp(key), dup: false, warpCn: hpWarpDirect(s, tun) };
+    const n = { id, label: String(label), rawLabel: String(s.label || ''), type: hpRealType(s), tun, group: g, key, fp: hpFp(hpTunKey(s)), dup: false, warpCn: hpWarpDirect(s, tun) };
     nodes.push(n);
     byId[id] = n;
     g.ids.push(id);
   });
-  /* 配置完全相同的节点：第一个算正常，后面的标「重复」 */
+  /* 名称/项目/配置全都相同的节点才算重复：第一个正常，后面的标「重复」；不同别名不标 */
   const firstKey = Object.create(null);
   nodes.forEach((n) => { if (firstKey[n.key]) { n.dup = true; n.dupOf = firstKey[n.key]; } else firstKey[n.key] = n.id; });
+  /* 卡片名：订阅链接没写备注时标题只是域名（9 组域名用在几十个项目里分不清），
+     用组内节点名最常见的前缀当名字，域名退到后面小字 */
+  groups.forEach((g) => {
+    if (!g.ids.length) return;
+    const cnt = {};
+    g.ids.forEach((id) => {
+      const l = String((byId[id] || {}).label || '').replace(/^\[[^\]]+\]\s*/, '');
+      const m = /^([^\s_\-·|]+)/.exec(l);
+      if (m && m[1].length >= 2 && !/^\d+$/.test(m[1])) cnt[m[1]] = (cnt[m[1]] || 0) + 1;
+    });
+    let best = '', bn = 0;
+    Object.keys(cnt).forEach((k) => { if (cnt[k] > bn) { bn = cnt[k]; best = k; } });
+    if (best && bn >= Math.max(2, g.ids.length / 3) && g.title.indexOf(best) < 0)
+      g.title = best + ' · ' + g.title;
+  });
   /* 同名订阅（例如同一个转换站的 H2 / H3 两个链接）：卡片名后面补上区别 */
   const byTitle = Object.create(null);
   groups.forEach((g) => { (byTitle[g.title] = byTitle[g.title] || []).push(g); });
@@ -976,7 +911,7 @@ function buildUI(data, ad) {
     if (ad.usageNote) ub.appendChild(el('span', 'hp-us-usage-n', ad.usageNote));
     details.appendChild(ub);
   }
-  details.appendChild(el('div', 'hp-us-help', ad.help + ' 卡片：点卡片＝只看这一组；卡片上的「一键入选」＝整组加入（自动去掉重复的、出口在中国的）。'));
+  details.appendChild(el('div', 'hp-us-help', ad.help + ' 卡片：点卡片＝只看这一组；卡片上的「一键入选」＝整组加入（只去掉名称和配置都完全相同的、出口在中国的；同域名不同别名/项目不算重复，不跳过）。'));
 
   const cards = el('div', 'hp-us-groups');
   details.appendChild(cards);
@@ -1064,7 +999,7 @@ function buildUI(data, ad) {
   let rightAll = [];
   let posMap = new Map();
   let leftSkip = { dup: 0, cn: 0 };
-  /* 一键入选：去掉出口在中国的、和已选 / 本次已挑的配置完全相同的 */
+  /* 一键入选：去掉出口在中国的、和已选 / 本次已挑的名称+项目+配置全相同的；不同别名不跳过 */
   const smartPick = (ids) => {
     const selKeys = new Set(ad.selected().map((id) => (data.byId[id] || {}).key).filter((k) => k != null));
     const out = [], skip = { dup: 0, cn: 0 };
@@ -1103,7 +1038,7 @@ function buildUI(data, ad) {
       row.appendChild(buildLabel(n.label));
       const why = hpCnWhy(n);
       if (why) { const f = el('span', 'hp-us-flag cn', '中国出口'); f.title = why; row.appendChild(f); row.title += '\n中国出口：' + why; }
-      if (n.dup) { const f = el('span', 'hp-us-flag dup', '重复'); f.title = '和 ' + ((data.byId[n.dupOf] || {}).label || '另一个节点') + ' 配置完全相同'; row.appendChild(f); }
+      if (n.dup) { const f = el('span', 'hp-us-flag dup', '与已选同配置'); f.title = '和 ' + ((data.byId[n.dupOf] || {}).label || '另一个节点') + ' 名称、所属项目和配置都完全相同，一键入选会自动跳过'; row.appendChild(f); }
       row.appendChild(el('span', 'hp-us-tag', n.group.title));
       if (side === 'R' && ad.order) {
         const up = el('span', 'hp-us-act', '▲');
@@ -1157,7 +1092,7 @@ function buildUI(data, ad) {
       card.appendChild(el('span', 'hp-us-group-sub', stt.sub));
       const nd = g.ids.filter((id) => data.byId[id] && data.byId[id].dup).length;
       const nc = g.ids.filter((id) => data.byId[id] && hpIsCn(data.byId[id])).length;
-      if (nd || nc) card.appendChild(el('span', 'hp-us-group-sub hp-us-group-warn', (nd ? '重复 ' + nd + ' 个 ' : '') + (nc ? '中国出口 ' + nc + ' 个' : '')));
+      if (nd || nc) card.appendChild(el('span', 'hp-us-group-sub hp-us-group-warn', (nd ? '与其它组名称和配置都完全相同 ' + nd + ' 个（一键入选自动跳过，不重复加）' : '') + (nc ? ' 中国出口 ' + nc + ' 个' : '')));
       const take = ad.takeInput ? ad.takeInput(g) : null;
       if (take) card.appendChild(take);
       const btn = el('button', 'cbi-button hp-us-cardbtn' + (stt.on ? ' off' : ''), stt.on ? '整组移出' : '一键入选');
@@ -1910,6 +1845,8 @@ function hpHumanize(line) {
   if (/^HomeProxy restarted after subscription updates/.test(line)) return 'HomeProxy 已统一重启';
   if (/^Restarting service/.test(line)) return '正在重启 HomeProxy…';
   if (/do not affect the running configuration/.test(line)) return '订阅变化没有影响正在使用的配置，HomeProxy 未重启（没有断网）';
+  if ((m = line.match(/^Main proxy fetch failed .*retrying/))) return '经主代理拉取失败，1.5 秒后重试…';
+  if (/^Subscription fetched through existing main proxy/.test(line)) return '订阅已通过现有主代理组拉取';
   if ((m = line.match(/^Direct fetch failed .*retrying/))) return '直连失败，1.5 秒后重试…';
   if ((m = line.match(/^Direct retry failed .*local mixed proxy/))) return '直连重试失败，改走本地代理…';
   if ((m = line.match(/^Adding node: (.*)\.$/))) return '新增节点：' + m[1];
@@ -1977,7 +1914,8 @@ function hpSanitizeLink(link) {
 }
 
 function hpNodeKey(c) {
-  return [ c.type, c.address, c.port, c.uuid || c.password || '', c.ws_path || c.http_path || c.grpc_servicename || '',
+  /* HP_DUP_ALIAS_V1：别名/名称算进键，同域名不同项目不算重复、不跳过 */
+  return [ c.label || '', c.type, c.address, c.port, c.uuid || c.password || '', c.ws_path || c.http_path || c.grpc_servicename || '',
     c.ws_host || c.httpupgrade_host || '', c.tls_sni || '', c.masque_link || '' ].map((v) => Array.isArray(v) ? v.join(',') : (v == null ? '' : String(v))).join('|');
 }
 
@@ -3021,7 +2959,6 @@ if (proxy_ipv4_domain_list)
   proxy_ipv4_domain_list = split(proxy_ipv4_domain_list, /[\r\n]/);
 __HP_PAYLOAD_IPV4_DOMAIN_GENERATOR_READ_TXT__
   cat > "$WORK/ipv4-domain-dns-insert.txt" <<'__HP_PAYLOAD_IPV4_DOMAIN_DNS_INSERT_TXT__'
-
   /* HP_PROXY_IPV4_DNS_V3 仅IPv4域名：必须在兜底 evaluate/respond 之前，否则 AAAA 先被回答、reject 轮不到。 */
   if (length(proxy_ipv4_domain_list)) {
     push(config.dns.rules, {
@@ -3050,7 +2987,6 @@ __HP_PAYLOAD_IPV4_DOMAIN_GENERATOR_READ_TXT__
   /* HP_PROXY_IPV4_DNS_V3_END */
 __HP_PAYLOAD_IPV4_DOMAIN_DNS_INSERT_TXT__
   cat > "$WORK/ipv4-domain-route-insert.txt" <<'__HP_PAYLOAD_IPV4_DOMAIN_ROUTE_INSERT_TXT__'
-
   /* HP_PROXY_IPV4_ROUTE_V3 四个域名列表：用户显式列入，优先于分流规则与 CF 直连。
      直连_仅IPv4/代理_仅IPv4/代理域名列表在此统一出口；直连域名列表由上游紧随其后
      （direct-domain → direct-out，同样在分流规则之前）。
@@ -3058,17 +2994,17 @@ __HP_PAYLOAD_IPV4_DOMAIN_DNS_INSERT_TXT__
      时才生成，CF 直连会先抢走代理列表域名——迁移时删掉那块，这里提前生成。
      全部守 main_node：rule_set 定义在 main_node 块内，无主节点时引用未定义集会报错，
      且无主节点时 final 本就是 direct-out。 */
-  if (!isEmpty(main_node) && length(direct_ipv4_domain_list))
-    push(config.route.rules, {
-      rule_set: 'direct-ipv4-domain',
-      action: 'route',
-      outbound: 'direct-out'
-    });
   if (!isEmpty(main_node) && length(proxy_ipv4_domain_list))
     push(config.route.rules, {
       rule_set: 'proxy-ipv4-domain',
       action: 'route',
       outbound: main_out_tag
+    });
+  if (!isEmpty(main_node) && length(direct_ipv4_domain_list))
+    push(config.route.rules, {
+      rule_set: 'direct-ipv4-domain',
+      action: 'route',
+      outbound: 'direct-out'
     });
   if (!isEmpty(main_node) && length(proxy_domain_list))
     push(config.route.rules, {
@@ -3095,6 +3031,23 @@ __HP_PAYLOAD_IPV4_DOMAIN_ROUTE_INSERT_TXT__
       rules: [ { domain_keyword: direct_ipv4_domain_list } ]
     });
 __HP_PAYLOAD_IPV4_DOMAIN_RULESETS_INSERT_TXT__
+  cat > "$WORK/hp-ruleset-generator.txt" <<'__HP_PAYLOAD_HP_RULESET_GENERATOR_TXT__'
+		/* HP_RULESET_V2 merge-enhance: QuixoticHeart srs attached to an existing
+		   rule (builtin AI/TikTok, custom video/ads) via hp_rs_url list, gated by
+		   hp_rs_enabled=1. Same outbound/DNS handling as the host rule; no
+		   separate app_rule entry. */
+		if (cfg.hp_rs_enabled === '1') {
+			let hp_rs_idx = 0;
+			for (let hp_rs_url in normalizeList(cfg.hp_rs_url)) {
+				if (isEmpty(hp_rs_url))
+					continue;
+				const hp_rs_tag = `${base_tag}-hp-rs-${hp_rs_idx++}`;
+				push(domain_tags, hp_rs_tag);
+				push(all_tags, hp_rs_tag);
+				add_remote(hp_rs_tag, 'binary', hp_rs_url);
+			}
+		}
+__HP_PAYLOAD_HP_RULESET_GENERATOR_TXT__
 }
 
 # Replace one literal occurrence in a file, without treating the anchor as a regexp.
@@ -4531,7 +4484,7 @@ function hp_cy_convert(text, opts) {
 		let members = [];
 		for (let m in (type(g.proxies) === 'array' ? g.proxies : []))
 			if (names[hp_cy_s(m)]) push(members, hp_cy_s(m));
-		push(outbounds, { type: 'urltest', tag: gname, outbounds: members });
+		push(outbounds, { type: 'urltest', tag: gname, outbounds: members, url: 'https://www.google.com/generate_204', interval: '30m', idle_timeout: '60m' });
 	}
 	return { config: { outbounds: outbounds, endpoints: endpoints }, nodes: nodes, stats: st, providers: y.providers,
 		proxies: length(y.proxies), groups: length(y.groups) };
@@ -4803,11 +4756,9 @@ if (length(keys(hp_chain_meta))) {
 	});
 
 	let built_front_groups = {}, hp_front_names = {}, hp_front_n = 0;
-	/* HP_FRONT_IV：隧道前置测速间隔（分钟，面板：路由设置；默认 30）；sing-box 要求 idle_timeout ≥ interval */
-	const hp_front_iv = (() => {
-		const v = int(uci.get(uciconfig, ucimain, 'hp_front_test_interval') || '30');
-		return (type(v) === 'int' && v >= 1 && v <= 1440) ? v : 30;
-	})();
+	/* HP_FRONT_IV / HP_URLTEST_INTERVAL_30M：隧道前置测速统一 30 分钟、空闲 60 分钟停测；
+	 * 旧 UCI 里填的短间隔不再生效（省 CF 请求额度），idle_timeout 必须 ≥ interval。 */
+	const hp_front_iv = 30;
 	/* 组名用中文（Clash 面板「组」里直接显示）：全部订阅共用的叫「隧道前置-全部订阅」，按订阅分的依次叫「隧道前置」「隧道前置2」… */
 	const hp_front_tag = function(key) {
 		if (!hp_front_names[key])
@@ -4858,7 +4809,7 @@ if (length(keys(hp_chain_meta))) {
 						url: 'https://www.gstatic.com/generate_204',
 						interval: hp_front_iv + 'm',
 						tolerance: 80,
-						idle_timeout: ((hp_front_iv > 30) ? hp_front_iv : 30) + 'm'
+						idle_timeout: '60m'
 					});
 					emitted_tags[fg_tag] = true;
 					built_front_groups[fg_tag] = true;
@@ -4918,7 +4869,7 @@ if (type(config.endpoints) == 'array' && length(config.endpoints)) {
 			let ob = { type: 'socks', tag: obtag, server: '127.0.0.1', server_port: hp_ovr_port, version: '5' };
 			if (length(self_mark)) ob.routing_mark = int(self_mark);
 			push(config.outbounds, ob);
-			/* 前置是测速组时另建一个去掉“只放行 443”前置的组：这类前置（如 CFAPEX1.6）测 gstatic:443 延迟最低、
+			/* 前置是测速组时另建一个去掉“只放行 443”前置的组：这类前置（如 CFAPEX1.6）测 google.com:443 延迟最低、
 			 * 会被选中，但 VPNGate 的 995/1959 等端口全被它掐断。测速记录是按节点全局共享的，没法用别的测速地址
 			 * 区分，只能按名字排除：uci homeproxy.config.hp_ovpn_front_exclude（空格/逗号分隔，默认 CFAPEX1.6）。 */
 			let rt = tgt;
@@ -4981,8 +4932,8 @@ __HP_OVPN_RELAY__
  * 全部 OpenVPN 节点（订阅更新增删节点后自动同步，不用改 uci），几条规则共用一个测速组 hp-ovpn-auto-ut。
  * 面板选项：
  *   规则里「OpenVPN 全部不可用时退回主节点」hp_ovpn_fallback（默认开）：开 → 用 hp-ovpn-auto-out = 故障转移[测速组, 主节点]；
- *   客户端设置 → 路由设置：hp_ovpn_auto_interval 测速间隔（秒，默认 300）、hp_ovpn_auto_tolerance 容差（毫秒，默认 150）。
- * 主节点 main-out 永远不放 OpenVPN 节点（订阅经 127.0.0.1:5330 → main-out 拉取，放进去会自锁）。节点仍经 hp_ep_cap 去重 / 排除 CN / 限量。
+ *   客户端设置 → 路由设置：hp_ovpn_auto_interval 测速间隔（秒，统一 1800=30 分钟，旧短间隔不再生效）、hp_ovpn_auto_tolerance 容差（毫秒，默认 150）。
+ * 主节点 main-out 永远不放 OpenVPN 节点（订阅拉取另走本机混合入口经主代理组）。节点仍经 hp_ep_cap 去重 / 排除 CN / 限量。
  * 每次生成都在 /var/run/homeproxy/homeproxy.log 写一行结果（找到几个、启用几个、或为什么退回主节点）。 */
 let hp_ovpn_auto_ut = null;
 /* Clash 面板「组」里显示的中文组名（hp-netq / set-ovpn-auto-rules.sh 也按这两个名字找） */
@@ -5016,7 +4967,8 @@ function hp_ovpn_auto_outbound(cfg) {
 					type: 'urltest',
 					tag: hp_ovpn_auto_ut,
 					outbounds: map(ids, (k) => node_out_tag(k)),
-					interval: strToTime(match('' + (iv || ''), /^[0-9]+$/) ? iv : '300'),
+					url: 'https://www.youtube.com/generate_204',
+					interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
 					tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
 				});
 			for (let id in ids)
@@ -5112,7 +5064,8 @@ function hp_ovpn_bak_outbound(i) {
 		type: 'urltest',
 		tag: tag,
 		outbounds: map(ids, (k) => node_out_tag(k)),
-		interval: strToTime(match('' + (iv || ''), /^[0-9]+$/) ? iv : '300'),
+		url: 'https://cp.cloudflare.com/generate_204',
+		interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
 		tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
 	});
 	for (let id in ids)
@@ -5146,7 +5099,8 @@ function hp_ovpn_grp_outbound(cfg) {
 					type: 'urltest',
 					tag: tag,
 					outbounds: map(ids, (k) => node_out_tag(k)),
-					interval: strToTime(match('' + (iv || ''), /^[0-9]+$/) ? iv : '300'),
+					url: 'https://www.google.com/generate_204',
+					interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
 					tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
 				});
 				for (let id in ids)
@@ -5178,7 +5132,8 @@ function hp_ovpn_grp_outbound(cfg) {
 				type: 'urltest',
 				tag: pt,
 				outbounds: [ ut, bk ],
-				interval: strToTime(match('' + (iv2 || ''), /^[0-9]+$/) ? iv2 : '300'),
+				url: 'https://www.gstatic.com/generate_204',
+				interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
 				tolerance: match('' + (tl2 || ''), /^[0-9]+$/) ? +tl2 : 150
 			});
 			hp_ep_cap_log(sprintf('%s 与备用组一起测速选快的（组名：%s）。', ut, pt));
@@ -6327,7 +6282,7 @@ if (cmd === 'plan') {
 	for (let o in (gen.outbounds || [])) if (want[o.tag]) byTag[o.tag] = [ 'outbounds', strip(o) ];
 	const extra = {};
 	for (let o in (gen.outbounds || [])) if (o.type === 'direct') extra[o.tag] = strip(o);
-	const tags = filter(keys(want), (t) => byTag[t]);
+	let tags = filter(keys(want), (t) => byTag[t]);
 	/* HP_SCAN_DEPS：隧道节点的前置（detour）、前置测速组成员、OpenVPN 本机中转（socks 出站 + 入站 + 路由规则）
 	 * 都要一起放进测速配置，否则核心直接拒绝启动（dependency[hp-ovr-0] not found），所有 OpenVPN 节点都被误判为测不通。
 	 * 中转端口改到 21500 起，避免和正在运行的 HomeProxy 抢端口。 */
@@ -6343,6 +6298,30 @@ if (cmd === 'plan') {
 		if (o.type === 'socks' && o.server === '127.0.0.1' && inPort[o.server_port] && inRoute[inPort[o.server_port]])
 			relayTarget[t] = inRoute[inPort[o.server_port]];
 	}
+	/* HP_ZERO_EDGE: only scan tunnel chains with no ordinary proxy detour;
+	 * an OpenVPN/MASQUE node behind a Worker front would spend quota. */
+	const hp_scan_tunnel = { warp:1, masque:1, 'masque-client':1, wireguard:1, awg:1,
+		amneziawg:1, 'openvpn-client':1, 'openvpn-server':1, direct:1 };
+	let hp_scan_safe; hp_scan_safe = function(tag, seen) {
+		if (!tag || seen[tag]) return false;
+		const o = allEp[tag] || allOut[tag];
+		if (!o) return false;
+		seen[tag] = true;
+		let ok = false;
+		const detour_ok = !length(o.detour || '') || hp_scan_safe(o.detour, seen);
+		if (detour_ok) {
+			if (hp_scan_tunnel[o.type]) ok = true;
+			else if (relayTarget[tag]) ok = hp_scan_safe(relayTarget[tag], seen);
+			else if (type(o.outbounds) === 'array' && length(o.outbounds) &&
+				index([ 'urltest', 'fallback', 'balancer', 'selector' ], o.type) >= 0) {
+				ok = true;
+				for (let m in o.outbounds) if (!hp_scan_safe(m, seen)) { ok = false; break; }
+			}
+		}
+		delete seen[tag];
+		return ok;
+	};
+	tags = filter(tags, (t) => hp_scan_safe(t, {}));
 	function addDeps(cfg, item, seen, relayPort) {
 		let refs = [];
 		if (length(item.detour)) push(refs, item.detour);
@@ -6831,46 +6810,66 @@ export function wGETResult(url, ua, timeout) {
 __HP_WGET_RESULT__
 
   cat > "$WORK/updater-fetch-insert.txt" <<'__HP_UPDATER_FETCH__'
-/* Fetch subscriptions without stopping HomeProxy: direct, retry, then local mixed proxy. */
+/* HP_SUB_FETCH_PROXY_V1: external subscriptions are fetched through the
+ * existing main proxy group (local mixed inbound), with retries. MASQUE
+ * subscriptions also go through the proxy. Removing the speed-test clone
+ * tunnel never meant subscription direct fetch. Localhost subscriptions
+ * (virtual/local files) stay local; direct is only a last resort. */
+function hp_sub_mixed_port() {
+	let port = '';
+	try { port = uci.get(uciconfig, 'infra', 'mixed_port') || uci.get(uciconfig, 'config', 'mixed_port') || ''; } catch (e) { port = ''; }
+	port = '' + port;
+	return match(port, /^[0-9]+$/) ? port : '5330';
+}
+
 function fetch_via_local_proxy(url, ua) {
 	const agent = shellQuote(ua || 'Wget/1.21 (HomeProxy, like v2rayN)');
 	const target = shellQuote(url);
+	const port = hp_sub_mixed_port();
 	let output = null;
 	if (system('command -v curl >/dev/null 2>&1') === 0) {
-		const proxies = [ 'socks5h://127.0.0.1:5330', 'http://127.0.0.1:5330' ];
-		for (let proxy in proxies) {
-			output = executeCommand(`curl -fsSL --connect-timeout 10 --max-time 30 -A ${agent} -x ${shellQuote(proxy)} ${target}`);
-			if (output && output.exitcode === 0 && !output.binary && !isEmpty(output.stdout))
-				return { content: trim(output.stdout), error: null };
-		}
+		output = executeCommand(`curl -fsSL --connect-timeout 10 --max-time 30 -A ${agent} -x ${shellQuote('socks5h://127.0.0.1:' + port)} ${target}`);
 	} else {
-		output = executeCommand(`http_proxy=http://127.0.0.1:5330 https_proxy=http://127.0.0.1:5330 /usr/bin/wget -qO- --user-agent ${agent} --timeout=30 --tries=1 ${target}`);
-		if (output && output.exitcode === 0 && !output.binary && !isEmpty(output.stdout))
-			return { content: trim(output.stdout), error: null };
+		output = executeCommand(`http_proxy=${shellQuote('http://127.0.0.1:' + port)} https_proxy=${shellQuote('http://127.0.0.1:' + port)} /usr/bin/wget -qO- --user-agent ${agent} --timeout=30 --tries=1 ${target}`);
 	}
+	if (output && output.exitcode === 0 && !output.binary && !isEmpty(output.stdout))
+		return { content: trim(output.stdout), error: null };
 	let detail = output ? trim(output.stderr || '') : 'proxy command unavailable';
 	if (!length(detail) && output)
 		detail = sprintf('proxy exit status %d', output.exitcode);
-	return { content: null, error: detail || 'local proxy fetch failed' };
+	return { content: null, error: detail || 'main proxy fetch failed' };
 }
 
 function fetch_subscription(url, ua) {
-	let result = wGETResult(url, ua, 10);
-	if (!isEmpty(result.content))
-		return result;
-	log(sprintf('Direct fetch failed (%s); retrying in 1.5 seconds.', result.error || 'unknown error'));
-	sleep(1500);
+	if (match(url || '', /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?\//i)) {
+		let local_result = { content: null, error: 'not tried' };
+		for (let attempt = 1; attempt <= 3; attempt++) {
+			local_result = wGETResult(url, ua, 10);
+			if (!isEmpty(local_result.content))
+				return local_result;
+			if (attempt < 3)
+				sleep(1500);
+		}
+		return { content: null, error: sprintf('local subscription fetch failed after 3 tries: %s', local_result.error || 'unknown error') };
+	}
+	let result = { content: null, error: 'not tried' };
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		result = fetch_via_local_proxy(url, ua);
+		if (!isEmpty(result.content)) {
+			log('Subscription fetched through existing main proxy group.');
+			return result;
+		}
+		if (attempt < 3) {
+			log(sprintf('Main proxy fetch failed (%s); retrying through main proxy in 1.5 seconds (%d/3).', result.error || 'unknown error', attempt + 1));
+			sleep(1500);
+		}
+	}
+	const proxy_error = result.error || 'unknown error';
+	log(sprintf('Main proxy fetch failed after 3 tries (%s); trying direct as last resort.', proxy_error));
 	result = wGETResult(url, ua, 10);
 	if (!isEmpty(result.content))
 		return result;
-	const direct_error = result.error || 'unknown error';
-	log(sprintf('Direct retry failed (%s); trying local mixed proxy 127.0.0.1:5330.', direct_error));
-	const proxied = fetch_via_local_proxy(url, ua);
-	if (!isEmpty(proxied.content)) {
-		log('Subscription fetched through local proxy.');
-		return proxied;
-	}
-	return { content: null, error: sprintf('direct: %s; local proxy: %s', direct_error, proxied.error || 'unknown error') };
+	return { content: null, error: sprintf('main proxy: %s; direct last resort: %s', proxy_error, result.error || 'unknown error') };
 }
 
 function hp_core_value(value) {
@@ -7045,7 +7044,127 @@ __HP_NODE_DIFF__
     replace_once "$WORK/update_subscriptions.uc" 'reconcileUrltestNodes, validation, HP_DIR, RUN_DIR' 'reconcileUrltestNodes, validation, executeCommand, shellQuote, HP_DIR, RUN_DIR' || fail '订阅更新器执行工具导入替换失败'
   fi
 
-  if ! grep -Fq 'function fetch_via_local_proxy(url, ua)' "$WORK/update_subscriptions.uc"; then
+  # 经主代理版 fetch 单独一份：旧版迁移时保留已有的 hp_core_*，
+  # 只换拉取函数本身，不靠旧版注释锚点（各旧版注释写法不同，靠注释必翻车）。
+  cat > "$WORK/updater-fetch-only.txt" <<'__HP_FETCH_ONLY__'
+/* HP_SUB_FETCH_PROXY_V1: external subscriptions are fetched through the
+ * existing main proxy group (local mixed inbound), with retries. MASQUE
+ * subscriptions also go through the proxy. Removing the speed-test clone
+ * tunnel never meant subscription direct fetch. Localhost subscriptions
+ * (virtual/local files) stay local; direct is only a last resort. */
+function hp_sub_mixed_port() {
+	let port = '';
+	try { port = uci.get(uciconfig, 'infra', 'mixed_port') || uci.get(uciconfig, 'config', 'mixed_port') || ''; } catch (e) { port = ''; }
+	port = '' + port;
+	return match(port, /^[0-9]+$/) ? port : '5330';
+}
+
+function fetch_via_local_proxy(url, ua) {
+	const agent = shellQuote(ua || 'Wget/1.21 (HomeProxy, like v2rayN)');
+	const target = shellQuote(url);
+	const port = hp_sub_mixed_port();
+	let output = null;
+	if (system('command -v curl >/dev/null 2>&1') === 0) {
+		output = executeCommand(`curl -fsSL --connect-timeout 10 --max-time 30 -A ${agent} -x ${shellQuote('socks5h://127.0.0.1:' + port)} ${target}`);
+	} else {
+		output = executeCommand(`http_proxy=${shellQuote('http://127.0.0.1:' + port)} https_proxy=${shellQuote('http://127.0.0.1:' + port)} /usr/bin/wget -qO- --user-agent ${agent} --timeout=30 --tries=1 ${target}`);
+	}
+	if (output && output.exitcode === 0 && !output.binary && !isEmpty(output.stdout))
+		return { content: trim(output.stdout), error: null };
+	let detail = output ? trim(output.stderr || '') : 'proxy command unavailable';
+	if (!length(detail) && output)
+		detail = sprintf('proxy exit status %d', output.exitcode);
+	return { content: null, error: detail || 'main proxy fetch failed' };
+}
+
+function fetch_subscription(url, ua) {
+	if (match(url || '', /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?\//i)) {
+		let local_result = { content: null, error: 'not tried' };
+		for (let attempt = 1; attempt <= 3; attempt++) {
+			local_result = wGETResult(url, ua, 10);
+			if (!isEmpty(local_result.content))
+				return local_result;
+			if (attempt < 3)
+				sleep(1500);
+		}
+		return { content: null, error: sprintf('local subscription fetch failed after 3 tries: %s', local_result.error || 'unknown error') };
+	}
+	let result = { content: null, error: 'not tried' };
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		result = fetch_via_local_proxy(url, ua);
+		if (!isEmpty(result.content)) {
+			log('Subscription fetched through existing main proxy group.');
+			return result;
+		}
+		if (attempt < 3) {
+			log(sprintf('Main proxy fetch failed (%s); retrying through main proxy in 1.5 seconds (%d/3).', result.error || 'unknown error', attempt + 1));
+			sleep(1500);
+		}
+	}
+	const proxy_error = result.error || 'unknown error';
+	log(sprintf('Main proxy fetch failed after 3 tries (%s); trying direct as last resort.', proxy_error));
+	result = wGETResult(url, ua, 10);
+	if (!isEmpty(result.content))
+		return result;
+	return { content: null, error: sprintf('main proxy: %s; direct last resort: %s', proxy_error, result.error || 'unknown error') };
+}
+__HP_FETCH_ONLY__
+  if ! grep -Fq 'HP_SUB_FETCH_PROXY_V1' "$WORK/update_subscriptions.uc" && grep -Fq 'function fetch_subscription(url, ua)' "$WORK/update_subscriptions.uc"; then
+    # 旧版订阅拉取（直连版/直连后代理版/测速隧道版）：按函数定义整段换成经主代理重试版，
+    # 不认注释锚点；本地双跳分派在 fetch_subscription 内，后面的
+    # HP_CHAIN_LOCAL 阶段会按缺失自动补回。重复跑时已无旧函数，直接跳过。
+    if grep -Fq 'function hp_core_key(config)' "$WORK/update_subscriptions.uc"; then
+      HP_FETCH_SNIPPET="$WORK/updater-fetch-only.txt"
+    else
+      HP_FETCH_SNIPPET="$WORK/updater-fetch-insert.txt"
+    fi
+    awk -v snippet="$HP_FETCH_SNIPPET" '
+      function scan(s,    i, c, n, d, q) {
+        d = 0; q = intemplate ? "`" : ""
+        for (i = 1; i <= length(s); i++) {
+          c = substr(s, i, 1); n = substr(s, i + 1, 1)
+          if (incomment) { if (c == "*" && n == "/") { incomment = 0; i++ } continue }
+          if (q != "") {
+            if (c == "\\") { i++; continue }
+            if (c == q) { q = ""; intemplate = 0 }
+            continue
+          }
+          if (c == "/" && n == "/") break
+          if (c == "/" && n == "*") { incomment = 1; i++; continue }
+          if (c == "\047" || c == "\"" || c == "`") { q = c; intemplate = (c == "`"); continue }
+          if (c == "{") d++
+          else if (c == "}") d--
+        }
+        return d
+      }
+      dropcomment { if ($0 ~ /\*\//) dropcomment = 0; next }
+      /Fetch subscriptions without stopping|HP_ZERO_EDGE: fetch subscriptions|HP_SUB_FETCH_PROXY_V1: external subscriptions/ {
+        if ($0 !~ /\*\//) dropcomment = 1
+        next
+      }
+      removing {
+        depth += scan($0)
+        if (depth <= 0) removing = 0
+        next
+      }
+      /^function hp_sub_mixed_port\(\) \{/ || /^function fetch_via_local_proxy\(url, ua\) \{/ || /^function fetch_subscription\(url, ua\) \{/ {
+        if (!inserted) {
+          while ((getline line < snippet) > 0) print line
+          close(snippet); inserted = 1
+        }
+        depth = scan($0); removing = (depth > 0); removed++
+        next
+      }
+      { print }
+      END { if (!removed || removing) exit 62 }
+    ' "$WORK/update_subscriptions.uc" > "$WORK/update_subscriptions.direct.tmp" || fail '订阅拉取经主代理升级失败'
+    mv "$WORK/update_subscriptions.direct.tmp" "$WORK/update_subscriptions.uc"
+    [ "$(grep -Fc 'function fetch_via_local_proxy(url, ua)' "$WORK/update_subscriptions.uc")" = 1 ] || fail '订阅拉取主代理函数重复或缺失'
+    [ "$(grep -Fc 'function fetch_subscription(url, ua)' "$WORK/update_subscriptions.uc")" = 1 ] || fail '订阅拉取函数重复或缺失'
+    grep -Fq 'HP_SUB_FETCH_PROXY_V1' "$WORK/update_subscriptions.uc" || fail '订阅拉取经主代理标记缺失'
+    ! grep -Fq 'hp-netq-public' "$WORK/update_subscriptions.uc" || fail '订阅更新器仍残留测速克隆隧道依赖'
+    say '订阅拉取经现有主代理组重试 3 次（本机订阅本地拉取），失败保留旧节点；测速仍零边缘直连'
+  elif ! grep -Fq 'function fetch_subscription(url, ua)' "$WORK/update_subscriptions.uc"; then
     insert_before_file "$WORK/update_subscriptions.uc" 'function parse_uri(uri) {' "$WORK/updater-fetch-insert.txt" || fail '订阅更新器解析函数锚点不匹配'
   fi
   # 升级已存在的更新器：不覆盖普通节点指纹，仅为 MASQUE 添加完整身份字段。
@@ -8673,7 +8792,7 @@ function hp_cy_convert(text, opts) {
 		let members = [];
 		for (let m in (type(g.proxies) === 'array' ? g.proxies : []))
 			if (names[hp_cy_s(m)]) push(members, hp_cy_s(m));
-		push(outbounds, { type: 'urltest', tag: gname, outbounds: members });
+		push(outbounds, { type: 'urltest', tag: gname, outbounds: members, url: 'https://www.youtube.com/generate_204', interval: '30m', idle_timeout: '60m' });
 	}
 	return { config: { outbounds: outbounds, endpoints: endpoints }, nodes: nodes, stats: st, providers: y.providers,
 		proxies: length(y.proxies), groups: length(y.groups) };
@@ -9504,11 +9623,11 @@ if (!length(endpoints) && !length(front_outbounds)) {
 let ep_tags = map(endpoints, (e) => e.tag);
 let outbounds = [ ...front_outbounds ];
 if (length(front_tags))
-	push(outbounds, { type: 'urltest', tag: GROUP_CF, outbounds: front_tags, url: 'https://www.gstatic.com/generate_204', interval: '3m', tolerance: 80 });
+	push(outbounds, { type: 'urltest', tag: GROUP_CF, outbounds: front_tags, url: 'https://cp.cloudflare.com/generate_204', interval: '30m', idle_timeout: '60m', tolerance: 80 });
 else
 	for (let e in endpoints) delete e.detour;
 if (length(ep_tags))
-	push(outbounds, { type: 'urltest', tag: GROUP_VG, outbounds: ep_tags, url: 'https://www.gstatic.com/generate_204', interval: '5m', tolerance: 150 });
+	push(outbounds, { type: 'urltest', tag: GROUP_VG, outbounds: ep_tags, url: 'https://www.google.com/generate_204', interval: '30m', idle_timeout: '60m', tolerance: 150 });
 push(outbounds, { type: 'selector', tag: 'PROXY', outbounds: filter([ length(ep_tags) ? GROUP_VG : null, length(front_tags) ? GROUP_CF : null ], (x) => x) });
 push(outbounds, { type: 'direct', tag: 'direct' });
 
@@ -9564,7 +9683,9 @@ __HP_CHAIN_LOCAL__
 
   # Sanity checks on staged files before the main installer commits them.
   grep -Fq 'export function wGETResult(' "$WORK/homeproxy.uc" || fail 'wGETResult 未进入 homeproxy.uc'
-  grep -Fq 'function fetch_subscription(url, ua)' "$WORK/update_subscriptions.uc" || fail '直连重试/代理回退函数未进入更新器'
+  grep -Fq 'function fetch_subscription(url, ua)' "$WORK/update_subscriptions.uc" || fail '订阅拉取函数未进入更新器'
+  grep -Fq 'HP_SUB_FETCH_PROXY_V1' "$WORK/update_subscriptions.uc" || fail '订阅拉取未经主代理组（标记缺失）'
+  ! grep -Fq 'hp-netq-public' "$WORK/update_subscriptions.uc" || fail '订阅更新器仍残留公共隧道依赖'
   grep -Fq 'hp_core_key(config)' "$WORK/update_subscriptions.uc" || fail 'HPDEDUP 端点指纹未进入更新器'
   grep -Fq 'modified > 0' "$WORK/update_subscriptions.uc" || fail '参数变化检测/按变化重启未进入更新器'
   if command -v ucode >/dev/null 2>&1; then
@@ -9786,6 +9907,509 @@ __HP_REGRANT_UC__
   return 0
 }
 
+
+# HP_DEDUPE_V1：规则组去重合并。真机出现多条「油管视频」全是保持主节点：
+# 同一内置 source / 同一自定义服务名只保留一条，保留信息最全的那条
+# （已开启、有自选节点池、有规则集 URL 优先），其余条目的列表/开关并入
+# 保留条后删除。用户自选池不丢，显式关闭不被重复条目冲掉（任一开启才开）。
+hp_dedupe_app_rules() {
+  _hp_plan=$(uci -q show homeproxy 2>/dev/null | awk '
+    function unq(v) { gsub(/^\047|\047$/, "", v); return v }
+    {
+      line=$0
+      if (line !~ /^homeproxy\./) next
+      rest=substr(line, 11)
+      eq=index(rest, "="); if (!eq) next
+      lhs=substr(rest, 1, eq-1); val=unq(substr(rest, eq+1))
+      dot=index(lhs, ".")
+      if (!dot) { if (val=="app_rule") { n++; sec[n]=lhs; isrule[lhs]=1 } next }
+      sname=substr(lhs, 1, dot-1); opt=substr(lhs, dot+1)
+      if (opt=="source") source[sname]=val
+      else if (opt=="custom_service_name") custom[sname]=val
+      else if (opt=="enabled") enabled[sname]=val
+      else if (opt=="node") node[sname]=val
+      else if (opt=="hp_rs_url" || opt=="custom_url" || opt=="urltest_nodes" || opt=="balancer_nodes" || opt=="fallback_nodes") lists[sname]++
+    }
+    END {
+      for (i=1;i<=n;i++) {
+        sname=sec[i]; src=source[sname]
+        if (src=="" ) continue
+        key=(src=="custom") ? ("custom:" custom[sname]) : ("source:" src)
+        if (src=="custom" && custom[sname]=="") continue
+        score=(enabled[sname]=="1" ? 100 : 0) + lists[sname]*10
+        if (node[sname]!="" && node[sname]!="main" && node[sname]!="main-out") score+=20
+        if (sname ~ /^hp_/) score+=5
+        if (!(key in keeper) || score>kscore[key]) {
+          if (key in keeper) print "DEL " keeper[key] " " sname
+          keeper[key]=sname; kscore[key]=score
+        } else print "DEL " sname " " keeper[key]
+      }
+    }')
+  [ -n "$_hp_plan" ] || return 0
+  printf '%s\n' "$_hp_plan" | while read -r _hp_act _hp_dup _hp_keep; do
+    [ "$_hp_act" = DEL ] || continue
+    [ -n "$(uci -q get "homeproxy.$_hp_dup" || true)" ] || continue
+    [ -n "$(uci -q get "homeproxy.$_hp_keep" || true)" ] || continue
+    for _hp_list in hp_rs_url custom_url urltest_nodes balancer_nodes fallback_nodes custom_domain custom_ip; do
+      for _hp_id in $(uci -q get "homeproxy.$_hp_dup.$_hp_list" || true); do
+        case " $(uci -q get "homeproxy.$_hp_keep.$_hp_list" || true) " in
+          *" $_hp_id "*) ;; *) uci -q add_list "homeproxy.$_hp_keep.$_hp_list=$_hp_id" ;;
+        esac
+      done
+    done
+    [ "$(uci -q get "homeproxy.$_hp_dup.enabled" || true)" = 1 ] && uci -q set "homeproxy.$_hp_keep.enabled=1"
+    [ "$(uci -q get "homeproxy.$_hp_dup.hp_rs_enabled" || true)" = 1 ] && uci -q set "homeproxy.$_hp_keep.hp_rs_enabled=1"
+    _hp_kn=$(uci -q get "homeproxy.$_hp_keep.node" || true)
+    _hp_dn=$(uci -q get "homeproxy.$_hp_dup.node" || true)
+    case "$_hp_kn" in ''|main|main-out)
+      case "$_hp_dn" in ''|main|main-out) ;; *) uci -q set "homeproxy.$_hp_keep.node=$_hp_dn" ;; esac ;;
+    esac
+    for _hp_opt in label custom_mode custom_format; do
+      [ -n "$(uci -q get "homeproxy.$_hp_keep.$_hp_opt" || true)" ] || {
+        _hp_v=$(uci -q get "homeproxy.$_hp_dup.$_hp_opt" || true)
+        [ -z "$_hp_v" ] || uci -q set "homeproxy.$_hp_keep.$_hp_opt=$_hp_v"
+      }
+    done
+    uci -q delete "homeproxy.$_hp_dup"
+    say "规则去重：重复条目 $_hp_dup 已合并进 $_hp_keep 后删除（节点池/规则集不丢）"
+  done
+  _hp_changed=1
+}
+# HP_DNS_KEEP_V1：安装不得清空 DNS。只在为空时补合理默认公共 DNS，
+# 已有选择原样保留；config 单值与 dns 列表两种形态都补。
+hp_seed_dns_defaults() {
+  if [ -z "$(uci -q get homeproxy.config.dns_server || true)" ]; then
+    uci -q set 'homeproxy.config.dns_server=https://dns.google/dns-query'; _hp_changed=1
+    say 'DNS 恢复：海外 DNS 为空，已补 Google DoH 默认'
+  fi
+  if [ -z "$(uci -q get homeproxy.config.china_dns_server || true)" ]; then
+    uci -q set 'homeproxy.config.china_dns_server=223.5.5.5'; _hp_changed=1
+    say 'DNS 恢复：国内 DNS 为空，已补阿里 223.5.5.5 默认'
+  fi
+  if [ -n "$(uci -q get homeproxy.dns || true)" ]; then
+    if [ -z "$(uci -q get homeproxy.dns.dns_server || true)" ]; then
+      uci -q add_list 'homeproxy.dns.dns_server=https://dns.google/dns-query'
+      uci -q add_list 'homeproxy.dns.dns_server=https://cloudflare-dns.com/dns-query'
+      uci -q add_list 'homeproxy.dns.dns_server=https://dns.quad9.net/dns-query'
+      _hp_changed=1; say 'DNS 恢复：海外 DNS 列表为空，已补 Google/Cloudflare/Quad9 DoH'
+    fi
+    if [ -z "$(uci -q get homeproxy.dns.china_dns_server || true)" ]; then
+      uci -q add_list 'homeproxy.dns.china_dns_server=223.5.5.5'
+      uci -q add_list 'homeproxy.dns.china_dns_server=119.29.29.29'
+      uci -q add_list 'homeproxy.dns.china_dns_server=180.76.76.76'
+      _hp_changed=1; say 'DNS 恢复：国内 DNS 列表为空，已补阿里/腾讯/百度'
+    fi
+  fi
+}
+# HP_RULE_POINT_V1：每组指向正确分流出口。新装没导入节点也开启、指向主节点；
+# 有自选池就指向对应测速/均衡/故障转移组；main-out 不是合法面板值，改 main；
+# 广告必须拦截、CF 必须直连。
+hp_normalize_app_rules() {
+  for _hp_sec in $(uci -q show homeproxy 2>/dev/null | awk -F'[.=]' '$3=="app_rule" { print $2 }'); do
+    _hp_src=$(uci -q get "homeproxy.$_hp_sec.source" || true)
+    _hp_name=$(uci -q get "homeproxy.$_hp_sec.custom_service_name" || true)
+    _hp_label0=$(uci -q get "homeproxy.$_hp_sec.label" || true)
+    # 真机修复：规则集 source 为空时面板服务列默认显示 YouTube。补 custom+名称。
+    if [ -z "$_hp_src" ]; then
+      case "$_hp_sec" in
+        hp_rs_stream) _hp_name='流媒体规则集' ;; hp_rs_social) _hp_name='社交论坛规则集' ;;
+        hp_rs_finance) _hp_name='加密金融规则集' ;; hp_rs_tech) _hp_name='微软苹果规则集' ;;
+        hp_rs_adrules) _hp_name='广告规则集' ;; *) [ -n "$_hp_name" ] || _hp_name="$_hp_label0" ;;
+      esac
+      uci -q set "homeproxy.$_hp_sec.source=custom"; _hp_src=custom; _hp_changed=1
+      [ -n "$_hp_name" ] && uci -q set "homeproxy.$_hp_sec.custom_service_name=$_hp_name"
+      [ -n "$(uci -q get "homeproxy.$_hp_sec.custom_mode" || true)" ] || uci -q set "homeproxy.$_hp_sec.custom_mode=url_domain"
+      [ -n "$(uci -q get "homeproxy.$_hp_sec.custom_format" || true)" ] || uci -q set "homeproxy.$_hp_sec.custom_format=binary"
+    fi
+    # 服务列标签按 source/自定义名写对：修全是油管、首行内部名 hp_rs_adrules
+    case "$_hp_src" in
+      ai_noncn) _hp_want_label='AI服务' ;; youtube) _hp_want_label='油管视频' ;;
+      github) _hp_want_label='代码托管' ;; telegram) _hp_want_label='Telegram' ;;
+      twitter) _hp_want_label='Twitter/X' ;; tiktok) _hp_want_label='TikTok' ;;
+      google) _hp_want_label='谷歌' ;; cloudflare) _hp_want_label='奈飞与CF网络' ;;
+      custom) _hp_want_label="$_hp_name" ;; *) _hp_want_label="$_hp_name" ;;
+    esac
+    case "$_hp_want_label" in hp_rs_*|hp_*) _hp_want_label='广告规则集' ;; esac
+    if [ -n "$_hp_want_label" ] && [ "$(uci -q get "homeproxy.$_hp_sec.label" || true)" != "$_hp_want_label" ]; then
+      uci -q set "homeproxy.$_hp_sec.label=$_hp_want_label"; _hp_changed=1
+    fi
+    _hp_node=$(uci -q get "homeproxy.$_hp_sec.node" || true)
+    [ -n "$(uci -q get "homeproxy.$_hp_sec.enabled" || true)" ] || { uci -q set "homeproxy.$_hp_sec.enabled=1"; _hp_changed=1; }
+    case "$_hp_name" in *广告*)
+      case "$_hp_node" in reject-out|block-out) ;; *) uci -q set "homeproxy.$_hp_sec.node=reject-out"; _hp_changed=1 ;; esac
+      continue ;;
+    esac
+    if [ "$_hp_src" = cloudflare ]; then
+      [ "$_hp_node" = direct-out ] || { uci -q set "homeproxy.$_hp_sec.node=direct-out"; _hp_changed=1; }
+      continue
+    fi
+    case "$_hp_node" in
+      ''|main-out) _hp_node=main ;;
+    esac
+    if [ -n "$(uci -q get "homeproxy.$_hp_sec.urltest_nodes" || true)" ] && [ "$_hp_node" = main ]; then _hp_node=urltest
+    elif [ -n "$(uci -q get "homeproxy.$_hp_sec.balancer_nodes" || true)" ] && [ "$_hp_node" = main ]; then _hp_node=balancer
+    elif [ -n "$(uci -q get "homeproxy.$_hp_sec.fallback_nodes" || true)" ] && [ "$_hp_node" = main ]; then _hp_node=fallback
+    fi
+    # 每组指向自己测速组：无自选池时复制主组池一份（零边缘共用探针不重复扣），
+    # 标记 hp_own_pool 后尊重 lee 后续手动改回 main，不反复覆盖。
+    if [ "$_hp_node" = main ] && [ "$(uci -q get "homeproxy.$_hp_sec.hp_own_pool" || true)" != 1 ] && [ -n "$(uci -q get homeproxy.config.main_urltest_nodes || true)" ]; then
+      for _hp_id in $(uci -q get homeproxy.config.main_urltest_nodes || true); do uci -q add_list "homeproxy.$_hp_sec.urltest_nodes=$_hp_id"; done
+      uci -q set "homeproxy.$_hp_sec.hp_own_pool=1"; _hp_node=urltest; _hp_changed=1
+    fi
+    case "$_hp_node" in
+      urltest) [ -n "$(uci -q get "homeproxy.$_hp_sec.urltest_nodes" || true)" ] || _hp_node=main ;;
+      balancer) [ -n "$(uci -q get "homeproxy.$_hp_sec.balancer_nodes" || true)" ] || _hp_node=main ;;
+      fallback) [ -n "$(uci -q get "homeproxy.$_hp_sec.fallback_nodes" || true)" ] || _hp_node=main ;;
+    esac
+    if [ "$_hp_node" != "$(uci -q get "homeproxy.$_hp_sec.node" || true)" ]; then
+      uci -q set "homeproxy.$_hp_sec.node=$_hp_node"; _hp_changed=1
+    fi
+  done
+}
+
+# HP_APP_RULES_SEED_V1：内置 8 组分流默认补齐（只补缺失/修错误指向，不覆盖已有自定义节点池与显式关闭）
+# HP_DEFAULT_RULES_V2: fresh firmware first boot seeds lee default rules.
+# 复核修正（2026-12-15）：首启只调用层内完整补齐逻辑 hp_seed_app_rules
+# （顺序广告第一/CF最后、规则集 URL、合并增强、DNS 默认、只补缺失、
+# 显式关闭不重开），不再另写一份简版——简版顺序错、自定义规则集无 URL，
+# 且开机自检在标记齐全时会跳过重装，首启后无人再修。
+hp_default_rules_install() {
+  mkdir -p "${HPL_ROOT:-}/etc/uci-defaults"
+  cat > "${HPL_ROOT:-}/etc/uci-defaults/99-homeproxy-default-rules" <<'__HP_DEF_RULES__'
+#!/bin/sh
+# 配置或层脚本还没就绪就返回非零，uci-defaults 会保留到下次开机再试；
+# 补齐逻辑只补缺失、幂等，重跑不会重复建规则。
+[ -f /etc/config/homeproxy ] || exit 1
+[ -x /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ] || exit 1
+/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh seed-rules >/tmp/homeproxy-default-rules.log 2>&1 || exit 1
+exit 0
+__HP_DEF_RULES__
+  chmod 0755 "${HPL_ROOT:-}/etc/uci-defaults/99-homeproxy-default-rules"
+}
+hp_seed_app_rules() {
+  [ -z "${HPL_ROOT:-}" ] || return 0
+  command -v uci >/dev/null 2>&1 || return 0
+  uci -q get homeproxy.config >/dev/null 2>&1 || return 0
+  _hp_changed=0
+  # 旧克隆组残留清理（lee 2026-12-16）：删开关；指向克隆组的规则改指 AI 服务组同款出口
+  if [ -n "$(uci -q get homeproxy.config.hp_ai_video || true)" ]; then uci -q delete homeproxy.config.hp_ai_video; _hp_changed=1; say '已删除旧内置 AI/视频克隆组开关'; fi
+  _hp_ai_sec=$(uci -q show homeproxy | awk -F'[.=]' '$3=="app_rule" { sec=$2 } $3=="source" { v=$4; gsub(/\047/,"",v); if (v=="ai_noncn") { print sec; exit } }')
+  for _hp_sec in $(uci -q show homeproxy | awk -F'[.=]' '$3=="app_rule" { sec=$2 } $3=="node" { v=$4; gsub(/\047/,"",v); if (v=="ai-video-out") print sec }'); do
+    if [ -n "$_hp_ai_sec" ] && [ "$_hp_sec" != "$_hp_ai_sec" ]; then
+      for _hp_opt in node urltest_nodes fallback_nodes balancer_nodes urltest_interval urltest_tolerance urltest_failover urltest_interrupt_exist_connections balancer_strategy balancer_interrupt_exist_connections fallback_blacklist_timeout; do
+        _hp_val=$(uci -q get "homeproxy.$_hp_ai_sec.$_hp_opt" || true)
+        if [ -n "$_hp_val" ]; then uci -q set "homeproxy.$_hp_sec.$_hp_opt=$_hp_val"; else uci -q delete "homeproxy.$_hp_sec.$_hp_opt" 2>/dev/null || true; fi
+      done
+    else
+      uci -q set "homeproxy.$_hp_sec.node=main-out"
+    fi
+    _hp_changed=1; say "分流规则 $_hp_sec 原指向旧克隆组，已改指 AI 服务组出口"
+  done
+  [ -n "$(uci -q get homeproxy.config.enabled || true)" ] || { uci -q set 'homeproxy.config.enabled=1'; _hp_changed=1; }
+  [ -n "$(uci -q get homeproxy.config.routing_mode || true)" ] || { uci -q set 'homeproxy.config.routing_mode=bypass_mainland_china'; _hp_changed=1; }
+  mkdir -p /etc/homeproxy
+  [ -e /etc/homeproxy/cards-layout.txt ] || printf 'default\n' > /etc/homeproxy/cards-layout.txt
+  [ -e /etc/homeproxy/hp-score.json ] || ln -s /tmp/hp-score.json /etc/homeproxy/hp-score.json 2>/dev/null || printf '{}\n' > /etc/homeproxy/hp-score.json
+  hp_dedupe_app_rules
+  hp_seed_dns_defaults
+  # 默认全开只在第一次（装后直接上网）；之后尊重 lee 手动关掉的，不重装强行重开
+  _hp_force_on=0
+  if [ "$(uci -q get homeproxy.config.hp_seed_all_on_v3 || true)" != 1 ]; then _hp_force_on=1; uci -q set 'homeproxy.config.hp_seed_all_on_v3=1'; _hp_changed=1; fi
+  # 顺序即目标排序：AI 最前，CF 直连最后（避免 CF 域名/IP 集抢走 AI 等专用流量）
+  for _hp_spec in \
+    'ai_noncn main AI服务' 'youtube main 油管视频' 'github main 代码托管' \
+    'telegram main Telegram' 'twitter main Twitter/X' 'tiktok main TikTok' \
+    'google main 谷歌' 'cloudflare direct-out 奈飞与CF网络'; do
+    set -- $_hp_spec; _hp_src="$1"; _hp_defnode="$2"; _hp_label="$3"
+    _hp_sec=$(uci -q show homeproxy | awk -F'[.=]' -v src="$_hp_src" '
+      $3=="app_rule" { sec=$2 }
+      $3=="source" { v=$4; gsub(/\047/,"",v); if (v==src) { print sec; exit } }')
+    if [ -z "$_hp_sec" ]; then
+      _hp_sec="hp_$_hp_src"
+      uci -q set "homeproxy.$_hp_sec=app_rule"
+      uci -q set "homeproxy.$_hp_sec.enabled=1"
+      uci -q set "homeproxy.$_hp_sec.source=$_hp_src"
+      uci -q set "homeproxy.$_hp_sec.node=$_hp_defnode"
+      uci -q set "homeproxy.$_hp_sec.label=$_hp_label"
+      uci -q set "homeproxy.$_hp_sec.urltest_tolerance=150"
+      uci -q set "homeproxy.$_hp_sec.urltest_failover=1"
+      _hp_changed=1; say "分流补齐：新建 $_hp_label（默认开启，出口 $_hp_defnode，可在面板改自己的节点池）"
+      continue
+    fi
+    # 内置8组默认全部打开（lee 2026-12-14：装后保存应用直接上网，不用手动设置）
+    _hp_cur=$(uci -q get "homeproxy.$_hp_sec.enabled" || true); if [ "$_hp_cur" != 1 ] && { [ "$_hp_force_on" = 1 ] || [ -z "$_hp_cur" ]; }; then
+      uci -q set "homeproxy.$_hp_sec.enabled=1"; _hp_changed=1
+    fi
+    _hp_node=$(uci -q get "homeproxy.$_hp_sec.node" || true)
+    # 错误指向修正：出口为空；国外组误指直连；CF 组误指阻断。其余（含自选节点池/双跳组）原样保留
+    if [ -z "$_hp_node" ] || { [ "$_hp_src" != cloudflare ] && [ "$_hp_node" = direct-out ]; } || \
+       { [ "$_hp_src" = cloudflare ] && [ "$_hp_node" = block-out ]; }; then
+      uci -q set "homeproxy.$_hp_sec.node=$_hp_defnode"; _hp_changed=1
+      say "分流修正：$_hp_label 出口 $_hp_node -> $_hp_defnode"
+    fi
+  done
+  # HP_RULESET_V2（lee 2026-12-14 纠正）：合并增强，不新建独立条目。
+  # 内置已有 AI/TikTok：QuixoticHeart ai.srs/tiktok.srs 以 hp_rs_url 列表挂到
+  # 内置规则段上，生成器 HP_RULESET_V2 段在 hp_rs_enabled=1 时并入同一出口/
+  # DNS 处理，只补内置集没有的覆盖。流媒体 netflix/disney/spotify 并入已有
+  # 「国外视频」自定义规则；没有才补一条合并的「流媒体规则集」（三合一，
+  # 复制油管出口池，默认开）。广告 adrules 并入已有广告自定义规则；没有才
+  # 补 hp_rs_adrules（默认开，reject-out）。旧版 hp_rs_ai/tiktok/netflix/
+  # disney/spotify 独立条目迁移删除，其 enabled=1 状态带到合并目标的
+  # hp_rs_enabled；合并增强默认全部打开，装后保存应用直接上网。
+  # URL 用 gcore 节点（fastly/cdn 对 spotify.srs 实测 403）；规则文件不打包，
+  # 只写 URL，核心经主组下载、cache_file 保留旧集。
+  _hp_rs_base='https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5'
+  # 旧独立条目是否我们建的（source=custom 且 custom_url 含 QuixoticHeart）
+  # 合并：ai->ai_noncn、tiktok->tiktok（偏门补齐 HP_RULESET_V3：youtube/google/
+  # googlefcm/gits/socialmedia 同理并入各自内置规则，只补内置集没有的覆盖）
+  for _hp_spec in 'ai ai_noncn hp_rs_ai' 'tiktok tiktok hp_rs_tiktok' \
+    'youtube youtube -' 'google google -' 'googlefcm google -' \
+    'gits github -' 'socialmedia twitter -'; do
+    set -- $_hp_spec; _hp_rs="$1"; _hp_src="$2"; _hp_old="$3"
+    _hp_url="$_hp_rs_base/$_hp_rs.srs"
+    _hp_sec=$(uci -q show homeproxy | awk -F'[.=]' -v src="$_hp_src" '
+      $3=="app_rule" { sec=$2 }
+      $3=="source" { v=$4; gsub(/\047/,"",v); if (v==src) { print sec; exit } }')
+    [ -n "$_hp_sec" ] || continue
+    case " $(uci -q get "homeproxy.$_hp_sec.hp_rs_url" || true) " in
+      *" $_hp_url "*) ;;
+      *) uci -q add_list "homeproxy.$_hp_sec.hp_rs_url=$_hp_url"; _hp_changed=1
+         say "规则集合并：$_hp_rs.srs 已挂到内置 $_hp_src 规则（hp_rs_enabled 默认开）" ;;
+    esac
+    if [ "$(uci -q get "homeproxy.$_hp_old.source" || true)" = custom ]; then
+      case "$(uci -q get "homeproxy.$_hp_old.custom_url" || true)" in
+        *QuixoticHeart/rule-set*)
+          [ "$(uci -q get "homeproxy.$_hp_old.enabled" || true)" = 1 ] && \
+            uci -q set "homeproxy.$_hp_sec.hp_rs_enabled=1"
+          uci -q delete "homeproxy.$_hp_old"; _hp_changed=1
+          say "规则集合并：删除旧独立条目 $_hp_old，开关状态已迁移" ;;
+      esac
+    fi
+    _hp_cur=$(uci -q get "homeproxy.$_hp_sec.hp_rs_enabled" || true); if [ "$_hp_cur" != 1 ] && { [ "$_hp_force_on" = 1 ] || [ -z "$_hp_cur" ]; }; then
+      uci -q set "homeproxy.$_hp_sec.hp_rs_enabled=1"; _hp_changed=1
+    fi
+    _hp_cur=$(uci -q get "homeproxy.$_hp_sec.enabled" || true); if [ "$_hp_cur" != 1 ] && { [ "$_hp_force_on" = 1 ] || [ -z "$_hp_cur" ]; }; then
+      uci -q set "homeproxy.$_hp_sec.enabled=1"; _hp_changed=1
+    fi
+  done
+  # 流媒体三合一：优先并入已有「国外视频」，没有才补一条合并条目
+  _hp_stream_on=0
+  for _hp_old in hp_rs_netflix hp_rs_disney hp_rs_spotify; do
+    if [ "$(uci -q get "homeproxy.$_hp_old.source" || true)" = custom ]; then
+      case "$(uci -q get "homeproxy.$_hp_old.custom_url" || true)" in
+        *QuixoticHeart/rule-set*)
+          [ "$(uci -q get "homeproxy.$_hp_old.enabled" || true)" = 1 ] && _hp_stream_on=1
+          uci -q delete "homeproxy.$_hp_old"; _hp_changed=1 ;;
+      esac
+    fi
+  done
+  _hp_sec=$(uci -q show homeproxy | awk -F'[.=]' '
+    $3=="app_rule" { sec=$2 }
+    $3=="custom_service_name" { v=$4; gsub(/\047/,"",v); if (v ~ /国外视频/) { print sec; exit } }')
+  if [ -n "$_hp_sec" ]; then
+    _hp_rs_added=0
+    for _hp_rs in netflix disney spotify hbo primevideo hulu twitch abema bahamut dazn dmm niconico mytvsuper apple-tv; do
+      _hp_url="$_hp_rs_base/$_hp_rs.srs"
+      case " $(uci -q get "homeproxy.$_hp_sec.hp_rs_url" || true) " in
+        *" $_hp_url "*) ;;
+        *) uci -q add_list "homeproxy.$_hp_sec.hp_rs_url=$_hp_url"; _hp_changed=1; _hp_rs_added=1 ;;
+      esac
+    done
+    [ "$_hp_stream_on" = 1 ] && uci -q set "homeproxy.$_hp_sec.hp_rs_enabled=1"
+    _hp_cur=$(uci -q get "homeproxy.$_hp_sec.hp_rs_enabled" || true); if [ "$_hp_cur" != 1 ] && { [ "$_hp_force_on" = 1 ] || [ -z "$_hp_cur" ]; }; then
+      uci -q set "homeproxy.$_hp_sec.hp_rs_enabled=1"; _hp_changed=1
+    fi
+    _hp_cur=$(uci -q get "homeproxy.$_hp_sec.enabled" || true); if [ "$_hp_cur" != 1 ] && { [ "$_hp_force_on" = 1 ] || [ -z "$_hp_cur" ]; }; then
+      uci -q set "homeproxy.$_hp_sec.enabled=1"; _hp_changed=1
+    fi
+    [ "$_hp_rs_added" = 1 ] && say '规则集合并：流媒体/直播冷门集（netflix/disney/spotify/hbo/primevideo/hulu/twitch/abema/bahamut/dazn/dmm/niconico/mytvsuper/apple-tv）已挂到「国外视频」规则（hp_rs_enabled 默认开）'
+  elif [ -z "$(uci -q get homeproxy.hp_rs_stream || true)" ]; then
+    uci -q set 'homeproxy.hp_rs_stream=app_rule'
+    uci -q set 'homeproxy.hp_rs_stream.enabled=1'
+    uci -q set 'homeproxy.hp_rs_stream.source=custom'
+    uci -q set 'homeproxy.hp_rs_stream.custom_service_name=流媒体规则集'
+    uci -q set 'homeproxy.hp_rs_stream.custom_mode=url_domain'
+    uci -q set 'homeproxy.hp_rs_stream.custom_format=binary'
+    for _hp_rs in netflix disney spotify hbo primevideo hulu twitch abema bahamut dazn dmm niconico mytvsuper apple-tv; do
+      uci -q add_list "homeproxy.hp_rs_stream.custom_url=$_hp_rs_base/$_hp_rs.srs"
+    done
+    uci -q set 'homeproxy.hp_rs_stream.label=hp_rs_stream'
+    _hp_fromsec=$(uci -q show homeproxy | awk -F'[.=]' '
+      $3=="app_rule" { sec=$2 }
+      $3=="source" { v=$4; gsub(/\047/,"",v); if (v=="youtube") { print sec; exit } }')
+    _hp_fromnode=''
+    [ -z "$_hp_fromsec" ] || _hp_fromnode=$(uci -q get "homeproxy.$_hp_fromsec.node" || true)
+    case "$_hp_fromnode" in
+      urltest|balancer|fallback)
+        uci -q set "homeproxy.hp_rs_stream.node=$_hp_fromnode"
+        for _hp_list in urltest_nodes balancer_nodes fallback_nodes; do
+          for _hp_id in $(uci -q get "homeproxy.$_hp_fromsec.$_hp_list" || true); do
+            uci -q add_list "homeproxy.hp_rs_stream.$_hp_list=$_hp_id"
+          done
+        done
+        for _hp_opt in urltest_tolerance urltest_failover urltest_interval urltest_interrupt_exist_connections balancer_strategy; do
+          _hp_val=$(uci -q get "homeproxy.$_hp_fromsec.$_hp_opt" || true)
+          [ -z "$_hp_val" ] || uci -q set "homeproxy.hp_rs_stream.$_hp_opt=$_hp_val"
+        done ;;
+      ''|main) uci -q set 'homeproxy.hp_rs_stream.node=main' ;;
+      *) uci -q set "homeproxy.hp_rs_stream.node=$_hp_fromnode" ;;
+    esac
+    _hp_changed=1; say '规则集补齐：无「国外视频」规则，新建合并的流媒体/直播规则集一条（默认开，复制油管出口池）'
+  fi
+  # 已有流媒体规则集条目：补齐新增冷门/直播集 URL（不只新建时写）
+  if [ -n "$(uci -q get homeproxy.hp_rs_stream || true)" ]; then
+    for _hp_rs in netflix disney spotify hbo primevideo hulu twitch abema bahamut dazn dmm niconico mytvsuper apple-tv; do
+      _hp_url="$_hp_rs_base/$_hp_rs.srs"
+      case " $(uci -q get 'homeproxy.hp_rs_stream.custom_url' || true) " in
+        *" $_hp_url "*) ;;
+        *) uci -q add_list "homeproxy.hp_rs_stream.custom_url=$_hp_url"; _hp_changed=1 ;;
+      esac
+    done
+  fi
+  # 偏门/小众补齐（HP_RULESET_V3）：无内置宿主的分类分组新建，默认开、主组出口
+  # （面板可改节点池）；已有条目只补缺失 URL 并重新打开，与其它规则集一致。
+  # 不接：cn/cncidr/gfw/proxy/private/fake-ip-filter（与 bypass_mainland_china
+  # +四列表重复）、*-cn/bilibili/douyin（国内直连已覆盖）、cdn/speedtest
+  # （体积大且易抢直连/测速流量）、dmca/iplocation-*/tld-proxy/httpdns
+  # （PT 直连/归属地风控/误杀面，adrules 已含 httpdns 屏蔽）。
+  for _hp_spec in \
+    'hp_rs_social 社交论坛规则集 forum talkatone' \
+    'hp_rs_finance 加密金融规则集 crypto paypal' \
+    'hp_rs_tech 苹果代理规则集 apple-proxy onedrive'; do
+    set -- $_hp_spec; _hp_sec="$1"; _hp_name="$2"; shift 2
+    if [ -z "$(uci -q get "homeproxy.$_hp_sec" || true)" ]; then
+      uci -q set "homeproxy.$_hp_sec=app_rule"
+      uci -q set "homeproxy.$_hp_sec.source=custom"
+      uci -q set "homeproxy.$_hp_sec.custom_service_name=$_hp_name"
+      uci -q set "homeproxy.$_hp_sec.custom_mode=url_domain"
+      uci -q set "homeproxy.$_hp_sec.custom_format=binary"
+      uci -q set "homeproxy.$_hp_sec.label=$_hp_sec"
+      uci -q set "homeproxy.$_hp_sec.node=main"
+      _hp_changed=1; say "规则集补齐：新建 $_hp_name（默认开，主组出口，可在面板改节点池）"
+    fi
+    for _hp_rs in "$@"; do
+      _hp_url="$_hp_rs_base/$_hp_rs.srs"
+      case " $(uci -q get "homeproxy.$_hp_sec.custom_url" || true) " in
+        *" $_hp_url "*) ;;
+        *) uci -q add_list "homeproxy.$_hp_sec.custom_url=$_hp_url"; _hp_changed=1 ;;
+      esac
+    done
+    _hp_cur=$(uci -q get "homeproxy.$_hp_sec.enabled" || true); if [ "$_hp_cur" != 1 ] && { [ "$_hp_force_on" = 1 ] || [ -z "$_hp_cur" ]; }; then
+      uci -q set "homeproxy.$_hp_sec.enabled=1"; _hp_changed=1
+    fi
+  done
+  # 自查修正：microsoft/apple/games/ecommerce 集混有大量 .cn 域名（实测 34-129 个），
+  # 整集走代理会把国内服务绕出国。已装的把这些 URL 摘掉，游戏组整组删除。
+  for _hp_pair in 'hp_rs_finance ecommerce' 'hp_rs_tech microsoft' 'hp_rs_tech apple'; do
+    set -- $_hp_pair
+    case " $(uci -q get "homeproxy.$1.custom_url" || true) " in
+      *" $_hp_rs_base/$2.srs "*)
+        uci -q del_list "homeproxy.$1.custom_url=$_hp_rs_base/$2.srs"; _hp_changed=1
+        say "规则集自查：$2.srs 含大量国内域名，已从 $1 摘除（国内服务不绕代理）" ;;
+    esac
+  done
+  if [ -n "$(uci -q get homeproxy.hp_rs_games || true)" ]; then
+    uci -q delete 'homeproxy.hp_rs_games'; _hp_changed=1
+    say '规则集自查：游戏规则集含国内游戏域名，已整组删除'
+  fi
+  # 广告：优先并入已有广告自定义规则，没有才补 hp_rs_adrules
+  _hp_sec=$(uci -q show homeproxy | awk -F'[.=]' '
+    $3=="app_rule" { sec=$2 }
+    $3=="custom_service_name" { v=$4; gsub(/\047/,"",v); if (v ~ /广告/) { print sec; exit } }')
+  _hp_url="$_hp_rs_base/adrules.srs"
+  if [ -n "$_hp_sec" ] && [ "$_hp_sec" != hp_rs_adrules ]; then
+    _hp_rs_added=0
+    case " $(uci -q get "homeproxy.$_hp_sec.hp_rs_url" || true) " in
+      *" $_hp_url "*) ;;
+      *) uci -q add_list "homeproxy.$_hp_sec.hp_rs_url=$_hp_url"; _hp_changed=1; _hp_rs_added=1 ;;
+    esac
+    if [ "$(uci -q get 'homeproxy.hp_rs_adrules.source' || true)" = custom ]; then
+      case "$(uci -q get 'homeproxy.hp_rs_adrules.custom_url' || true)" in
+        *QuixoticHeart/rule-set*)
+          [ "$(uci -q get 'homeproxy.hp_rs_adrules.enabled' || true)" = 1 ] && \
+            uci -q set "homeproxy.$_hp_sec.hp_rs_enabled=1"
+          uci -q delete 'homeproxy.hp_rs_adrules'; _hp_changed=1 ;;
+      esac
+    fi
+    _hp_cur=$(uci -q get "homeproxy.$_hp_sec.hp_rs_enabled" || true); if [ "$_hp_cur" != 1 ] && { [ "$_hp_force_on" = 1 ] || [ -z "$_hp_cur" ]; }; then
+      uci -q set "homeproxy.$_hp_sec.hp_rs_enabled=1"; _hp_changed=1
+    fi
+    _hp_cur=$(uci -q get "homeproxy.$_hp_sec.enabled" || true); if [ "$_hp_cur" != 1 ] && { [ "$_hp_force_on" = 1 ] || [ -z "$_hp_cur" ]; }; then
+      uci -q set "homeproxy.$_hp_sec.enabled=1"; _hp_changed=1
+    fi
+    case "$(uci -q get "homeproxy.$_hp_sec.node" || true)" in reject-out|block-out) ;; *) uci -q set "homeproxy.$_hp_sec.node=reject-out"; _hp_changed=1; say '广告规则出口已修正为拦截（reject-out），否则广告集只是被代理放行' ;; esac
+    [ "${_hp_rs_added:-0}" = 1 ] && say '规则集合并：adrules 已挂到已有广告规则（hp_rs_enabled 默认开）'
+  elif [ -z "$(uci -q get homeproxy.hp_rs_adrules || true)" ]; then
+    uci -q set 'homeproxy.hp_rs_adrules=app_rule'
+    uci -q set 'homeproxy.hp_rs_adrules.enabled=1'
+    uci -q set 'homeproxy.hp_rs_adrules.source=custom'
+    uci -q set 'homeproxy.hp_rs_adrules.custom_service_name=广告规则集'
+    uci -q set 'homeproxy.hp_rs_adrules.custom_mode=url_domain'
+    uci -q set 'homeproxy.hp_rs_adrules.custom_format=binary'
+    uci -q add_list "homeproxy.hp_rs_adrules.custom_url=$_hp_url"
+    uci -q set 'homeproxy.hp_rs_adrules.label=广告规则集'
+    uci -q set 'homeproxy.hp_rs_adrules.node=reject-out'
+    _hp_changed=1; say '规则集补齐：无广告规则，新建广告规则集一条（默认开，reject-out）'
+  fi
+  # 已有流媒体/广告规则集条目也默认打开
+  for _hp_sec in hp_rs_stream hp_rs_adrules; do
+    _hp_cur=$(uci -q get "homeproxy.$_hp_sec.enabled" || true); if [ -n "$(uci -q get "homeproxy.$_hp_sec" || true)" ] && [ "$_hp_cur" != 1 ] && { [ "$_hp_force_on" = 1 ] || [ -z "$_hp_cur" ]; }; then
+      uci -q set "homeproxy.$_hp_sec.enabled=1"; _hp_changed=1
+    fi
+  done
+  hp_normalize_app_rules
+  hp_dedupe_app_rules
+  # 排序：只在 app_rule 占的槽位内重排，其它段不动；自定义规则保持相对顺序排在 CF 直连之前。
+  # 广告排面板规则第一（lee 2026-12-14）：四列表在生成器里仍在面板规则之前，
+  # 用户手动直连/代理域名优先于广告拦截、不被误杀；面板内广告先于 AI 等专用组，
+  # 否则广告/追踪域名先命中 AI/流媒体/社交等组被代理放行，拦截失效。
+  _hp_reorder=$(uci -q show homeproxy | awk -F'[.=]' '
+    function rank(src, custom, secname, label) {
+      if (secname=="hp_rs_adrules") return -1
+      if (src=="custom" && (custom ~ /广告/ || label ~ /广告/)) return -1
+      if (src=="ai_noncn") return 0
+      if (src=="custom" && (custom ~ /AI/ || label ~ /AI/)) return 1
+      if (src=="youtube") return 3; if (src=="github") return 4
+      if (src=="telegram") return 5; if (src=="twitter") return 6
+      if (src=="tiktok") return 7; if (src=="google") return 8
+      if (secname=="hp_rs_stream") return 9
+      if (src=="custom" && (custom ~ /国外视频|流媒体/ || label ~ /国外视频|流媒体/)) return 9
+      if (secname=="hp_rs_social") return 10
+      if (src=="custom" && (custom ~ /社交|论坛/ || label ~ /社交|论坛/)) return 10
+      if (secname=="hp_rs_finance") return 11
+      if (src=="custom" && (custom ~ /加密|金融/ || label ~ /加密|金融/)) return 11
+      if (secname=="hp_rs_games") return 12
+      if (secname=="hp_rs_tech") return 12
+      if (src=="custom" && (custom ~ /微软|苹果|游戏/ || label ~ /微软|苹果|游戏/)) return 12
+      if (src=="cloudflare") return 15
+      return 13
+    }
+    $3 ~ /^(config|node|app_rule|subscription|dns|infra|server|routing|access_control|hp_chain)$/ && !seen[$2]++ { idx++; pos[$2]=idx-1; order[idx]=$2 }
+    $3=="app_rule" { n++; sec[n]=$2; src[n]=""; custom[n]=""; label[n]="" }
+    $3=="source" { for (i=1;i<=n;i++) if (sec[i]==$2) src[i]=$4 }
+    $3=="custom_service_name" { for (i=1;i<=n;i++) if (sec[i]==$2) custom[i]=$4 }
+    $3=="label" { for (i=1;i<=n;i++) if (sec[i]==$2) label[i]=$4 }
+    END {
+      for (i=1;i<=n;i++) { gsub(/\047/,"",src[i]); gsub(/\047/,"",custom[i]); gsub(/\047/,"",label[i]); r[i]=rank(src[i],custom[i],sec[i],label[i]); slot[i]=pos[sec[i]] }
+      # 目标槽位必须升序：uci reorder 是移动段，倒序逐个搬会把已排好的又挤乱
+      # （真机 AI_视频-补充 跑到 AI服务 前就是倒序搬的锅）。升序插入：先把排第一的
+      # 搬到第一个槽位，再排第二……前面放好的不再被后面的移动影响。
+      for (i=1;i<=n;i++) for (j=1;j<=n-i;j++) if (slot[j+1]<slot[j]) { t=slot[j];slot[j]=slot[j+1];slot[j+1]=t }
+      # 稳定冒泡排序（规则数少；同级保持原相对顺序）
+      for (i=1;i<=n;i++) for (j=1;j<=n-i;j++) if (r[j+1]<r[j]) { t=r[j];r[j]=r[j+1];r[j+1]=t; t=sec[j];sec[j]=sec[j+1];sec[j+1]=t }
+      changed=0; for (i=1;i<=n;i++) if (pos[sec[i]] != slot[i]) changed=1
+      # 只要有一条要搬，就按目标顺序逐条搬全部：只搬错位的会把原本对位的挤乱
+      if (changed) for (i=1;i<=n;i++) print sec[i] "=" slot[i]
+    }')
+  if [ -n "$_hp_reorder" ]; then
+    for _hp_r in $_hp_reorder; do uci -q reorder "homeproxy.$_hp_r" || true; done
+    _hp_changed=1; say '分流排序已理顺：广告规则集（面板第一，四列表之后） -> AI/AI自定义 -> 油管 -> 代码托管 -> 电报 -> 推特 -> 抖音国际版 -> 谷歌 -> 流媒体/直播规则集 -> 社交论坛 -> 加密金融 -> 游戏/微软苹果 -> 其它自定义（含国外视频） -> CF直连'
+  fi
+  [ "$_hp_changed" = 0 ] || uci -q commit homeproxy || true
+}
+
+
 install() {
   # HP_NETQ_PREREQUISITES: fail before touching installed files on live router.
   if [ -z "${HPL_ROOT:-}" ]; then for bin in curl timeout ucode; do command -v "$bin" >/dev/null 2>&1 || fail "网络检测依赖缺失：$bin"; done; fi
@@ -9793,12 +10417,18 @@ install() {
   [ -s "$HP_SCRIPT/generate_client.uc" ] || fail "找不到 $HP_SCRIPT/generate_client.uc"
   [ -s "$HP_SCRIPT/update_subscriptions.uc" ] || fail "找不到 $HP_SCRIPT/update_subscriptions.uc"
   [ -s "$HP_SCRIPT/update_crond.sh" ] || fail "找不到 $HP_SCRIPT/update_crond.sh"
+  [ -s "$HP_SCRIPT/update_resources.sh" ] || fail "找不到 $HP_SCRIPT/update_resources.sh"
   [ -s "$RPC" ] || fail "找不到 $RPC"
   [ -s "$RESOURCE/homeproxy.js" ] || fail "找不到 HomeProxy 公共模块"
 
   mkdir -p "$WORK" "$BASE" "$CUSTOM" "$HP_SCRIPT"
+  hp_customsite_seed
   write_payloads
   hp_netq_payloads
+  hp_ai_video_payloads
+  hp_customsite_payloads
+  hp_score_payloads
+  hp_cards_payloads
   write_embedded_theme "$WORK/homeproxy-theme.js" || fail "内嵌主题解码失败"
   backup_once "$VIEW/client.js" client.js
   backup_once "$VIEW/node.js" node.js
@@ -9808,6 +10438,7 @@ install() {
   backup_once "$HP_SCRIPT/homeproxy.uc" homeproxy.uc
   backup_once "$HP_SCRIPT/update_subscriptions.uc" update_subscriptions.uc
   backup_once "$HP_SCRIPT/update_crond.sh" update_crond.sh
+  backup_once "$HP_SCRIPT/update_resources.sh" update_resources.sh
   backup_once "$RPC" luci.homeproxy
   backup_once "$RESOURCE/homeproxy.js" homeproxy.js
 
@@ -9820,6 +10451,7 @@ install() {
   cp -p "$HP_SCRIPT/homeproxy.uc" "$WORK/homeproxy.uc"
   cp -p "$HP_SCRIPT/update_subscriptions.uc" "$WORK/update_subscriptions.uc"
   cp -p "$HP_SCRIPT/update_crond.sh" "$WORK/update_crond.sh"
+  cp -p "$HP_SCRIPT/update_resources.sh" "$WORK/update_resources.sh"
   cp -p "$RPC" "$WORK/luci.homeproxy"
 
   # Load the shared theme directly from each page; do not rely on indirect homeproxy.js imports.
@@ -9857,9 +10489,9 @@ install() {
 __HP_OVPN_UI_RULE__
   cat > "$WORK/ovpn-ui-global.txt" <<'__HP_OVPN_UI_GLOBAL__'
 /* HP_OVPN_UI_V1 global */ o = s.taboption('routing', form.Value, 'hp_ovpn_auto_interval', 'OpenVPN 自动测速组：测速间隔（秒）',
-			'分流规则的节点选「OpenVPN 自动测速组」时使用（几条规则共用一个测速组）。默认 300。');
+			'分流规则的节点选「OpenVPN 自动测速组」时使用（几条规则共用一个测速组）。统一 1800 秒（30 分钟）测一次、60 分钟没流量停测，省 CF 请求额度；旧的短间隔安装时自动改成 1800，生成配置也统一按 30 分钟。');
 		o.datatype = 'uinteger';
-		o.placeholder = '300';
+		o.placeholder = '1800';
 
 		o = s.taboption('routing', form.Value, 'hp_ovpn_auto_tolerance', 'OpenVPN 自动测速组：容差（毫秒）',
 			'延迟相差不超过这个值就不切换节点。默认 150。');
@@ -9926,7 +10558,7 @@ __HP_OVPN_UI_STABLE__
   fi
   cat > "$WORK/front-iv-ui.txt" <<'__HP_FRONT_IV_UI__'
 /* HP_FRONT_IV_UI */ o = s.taboption('routing', form.Value, 'hp_front_test_interval', '隧道前置测速间隔（分钟）',
-			'「隧道前置」测速组（OpenVPN / 链式节点经过的 CF 前置）多久测一次。前置优选域名已经由 DNS 优选维护时可以调长，省 CF 请求（每次测速每个前置 1 个请求）。默认 30，范围 1-1440。');
+			'「隧道前置」测速组（OpenVPN / 链式节点经过的 CF 前置）多久测一次。统一 30 分钟测一次、60 分钟没流量停测，省 CF 请求（每次测速每个前置 1 个请求）；旧的短间隔安装时自动改成 30，生成配置也统一按 30 分钟。');
 		o.datatype = 'range(1,1440)';
 		o.placeholder = '30';
 
@@ -10083,8 +10715,6 @@ __HP_OVPN_BAK3__
 			'第一个是自动（默认，走法不变），后面是这条规则能用的节点和延迟；点某个节点 = 这条规则固定用它，点回第一个恢复自动，不影响其它规则，重启后还在。不放直连。改完点「保存并应用」。默认开。');
 		o.default = '1';
 		o.rmempty = false;
-
-		
 __HP_RULE_SEL_UI__
   # HP_RULE_SEL_V1：规则里选了 OpenVPN 测速组时，显示「面板卡片里的额外节点」（用 urltest_nodes 存，可不填）
   cat > "$WORK/rule-sel-rule.txt" <<'__HP_RULE_SEL_RULE__'
@@ -10118,8 +10748,6 @@ __HP_RULE_SEL_UI__
 			d.rawhtml = true;
 			ss.children.splice(ss.children.indexOf(first), 0, ss.children.pop());
 		})();
-
-		
 __HP_RULE_SEL_RULE__
   # 升级：旧版的两段先删掉再插新的（client.js 是在原文件上改的，不删的话重装还是旧的）
   for _m in 'HP_RULE_SEL_UI rule|		})();' 'HP_RULE_SEL_UI global|		o.rmempty = false;'; do
@@ -10445,6 +11073,28 @@ __HP_CHAIN_FRONT_FMT_UI__
     insert_after_file "$WORK/generate_client.uc" '/* Routing rules */' "$WORK/ipv4-domain-route-insert.txt" || fail '生成器 IPv4-only 路由规则插入失败'
   fi
 
+  # HP_RULESET_V2：规则集合并增强进已有规则（不新建独立条目），生成器读 hp_rs_url
+  if ! grep -Fq 'HP_RULESET_V2' "$WORK/generate_client.uc"; then
+    insert_before_file "$WORK/generate_client.uc" 'if (!length(all_tags))' "$WORK/hp-ruleset-generator.txt" || fail '生成器规则集合并增强插入失败'
+  fi
+  # HP_RULESET_UPDATE_1D：远程规则集显式每日更新（24h）。上游 add_remote 原本
+  # 不写 update_interval，靠核心默认 1d；显式写死，避免核心默认变化后不更新。
+  # 仓库每日北京时间 07:30 构建，核心每 24h 经主组拉取，失败保留 cache_file 旧集。
+  if ! grep -Fq 'HP_RULESET_UPDATE_1D' "$WORK/generate_client.uc"; then
+    awk '
+      /const add_remote = \(tag, format, url\) => \{/ { in_fn = 1 }
+      in_fn && !done && $0 ~ /^[ \t]*url[ \t]*$/ {
+        sub(/url[ \t]*$/, "url,"); print;
+        print "\t\t\t\tupdate_interval: '\''1d'\'' /* HP_RULESET_UPDATE_1D 每日更新 */";
+        done = 1; in_fn = 0; next
+      }
+      { print }
+      END { if (!done) exit 43 }
+    ' "$WORK/generate_client.uc" > "$WORK/generate_client.rsupd" || fail '生成器规则集每日更新间隔注入失败'
+    mv "$WORK/generate_client.rsupd" "$WORK/generate_client.uc"
+  fi
+  grep -Fq 'HP_RULESET_UPDATE_1D' "$WORK/generate_client.uc" || fail '生成器规则集每日更新间隔校验失败'
+
   if grep -Fq "const main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));" "$WORK/generate_client.uc"; then
     replace_once "$WORK/generate_client.uc" "const main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));" "let main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));" || fail '无法切换 URLTest 节点列表为可合并变量'
   fi
@@ -10471,11 +11121,13 @@ __HP_CHAIN_FRONT_FMT_UI__
   RPC_NEW="index(['direct_list', 'proxy_list', 'proxy_ipv4_domain_list', 'direct_ipv4_domain_list'], req.args?.type) === -1"
   RPC_OLD_COUNT=$(grep -Fc "$RPC_OLD" "$WORK/luci.homeproxy" || true)
   RPC_NEW_COUNT=$(grep -Fc "$RPC_NEW" "$WORK/luci.homeproxy" || true)
-  if [ "$RPC_OLD_COUNT" = 2 ] && [ "$RPC_NEW_COUNT" = 0 ]; then
+  RPC_CS_COUNT=$(grep -Fc "index(['direct_list', 'proxy_list', 'proxy_ipv4_domain_list', 'direct_ipv4_domain_list', 'customsite'], req.args?.type) === -1" "$WORK/luci.homeproxy" || true)
+  if [ "$RPC_OLD_COUNT" = 2 ] && [ "$RPC_NEW_COUNT" = 0 ] && [ "$RPC_CS_COUNT" = 0 ]; then
     replace_literal_count "$WORK/luci.homeproxy" "$RPC_OLD" "$RPC_NEW" 2 || fail 'luci.homeproxy 域名列表 RPC 白名单替换失败'
-  elif [ "$RPC_OLD_COUNT" != 0 ] || [ "$RPC_NEW_COUNT" != 2 ]; then
+  elif [ "$RPC_OLD_COUNT" != 0 ] || { [ "$RPC_NEW_COUNT" != 2 ] && [ "$RPC_CS_COUNT" != 2 ]; }; then
     fail 'luci.homeproxy 域名列表 RPC 白名单状态不完整，停止修改'
   fi
+  hp_customsite_rpc
 
   # Keep Clash API reads below the 5-second LuCI polling interval. The 1-second
   # subprocess cutoff can truncate /proxies/main-out on low-power routers.
@@ -10509,6 +11161,31 @@ __HP_CHAIN_FRONT_FMT_UI__
   hp_init_failclosed_upgrade
   hp_init_v20
   hp_init_v21
+  # HP_URLTEST_INTERVAL_30M 面板文案升级：已装旧版 client.js 里 300 秒/可调长说明就地改掉（幂等）
+  awk '/hp_ovpn_auto_interval/ { n=8 } n>0 { gsub(/o\.placeholder = '\''300'\'';/, "o.placeholder = '\''1800'\'';"); gsub(/默认 300。/, "统一 1800 秒（30 分钟）。"); n-- } { print }' "$WORK/client.js" > "$WORK/client.ovpn1800" || fail 'OpenVPN 测速间隔面板默认值升级失败'
+  cat "$WORK/client.ovpn1800" > "$WORK/client.js"; rm -f "$WORK/client.ovpn1800"
+  if grep -Fq '默认 300。' "$WORK/client.js"; then
+    replace_once "$WORK/client.js" '几条规则共用一个测速组）。默认 300。' '几条规则共用一个测速组）。统一 1800 秒（30 分钟）测一次、60 分钟没流量停测，省 CF 请求额度；旧的短间隔安装时自动改成 1800，生成配置也统一按 30 分钟。' || fail 'OpenVPN 测速间隔面板说明升级失败'
+  fi
+  if grep -Fq '默认 30，范围 1-1440。' "$WORK/client.js"; then
+    replace_once "$WORK/client.js" '前置优选域名已经由 DNS 优选维护时可以调长，省 CF 请求（每次测速每个前置 1 个请求）。默认 30，范围 1-1440。' '统一 30 分钟测一次、60 分钟没流量停测，省 CF 请求（每次测速每个前置 1 个请求）；旧的短间隔安装时自动改成 30，生成配置也统一按 30 分钟。' || fail '隧道前置测速间隔面板说明升级失败'
+  fi
+  # HP_URLTEST_ROTATE_V1：urltest 核心只支持单个测速 url，按组轮换分配地址池
+  # google/gstatic/youtube/cp.cloudflare 四个 generate_204（lee 要求轮换、不是只用一个）：
+  # 生成器里每个 generate_204 出现位置按顺序轮流改写，上游主组/分流组写死的 gstatic 也一并轮换，
+  # 不同组用不同地址、单地址被墙/限流不拖垮全部组。按出现序号赋值，重装结果一致（幂等）。
+  awk '
+    BEGIN { n = split("https://www.google.com/generate_204 https://www.gstatic.com/generate_204 https://www.youtube.com/generate_204 https://cp.cloudflare.com/generate_204", pool, " "); i = 0 }
+    {
+      line = $0; out = ""
+      while (match(line, /https:\/\/(www\.google\.com|www\.gstatic\.com|www\.youtube\.com|cp\.cloudflare\.com)\/generate_204/)) {
+        out = out substr(line, 1, RSTART - 1) pool[(i % 4) + 1]; i++
+        line = substr(line, RSTART + RLENGTH)
+      }
+      print out line
+    }' "$WORK/generate_client.uc" > "$WORK/generate_client.rot" || fail '生成器测速地址轮换失败'
+  mv "$WORK/generate_client.rot" "$WORK/generate_client.uc"
+
   # Preflight all patched files before replacing any live source.
   grep -Fq "'require homeproxy-theme';" "$WORK/client.js" || fail 'client.js 主题依赖校验失败'
   grep -Fq "'require homeproxy-theme';" "$WORK/node.js" || fail 'node.js 主题依赖校验失败'
@@ -10523,6 +11200,7 @@ __HP_CHAIN_FRONT_FMT_UI__
   grep -Fq 'hp_selector_enabled' "$WORK/generate_client.uc" || fail '生成器抽样逻辑校验失败'
   grep -Fq 'HP_PROXY_IPV4_DNS_V3 ' "$WORK/generate_client.uc" || fail '生成器代理 IPv4 域名规则校验失败'
   grep -Fq 'HP_PROXY_IPV4_ROUTE_V3 ' "$WORK/generate_client.uc" || fail '生成器直连 IPv4 域名规则校验失败'
+  grep -Fq 'HP_RULESET_V2' "$WORK/generate_client.uc" || fail '生成器规则集合并增强校验失败'
   for hp_lv in direct_domain_list proxy_domain_list direct_ipv4_domain_list proxy_ipv4_domain_list; do
     grep -Fq "resources/${hp_lv%_domain_list}_list.txt" "$WORK/generate_client.uc" 2>/dev/null || grep -Fq "resources/${hp_lv}.txt" "$WORK/generate_client.uc" || fail "生成器域名列表路径校验失败: $hp_lv"
     grep -Fq "$hp_lv = filter(map($hp_lv" "$WORK/generate_client.uc" || fail "生成器域名列表清洗校验失败: $hp_lv"
@@ -10571,29 +11249,41 @@ __HP_CORE_VERSION_CACHED__
   "$HP_SCRIPT/core_version_cached.sh" >/dev/null 2>&1 &
 
 
-  # 另一版 HP_DELAY_PROBE（经 clashApiGet，GNU wget 遇 5xx 会重试，一次轮询连测两次）：就地改成只试一次
-  HP_DPX_OLD='const r = clashApiGet(port, secret, `/proxies/${urlEncode(tag)}/delay?url=https%3A%2F%2Fcp.cloudflare.com%2Fgenerate_204&timeout=2500`);'
-  if grep -Fq -- "$HP_DPX_OLD" "$WORK/luci.homeproxy"; then
-    replace_once "$WORK/luci.homeproxy" "$HP_DPX_OLD" 'let r = null; const hp_fd = popen(sprintf("timeout 3 wget -q --tries=1 -O - %s %s 2>/dev/null", length(secret) ? sprintf("--header %s", shellquote(`Authorization: Bearer ${secret}`)) : "", shellquote(`http://127.0.0.1:${port}/proxies/${urlEncode(tag)}/delay?timeout=2500&url=${urlEncode("https://cp.cloudflare.com/generate_204")}`))); if (hp_fd) { try { r = json(hp_fd.read("all")); } catch (e) { r = null; } hp_fd.close(); }' || say '警告：旧版即时测速改单次重试失败'
+  # HP_NO_QUOTA_PROBE：当前节点即时延迟不再经 Clash /delay 发 HTTP 请求
+  # （经 Worker 节点会扣 10W）。只显示已有记录；真延迟由零边缘脚本评分探针给。
+  if grep -Fq '/delay?' "$WORK/luci.homeproxy"; then
+    awk '
+      /const history = proxy \? proxy\.history : null;/ { print "\t\tconst history = proxy ? proxy.history : null; /* HP_NO_QUOTA_PROBE */"; next }
+      /\/delay\?/ { print "\t\tlet r = null; /* HP_NO_QUOTA_PROBE: no HTTP delay probe through Worker */"; next }
+      { print }' "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.noquota" || fail 'RPC 即时测速中和失败'
+    cat "$WORK/luci.homeproxy.noquota" > "$WORK/luci.homeproxy"
+    rm -f "$WORK/luci.homeproxy.noquota"
+    say 'RPC：当前节点即时 HTTP 测速已停用（不扣 Worker），延迟看零边缘脚本评分'
+  elif ! grep -Fq 'HP_NO_QUOTA_PROBE' "$WORK/luci.homeproxy"; then
+    # 上游已无 /delay 即时探针：打标记证明已核查，固件校验认这个标记
+    awk 'NR==1 { print; print "/* HP_NO_QUOTA_PROBE: upstream has no /delay HTTP probe; delay from zero-edge score only */"; next } { print }' "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.noquota" || fail 'RPC 无额度标记失败'
+    cat "$WORK/luci.homeproxy.noquota" > "$WORK/luci.homeproxy"
+    rm -f "$WORK/luci.homeproxy.noquota"
+    say 'RPC：上游已无即时 HTTP 测速探针（不扣 Worker），延迟看零边缘脚本评分'
   fi
-  # HP_DELAY_PROBE：测速记录为空时立刻对当前节点测一次（Cloudflare generate_204，2.5 秒超时）；没测到延迟的结果不缓存
-  if ! grep -Fq 'HP_DELAY_PROBE' "$WORK/luci.homeproxy"; then
-    HP_DP_OLD='const history = proxy ? proxy.history : null;'
-    HP_DP_NEW='const history = proxy ? proxy.history : null; /* HP_DELAY_PROBE */ if (proxy && !length(history || []) && length(proxy.now || proxy.name || "")) { let hp_r = null; const hp_fd = popen(sprintf("timeout 3 wget -q --tries=1 -O - %s %s 2>/dev/null", length(secret) ? sprintf("--header %s", shellquote(`Authorization: Bearer ${secret}`)) : "", shellquote(`http://127.0.0.1:${port}/proxies/${urlEncode(proxy.now || proxy.name)}/delay?timeout=2500&url=${urlEncode("https://cp.cloudflare.com/generate_204")}`))); if (hp_fd) { try { hp_r = json(hp_fd.read("all")); } catch (e) { hp_r = null; } hp_fd.close(); } return (hp_r && hp_r.delay > 0 && hp_r.delay < 60000) ? `${hp_r.delay}ms` : null; }'
-    HP_DC_OLD="writefile(CURRENT_NODE_CACHE, sprintf('%.J', result));"
-    HP_DC_NEW="if (delay) writefile(CURRENT_NODE_CACHE, sprintf('%.J', result)); /* HP_DELAY_PROBE：没测到延迟不缓存，下次轮询马上重试 */"
-    if grep -Fq -- "$HP_DP_OLD" "$WORK/luci.homeproxy" && grep -Fq -- "$HP_DC_OLD" "$WORK/luci.homeproxy"; then
-      replace_once "$WORK/luci.homeproxy" "$HP_DP_OLD" "$HP_DP_NEW" && replace_once "$WORK/luci.homeproxy" "$HP_DC_OLD" "$HP_DC_NEW" || fail 'luci.homeproxy 当前节点即时测速补丁失败'
-      if command -v ucode >/dev/null 2>&1 && ! ucode -c -o "$WORK/luci.homeproxy.dp.ucb" "$WORK/luci.homeproxy" >"$WORK/rpc-dp.log" 2>&1; then
-        cat "$WORK/rpc-dp.log" >&2; fail 'luci.homeproxy 即时测速补丁语法检查失败，未改动'
-      fi
-      rm -f "$WORK/luci.homeproxy.dp.ucb" "$WORK/rpc-dp.log"
-    else
-      say '警告：luci.homeproxy 里没找到当前节点延迟代码，跳过即时测速（HP_DELAY_PROBE）'
-    fi
+  if command -v ucode >/dev/null 2>&1 && ! ucode -c -o "$WORK/luci.homeproxy.dp.ucb" "$WORK/luci.homeproxy" >"$WORK/rpc-dp.log" 2>&1; then
+    cat "$WORK/rpc-dp.log" >&2; fail 'luci.homeproxy 语法检查失败，未改动'
   fi
+  rm -f "$WORK/luci.homeproxy.dp.ucb" "$WORK/rpc-dp.log"
 
+  hp_ai_video_stage
+  hp_customsite_stage
+  hp_ranked_domains_stage
+  grep -Fq 'HP_AI_DOMAINS_V3' "$WORK/generate_client.uc" || fail '生成器 AI/视频域名规则校验失败'
+  if grep -Fq 'ai-video-out' "$WORK/generate_client.uc"; then fail '生成器仍残留内置 AI/视频克隆组'; fi
+  grep -Fq 'HP_CUSTOMSITE_V1' "$WORK/generate_client.uc" || fail '生成器 customsite 直连规则块校验失败'
   hp_netq_stage
+  hp_score_stage
+  hp_cards_stage
+  hp_urltest_interval_stage
+  hp_shared_probe_stage
+  hp_ech_stage
+  hp_resfix_stage
 
   # Commit patched sources only after preflight passed.
   cp -p "$WORK/client.js" "$VIEW/client.js"
@@ -10605,6 +11295,8 @@ __HP_CORE_VERSION_CACHED__
   cp -p "$WORK/update_subscriptions.uc" "$HP_SCRIPT/update_subscriptions.uc"
   chmod 0755 "$HP_SCRIPT/update_subscriptions.uc"
   cp -p "$WORK/update_crond.sh" "$HP_SCRIPT/update_crond.sh"
+  cp -p "$WORK/update_resources.sh" "$HP_SCRIPT/update_resources.sh"
+  chmod 0755 "$HP_SCRIPT/update_resources.sh"
   cp -p "$WORK/luci.homeproxy" "$RPC"
   cp -p "$WORK/homeproxy.js" "$RESOURCE/homeproxy.js"
   if [ -x /etc/init.d/rpcd ]; then
@@ -10636,11 +11328,17 @@ __HP_CORE_VERSION_CACHED__
   cp "$WORK/hp_chain_sub.uc" "$HP_SCRIPT/hp_chain_sub.uc"
   chmod 0755 "$HP_SCRIPT/hp_chain_sub.uc"
   # 本地双跳订阅的设置节（只建空节，不覆盖已有前置订阅）
-  if ! uci -q get homeproxy.hp_chain >/dev/null 2>&1; then
+  if command -v uci >/dev/null 2>&1 && ! uci -q get homeproxy.hp_chain >/dev/null 2>&1; then
     uci -q set homeproxy.hp_chain=hp_chain && uci -q commit homeproxy || true
   fi
+  hp_default_rules_install
+  hp_seed_app_rules
+  hp_urltest_interval_uci
   patch_exec_acl
   hp_netq_install
+  hp_score_install
+  hp_cards_install
+  hp_ech_acl
 
   cat > "$SCHED_INIT" <<'INIT_EOF'
 #!/bin/sh /etc/rc.common
@@ -10682,7 +11380,10 @@ start() {
      grep -Fq 'HP_NODE_LABEL_TABLE_V1' "$V/node.js" 2>/dev/null &&
      grep -Fq 'HP_CHAIN_DETOUR end' "$S/generate_client.uc" 2>/dev/null &&
      grep -Fq 'const hp_chain_meta = {};' "$S/generate_client.uc" 2>/dev/null &&
+     grep -Fq 'HP_NETQ_DIRECT204_V2' "$S/generate_client.uc" 2>/dev/null &&
      grep -Fq 'HP_NETQ_PATH end' "$S/generate_client.uc" 2>/dev/null &&
+     grep -Fq 'hpCards.attach(node)' "$V/client.js" 2>/dev/null &&
+     [ -e /www/luci-static/resources/homeproxy-cards.js ] &&
      grep -Fq 'HP_PROXY_IPV4_ROUTE_V3 ' "$S/generate_client.uc" 2>/dev/null &&
      [ -e /www/luci-static/resources/homeproxy-fastdeps.js ] &&
      grep -Fql 'start_subscription_update.sh' /usr/share/rpcd/acl.d/*.json 2>/dev/null; then
@@ -10697,12 +11398,14 @@ UI_INIT_EOF
   "$UI_INIT" enable >/dev/null 2>&1 || true
   # The legacy restore.sh appends dependencies by line and is unsafe for one-line LuCI modules.
   [ ! -x "$LEGACY_THEME_INIT" ] || "$LEGACY_THEME_INIT" disable >/dev/null 2>&1 || true
-  # Remove only the retired custom-layer runner and its exact per-minute cron entry.
-  if [ -f /etc/crontabs/root ] && grep -qF '/etc/homeproxy-custom/apply.sh' /etc/crontabs/root; then
-    sed -i '\#/etc/homeproxy-custom/apply.sh#d' /etc/crontabs/root
-    /etc/init.d/cron restart >/dev/null 2>&1 || true
+  # Live-device cleanup only; firmware staging must never touch the build host.
+  if [ -z "${HPL_ROOT:-}" ]; then
+    if [ -f /etc/crontabs/root ] && grep -qF '/etc/homeproxy-custom/apply.sh' /etc/crontabs/root; then
+      sed -i '\#/etc/homeproxy-custom/apply.sh#d' /etc/crontabs/root
+      /etc/init.d/cron restart >/dev/null 2>&1 || true
+    fi
+    rm -f "$LEGACY_THEME_INIT" /usr/libexec/homeproxy-custom-layer/restore.sh /etc/homeproxy-custom/apply.sh
   fi
-  rm -f "$LEGACY_THEME_INIT" /usr/libexec/homeproxy-custom-layer/restore.sh /etc/homeproxy-custom/apply.sh
   "$HP_SCRIPT/update_subscription_schedule.sh" || fail '订阅定时任务生成失败'
 
   mkdir -p "$(dirname "$PERSIST")"
@@ -10713,6 +11416,7 @@ UI_INIT_EOF
   # HP_CACHE_BUST：LuCI 给界面 JS 加的 ?v= 缓存键取自软件包数据库的修改时间；热修复不改软件包，
   # 浏览器就会继续用旧 JS（看起来“什么都没变”）。碰一下数据库时间戳，让浏览器重新下载。
   for HP_DB in /lib/apk/db/installed /usr/lib/opkg/status; do [ -f "$HP_DB" ] && touch -c "$HP_DB" 2>/dev/null && break; done
+  hp_verify_installed
   rm -rf "$WORK"
   say '完整功能集成完成：界面扩展、URLTest 订阅稳定抽样、单订阅后台更新、分组调度、批量节点管理，以及 Clash API 读取超时修复。'
   say '未创建 UI 轮询 cron；自动更新只按每个订阅设置的小时/星期生成 cron。'
@@ -10721,6 +11425,8 @@ UI_INIT_EOF
 
 status() {
   echo '========== HomeProxy UI + 维护修复器 =========='
+  echo "本文件版本号：$HP_LAYER_VERSION"
+  grep -Fq "HP_LAYER_VERSION='$HP_LAYER_VERSION'" "$CUSTOM/homeproxy-theme.js" 2>/dev/null && grep -Fq 'HP_GOOGLE_CORE_V30' "$RPC" 2>/dev/null && echo "已生效版本号：$HP_LAYER_VERSION" || echo '半装未生效：页面版本号与本文件不一致或谷歌检查未落盘'
   ls -l "$RESOURCE/homeproxy-theme.js" "$RESOURCE/homeproxy-urltest-selector.js" "$RESOURCE/homeproxy-node-extras.js" 2>/dev/null || true
   echo '-- 页面功能挂接 --'
   for page in client.js node.js server.js status.js; do grep -Fq "'require homeproxy-theme';" "$VIEW/$page" && echo "$page: 主题模块 [正常]" || echo "$page: 主题模块 [未接入]"; done
@@ -10733,9 +11439,17 @@ status() {
   grep -Fq 'hp_selector_enabled' "$HP_SCRIPT/generate_client.uc" && echo 'generate_client.uc: 订阅稳定抽样 [正常]' || echo 'generate_client.uc: [未接入]'
   grep -Fq 'HP_PROXY_IPV4_ROUTE_V3 ' "$HP_SCRIPT/generate_client.uc" && grep -Fq "rule_set: 'proxy-domain'" "$HP_SCRIPT/generate_client.uc" && echo 'generate_client.uc: 四个域名列表（直连/代理/直连仅IPv4/代理仅IPv4）分流 [正常]' || echo 'generate_client.uc: 四个域名列表分流 [未接入]'
   grep -Fq 'proxy_ipv4_domain_list' "$RPC" && echo 'luci.homeproxy RPC: 仅 IPv4 域名读写白名单 [正常]' || echo 'luci.homeproxy RPC: [未接入]'
+  grep -Fq 'hpCards.attach(node)' "$VIEW/client.js" 2>/dev/null && echo 'client.js: 卡片自定义排版（拖动/调宽/隐藏，布局存路由器）[正常]' || echo 'client.js: 卡片自定义排版 [未接入]'
+  grep -Fq '/* HP_URLTEST_INTERVAL_30M:' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && echo 'generate_client.uc: 自动测速统一 30 分钟/空闲 60 分钟 [正常]' || echo 'generate_client.uc: 自动测速间隔 [旧版]'
+  grep -Fq 'HP_RESFIX_V1' "$HP_SCRIPT/update_resources.sh" 2>/dev/null && echo 'update_resources.sh: 资源下载直连重试+镜像轮换（不经隧道/Worker） [正常]' || echo 'update_resources.sh: [未接入]'
+  grep -Fq 'HP_GOOGLE_CORE_V30' "$RPC" 2>/dev/null && echo 'luci.homeproxy RPC: 连接检查百度直连/谷歌经核心真测 [正常]' || echo 'luci.homeproxy RPC: 谷歌检查 [旧版，可能直连假通过]'
   grep -Fq 'all_subscription_urls' "$HP_SCRIPT/update_subscriptions.uc" && echo 'update_subscriptions.uc: 单订阅隔离更新 [正常]' || echo 'update_subscriptions.uc: [未接入]'
   grep -Fql 'start_subscription_update.sh' /usr/share/rpcd/acl.d/*.json 2>/dev/null && echo 'rpcd ACL: 订阅更新脚本执行权限 [正常]' || echo 'rpcd ACL: 订阅更新脚本执行权限 [缺失]'
   grep -Fq 'baseclass.extend' "$CUSTOM/homeproxy-urltest-selector.js" 2>/dev/null && echo 'homeproxy-urltest-selector.js: 模块返回类 [正常]' || echo 'homeproxy-urltest-selector.js: [需重装]'
+  grep -Fq 'customsite' "$RPC" 2>/dev/null && echo 'luci.homeproxy RPC: customsite 直连规则读写 [正常]' || echo 'luci.homeproxy RPC: customsite [未接入]'
+  grep -Fq 'HP_CUSTOMSITE_V1' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && echo 'generate_client.uc: customsite 直连规则块 [正常]' || echo 'generate_client.uc: customsite [未接入]'
+  grep -Fq 'HP_AI_DOMAINS_V3' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && ! grep -Fq 'ai-video-out' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && echo 'generate_client.uc: arena.ai 走 AI 服务组、huaren.live / huavod.com 走国外视频规则（无克隆组，仅 IPv4）[正常]' || echo 'generate_client.uc: AI/视频域名规则 [未接入或仍有克隆组]'
+  [ -s "$HP_SCRIPT/../resources/customsite.txt" ] && echo 'customsite 直连规则：resources/customsite.txt 已就位' || true
   echo '-- 分组自动更新 --'
   grep -n '#hp-sub-' /etc/crontabs/root 2>/dev/null || echo '当前没有配置单订阅自动更新时间'
   echo '-- 备份 --'
@@ -10748,14 +11462,108 @@ status() {
   hp_clash_api_report
 }
 
+
+write_dashboard_zh() {
+  cat > "$WORK/dashboard-display-zh.js" <<'__HP_DASHBOARD_ZH__'
+/* Display only: never changes API responses, keys, selection values, or requests. */
+(function () {
+  'use strict';
+  const names = Object.freeze({
+    'main-out': '主节点',
+    'app-ai_noncn-out': 'AI 服务（非中国大陆）',
+    'app-youtube-out': '油管视频',
+    'app-github-out': '代码托管',
+    'app-google-out': '谷歌',
+    'app-telegram-out': 'Telegram',
+    'app-twitter-out': 'Twitter／X',
+    'app-tiktok-out': 'TikTok',
+    'app-cloudflare-out': 'Cloudflare',
+    'hp-score-out': '综合评分组',
+    'hp-shared-probe-groups': '共用测速组',
+    'direct-out': '直连',
+    'block-out': '拒绝'
+  });
+  function fixText(t) {
+    if (!t || t.nodeType !== 3 || !t.parentElement) return;
+    if (t.parentElement.closest('script,style,textarea,input,code,pre,[contenteditable="true"]')) return;
+    const m = /^(\s*)(\S+)(\s*)$/.exec(t.nodeValue || '');
+    if (m && Object.prototype.hasOwnProperty.call(names,m[2]))
+      t.nodeValue=m[1]+names[m[2]]+m[3];
+  }
+  function scan(node) {
+    if (!node) return;
+    if (node.nodeType === 3) { fixText(node); return; }
+    if (node.nodeType !== 1 && node.nodeType !== 9) return;
+    const w=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
+    while(w.nextNode()) fixText(w.currentNode);
+  }
+  let pending=false;
+  const observer=new MutationObserver(function () {
+    if (pending) return;
+    pending=true;
+    requestAnimationFrame(function () { pending=false; scan(document.getElementById('root')); });
+  });
+  function init(){const root=document.getElementById('root');if(!root)return;scan(root);observer.observe(root,{childList:true,characterData:true,subtree:true});}
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init,{once:true}); else init();
+})();
+__HP_DASHBOARD_ZH__
+}
 ui_fix() {
-  mkdir -p "$WORK" "$BASE" "$CUSTOM"
+  # UI-only update requires the original custom layer to have already been installed.
+  for f in "$CUSTOM/homeproxy-theme.js" "$CUSTOM/homeproxy-fastdeps.js" "$CUSTOM/homeproxy-cards.js" "$VIEW/client.js"; do
+    [ -f "$f" ] || fail "缺少已有界面层文件 $f；请勿用 ui-fix 对新装环境操作。"
+  done
+  grep -Fq 'hpCards.attach(node)' "$VIEW/client.js" || fail '当前客户端页面未接入卡片模块，已停止。'
+  mkdir -p "$WORK" "$BASE" "$CUSTOM" "$BACKUP/ui-clean-before"
+  for f in homeproxy-theme.js homeproxy-fastdeps.js homeproxy-cards.js homeproxy-node-extras.js homeproxy-urltest-selector.js; do
+    [ ! -f "$CUSTOM/$f" ] || [ -e "$BACKUP/ui-clean-before/$f" ] || cp -p "$CUSTOM/$f" "$BACKUP/ui-clean-before/$f" || fail "备份 $f 失败"
+  done
+  [ ! -f "$HP_SCRIPT/hp-cards.sh" ] || [ -e "$BACKUP/ui-clean-before/hp-cards.sh" ] || cp -p "$HP_SCRIPT/hp-cards.sh" "$BACKUP/ui-clean-before/hp-cards.sh" || fail '备份布局脚本失败'
+  [ ! -f "$PERSIST" ] || [ -e "$BACKUP/ui-clean-before/homeproxy-ui-layer.sh" ] || cp -p "$PERSIST" "$BACKUP/ui-clean-before/homeproxy-ui-layer.sh" || fail '备份持久化脚本失败'
   write_payloads
+  hp_cards_payloads
+  hp_netq_payloads
+  hp_score_payloads
+  write_dashboard_zh
+  # 谷歌检查 V30 必须随默认 ui-fix 一起落盘：此前 V30 只在 install() 里，
+  # lee 无参数运行走 ui_fix 只换界面文件，RPC 里永远没有 V30、检查永远旧版。
+  [ -s "$RPC" ] || fail '找不到 RPC 文件，未改动。'
+  [ -s "$HP_SCRIPT/update_resources.sh" ] || fail '找不到 update_resources.sh，未改动。'
+  cp -p "$RPC" "$WORK/luci.homeproxy" || fail '暂存 RPC 失败，未改动。'
+  cp -p "$HP_SCRIPT/update_resources.sh" "$WORK/update_resources.sh" || fail '暂存 update_resources.sh 失败，未改动。'
+  hp_resfix_stage
+  grep -Fq 'HP_GOOGLE_CORE_V30' "$WORK/luci.homeproxy" || fail '谷歌检查 V30 未写入 RPC 暂存，已停止（未改动）。'
+  [ -e "$BACKUP/ui-clean-before/luci.homeproxy" ] || cp -p "$RPC" "$BACKUP/ui-clean-before/luci.homeproxy" || fail '备份 RPC 失败，未改动。'
+  [ -e "$BACKUP/ui-clean-before/update_resources.sh" ] || cp -p "$HP_SCRIPT/update_resources.sh" "$BACKUP/ui-clean-before/update_resources.sh" || fail '备份 update_resources.sh 失败，未改动。'
+  [ -s "$CUSTOM/homeproxy-netq.js" ] || fail '缺少网络质量模块，未改动。'
+  [ -s "$CUSTOM/homeproxy-score.js" ] || fail '缺少评分兼容模块，未改动。'
+  [ -s "$HP_SCRIPT/generate_client.uc" ] || fail '找不到生成器，未改动。'
+  command -v ucode >/dev/null 2>&1 || fail '找不到 ucode，拒绝修改生成器。'
+  [ "$(grep -c 'HP_SCORE_V1 end' "$HP_SCRIPT/generate_client.uc" || :)" = 1 ] || fail '评分生成器标记不匹配，未改动。'
+  awk 'BEGIN{inside=0} /\/\* HP_SCORE_V1:/{if(inside)exit 2; inside=1; print "/* HP_SCORE_V1: removed score selector; shared probe backend remains. */"; next} /HP_SCORE_V1 end \*\//{if(!inside)exit 2; print "/* HP_SCORE_V1 end */"; inside=0; next} !inside{print} END{if(inside)exit 2}' "$HP_SCRIPT/generate_client.uc" > "$WORK/generate-client-new.uc" || fail '评分生成器边界不匹配。'
+  grep -Fq 'HP_SCORE_V1 end' "$WORK/generate-client-new.uc" || fail '生成器标记缺失。'
+  # AI/视频域名与克隆组清理也必须随默认 ui-fix 一起暂存落盘：此前只在 install()
+  # 里跑 hp_ai_video_stage，lee 无参数运行时生成器仍是旧克隆组/无 HP_AI_DOMAINS_V3，
+  # 最后 hp_verify_installed 必然报半装。先在暂存副本上删旧块（任何位置）再插 V3，
+  # 校验无 ai-video-out 后才继续；失败时尚未写任何目标文件。
+  cp -p "$WORK/generate-client-new.uc" "$WORK/generate_client.uc" || fail '暂存生成器失败，未改动。'
+  hp_ai_video_payloads
+  hp_ai_video_stage
+  hp_shared_probe_stage
+  grep -Fq 'HP_MAIN_MANUAL' "$WORK/generate_client.uc" || fail '主节点自动/手动开关暂存校验失败，未改动。'
+  grep -Fq 'HP_AI_DOMAINS_V3' "$WORK/generate_client.uc" || fail '生成器 AI/视频域名规则暂存校验失败，未改动。'
+  if grep -Fq 'ai-video-out' "$WORK/generate_client.uc"; then fail '生成器暂存仍残留内置 AI/视频克隆组，未改动。'; fi
+  cp -p "$WORK/generate_client.uc" "$WORK/generate-client-new.uc" || fail '生成器暂存回写失败，未改动。'
+  ucode -L "$HP_SCRIPT" -c -o "$WORK/generate-client-test.ucb" "$WORK/generate-client-new.uc" >/dev/null 2>&1 || fail '生成器语法检查失败，未修改。'
+  [ -e "$BACKUP/ui-clean-before/generate_client.uc" ] || cp -p "$HP_SCRIPT/generate_client.uc" "$BACKUP/ui-clean-before/generate_client.uc" || fail '备份生成器失败，未改动。'
+  [ -s /etc/homeproxy/dashboard/index.html ] || fail '找不到 Clash 面板文件，未改动。'
+  grep -q '</body>' /etc/homeproxy/dashboard/index.html || fail '面板 HTML 格式不匹配，未改动。'
+  sed 's@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=1"></script></body>@' /etc/homeproxy/dashboard/index.html > "$WORK/dashboard-index.html"
+  grep -q 'hp-dashboard-display-zh' "$WORK/dashboard-index.html" || fail '面板汉化插入失败。'
   write_embedded_theme "$WORK/homeproxy-theme.js" || fail '内嵌主题解码失败，未修改当前界面文件。'
   [ -s "$WORK/homeproxy-node-extras.js" ] || fail '星期选择器模块生成失败，未修改当前界面文件。'
 
-  # 基线备份：每个文件只保留一份固定名称，只在首次创建，以后维护不再覆盖、不再生成新备份。
-  cleanup_old_backups
+  # 保留已有备份，UI-only 更新不清理历史文件。
   if [ -s "$CUSTOM/homeproxy-theme.js" ] && [ ! -f "$BACKUP/homeproxy-theme.js.baseline" ]; then
     cp -p "$CUSTOM/homeproxy-theme.js" "$BACKUP/homeproxy-theme.js.baseline" || fail '主题文件基线备份失败。'
   fi
@@ -10763,30 +11571,52 @@ ui_fix() {
     cp -p "$CUSTOM/homeproxy-node-extras.js" "$BACKUP/homeproxy-node-extras.js.baseline" || fail '节点模块基线备份失败。'
   fi
 
+  # Preserve rollback copies for the components this update touches.
+  mkdir -p "$BACKUP/unified-auto-before"
+  for hp_pair in "$CUSTOM/homeproxy-theme.js:theme.js" "$CUSTOM/homeproxy-netq.js:netq.js" "$CUSTOM/homeproxy-score.js:score.js" "$HP_SCRIPT/generate_client.uc:generate_client.uc" "/etc/homeproxy/dashboard/index.html:dashboard-index.html"; do
+    hp_src=${hp_pair%:*}; hp_dst=${hp_pair##*:}; [ -e "$BACKUP/unified-auto-before/$hp_dst" ] || cp -p "$hp_src" "$BACKUP/unified-auto-before/$hp_dst" || fail '备份失败。'
+  done
+  cp "$WORK/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js" || fail '网络卡片写入失败。'
+  cp "$WORK/homeproxy-score.js" "$CUSTOM/homeproxy-score.js" || fail '评分模块移除失败。'
+  cp "$WORK/generate-client-new.uc" "$HP_SCRIPT/generate_client.uc" || fail '生成器写入失败。'
+  grep -Fq 'HP_AI_DOMAINS_V3' "$HP_SCRIPT/generate_client.uc" || fail '生成器落盘校验失败：仍无 HP_AI_DOMAINS_V3。'
+  if grep -Fq 'ai-video-out' "$HP_SCRIPT/generate_client.uc"; then fail '生成器落盘校验失败：仍残留克隆组。'; fi
+  cp "$WORK/dashboard-display-zh.js" /etc/homeproxy/dashboard/dashboard-display-zh.js || fail '面板汉化文件写入失败。'
+  cp "$WORK/dashboard-index.html" /etc/homeproxy/dashboard/index.html || fail '面板入口写入失败。'
   cp "$WORK/homeproxy-theme.js" "$CUSTOM/homeproxy-theme.js" || fail '写入主题文件失败。'
-  cp "$WORK/homeproxy-node-extras.js" "$CUSTOM/homeproxy-node-extras.js" || fail '写入节点设置模块失败。'
-  cp "$WORK/homeproxy-urltest-selector.js" "$CUSTOM/homeproxy-urltest-selector.js" || fail '写入自动测速选择器模块失败。'
-  ln -sf '../custom-layer/homeproxy-urltest-selector.js' "$RESOURCE/homeproxy-urltest-selector.js"
   ln -sf '../custom-layer/homeproxy-theme.js' "$RESOURCE/homeproxy-theme.js"
-  ln -sf '../custom-layer/homeproxy-node-extras.js' "$RESOURCE/homeproxy-node-extras.js"
   cp "$WORK/homeproxy-fastdeps.js" "$CUSTOM/homeproxy-fastdeps.js" || fail '写入加速模块失败。'
   ln -sf '../custom-layer/homeproxy-fastdeps.js' "$RESOURCE/homeproxy-fastdeps.js"
+  cp "$WORK/homeproxy-cards.js" "$CUSTOM/homeproxy-cards.js" || fail '写入卡片排版模块失败。'
+  ln -sf '../custom-layer/homeproxy-cards.js' "$RESOURCE/homeproxy-cards.js"
+  cp -p "$WORK/luci.homeproxy" "$RPC" || fail '谷歌检查 V30 写入 RPC 失败。'
+  cp -p "$WORK/update_resources.sh" "$HP_SCRIPT/update_resources.sh" || fail 'update_resources.sh 写入失败。'
+  chmod 0755 "$HP_SCRIPT/update_resources.sh"
+  grep -Fq 'HP_GOOGLE_CORE_V30' "$RPC" || fail '谷歌检查 V30 落盘校验失败：RPC 里仍无 V30。'
+  if [ -x /etc/init.d/rpcd ]; then
+    /etc/init.d/rpcd restart >/dev/null 2>&1 && say '谷歌检查 V30 已落盘 RPC，rpcd 已重载。' || say '警告：V30 已落盘但 rpcd 自动重载失败；请执行 /etc/init.d/rpcd restart'
+  fi
   mkdir -p "$(dirname "$PERSIST")"
-  cp -p "$0" "$PERSIST" || fail '同步持久化维护脚本失败。'
+  if ! cmp -s "$0" "$PERSIST"; then
+    cp -p "$0" "$PERSIST.tmp.$$" && mv -f "$PERSIST.tmp.$$" "$PERSIST" || fail '同步持久化维护脚本失败。'
+  fi
   chmod 0755 "$PERSIST"
   rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || true
   rm -rf /tmp/luci-modulecache 2>/dev/null || true
   # HP_CACHE_BUST：LuCI 给界面 JS 加的 ?v= 缓存键取自软件包数据库的修改时间；热修复不改软件包，
   # 浏览器就会继续用旧 JS（看起来“什么都没变”）。碰一下数据库时间戳，让浏览器重新下载。
   for HP_DB in /lib/apk/db/installed /usr/lib/opkg/status; do [ -f "$HP_DB" ] && touch -c "$HP_DB" 2>/dev/null && break; done
+  hp_verify_installed
   rm -rf "$WORK"
-  say '主题高对比修正与节点页性能优化已更新。'
-  say '未修改 UCI 节点/订阅配置，未重启 rpcd、HomeProxy 或 Hiddify-Core。'
+  say '页面自动测速及中文面板已更新；评分生成器已移除，保留共用测速。'
+  say '需保存并应用 HomeProxy 才会重新生成核心配置并移除评分组；已有页面须强制刷新。'
+  say '未修改 UCI 节点/订阅配置，未重启 HomeProxy 或 Hiddify-Core（rpcd 已为谷歌检查 V30 重载）。'
   say '请退出 LuCI 重新进入，或浏览器强制刷新 Ctrl+F5。'
 }
 
 off() {
   [ -d "$BACKUP" ] || fail '找不到 feature-original 备份目录，拒绝盲目回滚。'
+  # customsite.txt 是用户自己的规则，关闭功能扩展时保留，不删除。
   rm -f "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json" "$RESOURCE/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js" "$HP_SCRIPT/hp-netq.sh" "$HP_SCRIPT/hp-netq-worker.sh" "$HP_SCRIPT/hp-netq.uc"
   for pair in 'client.js:client.js' 'node.js:node.js' 'server.js:server.js' 'status.js:status.js'; do
     src=${pair%%:*}; dst=${pair#*:}; cp -p "$BACKUP/$src" "$VIEW/$dst"
@@ -10801,6 +11631,7 @@ off() {
   chmod 0755 "$HP_SCRIPT/update_subscriptions.uc"
   cp -p "$BACKUP/homeproxy.uc" "$HP_SCRIPT/homeproxy.uc"
   cp -p "$BACKUP/update_crond.sh" "$HP_SCRIPT/update_crond.sh"
+  [ -f "$BACKUP/update_resources.sh" ] && cp -p "$BACKUP/update_resources.sh" "$HP_SCRIPT/update_resources.sh"
   cp -p "$BACKUP/luci.homeproxy" "$RPC"
   [ -f "$BACKUP/homeproxy.js" ] && cp -p "$BACKUP/homeproxy.js" "$RESOURCE/homeproxy.js"
   for b in "$BACKUP"/*.before-exec-acl; do
@@ -10809,7 +11640,9 @@ off() {
     [ ! -f "/usr/share/rpcd/acl.d/$aclname" ] || cp -p "$b" "/usr/share/rpcd/acl.d/$aclname"
   done
   [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
-  sed -i '/#hp-sub-/d;/#hp-tunscan/d' /etc/crontabs/root 2>/dev/null || true
+  sed -i '/#hp-sub-/d;/#hp-tunscan/d;/#hp-score/d' /etc/crontabs/root 2>/dev/null || true
+  rm -f "$RESOURCE/homeproxy-cards.js" "$CUSTOM/homeproxy-cards.js" "$HP_SCRIPT/hp-cards.sh" "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-cards.json"
+  rm -f "$HP_SCRIPT/hp-score.uc" "$HP_SCRIPT/hp-score.sh" "$CUSTOM/homeproxy-score.js" "$RESOURCE/homeproxy-score.js" "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-score.json" /tmp/hp-score.json
   /etc/init.d/cron restart >/dev/null 2>&1 || true
   "$SCHED_INIT" disable >/dev/null 2>&1 || true
   "$UI_INIT" disable >/dev/null 2>&1 || true
@@ -10827,74 +11660,786 @@ off() {
   say '功能扩展已关闭并回滚到安装前代码；基础 homeproxy-theme.js 主题文件未删除。'
 }
 
-hp_embedded_theme_payload() {
-  awk '
-    /^__HP_THEME_DATA_BEGIN__$/ { inside = 1; next }
-    /^__HP_THEME_DATA_END__$/ { inside = 0; exit }
-    inside { print }
-  ' "$0"
-}
-
-# HP_THEME_FAST: hpHeadCards() ran on every DOM batch, scanning every a/button/li/span/div of the page
-# (thousands of node-table cells) and re-aligning with up to 110 elementsFromPoint() layouts.
-hp_theme_fast() {
-  grep -Fq 'HP_THEME_FAST' "$1" && return 0
-  replace_literal_count "$1" "document.querySelectorAll('a, button, li, span, div')" "hpOutside('a, button, li, span, div')" 2 || return 1
-  replace_literal_count "$1" "document.querySelectorAll('nav, ol, ul, div, header, span')" "hpOutside('nav, ol, ul, div, header, span')" 1 || return 1
-  replace_once "$1" "function hpCapsules() {" "/* HP_THEME_FAST: nav/breadcrumb never live inside .cbi-section; skip the node table. */ function hpOutside(sel) { try { return document.querySelectorAll(':is(' + sel + '):not(.cbi-section *):not(.modal *)'); } catch (e) { return document.querySelectorAll(sel); } } function hpCapsules() {" || return 1
-  replace_once "$1" "hpAlignFirst(found, found.querySelector('[data-hpc]'));" "if (found.__hpAlW !== window.innerWidth || (found.__hpAlN || 0) < 4) { found.__hpAlN = (found.__hpAlW === window.innerWidth ? (found.__hpAlN || 0) : 0) + 1; found.__hpAlW = window.innerWidth; hpAlignFirst(found, found.querySelector('[data-hpc]')); }" || return 1
-  return 0
-}
-
 write_embedded_theme() {
-  output="$1"
-  if hp_embedded_theme_payload | base64 -d > "$output" 2>/dev/null; then
-    [ -s "$output" ] || return 1
-    grep -Fq 'return baseclass.extend' "$output" || return 1
-    hp_theme_fast "$output"; return $?
-  fi
-  rm -f "$output"
-  if hp_embedded_theme_payload | busybox base64 -d > "$output" 2>/dev/null; then
-    [ -s "$output" ] || return 1
-    grep -Fq 'return baseclass.extend' "$output" || return 1
-    hp_theme_fast "$output"; return $?
-  fi
-  rm -f "$output"
-  return 1
+  cat > "$1" <<'__HP_CLEAN_THEME__'
+'use strict';
+'require baseclass';
+'require rpc';
+'require uci';
+/* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
+const HP_LAYER_VERSION='lee-20261216.12';
+const HP_THEME_CSS = `
+:root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
+:root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
+#maincontent #view .hp-layer-version{display:inline-block;margin:6px 0;padding:4px 14px;border:1.5px solid var(--hp-rainbow-6);border-radius:999px;background:var(--hp-wash);color:var(--hp-ink);font-weight:700}
+#maincontent #view{color:var(--hp-ink);background:var(--hp-bg);font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.5}
+/* No left/right blank: content fills the main area edge to edge on every page. */
+html body #maincontent{margin-inline:0!important;padding-inline:0!important;max-width:none!important;width:auto!important;box-sizing:border-box}
+html body #maincontent #view{margin-inline:0!important;padding-inline:0!important;max-width:none!important;width:100%!important;box-sizing:border-box}
+#maincontent #view :is(.cbi-map,.cbi-map-tabbed,.cbi-section,#status_bar,#service_status,#hp-cardboard,#hp-cards-toolbar,.hp-netq,.hp-score,.hp-us){margin-inline:0;max-width:100%;box-sizing:border-box}
+#maincontent #view .cbi-map,#maincontent #view .cbi-section{min-width:0;max-width:100%;box-sizing:border-box}
+/* Section titles are capsules on every page, not full-width theme bars covering the card top. */
+html body :is(#maincontent #view,.modal) :is(.cbi-section,.cbi-section-node,fieldset)>:is(h2,h3,h4,legend){display:inline-block!important;margin:0 0 8px!important;width:fit-content!important;max-width:100%!important;box-sizing:border-box;padding:4px 14px;border:1px solid var(--hp-rim,var(--hp-rainbow-3));border-radius:999px;background:var(--hp-wash);line-height:1.5;overflow-wrap:anywhere}
+#maincontent #view :is(h2,h3,h4,legend){color:var(--hp-ink);text-shadow:none}
+/* Card rounded top stays whole: nothing square sits over it. */
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section){overflow:visible;border-radius:22px}
+#maincontent #view .cbi-map-descr,#maincontent #view .cbi-section-descr,#maincontent #view .cbi-value-description,#maincontent #view .cbi-tab-descr{color:var(--hp-muted);font-size:14px;font-weight:400;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+#maincontent #view .cbi-value{min-width:0;box-sizing:border-box;margin:0;padding:8px 0}
+#maincontent #view .cbi-value-field{min-width:0}
+/* Color the outer cards independently without touching layout or page background. */
+#maincontent #view #hp-cardboard>.hp-cardwrap{--hp-rim:var(--hp-rainbow-1);border:1px solid var(--hp-rim);border-radius:22px;box-shadow:0 2px 8px #0000000d}
+#maincontent #view #hp-cardboard>.hp-cardwrap:nth-child(6n+2){--hp-rim:var(--hp-rainbow-2)}
+#maincontent #view #hp-cardboard>.hp-cardwrap:nth-child(6n+3){--hp-rim:var(--hp-rainbow-3)}
+#maincontent #view #hp-cardboard>.hp-cardwrap:nth-child(6n+4){--hp-rim:var(--hp-rainbow-4)}
+#maincontent #view #hp-cardboard>.hp-cardwrap:nth-child(6n+5){--hp-rim:var(--hp-rainbow-5)}
+#maincontent #view #hp-cardboard>.hp-cardwrap:nth-child(6n){--hp-rim:var(--hp-rainbow-6)}
+#maincontent #view #hp-cards-toolbar{border:1px solid var(--hp-rainbow-3);border-radius:20px}
+/* Native non-card pages (nodes, server and subscription) retain their DOM. */
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section){box-sizing:border-box;border:1px solid var(--hp-rainbow-3);border-radius:22px;padding:10px;margin-block:8px}
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section):nth-of-type(3n+1){border-color:var(--hp-rainbow-2)}
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section):nth-of-type(3n+2){border-color:var(--hp-rainbow-4)}
+/* One border per interactive item: table cells are layout only, not giant pills. */
+#maincontent #view table.cbi-section-table{border-collapse:separate;border-spacing:0 4px}
+#maincontent #view .cbi-section-table-row>:is(td,.td):not(.cbi-section-actions){border:0;border-radius:0;box-shadow:none;padding:6px 8px;background:transparent}
+#maincontent #view .cbi-section-table-row>:is(td,.td) :is(.cbi-dropdown,.cbi-button){max-width:100%}
+/* No grey wash when hovering a table row (theme default), real and div-grid tables. */
+#maincontent #view table :is(tr,.tr):hover,#maincontent #view .cbi-section-table :is(.tr,tr):hover,#maincontent #view table :is(tr,.tr):hover>:is(td,.td,th,.th){background:transparent!important;box-shadow:none!important}
+/* Node page: checkbox, subscription tabs and right edge stay inside the section. */
+#maincontent #view :is(.cbi-map,.cbi-map-tabbed,.cbi-section){max-width:100%;box-sizing:border-box}
+#maincontent #view .cbi-tabmenu{max-width:100%;box-sizing:border-box}
+#maincontent #view .cbi-tabmenu>li{flex:0 0 auto;min-width:0;max-width:100%}
+#maincontent #view .cbi-tabmenu>li>a{box-sizing:border-box;max-width:100%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+#maincontent #view table.cbi-section-table:has(.hp-node-checkbox-cell){width:100%;max-width:100%;margin-inline:0;box-sizing:border-box}
+#maincontent #view table.cbi-section-table:has(.hp-node-checkbox-cell) :is(th,td){min-width:0;overflow-wrap:anywhere}
+#maincontent #view table.cbi-section-table :is(th,td).hp-node-checkbox-cell{width:42px;min-width:42px;box-sizing:border-box;padding-inline:10px 4px;text-align:center}
+#maincontent #view .hp-node-check{margin:0;vertical-align:middle}
+#maincontent #view .hp-node-batchbar{max-width:100%;box-sizing:border-box}
+#maincontent #view .hp-node-batchbar .hp-node-scope{flex:1 1 220px;min-width:0;max-width:100%;box-sizing:border-box}
+#maincontent #view .hp-node-batchbar .hp-count{max-width:100%;overflow-wrap:anywhere}
+/* Node name and label are CFIP-style capsules on every row: thin six-colour
+   outline, pale gradient wash, fit-content pill, text wraps inside. */
+#maincontent #view .hp-node-capsule{display:inline-block;max-width:100%;box-sizing:border-box;padding:4px 12px;border:1.5px solid var(--hp-cap,var(--hp-rainbow-3));border-radius:999px;background:linear-gradient(160deg,var(--hp-card),var(--hp-wash));color:var(--hp-ink);font-weight:600;line-height:1.45;text-align:left;overflow-wrap:anywhere;box-shadow:inset 0 1px 0 #ffffff33,0 2px 5px #00000018}
+#maincontent #view .hp-node-capsule.hp-cap-1{--hp-cap:var(--hp-rainbow-1)}
+#maincontent #view .hp-node-capsule.hp-cap-2{--hp-cap:var(--hp-rainbow-2)}
+#maincontent #view .hp-node-capsule.hp-cap-3{--hp-cap:var(--hp-rainbow-3)}
+#maincontent #view .hp-node-capsule.hp-cap-4{--hp-cap:var(--hp-rainbow-4)}
+#maincontent #view .hp-node-capsule.hp-cap-5{--hp-cap:var(--hp-rainbow-5)}
+#maincontent #view .hp-node-capsule.hp-cap-6{--hp-cap:var(--hp-rainbow-6)}
+#maincontent #view .cbi-page-actions{max-width:100%;box-sizing:border-box;flex-wrap:wrap;margin-inline:0}
+/* Text labels keep native sizing/position and use soft, accessible pill outlines. */
+#maincontent #view .cbi-value-title{color:var(--hp-ink);font-weight:600;box-sizing:border-box;border:1px solid var(--hp-rim,var(--hp-rainbow-3));border-radius:999px;padding:4px 12px;background:var(--hp-wash);overflow-wrap:anywhere;flex:0 1 auto;max-width:100%;text-align:left}
+#maincontent #view #hp-cardboard :is(h2,h3,h4){box-sizing:border-box;width:fit-content;max-width:100%;padding:4px 12px;border:1px solid var(--hp-rim,var(--hp-rainbow-3));border-radius:999px;background:var(--hp-wash)}
+#maincontent #view :is(#status_bar,#service_status){background:var(--hp-card);color:var(--hp-ink);border:1px solid var(--hp-rainbow-6);border-radius:20px;padding:10px}
+#maincontent #view #service_status [style*="green"]{color:#08723f!important}
+#maincontent #view #service_status [style*="red"]{color:#a51f2a!important}
+:root[data-hp-mode="teal"] #maincontent #view #service_status [style*="green"]{color:#92eab4!important}
+:root[data-hp-mode="teal"] #maincontent #view #service_status [style*="red"]{color:#ff3b30!important}
+/* Inputs and dropdowns remain native controls; only their frame is restyled. */
+#maincontent #view :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea,select){max-width:100%;box-sizing:border-box;background:var(--hp-card);color:var(--hp-ink);border:1px solid var(--hp-rim,var(--hp-rainbow-2));border-radius:999px}
+#maincontent #view textarea{border-radius:18px}
+#maincontent #view .cbi-value-field :is(input[type=text],input[type=password],input[type=number],select,textarea){width:min(100%,30rem);min-height:36px;padding:6px 12px}
+#maincontent #view .cbi-value-field .cbi-dropdown:not(.cbi-button){min-width:0;max-width:100%;width:min(100%,30rem)}
+#maincontent #view :is(input,textarea,select,button,.cbi-dropdown):focus-visible{outline:3px solid var(--hp-focus);outline-offset:2px}
+#maincontent #view .cbi-dropdown:not(.cbi-button){background:var(--hp-card);border:1px solid var(--hp-rim,var(--hp-rainbow-2));border-radius:999px;color:var(--hp-ink)}
+#maincontent #view .cbi-dropdown>ul>li{color:var(--hp-ink)}
+#maincontent #view .cbi-dropdown[open]>ul.dropdown{background:var(--hp-card);border-color:var(--hp-line);box-shadow:0 8px 20px #0005}
+#maincontent #view .cbi-dropdown[open]>ul.dropdown>li:is(:hover,.focus,[selected]){background:var(--hp-wash);color:var(--hp-ink)}
+#maincontent #view .cbi-dropdown[open]{z-index:10}
+#maincontent #view .hp-cardwrap:has(.cbi-dropdown[open]){z-index:20}
+/* Tab and button pills: different thin colored outlines, active state is clear. */
+#maincontent #view :is(.cbi-button,button){color:var(--hp-ink);background:var(--hp-wash);border:1px solid var(--hp-rainbow-3);border-radius:999px;min-height:34px;cursor:pointer}
+#maincontent #view :is(.cbi-button,button):not(.cbi-dropdown){background:linear-gradient(160deg,var(--hp-card),var(--hp-wash));padding:6px 14px;box-shadow:inset 0 1px 0 #ffffff33,0 2px 5px #00000018}
+#maincontent #view :is(.cbi-button,button):nth-of-type(6n+1){border-color:var(--hp-rainbow-2)}
+#maincontent #view :is(.cbi-button,button):nth-of-type(6n+2){border-color:var(--hp-rainbow-4)}
+#maincontent #view :is(.cbi-button,button):nth-of-type(6n+3){border-color:var(--hp-rainbow-1)}
+#maincontent #view :is(.cbi-button,button):nth-of-type(6n+4){border-color:var(--hp-rainbow-5)}
+#maincontent #view :is(.cbi-button,button):nth-of-type(6n+5){border-color:var(--hp-rainbow-6)}
+#maincontent #view :is(.cbi-button,button):not(:disabled):hover{border-color:var(--hp-focus);box-shadow:inset 0 1px 0 #ffffff33,0 3px 9px #0000002a}
+#maincontent #view :is(.cbi-button,button):disabled{opacity:.65;cursor:not-allowed}
+#maincontent #view .cbi-tabmenu{display:flex;flex-wrap:wrap;gap:6px;padding:0;list-style:none}
+#maincontent #view .cbi-tabmenu>li>a{display:block;padding:8px 14px;border:1px solid var(--hp-rainbow-3);border-radius:999px;color:var(--hp-ink);background:linear-gradient(160deg,var(--hp-card),var(--hp-wash));text-decoration:none;box-shadow:inset 0 1px 0 #ffffff33,0 2px 5px #00000018}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n+1)>a{border-color:var(--hp-rainbow-1)}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n+2)>a{border-color:var(--hp-rainbow-2)}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n+3)>a{border-color:var(--hp-rainbow-3)}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n+4)>a{border-color:var(--hp-rainbow-4)}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n+5)>a{border-color:var(--hp-rainbow-5)}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n)>a{border-color:var(--hp-rainbow-6)}
+#maincontent #view .cbi-tabmenu>li:is(.cbi-tab,.active)>a{background:linear-gradient(120deg,#53ccdb,#ef9cc9);color:#242035}
+#maincontent #view .cbi-dynlist{display:flex;flex-wrap:wrap;gap:8px;max-width:100%}
+#maincontent #view .cbi-dynlist>.item{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;border:1px solid var(--hp-rim,var(--hp-rainbow-5));border-radius:999px}
+#maincontent #view table{max-width:100%}
+/* Preserve the existing selector and status card behavior while matching their frames. */
+#maincontent #view :is(.hp-netq,.hp-score,.hp-us){border-width:1px;border-radius:22px}
+#maincontent #view .hp-us :is(.hp-us-group,.hp-us-node){border-width:1px;border-style:solid;border-color:var(--hp-rainbow-2);border-radius:18px;background:var(--hp-card);color:var(--hp-ink)}
+#maincontent #view .hp-us .hp-us-group:nth-child(6n+1),#maincontent #view .hp-us .hp-us-node:nth-child(6n+1){border-color:var(--hp-rainbow-1)}
+#maincontent #view .hp-us .hp-us-group:nth-child(6n+2),#maincontent #view .hp-us .hp-us-node:nth-child(6n+2){border-color:var(--hp-rainbow-2)}
+#maincontent #view .hp-us .hp-us-group:nth-child(6n+3),#maincontent #view .hp-us .hp-us-node:nth-child(6n+3){border-color:var(--hp-rainbow-3)}
+#maincontent #view .hp-us .hp-us-group:nth-child(6n+4),#maincontent #view .hp-us .hp-us-node:nth-child(6n+4){border-color:var(--hp-rainbow-4)}
+#maincontent #view .hp-us .hp-us-group:nth-child(6n+5),#maincontent #view .hp-us .hp-us-node:nth-child(6n+5){border-color:var(--hp-rainbow-5)}
+#maincontent #view .hp-us :is(.hp-us-node,.hp-us-tag,.hp-us-stats){border-radius:999px}
+#maincontent #view .hp-us :is(.hp-us-group.on,.hp-us-node.sel),#maincontent #view .hp-us :is(.hp-us-group:hover,.hp-us-node:hover){background:var(--hp-wash);color:var(--hp-ink)}
+#maincontent #view .hp-us .hp-us-group.on{box-shadow:inset 0 0 0 1px var(--hp-rainbow-6)}
+:root[data-hp-mode="teal"] #maincontent #view .hp-us :is(.hp-us-allcard .hp-us-group-name,.hp-us-group-warn){color:#ffd185}
+html body #maincontent #view .hp-us button.hp-us-cardbtn{border-width:1px!important}
+#hp-mode-toggle{display:inline-flex;align-items:center;gap:8px;margin:6px 0;padding:6px 12px;min-height:36px;background:var(--hp-card);border:1px solid var(--hp-rainbow-3);border-radius:999px;color:var(--hp-ink);cursor:pointer}
+#hp-mode-toggle .sw{display:inline-block;width:32px;height:18px;border-radius:10px;background:var(--hp-line);position:relative}
+#hp-mode-toggle .knob{position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}
+:root[data-hp-mode="teal"] #hp-mode-toggle .knob{left:16px}
+@media(max-width:760px){#maincontent #view .cbi-value-title,#maincontent #view .cbi-value-field{max-width:100%;box-sizing:border-box}}
+/* Keep LuCI description icons inside the description, not over the title. */
+#maincontent #view .cbi-value-description:not(:empty){display:block;width:auto;position:relative;box-sizing:border-box;margin:8px 0 0;padding:5px 10px 5px 30px;min-width:0;max-width:100%;overflow:visible;-webkit-mask:none;mask:none;border:1px solid var(--hp-line);border-radius:14px;background:var(--hp-wash);overflow-wrap:anywhere}
+#maincontent #view .cbi-value-description:not(:empty)::before{position:absolute;left:9px;top:calc(5px + .25em);margin:0;width:1em;height:1em}
+/* Large multiline editors need modest corners so first-line text is inside. */
+html body #maincontent #view textarea{border-radius:14px!important;padding:12px 14px!important;box-sizing:border-box;line-height:1.5}
+/* Compact help indicator without turning it into an oversized button. */
+html body :is(#maincontent #view,.modal) .cbi-value :is(.hp-compact-info,.hp35-info){position:static!important;float:none!important;transform:none!important;display:inline-flex!important;vertical-align:middle;align-items:center;justify-content:center;box-sizing:border-box;width:26px!important;min-width:26px!important;max-width:26px!important;height:26px!important;min-height:26px!important;margin:0 0 0 8px!important;padding:0!important;border:1px solid var(--hp-rainbow-2)!important;border-radius:50%!important;box-shadow:none!important;background:var(--hp-card)!important;color:var(--hp-ink)!important;font-size:14px!important;line-height:1!important;flex:0 0 26px}
+:is(#maincontent #view,.modal) .cbi-value-title:has(>.hp-compact-label-text),:is(#maincontent #view,.modal) .cbi-value-title:has(.hp-compact-info){display:flex;align-items:center;gap:8px;white-space:normal;padding:0;border:0;background:transparent;width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+:is(#maincontent #view,.modal) .cbi-value-title .hp-compact-info-wrap{display:contents}
+:is(#maincontent #view,.modal) .hp-compact-label-text{display:inline-block;box-sizing:border-box;min-width:0;max-width:none;flex:1 1 auto;padding:4px 12px;border:1px solid var(--hp-rim,var(--hp-rainbow-3));border-radius:999px;background:var(--hp-wash);overflow-wrap:anywhere}
+#maincontent #view .hp-netq .hp-netq-card{padding:8px 10px;min-height:52px}
+#maincontent #view .hp-netq .hp-ico{width:26px;height:26px}
+#maincontent #view .hp-netq .hp-mid{gap:3px}
+#maincontent #view .hp-netq .hp-dots{gap:2px}
+#maincontent #view .hp-netq .hp-dots i{width:6px;height:6px;min-width:6px}
+#maincontent #view .hp-netq .hp-val b{font-size:15px}
+/* Readable help is laid out after the control, not as a floating overlay. */
+#maincontent #view .cbi-value:has(>.cbi-value-field .cbi-tooltip-container){display:block}
+#maincontent #view .cbi-value:has(>.cbi-value-field .cbi-tooltip-container)>.cbi-value-title{display:inline-block;max-width:100%;text-align:left}
+#maincontent #view .cbi-value:has(>.cbi-value-field .cbi-tooltip-container)>.cbi-value-field{display:block;margin:8px 0 0;max-width:100%}
+#maincontent #view .cbi-value-field>div:has(>.cbi-tooltip-container){display:flex!important;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%;width:100%}
+#maincontent #view .cbi-value{height:auto!important}
+#maincontent #view :is(.cbi-value-description,.cbi-tooltip-container,.cbi-tooltip){position:static!important;float:none!important;clear:both}
+#maincontent #view .cbi-value-field>div>.cbi-value-description{flex:0 0 100%;min-width:0;max-width:100%;box-sizing:border-box}
+#maincontent #view .cbi-value-field>div>.cbi-tooltip-container{display:block;flex:0 0 100%;min-width:0;max-width:100%;box-sizing:border-box;cursor:default;line-height:1.5}
+#maincontent #view .cbi-value-field>div>.cbi-tooltip-container>.cbi-tooltip{display:block;position:static;inset:auto;opacity:1;visibility:visible;white-space:normal;overflow-wrap:anywhere;box-sizing:border-box;width:auto;max-width:100%;overflow:visible;-webkit-mask:none;mask:none;margin-top:4px;padding:6px 10px;border:1px solid var(--hp-line);border-radius:14px;box-shadow:none;background:var(--hp-wash);color:var(--hp-muted);font-size:13px;transition:none}
+/* Container-relative columns, rather than viewport width, protect narrow cards. */
+#maincontent #view .hp-netq,#maincontent #view .hp-score{container-type:inline-size;min-width:0}
+#maincontent #view .hp-score-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:8px;row-gap:3px}
+#maincontent #view .hp-score-row .nm{min-width:0;overflow-wrap:anywhere;word-break:normal}
+#maincontent #view .hp-score-row .meta{grid-column:2 / -1;min-width:0;white-space:normal;overflow-wrap:anywhere}
+#maincontent #view .hp-netq .hp-netq-pw{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
+#maincontent #view .hp-netq .hp-netq-exits{grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))}
+#maincontent #view .hp-netq .hp-mid{flex:1 1 auto;min-width:0}
+#maincontent #view .hp-netq .hp-mid strong{overflow-wrap:anywhere;word-break:normal;min-width:0}
+#maincontent #view .hp-netq .hp-val{flex:0 0 auto;margin-left:auto;padding:2px 8px}
+#maincontent #view .hp-netq .hp-netq-pw{grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))}
+@container (max-width: 520px){#maincontent #view .hp-score-rows{grid-template-columns:minmax(0,1fr)}}
+/* One frame only on every page: outer card/section keeps its thin line,
+   every inner container (status, netq, score, selector, nested section,
+   description, tooltip, table cell) loses border, shadow and wash.
+   Interactive capsules (input, dropdown, button, tab, label, title,
+   dynamic item, node capsule) keep their single pill frame. */
+#maincontent #view :is(#status_bar,#service_status,#hp-cards-toolbar,.hp-netq,.hp-score,.hp-us,.cbi-section-node,.cbi-tabcontainer,fieldset),.modal :is(.cbi-section,.cbi-section-node,fieldset){border:0!important;box-shadow:none!important;background:transparent!important}
+#maincontent #view :is(.hp-cardwrap,.cbi-section) :is(.cbi-section,.cbi-map,.cbi-map-tabbed){border:0!important;box-shadow:none!important;background:transparent!important}
+#maincontent #view :is(#status_bar,#service_status){padding:0}
+#maincontent #view :is(.cbi-value,.hp-score-row,.hp-netq details,.hp-netq-path,.hp-netq-feedback,.hp-netq-summary,.hp-us-usage,.hp-us-stats){border:0!important;box-shadow:none!important;background:transparent!important}
+#maincontent #view .cbi-value-description:not(:empty),#maincontent #view .cbi-value-field>div>.cbi-tooltip-container>.cbi-tooltip{border:0;background:transparent}
+#maincontent #view table :is(th,td),#maincontent #view hr{border:0!important;box-shadow:none!important}
+/* Bullet capsules are back: a coloured dot leads every pill. */
+html body :is(#maincontent #view,.modal) :is(.cbi-section,.cbi-section-node,fieldset)>:is(h2,h3,h4,legend)::before,#maincontent #view #hp-cardboard :is(h2,h3,h4)::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-4)}
+#maincontent #view .cbi-value-title:not(:has(.hp-compact-label-text))::before,:is(#maincontent #view,.modal) .hp-compact-label-text::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-2)}
+#maincontent #view .hp-node-capsule::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-cap,var(--hp-rainbow-3))}
+#maincontent #view .cbi-tabmenu>li>a::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-1)}
+#maincontent #view :is(.cbi-button,button):not(.cbi-dropdown):not(.hp-netq-card):not(#hp-mode-toggle):not(.hp-compact-info):not(.vt-help)::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-5)}
+#maincontent #view .cbi-dynlist>.item::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-6)}
+/* Latency is a bullet capsule in three colours only:
+   green up to 120ms, amber up to 400ms, red above 400ms. */
+#maincontent #view .hp-lat{transition:none!important;animation:none!important;display:inline-flex;align-items:center;gap:6px;padding:1px 10px;border:1.5px solid currentColor;border-radius:999px;background:var(--hp-card);font-weight:800;line-height:1.45;white-space:nowrap}
+#maincontent #view .hp-lat::before{content:"●";font-size:.62em}
+#maincontent #view .hp-lat-g{color:#08774d}
+#maincontent #view .hp-lat-w{color:#b26a00}
+#maincontent #view .hp-lat-b{color:#c81e2b}
+:root[data-hp-mode="teal"] #maincontent #view .hp-lat-g{color:#7ce8a8}
+:root[data-hp-mode="teal"] #maincontent #view .hp-lat-w{color:#ffd375}
+:root[data-hp-mode="teal"] #maincontent #view .hp-lat-b{color:#ff3b30}
+#maincontent #view .hp-netq .hp-val,#maincontent #view .hp-netq-card>span:has(>b:is(.good,.warn,.bad,.blue,.muted)){display:inline-flex;align-items:center;gap:5px;padding:2px 12px;border:1.5px solid currentColor;border-radius:999px;background:var(--hp-card);white-space:nowrap}
+#maincontent #view .hp-netq .hp-val::before,#maincontent #view .hp-netq-card>span:has(>b:is(.good,.warn,.bad,.blue,.muted))::before{content:"●";font-size:.62em}
+#maincontent #view .hp-netq :is(.hp-val,span):has(>b.good){color:#08774d}
+#maincontent #view .hp-netq :is(.hp-val,span):has(>b:is(.warn,.blue)){color:#b26a00}
+#maincontent #view .hp-netq :is(.hp-val,span):has(>b.bad){color:#c81e2b}
+#maincontent #view .hp-netq :is(.hp-val,span):has(>b.muted){color:var(--hp-muted)}
+#maincontent #view .hp-val b.blue{color:#b26a00}
+:root[data-hp-mode="teal"] #maincontent #view .hp-val b.blue{color:#ffd375}
+/* Gradient card design (lee spec): purple-to-teal gradient background,
+   orange gradient theme, primary text gold, secondary text yellow,
+   gradient titles, card shadow with smooth hover micro-interactions.
+   Light is a true light gradient with dark text; teal (dark) keeps the deep purple-teal gradient with gold text — visibly two colours. */
+:root{--hp-bg:linear-gradient(135deg,#f8f4ff 0%,#e9f2ff 55%,#dff7ee 135%);--hp-card:linear-gradient(150deg,#fffffff2,#f0e9ffe6);--hp-wash:linear-gradient(150deg,#fff8ea,#ece4ff);--hp-ink:#2b2140;--hp-muted:#5a4a72;--hp-line:#8a6fc9aa;--hp-accent:#c25e00;--hp-focus:#e67a00;--hp-ok:#08774d;--hp-field:linear-gradient(150deg,#ffffff,#f6f1ff);--hp-menu:linear-gradient(160deg,#ffffff,#f0e9ff)}
+:root[data-hp-mode="teal"]{--hp-bg:linear-gradient(135deg,#6d4fb8 0%,#3f3566 55%,#1f9d78 135%);--hp-card:linear-gradient(150deg,#4c3f78e0,#372e5ad9);--hp-wash:linear-gradient(150deg,#584a86d9,#2f2752d9);--hp-ink:#ffd452;--hp-muted:#ffe9a8;--hp-line:#ffd4527a;--hp-accent:#ffb347;--hp-focus:#ff9000;--hp-ok:#7ce8a8;--hp-field:linear-gradient(150deg,#4a3f73e6,#372e5ae6);--hp-menu:linear-gradient(160deg,#584a86,#372e5a)}
+html body #maincontent{background:var(--hp-bg);background-attachment:fixed}
+#maincontent #view{background:transparent;color:var(--hp-ink)}
+#maincontent #view :is(.cbi-map-descr,.cbi-section-descr,.cbi-value-description,.cbi-tab-descr,.cbi-tooltip){color:var(--hp-muted)}
+#maincontent #view ::placeholder{color:var(--hp-muted);opacity:.75}
+/* Cards: gradient fill, soft shadow, lift on hover. Dragging/editing excluded. */
+#maincontent #view #hp-cardboard>.hp-cardwrap,#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section),#maincontent #view :is(.hp-netq,.hp-score,.hp-us){background:var(--hp-card)!important;border:1px solid var(--hp-line);border-radius:22px;box-shadow:0 10px 28px #00000040,inset 0 1px 0 #ffffff2e;transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}
+#maincontent #view #hp-cardboard:not(.editing)>.hp-cardwrap:not(.hp-dragging):hover,#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section):hover{transform:translateY(-2px);border-color:#ffb347;box-shadow:0 16px 36px #00000055,0 0 0 1px #ff900055,inset 0 1px 0 #ffffff40}
+#maincontent #view .hp-us :is(.hp-us-group,.hp-us-node){background:var(--hp-wash);box-shadow:0 6px 18px #00000038,inset 0 1px 0 #ffffff2e;transition:transform .22s ease,box-shadow .22s ease,border-color .22s ease}
+#maincontent #view .hp-us :is(.hp-us-group,.hp-us-node):hover{transform:translateY(-2px);border-color:#ffb347;box-shadow:0 12px 26px #0000004d,0 0 0 1px #ff900055}
+/* Gradient text on titles; capsule fill kept as second background layer. */
+html body :is(#maincontent #view,.modal) :is(.cbi-section,.cbi-section-node,fieldset)>:is(h2,h3,h4,legend),#maincontent #view #hp-cardboard :is(h2,h3,h4){background-image:linear-gradient(90deg,#ff9000,#ffb347,#ffd452),var(--hp-wash);-webkit-background-clip:text,padding-box;background-clip:text,padding-box;color:transparent;-webkit-text-fill-color:transparent;border-color:#ffb34799;box-shadow:0 4px 14px #00000038,inset 0 1px 0 #ffffff2e}
+html body :is(#maincontent #view,.modal) :is(.cbi-section,.cbi-section-node,fieldset)>:is(h2,h3,h4,legend)::before,#maincontent #view #hp-cardboard :is(h2,h3,h4)::before{-webkit-text-fill-color:var(--hp-rainbow-4)}
+#maincontent #view h1{background:linear-gradient(90deg,#ff9000,#ffb347,#ffd452);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+/* Capsules, buttons and tabs: gradient fill, gold text, smooth micro-interactions. */
+#maincontent #view :is(.cbi-value-title,.hp-compact-label-text,.hp-node-capsule,.cbi-dynlist>.item){background:var(--hp-wash);color:var(--hp-ink);box-shadow:0 4px 14px #00000038,inset 0 1px 0 #ffffff2e;transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
+#maincontent #view :is(.cbi-button,button):not(.cbi-dropdown),#maincontent #view .cbi-tabmenu>li>a{background:var(--hp-wash);color:var(--hp-ink);transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease,background .2s ease}
+#maincontent #view :is(.cbi-button,button):not(.cbi-dropdown):not(:disabled):hover,#maincontent #view .cbi-tabmenu>li>a:hover{transform:translateY(-1px);border-color:#ffb347;box-shadow:0 8px 20px #0000004d,0 0 0 1px #ff900055,inset 0 1px 0 #ffffff40}
+#maincontent #view :is(.cbi-button,button):not(.cbi-dropdown):not(:disabled):active{transform:scale(.98)}
+#maincontent #view .cbi-tabmenu>li:is(.cbi-tab,.active)>a{background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400;border-color:#ffd452;box-shadow:0 8px 22px #ff90004d,inset 0 1px 0 #ffffff66}
+#maincontent #view :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea,select),#maincontent #view .cbi-dropdown:not(.cbi-button){background:var(--hp-field);color:var(--hp-ink);transition:border-color .2s ease,box-shadow .2s ease}
+#maincontent #view :is(input,textarea,select,.cbi-dropdown):focus{border-color:#ffb347;box-shadow:0 0 0 3px #ff900055}
+#maincontent #view .cbi-dropdown[open]>ul.dropdown{background:var(--hp-menu);border-color:#ffb34799;box-shadow:0 14px 32px #00000066}
+#maincontent #view .cbi-dropdown[open]>ul.dropdown>li:is(:hover,.focus,[selected]){background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400}
+#hp-mode-toggle{background:var(--hp-wash);color:var(--hp-ink);box-shadow:0 4px 14px #00000038;transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
+#hp-mode-toggle:hover{transform:translateY(-1px);border-color:#ffb347}
+#hp-mode-toggle .knob{transition:left .25s ease;background:linear-gradient(145deg,#ffd452,#ff9000)}
+/* Mode toggle: knob left = light, right = dark; the current word is
+   highlighted as an orange pill, the other word dimmed, so the knob
+   position and the label always agree at a glance. */
+#hp-mode-toggle .lb{display:inline-flex;align-items:center;gap:2px}
+#hp-mode-toggle .lb :is(.hp-mode-light,.hp-mode-dark){padding:2px 9px;border-radius:999px;opacity:.5;font-weight:600;transition:opacity .2s ease,background .2s ease,color .2s ease}
+#hp-mode-toggle .lb .hp-mode-sep{opacity:.45}
+:root:not([data-hp-mode="teal"]) #hp-mode-toggle .lb .hp-mode-light,:root[data-hp-mode="teal"] #hp-mode-toggle .lb .hp-mode-dark{opacity:1;font-weight:900;background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400;box-shadow:0 3px 10px #ff900055,inset 0 1px 0 #ffffff66}
+#hp-mode-toggle .sw{border:1px solid #ffb34788;box-shadow:inset 0 1px 4px #00000055}
+/* Netq/score follow the same gradient, gold primary, yellow secondary. */
+#maincontent #view .hp-netq{color:var(--hp-ink)}
+#maincontent #view .hp-netq :is(h3,.hp-netq-group,summary,.hp-netq-ip){color:var(--hp-ink)}
+#maincontent #view .hp-netq :is(small,.hp-netq-note,.hp-netq-feedback,.hp-netq-summary,.hp-netq-path,.hp-netq-detail){color:var(--hp-muted)}
+#maincontent #view .hp-netq :is(.hp-netq-path,button,a.hp-netq-btn){background:var(--hp-wash);color:var(--hp-ink);border-color:var(--hp-line)}
+#maincontent #view .hp-netq .hp-netq-card{background:var(--hp-wash);color:var(--hp-ink);border-color:var(--hp-line);box-shadow:0 6px 18px #00000038,inset 0 1px 0 #ffffff2e;transition:transform .22s ease,box-shadow .22s ease,border-color .22s ease}
+#maincontent #view .hp-netq .hp-netq-card:hover{transform:translateY(-2px);border-color:#ffb347;box-shadow:0 12px 26px #0000004d,0 0 0 1px #ff900055}
+#maincontent #view .hp-netq .hp-netq-card.selected{background:linear-gradient(140deg,#ff9000cc,#ffb347b3);color:#3a2400;border-color:#ffd452}
+#maincontent #view :is(.hp-score,.hp-us){color:var(--hp-ink)}
+#maincontent #view .hp-lat,#maincontent #view .hp-netq .hp-val{background:var(--hp-field)}
+@media (prefers-reduced-motion:reduce){#maincontent #view *,#maincontent #view *::before,#maincontent #view *::after{transition:none!important}}
+/* Status lines form one gradient capsule (running state + current node). */
+#maincontent #view #status_bar{align-items:center;overflow:visible!important;height:auto!important;max-height:none!important}
+#maincontent #view #service_status{flex:0 1 auto!important;width:fit-content;max-width:100%;box-sizing:border-box;padding:14px 22px!important;border:1.5px solid #ffb347!important;border-radius:999px;background:var(--hp-wash)!important;box-shadow:0 8px 22px #00000040,inset 0 1px 0 #ffffff2e;color:var(--hp-ink);line-height:1.75;overflow:visible!important;height:auto!important;max-height:none!important;overflow-wrap:anywhere;transition:transform .22s ease,box-shadow .22s ease}
+#maincontent #view #service_status *{line-height:1.75!important;overflow:visible!important}
+#maincontent #view #service_status:hover{transform:translateY(-1px);box-shadow:0 12px 28px #0000004d,0 0 0 1px #ff900055}
+#maincontent #view #service_status [style*="green"]{color:#7ce8a8!important}
+#maincontent #view #service_status [style*="red"]{color:#ff3b30!important}
+/* Explanation never overlaps the next control: every row and field grows
+   to fit its description, description stays in flow under the control. */
+#maincontent #view .cbi-value{height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important;align-items:flex-start}
+#maincontent #view .cbi-value-field,#maincontent #view .cbi-value-field>div{height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important}
+#maincontent #view :is(.cbi-value-description,.cbi-tooltip-container,.cbi-tooltip){position:static!important;float:none!important;clear:both!important;height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important;transform:none!important}
+#maincontent #view .cbi-value>.cbi-value-description{flex:0 0 100%;width:100%;box-sizing:border-box}
+#maincontent #view .cbi-value-title:has(.hp-compact-info){min-width:0}
+#maincontent #view .hp-compact-label-text{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+#maincontent #view .hp-compact-label-text .hp-compact-info{margin-left:auto!important}
+/* Routing-rules table: compact fixed columns, no wide blank gaps,
+   actions stay inside the card. Class set by hpMarkNodeCapsules. */
+#maincontent #view table.hp-rule-table{table-layout:fixed;width:100%;max-width:100%}
+#maincontent #view table.hp-rule-table :is(th,td){min-width:0;overflow-wrap:anywhere;box-sizing:border-box}
+#maincontent #view table.hp-rule-table :is(th,td):nth-child(1){width:20%}
+#maincontent #view table.hp-rule-table :is(th,td):nth-child(2){width:8%}
+#maincontent #view table.hp-rule-table :is(th,td):nth-child(3){width:24%}
+#maincontent #view table.hp-rule-table :is(th,td):nth-child(4){width:24%}
+#maincontent #view table.hp-rule-table :is(th,td):nth-child(5){width:24%}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr{display:flex;width:100%;max-width:100%;box-sizing:border-box}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td){min-width:0;overflow-wrap:anywhere;box-sizing:border-box}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td):nth-child(1){flex:0 0 20%}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td):nth-child(2){flex:0 0 8%}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td):nth-child(3){flex:0 0 24%}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td):nth-child(4){flex:0 0 24%}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td):nth-child(5){flex:0 0 24%}
+#maincontent #view .hp-rule-table .cbi-section-actions{white-space:normal}
+#maincontent #view .hp-rule-table .cbi-section-actions :is(.cbi-button,button){margin:2px}
+/* Real-device fixes: light and dark must be visibly two colours on every
+   surface (theme/other layers must not repaint light purple), latency red
+   is true red (never pink), save bar stays in flow and never covers
+   content, alternating/hover row grey is gone. */
+html:not([data-hp-mode="teal"]) body,html:not([data-hp-mode="teal"]) body #maincontent{background:linear-gradient(135deg,#f8f4ff 0%,#e9f2ff 55%,#dff7ee 135%)!important;background-attachment:fixed!important;color:#2b2140!important}
+html:not([data-hp-mode="teal"]) #maincontent #view{background:transparent!important;color:#2b2140!important}
+html:not([data-hp-mode="teal"]) #maincontent #view :is(#hp-cardboard>.hp-cardwrap,.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section,.hp-netq,.hp-score,.hp-us){background:linear-gradient(150deg,#ffffff,#f0e9ff)!important;color:#2b2140!important}
+html:not([data-hp-mode="teal"]) #maincontent #view :is(.cbi-value-title,.hp-compact-label-text,.hp-node-capsule,.cbi-dynlist>.item,.cbi-tabmenu>li>a,#service_status){background:linear-gradient(150deg,#fff8ea,#ece4ff)!important;color:#2b2140!important}
+html[data-hp-mode="teal"] body,html[data-hp-mode="teal"] body #maincontent{background:linear-gradient(135deg,#6d4fb8 0%,#3f3566 55%,#1f9d78 135%)!important;background-attachment:fixed!important;color:#ffd452!important}
+#maincontent #view .hp-lat-b{color:#ff3b30!important;-webkit-text-fill-color:#ff3b30!important}
+html:not([data-hp-mode="teal"]) #maincontent #view .hp-lat-b{color:#c81e2b!important;-webkit-text-fill-color:#c81e2b!important}
+#maincontent #view .hp-netq :is(.bad,b.bad),#maincontent #view .hp-netq-card .bad{color:#ff3b30!important;-webkit-text-fill-color:#ff3b30!important}
+html:not([data-hp-mode="teal"]) #maincontent #view .hp-netq :is(.bad,b.bad),html:not([data-hp-mode="teal"]) #maincontent #view .hp-netq-card .bad{color:#c81e2b!important;-webkit-text-fill-color:#c81e2b!important}
+#maincontent #view .hp-lat{-webkit-text-fill-color:currentColor}
+#maincontent #view .cbi-page-actions{position:static!important;inset:auto!important;float:none!important;clear:both!important;z-index:auto!important;margin:14px 0 8px!important;padding:8px 0!important;background:transparent!important;box-shadow:none!important;transform:none!important}
+#maincontent #view{padding-bottom:28px!important}
+#maincontent #view table :is(tr,.tr):nth-child(even),#maincontent #view .cbi-section-table :is(.tr,tr):nth-child(even),#maincontent #view table :is(tr,.tr):nth-child(even)>:is(td,.td,th,.th),#maincontent #view .cbi-section-table :is(.tr,tr):nth-child(even)>:is(td,.td,th,.th),#maincontent #view table :is(tr,.tr):hover,#maincontent #view .cbi-section-table :is(.tr,tr):hover,#maincontent #view table :is(tr,.tr):hover>:is(td,.td,th,.th){background:transparent!important;background-color:transparent!important;box-shadow:none!important}
+/* Status two lines are bullet capsules themselves; the outer status box
+   carries no frame, latency capsule stands without parentheses. */
+#maincontent #view #service_status{border:0!important;background:transparent!important;box-shadow:none!important;padding:2px 0!important;border-radius:0!important;display:flex;flex-direction:column;align-items:flex-start;gap:7px}
+#maincontent #view #service_status:hover{transform:none;box-shadow:none!important}
+#maincontent #view #service_status .hp-status-line{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;width:fit-content;max-width:100%;box-sizing:border-box;padding:7px 16px;border:1.5px solid #ffb347;border-radius:999px;background:var(--hp-wash);box-shadow:0 6px 18px #00000038,inset 0 1px 0 #ffffff2e;line-height:1.55;overflow-wrap:anywhere}
+#maincontent #view #service_status .hp-status-line::before{content:"●";font-size:.62em;color:#2ebf91;flex:none}
+#maincontent #view #service_status .hp-status-line:nth-child(2){border-color:#7ce8a8}
+#maincontent #view #service_status .hp-status-line:nth-child(2)::before{color:#ffb347}
+html:not([data-hp-mode="teal"]) #maincontent #view #service_status .hp-status-line{background:linear-gradient(150deg,#fff8ea,#ece4ff)!important;color:#2b2140!important}
+/* Info icon sits outside the label capsule on every page, never on its edge. */
+:is(#maincontent #view,.modal) .cbi-value-title:has(.hp-compact-info){display:flex!important;align-items:center;gap:8px}
+:is(#maincontent #view,.modal) .cbi-value-title .hp-compact-label-text{flex:0 1 auto!important;width:fit-content;max-width:calc(100% - 42px)}
+:is(#maincontent #view,.modal) .cbi-value-title .hp-compact-info{flex:0 0 26px!important;margin:0!important;position:static!important}
+:is(#maincontent #view,.modal) .hp-compact-label-text .hp-compact-info{margin-left:8px!important}
+/* Bullet stays at the capsule's left end, info icon outside on the right:
+   the label capsule is a left-packed inline-flex, its bullet ::before is
+   order:-1 flex:none (never pushed right by auto margins), and any info
+   icon still inside is not margin-left:auto. Title row packs left. */
+:is(#maincontent #view,.modal) .cbi-value-title:has(.hp-compact-info){justify-content:flex-start!important}
+:is(#maincontent #view,.modal) .cbi-value-title .hp-compact-label-text{display:inline-flex!important;align-items:center;justify-content:flex-start!important;gap:7px}
+:is(#maincontent #view,.modal) .hp-compact-label-text::before{order:-1;flex:0 0 auto;margin:0!important}
+:is(#maincontent #view,.modal) .hp-compact-label-text .hp-compact-info{margin-left:0!important;order:99;flex:0 0 26px!important}
+:is(#maincontent #view,.modal) .cbi-value-title:not(:has(.hp-compact-label-text))::before{flex:0 0 auto}
+/* Every dropdown option is an aligned bullet capsule: same left edge,
+   same padding, thin border, full radius; selected/hover keeps the
+   orange gradient inside the capsule, never a square block. */
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown{display:flex;flex-direction:column;gap:6px;padding:8px;box-sizing:border-box}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li{display:flex;align-items:center;gap:8px;margin:0!important;padding:7px 16px!important;border:1.5px solid var(--hp-line);border-radius:999px;background:var(--hp-wash);color:var(--hp-ink);box-sizing:border-box;line-height:1.45;text-align:left;overflow-wrap:anywhere}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li::before{content:"●";font-size:.62em;flex:0 0 auto;color:var(--hp-rainbow-2)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:nth-child(6n+2)::before{color:var(--hp-rainbow-3)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:nth-child(6n+3)::before{color:var(--hp-rainbow-4)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:nth-child(6n+4)::before{color:var(--hp-rainbow-5)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:nth-child(6n+5)::before{color:var(--hp-rainbow-6)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:nth-child(6n)::before{color:var(--hp-rainbow-1)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:is(:hover,.focus,[selected]){background:linear-gradient(120deg,#ff9000,#ffb347)!important;border-color:#ffd452;color:#3a2400!important}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li>input{flex:1 1 auto;min-width:0;background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;color:inherit}
+
+/* Page navigation and in-page tabs: the outer LuCI #tabmenu is not in #view.
+   Scope to pages that actually load this HomeProxy theme. Do not move links. */
+html.hp-homeproxy-page body :is(#tabmenu,#vt-tabs) {display:block; width:100%!important; max-width:none!important; margin:0 0 6px!important; padding:0!important; text-align:left!important; background:transparent!important; border:0!important; box-shadow:none!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) {display:flex!important; flex-direction:row!important; flex-wrap:wrap!important; justify-content:flex-start!important; align-items:center!important; width:100%!important; max-width:100%!important; gap:6px!important; margin:6px 0!important; padding:0!important; list-style:none!important; background:transparent!important; border:0!important; box-shadow:none!important; text-align:left!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li {display:block!important; float:none!important; flex:0 0 auto!important; width:auto!important; min-width:0!important; max-width:100%!important; height:auto!important; margin:0!important; padding:0!important; background:transparent!important; border:0!important; box-shadow:none!important; line-height:normal!important}
+:is(html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li > a,html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > a) {display:inline-flex!important; flex:0 0 auto!important; align-items:center!important; justify-content:flex-start!important; box-sizing:border-box!important; width:auto!important; max-width:100%!important; height:auto!important; gap:7px!important; margin:0!important; padding:6px 14px!important; border:1px solid var(--hp-rainbow-3)!important; border-radius:999px!important; background:var(--hp-wash)!important; color:var(--hp-ink)!important; font-weight:700!important; line-height:1.45!important; text-decoration:none!important; text-align:left!important; white-space:normal!important; overflow-wrap:anywhere; box-shadow:inset 0 1px 0 #ffffff2e,0 2px 6px #00000020!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n+1)>a {border-color:var(--hp-rainbow-1)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n+2)>a {border-color:var(--hp-rainbow-2)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n+3)>a {border-color:var(--hp-rainbow-3)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n+4)>a {border-color:var(--hp-rainbow-4)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n+5)>a {border-color:var(--hp-rainbow-5)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n)>a {border-color:var(--hp-rainbow-6)!important}
+:is(html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li > a,html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > a)::before {content:"●"!important; display:inline-block!important; flex:none!important; margin:0!important; padding:0!important; font-size:.62em!important; color:var(--hp-rainbow-1)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:is(.cbi-tab,.active,.selected)>a,html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > a:is(.active,.selected,[aria-selected=true],[aria-current=page]) {background:linear-gradient(120deg,#ff9000,#ffb347)!important; color:#3a2400!important; border-color:#ffd452!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:is(.cbi-tab,.active,.selected)>a::before {color:#3a2400!important}
+:is(html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li > a,html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > a):focus-visible {outline:2px solid var(--hp-focus)!important;outline-offset:2px}
+/* Vantage page tabs are direct links, not list items. */
+html.hp-homeproxy-page body #vt-tabs[hidden]{display:none!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a:nth-child(6n+1){border-color:var(--hp-rainbow-1)!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a:nth-child(6n+2){border-color:var(--hp-rainbow-2)!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a:nth-child(6n+3){border-color:var(--hp-rainbow-3)!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a:nth-child(6n+4){border-color:var(--hp-rainbow-4)!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a[aria-current=page]{background:linear-gradient(120deg,#ff9000,#ffb347)!important;color:#3a2400!important;border-color:#ffd452!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a[aria-current=page]::before{color:#3a2400!important}
+/* Vantage places its help button beside the field as a sibling of the label.
+   Give it a real grid column; never move it away from the theme event handlers. */
+html.hp-homeproxy-page body #maincontent #view .cbi-value:has(> .vt-help:not([hidden])) {display:grid!important;grid-template-columns:minmax(0,calc(var(--label-w,180px) - 34px)) 26px minmax(0,1fr)!important;column-gap:8px!important;align-items:start!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value:has(> .vt-help:not([hidden])) > .cbi-value-title {grid-row:1!important;grid-column:1!important;min-width:0!important;max-width:100%!important;padding-right:12px!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value:has(> .vt-help:not([hidden])) > .cbi-value-field {grid-row:1!important;grid-column:3!important;min-width:0!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value > .vt-help:not([hidden]) {grid-row:1!important;grid-column:2!important;justify-self:start!important;align-self:start!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;width:26px!important;min-width:26px!important;max-width:26px!important;height:26px!important;min-height:26px!important;margin:3px 0 0!important;padding:0!important;border:1px solid var(--hp-rainbow-2)!important;border-radius:50%!important;background:var(--hp-card)!important;box-shadow:none!important;transform:none!important;color:var(--hp-ink)!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value > .vt-help::before{content:none!important;display:none!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value > .vt-help[hidden]{display:none!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value > .vt-help svg{width:16px!important;height:16px!important;flex:none!important}
+@media(max-width:720px){
+ html.hp-homeproxy-page body #maincontent #view .cbi-value:has(> .vt-help:not([hidden])) {grid-template-columns:minmax(0,1fr) 26px!important;row-gap:6px!important}
+ html.hp-homeproxy-page body #maincontent #view .cbi-value:has(> .vt-help:not([hidden])) > .cbi-value-field {display:block!important;grid-row:2!important;grid-column:1 / -1!important}
+}
+/* Save bar stays in document flow, at the right edge; do not cover controls. */
+html.hp-homeproxy-page body #maincontent #view .cbi-page-actions {display:flex!important;justify-content:flex-end!important;width:fit-content!important;max-width:100%!important;margin:14px 0 8px auto!important;position:static!important;float:none!important;clear:both!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-page-actions > *,html.hp-homeproxy-page body #maincontent #view .cbi-page-actions > form > * {flex:0 1 auto!important}
+/* Small screens: keep a wide native node table inside its own horizontal
+   scroller, without hiding an open dropdown menu. */
+@media(max-width:720px){
+ html.hp-homeproxy-page body #maincontent #view .cbi-section-node:has(> table.cbi-section-table:not(.hp-rule-table)):not(:has(.cbi-dropdown[open])) {max-width:100%!important;overflow-x:auto!important;overscroll-behavior-x:contain}
+}
+/* Rule-table capsules have a consistent compact width within each column,
+   not a full-column outline. Only visible controls are sized, not their menus. */
+html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td,th,.th) {text-align:left!important}
+html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td,th,.th):nth-child(1)> .hp-node-capsule {width:min(100%,10rem)!important;text-align:left!important}
+html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td,th,.th):nth-child(3) > :is(.cbi-dropdown,select,.hp-node-capsule),html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td):nth-child(3) > .cbi-value-field > :is(.cbi-dropdown,select) {width:min(100%,14rem)!important;min-width:0!important;max-width:100%!important;text-align:left!important}
+html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td,th,.th):nth-child(4) > :is(.cbi-dropdown,select,.hp-node-capsule),html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td):nth-child(4) > .cbi-value-field > :is(.cbi-dropdown,select) {width:min(100%,12rem)!important;min-width:0!important;max-width:100%!important;text-align:left!important}
+/* Vantage tables bleed into card padding by default; HomeProxy removes that
+   card padding, so cancel the negative margin rather than clipping labels. */
+html.hp-homeproxy-page body #maincontent #view :is(.cbi-section > .table,.cbi-section > div > .table,.cbi-tblsection > .table,.cbi-value > .table) {width:100%!important;max-width:100%!important;margin-left:0!important;margin-right:0!important;box-sizing:border-box}
+html.hp-homeproxy-page body #maincontent #view .cbi-section-table :is(.tr,tr)>:is(.td,td,.th,th):first-child {padding-left:8px!important}
+/* A compact left-aligned popup; retain LuCI's selected/checkbox behaviour. */
+html.hp-homeproxy-page body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown {align-items:flex-start!important;justify-content:flex-start!important;text-align:left!important}
+html.hp-homeproxy-page body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li {align-self:flex-start!important;justify-content:flex-start!important;width:fit-content!important;max-width:100%!important;min-width:0!important;text-align:left!important;white-space:normal!important}
+/* Preserve real radio and multiple-selection checkboxes. */
+html.hp-homeproxy-page body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li>form{flex:none!important}
+html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(td,.td) .cbi-dropdown:not([open]) ul:not(.dropdown)>li[display] {white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere!important;height:auto!important;max-height:none!important}
+/* High-specificity light-mode rule used to paint over the selected tab. */
+html.hp-homeproxy-page:not([data-hp-mode="teal"]) body #maincontent #view .cbi-tabmenu > li:is(.cbi-tab,.active,.selected) > a,
+html.hp-homeproxy-page[data-hp-mode="teal"] body #maincontent #view .cbi-tabmenu > li:is(.cbi-tab,.active,.selected) > a {background:linear-gradient(120deg,#ff9000,#ffb347)!important;color:#3a2400!important;-webkit-text-fill-color:#3a2400!important;border-color:#c26f00!important;box-shadow:0 2px 8px #c26f0055!important}
+/* HP_VANTAGE_TAB_AND_NODE_SHADOW_V4: light-mode overrides must not paint active tabs back to pale. */
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .cbi-tabmenu > li.cbi-tab > a,
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .cbi-tabmenu > li.active > a {background:linear-gradient(120deg,#ff9000,#ffb347)!important;color:#3a2400!important;-webkit-text-fill-color:#3a2400!important;border-color:#c26f00!important;box-shadow:0 2px 6px #c26f0033!important}
+/* Clipped row shadows coalesce into rectangular bands in the scrollable node picker. */
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .hp-us .hp-us-list {background:transparent!important;box-shadow:none!important}
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .hp-us .hp-us-list .hp-us-node,
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .hp-us .hp-us-list .hp-us-node:hover {box-shadow:none!important;transition-property:background,border-color,color!important;transform:none!important}
+/* HP_STATUS_RECT_AND_ACTION_FRAME: keep the pills, not their square parent layers. */
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view #service_status {background:transparent!important;background-image:none!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .cbi-page-actions {background:transparent!important;background-image:none!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+/* Sections containing several controls are layout containers, not giant capsules.
+   Individual draggable cards retain their own outlines and their saved geometry. */
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section) {border:0!important; background:transparent!important; box-shadow:none!important; border-radius:0!important; padding-inline:0!important; transform:none!important}
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section):hover {box-shadow:none!important; transform:none!important}
+#maincontent #view h1{display:inline-block;width:fit-content;max-width:100%;box-sizing:border-box;margin:6px 0;padding:6px 18px;border:1.5px solid #ffb347;border-radius:999px;background:var(--hp-wash);box-shadow:0 6px 18px #00000030,inset 0 1px 0 #ffffff2e}
+#maincontent #view :is(.cbi-map-descr,.cbi-section-descr,.cbi-tab-descr){display:block;box-sizing:border-box;width:fit-content;max-width:100%;margin:6px 0;padding:7px 16px;border:1.5px solid var(--hp-rainbow-2);border-radius:22px;background:var(--hp-wash);color:var(--hp-muted);line-height:1.55;overflow-wrap:anywhere;box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e}
+#maincontent #view .cbi-value-description:not(:empty),#maincontent #view .cbi-value-field>div>.cbi-tooltip-container>.cbi-tooltip{border:1.5px solid var(--hp-rainbow-5);border-radius:22px;background:var(--hp-wash);box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e}
+#maincontent #view :is(.cbi-section,.cbi-map,.cbi-map-tabbed)>p,#maincontent #view summary{display:inline-block;box-sizing:border-box;width:fit-content;max-width:100%;margin:6px 0;padding:7px 16px;border:1.5px solid var(--hp-rainbow-6);border-radius:22px;background:var(--hp-wash);color:var(--hp-muted);line-height:1.55;overflow-wrap:anywhere}
+#maincontent #view .hp-node-capsule{font-variant-numeric:tabular-nums}
+#maincontent #view .hp-netq :is(.hp-netq-feedback,.hp-netq-path,.hp-netq-summary,.hp-netq-group,.hp-netq-note,.hp-netq-detail){display:block;box-sizing:border-box;width:fit-content;max-width:100%;margin:6px 0;padding:7px 16px;border:1.5px solid var(--hp-rainbow-4);border-radius:22px;background:var(--hp-wash);color:var(--hp-muted);line-height:1.55;overflow-wrap:anywhere;box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e}
+html:not([data-hp-mode="teal"]) #maincontent #view :is(h1,.cbi-map-descr,.cbi-section-descr,.cbi-tab-descr,.cbi-value-description:not(:empty)){background:linear-gradient(150deg,#fff8ea,#ece4ff)!important}
+/* Speed-test explanation lines are capsules too: the de-frame rule above
+   strips them with !important, so re-assert the capsule with !important. */
+#maincontent #view .hp-netq :is(.hp-netq-feedback,.hp-netq-path,.hp-netq-summary,.hp-netq-group,.hp-netq-note,.hp-netq-detail){display:block!important;box-sizing:border-box;width:fit-content!important;max-width:100%!important;margin:6px 0!important;padding:7px 16px!important;border:1.5px solid var(--hp-rainbow-4)!important;border-radius:22px!important;background:var(--hp-wash)!important;color:var(--hp-muted)!important;line-height:1.55!important;overflow-wrap:anywhere;box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e!important}
+#maincontent #view .hp-netq :is(.hp-netq-feedback,.hp-netq-path,.hp-netq-summary,.hp-netq-group,.hp-netq-note)::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-4)}
+#maincontent #view .hp-netq details>summary{display:inline-block!important;width:fit-content!important;max-width:100%!important;padding:7px 16px!important;border:1.5px solid var(--hp-rainbow-6)!important;border-radius:999px!important;background:var(--hp-wash)!important;color:var(--hp-muted)!important}
+#maincontent #view .hp-main-mode{display:inline-flex;align-items:center;gap:7px;margin:6px 0 0;padding:7px 16px;border:1.5px solid var(--hp-rainbow-1);border-radius:999px;background:var(--hp-wash);color:var(--hp-ink);font-weight:700;cursor:pointer;box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e}
+#maincontent #view .hp-main-mode::before{content:"●";font-size:.62em;color:var(--hp-rainbow-1)}
+#maincontent #view .hp-main-mode .hp-mm-on{background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400;border-radius:999px;padding:1px 10px}
+`;
+const HP_I18N = {
+	'The modern ImmortalWrt proxy platform for ARM64/AMD64. Powered by Hiddify-Core': 'ImmortalWrt 代理平台，Powered by Hiddify-Core',
+	'为 ARM64/AMD64 设计的现代 ImmortalWrt 代理平台。 Powered by Hiddify-Core': 'ImmortalWrt 代理平台，Powered by Hiddify-Core',
+	'HomeProxy': 'HomeProxy 代理', 'Edit nodes': '节点设置', 'Nodes': '节点', 'Node': '节点',
+	'Client settings': '客户端设置', 'Node settings': '节点设置', 'Server settings': '服务器设置', 'Service status': '服务状态',
+	'Routing Settings': '路由设置', 'DNS Settings': 'DNS 设置', 'Routing Rules': '分流规则', 'Dashboard': '仪表盘',
+	'Access Control': '访问控制', 'Tailscale': 'Tailscale 组网', 'Subscriptions': '订阅', 'Interface Control': '接口控制',
+	'LAN IP Policy': '局域网 IP 策略', 'WAN IP Policy': '广域网 IP 策略', 'Proxy Domain List': '代理域名列表', 'Direct Domain List': '直连域名列表',
+	'Main node': '主节点', 'Disable': '关闭', 'URLTest': '自动测速', 'Test interval': '测速间隔', 'Test tolerance': '测速容差',
+	'DNS server': 'DNS 服务器', 'China DNS server': '国内 DNS 服务器', 'DNS server (fallback)': 'DNS 服务器（备用）',
+	'China DNS server (fallback)': '国内 DNS 服务器（备用）', 'DNS fallback strategy': 'DNS 备用策略', 'DNS fallback timeout': 'DNS 备用超时',
+	'Routing mode': '路由模式', 'Bypass mainland China': '绕过中国大陆', 'Global': '全局', 'Routing ports': '路由端口',
+	'All ports': '所有端口', 'Proxy mode': '代理模式', 'TCP/IP stack': 'TCP/IP 协议栈', 'Bypass China traffic': '绕过中国流量',
+	'Reject QUIC to non-China': '拒绝非中国 QUIC', 'IPv6 support': 'IPv6 支持', 'Routing rule': '分流规则', 'Add a routing rule': '添加分流规则',
+	'Enable': '启用', 'Service': '服务', 'Service name': '服务名称', 'Custom': '自定义', 'Custom rule type': '自定义规则类型',
+	'Domain list': '域名列表', 'Custom domains': '自定义域名', 'Direct': '直连', 'Reject': '拒绝', 'Same as main node': '同主节点',
+	'Separate URLTest': '独立自动测速', 'Interrupt existing connections': '中断现有连接', 'Listen port': '监听端口', 'API secret': 'API 密钥',
+	'Open dashboard': '打开仪表盘', 'Listen interfaces': '监听接口', 'Bind interface': '绑定接口', 'Proxy filter mode': '代理过滤模式',
+	'Proxy listed only': '仅代理列表内', 'Proxy all except listed': '代理除列表外全部', 'Direct IPv4 IP-s': '直连 IPv4 地址', 'Direct IPv6 IP-s': '直连 IPv6 地址',
+	'Proxy IPv4 IP-s': '代理 IPv4 地址', 'Proxy IPv6 IP-s': '代理 IPv6 地址', 'Direct MAC-s': '直连 MAC 地址', 'Proxy MAC-s': '代理 MAC 地址',
+	'Gaming mode IPv4 IP-s': '游戏模式 IPv4 地址', 'Gaming mode IPv6 IP-s': '游戏模式 IPv6 地址', 'Gaming mode MAC-s': '游戏模式 MAC 地址',
+	'Global proxy IPv4 IP-s': '全局代理 IPv4 地址', 'Global proxy IPv6 IP-s': '全局代理 IPv6 地址', 'Global proxy MAC-s': '全局代理 MAC 地址',
+	'Enable Tailscale': '启用 Tailscale', 'Authentication key': '认证密钥', 'Login status': '登录状态', 'Control server': '控制服务器',
+	'Hostname': '主机名', 'Accept routes': '接受路由', 'Exit node': '出口节点', 'Advertised routes': '通告路由', 'Advertise as exit node': '通告为出口节点',
+	'Allow LAN access with exit node': '出口节点时允许访问局域网',
+	'Apply': '应用', 'Applied': '已应用', 'Label': '名称', 'Type': '类型', 'Address': '地址', 'Port': '端口', 'Username': '用户名', 'Password': '密码',
+	'Add a node': '添加节点', 'Import share links': '导入分享链接', 'Import': '导入', 'Cancel': '取消', 'Save': '保存', 'Save & Apply': '保存并应用',
+	'Reset': '重置', 'Add': '添加', 'Delete': '删除', 'Edit': '编辑', 'Dismiss': '关闭', 'Close': '关闭',
+	'Daily GeoIP refresh time. Subscription updates are configured independently for each URL below.': '每日 GeoIP 刷新时间。订阅更新在下方按每个订阅地址分别设置。', 'Auto update': '自动更新', 'Geodata update time': '地理数据更新时间', 'Update via proxy': '通过代理更新', 'Subscription URL-s': '订阅地址',
+	'Filter nodes': '过滤节点', 'Blacklist mode': '黑名单模式', 'Whitelist mode': '白名单模式', 'Filter keywords': '过滤关键词',
+	'User-Agent': '用户代理(UA)', 'Allow insecure': '允许不安全连接', 'Default packet encoding': '默认包编码',
+	'Save subscriptions settings': '保存订阅设置', 'Save current settings': '保存当前设置', 'Update nodes from subscriptions': '从订阅更新节点',
+	'Remove all nodes from subscriptions': '移除所有订阅节点', 'No subscription available': '没有可用订阅', 'No subscription node': '没有订阅节点',
+	'Transport': '传输方式', 'TLS': 'TLS 加密', 'TLS SNI': 'TLS SNI', 'TLS ALPN': 'TLS ALPN', 'Multiplex': '多路复用', 'Path': '路径', 'Host': '主机',
+	'None': '无', 'none': '无', 'default': '默认', 'Default': '默认', 'auto': '自动', 'Collecting data...': '正在收集数据……',
+	'RUNNING': '运行中', 'NOT RUNNING': '未运行', 'Current node': '当前节点',
+	'YouTube': '油管视频', 'GitHub': '代码托管', 'Telegram': '电报', 'Twitter/X': '推特/X', 'TikTok': '抖音国际版',
+	'Cloudflare': '奈飞与CF网络', 'Google': '谷歌', 'Selector': '选择组', 'URLTest': '自动测速', 'Fallback': '故障转移',
+	'LoadBalance': '负载均衡', 'Load Balance': '负载均衡', 'Relay': '中继', 'Custom rule': '自定义规则',
+	'Unsaved Changes': '未保存的更改', 'Changes': '更改', 'Configuration': '配置'
+};
+
+const HP_SKIP_TAGS = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, INPUT: 1, CODE: 1, PRE: 1 };
+
+function hpTranslate(root) {
+	if (!root || !document.createTreeWalker) return;
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+	const nodes = [];
+	while (walker.nextNode()) nodes.push(walker.currentNode);
+
+	nodes.forEach((n) => {
+		const p = n.parentNode;
+		if (!p || HP_SKIP_TAGS[p.nodeName] || (p.closest && p.closest('.hp-rule-custom-name,.hp-rule-table li[data-value=\"custom\"]'))) return;
+		const raw = n.nodeValue;
+		if (!raw) return;
+		const t = raw.trim();
+		if (!t || !Object.prototype.hasOwnProperty.call(HP_I18N, t)) return;
+		n.nodeValue = raw.replace(t, HP_I18N[t]);
+	});
+
+	root.querySelectorAll('input[type=button], input[type=submit]').forEach((b) => {
+		const v = (b.value || '').trim();
+		if (Object.prototype.hasOwnProperty.call(HP_I18N, v)) b.value = HP_I18N[v];
+	});
 }
 
-: <<'__HP_THEME_EMBEDDED_BLOCK__'
-__HP_THEME_DATA_BEGIN__
-J3VzZSBzdHJpY3QnOwoncmVxdWlyZSBiYXNlY2xhc3MnOwoKLyoKICogSG9tZVByb3h5IOe7n+S4gOeVjOmdouS4u+mimO+8iEx1Q0kg5qih5Z2X5YaZ5rOV77ya5rKh5pyJIGV4cG9ydO+8jOeUqCByZXR1cm4gYmFzZWNsYXNzLmV4dGVuZO+8iQogKiDkvZznlKjvvJoxKSDms6jlhaXnu5/kuIDljaHniYfmoLflvI8gIDIpIOeVjOmdouiLseaWh+e7n+S4gOe/u+aIkOS4reaWhyAgMykg5paH5pys5qGG6Ieq5Yqo5pKR6auY44CB5LiN5Ye6546w5YaF6YOo5rua5Yqo5p2hCiAqLwoKY29uc3QgSFBfVEhFTUVfSUQgPSAnaHAtdGhlbWUtY3NzJzsKCmNvbnN0IEhQX1RIRU1FX0NTUyA9IGAKLyogPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0KICAgSG9tZVByb3h5IOa2suaAgeeOu+eSg+S4u+mimCB2Ne+8iOaMieeQhuaDs+Wbvu+8muaegeWFiemdkiAvIOWGsOW3neiTne+8iQogICDmnoHlhYnpnZLvvJrmt7HnpZbmr43nu7/lpKfljaHniYcgKyDlj4zlsYLmj4/ovrnvvJvpnZLok53ljprnjrvnkoPlnZcgPSDpgInkuK3vvJvljYrpgI/mmI7njrvnkoMgPSDmnKrpgIkKICAg5Yaw5bed6JOd77ya5reh6JOd56Oo56CC5aSn5Y2h54mH77yb5Lqu6JOd5Y6a546755KD5Z2XID0g6YCJ5Lit77yb55m96Imy56Oo56CC546755KDID0g5pyq6YCJCiAgIOWtl+mHje+8muagh+mimCA3MDDvvIzmoIfnrb4v5oyJ6ZKuIDYwMO+8jOato+aWhyA0MDB+NTAw77yI5LiN5YaN55SoIDgwMC85MDDvvIkKICAgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gKi8KOnJvb3QgewogIGNvbG9yLXNjaGVtZTogbGlnaHQ7CiAgLS1nbG9zczogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgcmdiYSgyNTUsMjU1LDI1NSwuODApIDAlLCByZ2JhKDI1NSwyNTUsMjU1LC4xMikgNDglLCByZ2JhKDI1NSwyNTUsMjU1LDApIDUyJSk7CiAgLS1nbG9zcy1kYXJrOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCByZ2JhKDI1NSwyNTUsMjU1LC4zNCkgMCUsIHJnYmEoMjU1LDI1NSwyNTUsLjA2KSA0OCUsIHJnYmEoMjU1LDI1NSwyNTUsMCkgNTIlKTsKICAtLXBhZ2UtYmc6IGxpbmVhci1ncmFkaWVudCgxNjBkZWcsICNFOEYxRjcgMCUsICNENkU4RjAgNTUlLCAjRTVFRkY1IDEwMCUpOwoKICAvKiDlpKfljaHniYcgPSDmnoHlhYnpnZLvvJrmt7HnpZbmr43nu7/lr7nop5LmuJDlj5ggKyDlpJblnIjkuq7ovrkgLyDmmpfnvJ0gLyDlhoXlnIjnu4bkuq7nur8gKi8KICAtLWJpZy1iZzogcmFkaWFsLWdyYWRpZW50KDEyMCUgOTAlIGF0IDYlIDAlLCByZ2JhKDI1NSwyNTUsMjU1LC4xMCksIHJnYmEoMjU1LDI1NSwyNTUsMCkgNTUlKSwgbGluZWFyLWdyYWRpZW50KDE2NWRlZywgIzAxMkIyMiAwJSwgIzAzNTM0MSA0MiUsICMwNjc0NTcgNzYlLCAjMEE4NDY2IDEwMCUpOwogIC0tYmlnLWVkZ2U6IHJnYmEoMTUwLDIyOCwyMTgsLjcwKTsKICAtLWJpZy1zaGFkb3c6IGluc2V0IDAgMCAwIDNweCByZ2JhKDIsMzgsMzIsLjYwKSwgaW5zZXQgMCAwIDAgNHB4IHJnYmEoMTUwLDIyOCwyMTgsLjUwKSwgaW5zZXQgMCA4cHggMTJweCAtNnB4IHJnYmEoMjU1LDI1NSwyNTUsLjIwKSwgMCAxNHB4IDMwcHggLTEycHggcmdiYSgwLDQwLDM0LC42NSk7CiAgLS1yaW5nLWdhcDogcmdiYSgyLDM4LDMyLC42MCk7CiAgLS1yaW5nLWxpbmU6IHJnYmEoMTUwLDIyOCwyMTgsLjU1KTsKICAtLW1ham9yLWluazogI0ZGRkZGRjsKICAtLW1ham9yLXN1YjogcmdiYSgyNTUsMjU1LDI1NSwuODgpOwogIC0tbGluay1pbms6ICM5RkYzRTg7CiAgLS1uZXN0LWJnOiByZ2JhKDAsMCwwLC4xNCk7CiAgLS1uZXN0LWVkZ2U6IHJnYmEoMTUwLDIyOCwyMTgsLjI4KTsKICAtLXJvdy1saW5lOiByZ2JhKDI1NSwyNTUsMjU1LC4xNCk7CgogIC8qIOWwj+WNoeeJh++8iOacqumAieS4re+8iT0g5Y2K6YCP5piO546755KDICovCiAgLS1zbWFsbC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgcmdiYSgyNTUsMjU1LDI1NSwuMTYpIDAlLCByZ2JhKDI1NSwyNTUsMjU1LC4wNSkgMTAwJSk7CiAgLS1zbWFsbC1zb2xpZDogcmdiYSgyNTUsMjU1LDI1NSwuMTApOwogIC0tc21hbGwtc29saWQtaG92ZXI6IHJnYmEoMjU1LDI1NSwyNTUsLjE4KTsKICAtLXNtYWxsLWVkZ2U6IHJnYmEoMjU1LDI1NSwyNTUsLjU1KTsKICAtLXNtYWxsLXNoYWRvdzogaW5zZXQgMCAxcHggMXB4IHJnYmEoMjU1LDI1NSwyNTUsLjUwKSwgaW5zZXQgMCAtMnB4IDRweCByZ2JhKDAsMCwwLC4yNSksIDAgNnB4IDEycHggLTZweCByZ2JhKDAsMzAsMjUsLjYwKTsKICAtLXNtYWxsLWluazogI0ZGRkZGRjsKICAtLXNtYWxsLXN1YjogcmdiYSgyNTUsMjU1LDI1NSwuODIpOwoKICAvKiDljprnjrvnkoPlnZfvvIjpgInkuK0gLyDlvZPliY3vvIk9IOmdkuiTnSAqLwogIC0tc2xhYi1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgIzQzQjhFNiAwJSwgIzE0ODhCRSAyMiUsICMwQTZBQTAgNzAlLCAjMEU3RkIyIDEwMCUpOwogIC0tc2xhYi1lZGdlOiByZ2JhKDE2MCwyMzgsMjU1LC44NSk7CiAgLS1zbGFiLXNoYWRvdzogaW5zZXQgMCAycHggMXB4IHJnYmEoMjU1LDI1NSwyNTUsLjYwKSwgaW5zZXQgMCAtM3B4IDVweCByZ2JhKDEzMCwyMzUsMjU1LC41NSksIGluc2V0IDNweCAwIDJweCByZ2JhKDI1NSwyNTUsMjU1LC4yMiksIGluc2V0IC00cHggMCAzcHggcmdiYSgxNTAsMjQwLDI1NSwuMzUpLCAwIDAgMTRweCByZ2JhKDQwLDE5MCwyMzUsLjQ1KSwgMCA4cHggMTZweCAtNnB4IHJnYmEoMCwzMCw1MCwuNzApOwoKICAvKiDmoIfnrb7nu4QgKi8KICAtLWdycC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgcmdiYSgyMCw3MCwxMzAsLjU1KSwgcmdiYSgxNCw1MCwxMDAsLjQ1KSk7CiAgLS1ncnAtZWRnZTogcmdiYSgxNTAsMjAwLDI0MCwuNTApOwogIC0tdGFiLWluazogI0ZGRkZGRjsKICAtLXRhYi1hY3QtYmc6IGxpbmVhci1ncmFkaWVudCgxODBkZWcsICM1QTdDRUEgMCUsICMzNDUzQ0MgMTAwJSk7CiAgLS10YWItYWN0LWVkZ2U6IHJnYmEoMTkwLDIxMCwyNTUsLjg1KTsKICAtLXRhYi1hY3QtZ2xvdzogMCAwIDEycHggcmdiYSg5MCwxNDAsMjU1LC43NSk7CgogIC8qIOaMiemSriAqLwogIC0tYnRuLWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCByZ2JhKDI1NSwyNTUsMjU1LC4xNiksIHJnYmEoMjU1LDI1NSwyNTUsLjA2KSk7CiAgLS1idG4taW5rOiAjRkZGRkZGOwogIC0tYnRuLWVkZ2U6IHJnYmEoMjU1LDI1NSwyNTUsLjQwKTsKICAtLWFjdC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgIzNDRDJGNyAwJSwgIzBBQTREQyAxMDAlKTsKICAtLWFjYzE6ICMyRjZGRTA7CiAgLS1hY2MyOiAjMzhDOEYyOwoKICAtLWN0bC1lZGdlOiAjOURCRkUwOwogIC0tY3RsLWluazogIzBBMkY1QTsKICAtLXRnLWJnOiB2YXIoLS1nbG9zcy1kYXJrKSwgbGluZWFyLWdyYWRpZW50KDEzNWRlZywgIzBDNUE1OCAwJSwgIzBBNDQ0OCAxMDAlKTsKCiAgLyog54q25oCB6IO25ZuKICovCiAgLS1waWxsLWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCAjMUU5MTk0IDAlLCAjMTI2QTZEIDEwMCUpOwogIC0tcGlsbC1lZGdlOiAjMjhDRURDOwogIC0tcGlsbC1nbG93OiAwIDAgMTRweCByZ2JhKDQwLDIwNiwyMjAsLjYwKSwgaW5zZXQgMCAwIDEwcHggcmdiYSgxMjAsMjQwLDI1MCwuMzUpOwogIC0tcGlsbC1pbms6ICNDOUY4RjE7Cn0KOnJvb3RbZGF0YS1ocC1tb2RlPSJibHVlIl0gewogIC0tcGFnZS1iZzogbGluZWFyLWdyYWRpZW50KDE2MGRlZywgI0UyRURGOCAwJSwgI0QwRTNGNCA1NSUsICNFMEVCRjYgMTAwJSk7CgogIC8qIOWkp+WNoeeJhyA9IOWGsOW3neiTne+8mua3oeiTneejqOeggiArIOeZveiJsuWPjOWxguaPj+i+uSAqLwogIC0tYmlnLWJnOiByYWRpYWwtZ3JhZGllbnQoMTIwJSA5MCUgYXQgNiUgMCUsIHJnYmEoMjU1LDI1NSwyNTUsLjQ1KSwgcmdiYSgyNTUsMjU1LDI1NSwwKSA1NSUpLCBsaW5lYXItZ3JhZGllbnQoMTYwZGVnLCAjOEZDMEVBIDAlLCAjQjdEOUYyIDM4JSwgI0M5RTNGNiA2MiUsICNBNkNCRUIgMTAwJSk7CiAgLS1iaWctZWRnZTogcmdiYSgyNTUsMjU1LDI1NSwuOTUpOwogIC0tYmlnLXNoYWRvdzogaW5zZXQgMCAwIDAgM3B4IHJnYmEoMjU1LDI1NSwyNTUsLjg1KSwgaW5zZXQgMCAwIDAgNHB4IHJnYmEoMTEwLDE2NSwyMTUsLjQ1KSwgaW5zZXQgMCA4cHggMTJweCAtNnB4ICNmZmYsIDAgMTRweCAzMHB4IC0xMnB4IHJnYmEoMzAsODAsMTQwLC40NSk7CiAgLS1yaW5nLWdhcDogcmdiYSgyNTUsMjU1LDI1NSwuODUpOwogIC0tcmluZy1saW5lOiByZ2JhKDExMCwxNjUsMjE1LC41MCk7CiAgLS1tYWpvci1pbms6ICMwQjJBNEE7CiAgLS1tYWpvci1zdWI6ICMyNTUwN0M7CiAgLS1saW5rLWluazogIzBBNUFBNjsKICAtLW5lc3QtYmc6IHJnYmEoMjU1LDI1NSwyNTUsLjMwKTsKICAtLW5lc3QtZWRnZTogcmdiYSgyNTUsMjU1LDI1NSwuNzUpOwogIC0tcm93LWxpbmU6IHJnYmEoMTAsNTAsMTAwLC4xNCk7CgogIC8qIOWwj+WNoeeJh++8iOacqumAieS4re+8iT0g55m96Imy56Oo56CC546755KDICovCiAgLS1zbWFsbC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgcmdiYSgyNTUsMjU1LDI1NSwuNzApIDAlLCByZ2JhKDI1NSwyNTUsMjU1LC4yNCkgMTAwJSk7CiAgLS1zbWFsbC1zb2xpZDogcmdiYSgyNTUsMjU1LDI1NSwuNDgpOwogIC0tc21hbGwtc29saWQtaG92ZXI6IHJnYmEoMjU1LDI1NSwyNTUsLjY2KTsKICAtLXNtYWxsLWVkZ2U6IHJnYmEoMjU1LDI1NSwyNTUsLjk1KTsKICAtLXNtYWxsLXNoYWRvdzogaW5zZXQgMCAycHggMXB4ICNmZmYsIGluc2V0IDAgLTJweCA0cHggcmdiYSg2MCwxMjAsMTkwLC4zMCksIDAgNnB4IDEycHggLTZweCByZ2JhKDMwLDgwLDE1MCwuNDUpOwogIC0tc21hbGwtaW5rOiAjMEIyQTRBOwogIC0tc21hbGwtc3ViOiAjMkY1QTg2OwoKICAvKiDljprnjrvnkoPlnZfvvIjpgInkuK0gLyDlvZPliY3vvIk9IOS6ruiTnSAqLwogIC0tc2xhYi1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgIzdDQzRGQSAwJSwgIzNFOUNFRSAyNSUsICMxRjdBRTAgNzAlLCAjM0E5M0YwIDEwMCUpOwogIC0tc2xhYi1lZGdlOiByZ2JhKDI1NSwyNTUsMjU1LC45Mik7CiAgLS1zbGFiLXNoYWRvdzogaW5zZXQgMCAycHggMXB4IHJnYmEoMjU1LDI1NSwyNTUsLjcwKSwgaW5zZXQgMCAtM3B4IDVweCByZ2JhKDE1MCwyMTUsMjU1LC42MCksIGluc2V0IDNweCAwIDJweCByZ2JhKDI1NSwyNTUsMjU1LC4yOCksIGluc2V0IC00cHggMCAzcHggcmdiYSgxOTAsMjMwLDI1NSwuNDApLCAwIDAgMTRweCByZ2JhKDcwLDE2MCwyNTUsLjUwKSwgMCA4cHggMTZweCAtNnB4IHJnYmEoMjAsNzAsMTUwLC41NSk7CgogIC0tZ3JwLWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCByZ2JhKDI1NSwyNTUsMjU1LC41NSksIHJnYmEoMjU1LDI1NSwyNTUsLjMyKSk7CiAgLS1ncnAtZWRnZTogcmdiYSgyNTUsMjU1LDI1NSwuOTUpOwogIC0tdGFiLWluazogIzBCMkE0QTsKICAtLXRhYi1hY3QtYmc6IGxpbmVhci1ncmFkaWVudCgxODBkZWcsICM4RUQwRkIgMCUsICMzQzlBRUMgMTAwJSk7CiAgLS10YWItYWN0LWVkZ2U6IHJnYmEoMjU1LDI1NSwyNTUsLjk1KTsKICAtLXRhYi1hY3QtZ2xvdzogMCAwIDEycHggcmdiYSg4MCwxNzAsMjU1LC43MCk7CgogIC0tYnRuLWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCByZ2JhKDI1NSwyNTUsMjU1LC44MCksIHJnYmEoMjA1LDIyNSwyNDUsLjY1KSk7CiAgLS1idG4taW5rOiAjMEIyQTRBOwogIC0tYnRuLWVkZ2U6IHJnYmEoMjU1LDI1NSwyNTUsLjk1KTsKICAtLWFjdC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgIzVDQzRGQSAwJSwgIzFCOEJFNiAxMDAlKTsKICAtLWFjYzE6ICMxRjdBRTA7CiAgLS1hY2MyOiAjNEFBOEY1OwoKICAtLXRnLWJnOiB2YXIoLS1nbG9zcy1kYXJrKSwgbGluZWFyLWdyYWRpZW50KDEzNWRlZywgIzEyM0Y4MCAwJSwgIzIyNjhCOCAxMDAlKTsKCiAgLS1waWxsLWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCAjRkZGRkZGIDAlLCAjRENFQkY5IDEwMCUpOwogIC0tcGlsbC1lZGdlOiAjRkZGRkZGOwogIC0tcGlsbC1nbG93OiAwIDAgMTJweCByZ2JhKDI1NSwyNTUsMjU1LC45NSksIDAgNHB4IDEwcHggLTRweCByZ2JhKDMwLDgwLDE1MCwuNDUpOwogIC0tcGlsbC1pbms6ICMwRjNGNkE7Cn0KCi8qID09PT09IOmhtemdouiDjOaZr+S4juWuveW6piA9PT09PSAqLwpodG1sLCBib2R5IHsgYmFja2dyb3VuZDogdmFyKC0tcGFnZS1iZykgZml4ZWQgIWltcG9ydGFudDsgfQoubWFpbiwgLm1haW4tcmlnaHQsICNtYWluY29udGVudCwgLmNvbnRhaW5lciwgLmNiaS1tYXAgeyBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyB9CiNtYWluY29udGVudCwgLm1haW4gLmNvbnRhaW5lciwgLm1haW4tcmlnaHQgPiAuY29udGFpbmVyLCBtYWluID4gLmNvbnRhaW5lciB7CiAgbWF4LXdpZHRoOiAxMDAlICFpbXBvcnRhbnQ7IHdpZHRoOiAxMDAlICFpbXBvcnRhbnQ7IG1hcmdpbi1sZWZ0OiBhdXRvICFpbXBvcnRhbnQ7IG1hcmdpbi1yaWdodDogYXV0byAhaW1wb3J0YW50OwogIHBhZGRpbmctbGVmdDogNnB4ICFpbXBvcnRhbnQ7IHBhZGRpbmctcmlnaHQ6IDZweCAhaW1wb3J0YW50OyBib3gtc2l6aW5nOiBib3JkZXItYm94ICFpbXBvcnRhbnQ7Cn0KLmNiaS1tYXAgeyBtYXgtd2lkdGg6IDEwMCUgIWltcG9ydGFudDsgbWFyZ2luOiAwICFpbXBvcnRhbnQ7IGhlaWdodDogYXV0byAhaW1wb3J0YW50OyB9CgovKiA9PT09PSDpobXpnaLmoIfpopggKyDor7TmmI7vvJrkuIDlvKDlpKfljaHniYcgPT09PT0gKi8KLmNiaS1tYXAgPiBoMiwgI21haW5jb250ZW50ID4gaDIsIC5tYWluIGgyIHsKICBtYXJnaW46IDhweCAwIDAgIWltcG9ydGFudDsgcGFkZGluZzogMTJweCAxOHB4IDRweCAhaW1wb3J0YW50OyBmb250LXdlaWdodDogNzAwOyBmb250LXNpemU6IDEuNGVtOwogIGNvbG9yOiB2YXIoLS1tYWpvci1pbmspICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6IHZhcigtLWJpZy1iZykgIWltcG9ydGFudDsKICBib3JkZXI6IDFweCBzb2xpZCB2YXIoLS1iaWctZWRnZSkgIWltcG9ydGFudDsgYm9yZGVyLWJvdHRvbTogMCAhaW1wb3J0YW50OwogIGJvcmRlci1yYWRpdXM6IDE4cHggMThweCAwIDAgIWltcG9ydGFudDsgYm94LXNoYWRvdzogaW5zZXQgMCAxcHggMXB4IHJnYmEoMjU1LDI1NSwyNTUsLjM1KSAhaW1wb3J0YW50OyB0ZXh0LXNoYWRvdzogbm9uZSAhaW1wb3J0YW50Owp9Ci5jYmktbWFwLWRlc2NyIHsKICBtYXJnaW46IDAgMCAxMnB4ICFpbXBvcnRhbnQ7IHBhZGRpbmc6IDJweCAxOHB4IDEycHggIWltcG9ydGFudDsgZm9udC13ZWlnaHQ6IDYwMDsKICBjb2xvcjogdmFyKC0tbWFqb3Itc3ViKSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB2YXIoLS1iaWctYmcpICFpbXBvcnRhbnQ7CiAgYm9yZGVyOiAxcHggc29saWQgdmFyKC0tYmlnLWVkZ2UpICFpbXBvcnRhbnQ7IGJvcmRlci10b3A6IDAgIWltcG9ydGFudDsKICBib3JkZXItcmFkaXVzOiAwIDAgMThweCAxOHB4ICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IGluc2V0IDAgLTFweCAycHggcmdiYSgyLDM1LDQwLC4yKSwgMCAxMHB4IDI2cHggLTEycHggcmdiYSg3LDUwLDkwLC40NSkgIWltcG9ydGFudDsgb3BhY2l0eTogMSAhaW1wb3J0YW50Owp9CgovKiA9PT09PSDpobXpnaLpobbpg6jlr7zoiKrvvIjlrqLmiLfnq6/orr7nva4gLyDoioLngrnorr7nva7igKbvvInvvJrnmb3oibLnjrvnkoPog7blm4ogPT09PT0gKi8KdWwudGFicyB7CiAgZGlzcGxheTogZmxleCAhaW1wb3J0YW50OyBmbGV4LXdyYXA6IHdyYXA7IGdhcDogNnB4OyBtYXJnaW46IDhweCAwIDE0cHggIWltcG9ydGFudDsgcGFkZGluZzogNXB4IDhweCAhaW1wb3J0YW50OwogIGxpc3Qtc3R5bGU6IG5vbmU7IHdpZHRoOiBmaXQtY29udGVudDsgbWF4LXdpZHRoOiAxMDAlOwogIGJhY2tncm91bmQ6IHJnYmEoMjU1LDI1NSwyNTUsLjgwKSAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCAjZmZmICFpbXBvcnRhbnQ7IGJvcmRlci1yYWRpdXM6IDk5OXB4OwogIGJveC1zaGFkb3c6IDAgNnB4IDE2cHggcmdiYSgzMCw3MCwxMTAsLjE2KSwgaW5zZXQgMCAycHggMnB4ICNmZmYsIGluc2V0IDAgLTJweCA0cHggcmdiYSgzMCwxMDAsMTkwLC4xMik7Cn0KdWwudGFicyA+IGxpIHsgbWFyZ2luOiAwICFpbXBvcnRhbnQ7IH0KdWwudGFicyA+IGxpID4gYSB7IGRpc3BsYXk6IGJsb2NrOyBwYWRkaW5nOiA2cHggMTVweCAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiA5OTlweDsgZm9udC13ZWlnaHQ6IDYwMDsgY29sb3I6ICMxNDQwNkEgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdHJhbnNwYXJlbnQgIWltcG9ydGFudDsgYm9yZGVyOiAwICFpbXBvcnRhbnQ7IG91dGxpbmU6IDAgIWltcG9ydGFudDsgdGV4dC1kZWNvcmF0aW9uOiBub25lOyBvcGFjaXR5OiAxICFpbXBvcnRhbnQ7IH0KdWwudGFicyA+IGxpLmFjdGl2ZSA+IGEsIHVsLnRhYnMgPiBsaS5zZWxlY3RlZCA+IGEgewogIGNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6IHZhcigtLWFjdC1iZykgIWltcG9ydGFudDsKICBib3gtc2hhZG93OiAwIDAgMTBweCByZ2JhKDQ3LDE1NywyMzIsLjU1KSwgaW5zZXQgMCAxcHggMnB4IHJnYmEoMjU1LDI1NSwyNTUsLjYpLCBpbnNldCAwIC0zcHggNnB4IHJnYmEoMCwzMCwxMTAsLjMwKTsKfQoKLyogPT09PT0g5YiG5Yy677ya5aSn5Y2h54mH77yb56ys5LqM5bGC5Y2K6YCP5piO77yb56ys5LiJ5bGC6LW35ouN5bmz77yI5raI6Zmk5aWX5aiD6L655qGG77yJID09PT09ICovCi5jYmktc2VjdGlvbiB7CiAgYm94LXNpemluZzogYm9yZGVyLWJveDsgaGVpZ2h0OiBhdXRvICFpbXBvcnRhbnQ7IG1heC1oZWlnaHQ6IG5vbmUgIWltcG9ydGFudDsgb3ZlcmZsb3c6IHZpc2libGUgIWltcG9ydGFudDsKICBtYXJnaW46IDAgMCAxNnB4ICFpbXBvcnRhbnQ7IHBhZGRpbmc6IDE2cHggMThweCAhaW1wb3J0YW50OyBjb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IHZhcigtLWJpZy1iZykgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgdmFyKC0tYmlnLWVkZ2UpICFpbXBvcnRhbnQ7CiAgYm9yZGVyLXJhZGl1czogMThweCAhaW1wb3J0YW50OyBib3gtc2hhZG93OiB2YXIoLS1iaWctc2hhZG93KSAhaW1wb3J0YW50OwogIC13ZWJraXQtYmFja2Ryb3AtZmlsdGVyOiBub25lICFpbXBvcnRhbnQ7IGJhY2tkcm9wLWZpbHRlcjogbm9uZSAhaW1wb3J0YW50Owp9Ci5jYmktc2VjdGlvbiAuY2JpLXNlY3Rpb24gewogIG1hcmdpbjogMTBweCAwICFpbXBvcnRhbnQ7IHBhZGRpbmc6IDE0cHggMTZweCAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB2YXIoLS1uZXN0LWJnKSAhaW1wb3J0YW50OwogIGJvcmRlcjogMXB4IHNvbGlkIHZhcigtLW5lc3QtZWRnZSkgIWltcG9ydGFudDsgYm9yZGVyLXJhZGl1czogMTZweCAhaW1wb3J0YW50OyBib3gtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7CiAgd2lkdGg6IDEwMCUgIWltcG9ydGFudDsgYm94LXNpemluZzogYm9yZGVyLWJveCAhaW1wb3J0YW50Owp9Ci5jYmktc2VjdGlvbiAuY2JpLXNlY3Rpb24gLmNiaS1zZWN0aW9uLAouY2JpLXNlY3Rpb24gLmNiaS1zZWN0aW9uLW5vZGUsIC5jYmktc2VjdGlvbiAuY2JpLXRhYmNvbnRhaW5lciwgLmNiaS1zZWN0aW9uIGZpZWxkc2V0LAouY2JpLXNlY3Rpb24gW2RhdGEtdGFiLXRpdGxlXSwgLmNiaS1zZWN0aW9uIFtkYXRhLXRhYl0gewogIGJhY2tncm91bmQ6IHRyYW5zcGFyZW50ICFpbXBvcnRhbnQ7IGJvcmRlcjogMCAhaW1wb3J0YW50OyBib3gtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7CiAgcGFkZGluZzogMCAhaW1wb3J0YW50OyBtYXJnaW4tbGVmdDogMCAhaW1wb3J0YW50OyBtYXJnaW4tcmlnaHQ6IDAgIWltcG9ydGFudDsgYm9yZGVyLXJhZGl1czogMCAhaW1wb3J0YW50OwogIHdpZHRoOiAxMDAlICFpbXBvcnRhbnQ7IGJveC1zaXppbmc6IGJvcmRlci1ib3ggIWltcG9ydGFudDsKfQouY2JpLXNlY3Rpb24gLmNiaS1zZWN0aW9uIC5jYmktc2VjdGlvbiB7IG1hcmdpbjogNnB4IDAgIWltcG9ydGFudDsgfQouY2JpLXNlY3Rpb24gPiBoMywgLmNiaS1zZWN0aW9uID4gbGVnZW5kLCAuY2JpLXNlY3Rpb24gPiBoNCwgLmNiaS1zZWN0aW9uLW5vZGUgPiBoMywgLmNiaS1zZWN0aW9uLXRpdGxlIHsKICBtYXJnaW46IDAgMCAxMHB4OyBwYWRkaW5nOiAwOyBmb250LXdlaWdodDogNzAwOyBjb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBib3JkZXI6IDAgIWltcG9ydGFudDsgb3BhY2l0eTogMSAhaW1wb3J0YW50Owp9Ci5jYmktc2VjdGlvbi1kZXNjciwgLmNiaS10YWItZGVzY3IgeyBkaXNwbGF5OiBibG9jazsgZm9udC13ZWlnaHQ6IDYwMDsgY29sb3I6IHZhcigtLW1ham9yLXN1YikgIWltcG9ydGFudDsgbWFyZ2luLWJvdHRvbTogMTBweDsgb3BhY2l0eTogMSAhaW1wb3J0YW50OyB9Ci5jYmktc2VjdGlvbiBwLCAuY2JpLXNlY3Rpb24gbGksIC5jYmktc2VjdGlvbiBkdCwgLmNiaS1zZWN0aW9uIGRkLCAuY2JpLXNlY3Rpb24gbGFiZWwsIC5jYmktc2VjdGlvbiAuaGVscC1ibG9jayB7IGNvbG9yOiB2YXIoLS1tYWpvci1pbmspOyB0ZXh0LXNoYWRvdzogbm9uZSAhaW1wb3J0YW50OyB9Ci5jYmktc2VjdGlvbiBhIHsgY29sb3I6IHZhcigtLWxpbmstaW5rKSAhaW1wb3J0YW50OyBmb250LXdlaWdodDogNzAwOyB9CgovKiA9PT09PSDnirbmgIHmoI/vvJrov5DooYznirbmgIHlgZrmiJAgM0Qg546755KD6IO25ZuKID09PT09ICovCiNzdGF0dXNfYmFyIHsgcGFkZGluZzogMTJweCAxNnB4ICFpbXBvcnRhbnQ7IH0KI3NlcnZpY2Vfc3RhdHVzIHsKICBkaXNwbGF5OiBibG9jazsgd2lkdGg6IGZpdC1jb250ZW50OyBtYXgtd2lkdGg6IDEwMCU7IG1hcmdpbjogMCAhaW1wb3J0YW50OyBwYWRkaW5nOiA5cHggMjBweDsgYm9yZGVyLXJhZGl1czogMjBweDsKICBjb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OyBsaW5lLWhlaWdodDogMS41NTsKICBiYWNrZ3JvdW5kOiB2YXIoLS1nbG9zcy1kYXJrKSwgcmdiYSgyNTUsMjU1LDI1NSwuMTApOyBib3JkZXI6IDFweCBzb2xpZCByZ2JhKDEzMCwyMzUsMjE1LC43MCk7CiAgYm94LXNoYWRvdzogaW5zZXQgMCAxcHggMnB4IHJnYmEoMjU1LDI1NSwyNTUsLjM1KSwgaW5zZXQgMCAtM3B4IDZweCByZ2JhKDAsMjUsMzAsLjMwKSwgMCAwIDE2cHggcmdiYSg0NSwyMTIsMTkxLC4yOCk7Cn0KI3NlcnZpY2Vfc3RhdHVzIGVtLCAjc2VydmljZV9zdGF0dXMgc3Ryb25nLCAjc2VydmljZV9zdGF0dXMgc3BhbiB7IHRleHQtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7IH0KI3NlcnZpY2Vfc3RhdHVzIHNwYW5bc3R5bGUqPSJjb2xvcjpncmVlbiJdLCAjc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9IjE2YTM0YSJdIHsgY29sb3I6ICM4REY1QzAgIWltcG9ydGFudDsgfQojc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImNvbG9yOnJlZCJdLCAjc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImRjMjYyNiJdIHsgY29sb3I6ICNGRkIwQjAgIWltcG9ydGFudDsgfQojc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImQ5NzcwNiJdIHsgY29sb3I6ICNGRkQ2ODQgIWltcG9ydGFudDsgfQojc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImZvbnQtd2VpZ2h0OmJvbGQiXSB7IHBhZGRpbmc6IDAgOXB4OyBib3JkZXItcmFkaXVzOiA5OTlweDsgYmFja2dyb3VuZDogcmdiYSgwLDAsMCwuMzApOyBib3JkZXI6IDFweCBzb2xpZCBjdXJyZW50Q29sb3I7IH0KOnJvb3RbZGF0YS1ocC1tb2RlPSJibHVlIl0gI3NlcnZpY2Vfc3RhdHVzIHsgYmFja2dyb3VuZDogdmFyKC0tZ2xvc3MpLCByZ2JhKDI1NSwyNTUsMjU1LC41NSk7IGJvcmRlci1jb2xvcjogcmdiYSgyNTUsMjU1LDI1NSwuOTUpOyBib3gtc2hhZG93OiBpbnNldCAwIDJweCAycHggI2ZmZiwgaW5zZXQgMCAtM3B4IDZweCByZ2JhKDI1LDk1LDE5MCwuMjApLCAwIDZweCAxNHB4IC02cHggcmdiYSgxMCw2MCwxMzAsLjQwKTsgfQo6cm9vdFtkYXRhLWhwLW1vZGU9ImJsdWUiXSAjc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImNvbG9yOmdyZWVuIl0sCjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdICNzZXJ2aWNlX3N0YXR1cyBzcGFuW3N0eWxlKj0iMTZhMzRhIl0geyBjb2xvcjogIzBCNkIzQSAhaW1wb3J0YW50OyB9Cjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdICNzZXJ2aWNlX3N0YXR1cyBzcGFuW3N0eWxlKj0iY29sb3I6cmVkIl0sCjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdICNzZXJ2aWNlX3N0YXR1cyBzcGFuW3N0eWxlKj0iZGMyNjI2Il0geyBjb2xvcjogI0IwMTkxOSAhaW1wb3J0YW50OyB9Cjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdICNzZXJ2aWNlX3N0YXR1cyBzcGFuW3N0eWxlKj0iZDk3NzA2Il0geyBjb2xvcjogIzhBNEYwNSAhaW1wb3J0YW50OyB9Cjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdICNzZXJ2aWNlX3N0YXR1cyBzcGFuW3N0eWxlKj0iZm9udC13ZWlnaHQ6Ym9sZCJdIHsgYmFja2dyb3VuZDogcmdiYSgyNTUsMjU1LDI1NSwuODUpOyB9CgovKiA9PT09PSDnirbmgIHmloflrZfvvIjpgJrov4cgLyDlpLHotKUgLyDniYjmnKzlj7cgLyDmnKrmo4Dmn6XvvInvvJrlgZrmiJDpq5jlr7nmr5TlsI/og7blm4rvvIzkuI3lho3nu7/lrZfokL3lnKjnu7/lupXkuIogPT09PT0gKi8KLmNiaS12YWx1ZS1maWVsZCBbc3R5bGUqPSJncmVlbiJdLCAuY2JpLXZhbHVlLWZpZWxkIFtzdHlsZSo9InJlZCJdOm5vdCguY2JpLWJ1dHRvbiksCi5jYmktdmFsdWUtZmllbGQgW3N0eWxlKj0iZ3JheSJdLCAuY2JpLXZhbHVlLWZpZWxkIFtzdHlsZSo9ImdyZXkiXSwgLmNiaS12YWx1ZS1maWVsZCBbc3R5bGUqPSJvcmFuZ2UiXSB7CiAgZGlzcGxheTogaW5saW5lLWJsb2NrOyBtYXJnaW4tbGVmdDogOHB4OyBwYWRkaW5nOiAycHggMTNweDsgYm9yZGVyLXJhZGl1czogOTk5cHg7IGZvbnQtd2VpZ2h0OiA2MDA7IGxpbmUtaGVpZ2h0OiAxLjU7IHRleHQtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogaW5zZXQgMCAxcHggMnB4IHJnYmEoMjU1LDI1NSwyNTUsLjcpLCBpbnNldCAwIC0ycHggNHB4IHJnYmEoMCwwLDAsLjE4KSwgMCAzcHggOHB4IC0ycHggcmdiYSgwLDAsMCwuMzUpOwp9Ci5jYmktdmFsdWUtZmllbGQgW3N0eWxlKj0iZ3JlZW4iXSB7IGNvbG9yOiAjMDQzNzFFICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjMDQzNzFFICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6IHZhcigtLWdsb3NzKSwgbGluZWFyLWdyYWRpZW50KDEzNWRlZywgIzhERjVDMCwgIzM0RDM5OSkgIWltcG9ydGFudDsgfQouY2JpLXZhbHVlLWZpZWxkIFtzdHlsZSo9InJlZCJdOm5vdCguY2JpLWJ1dHRvbikgeyBjb2xvcjogIzRBMDgwOCAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogIzRBMDgwOCAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB2YXIoLS1nbG9zcyksIGxpbmVhci1ncmFkaWVudCgxMzVkZWcsICNGRkMyQzIsICNGODcxNzEpICFpbXBvcnRhbnQ7IH0KLmNiaS12YWx1ZS1maWVsZCBbc3R5bGUqPSJncmF5Il0sIC5jYmktdmFsdWUtZmllbGQgW3N0eWxlKj0iZ3JleSJdIHsgY29sb3I6ICMxRTJCM0IgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICMxRTJCM0IgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdmFyKC0tZ2xvc3MpLCBsaW5lYXItZ3JhZGllbnQoMTM1ZGVnLCAjRURGMkY4LCAjQzREMkUyKSAhaW1wb3J0YW50OyB9Ci5jYmktdmFsdWUtZmllbGQgW3N0eWxlKj0ib3JhbmdlIl0geyBjb2xvcjogIzRBMkEwMiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogIzRBMkEwMiAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB2YXIoLS1nbG9zcyksIGxpbmVhci1ncmFkaWVudCgxMzVkZWcsICNGRkUyQTgsICNGNUIwNEEpICFpbXBvcnRhbnQ7IH0KCi8qID09PT09IOWIhuWMuuWGheagh+etvu+8iOi3r+eUseiuvue9riAvIEROUyDorr7nva4gLyDorqLpmIUg4oCm77yJ77yaM0Qg546755KD6IO25ZuK77yM6YCJ5Lit5Y+Y5Lqu6JOd5Y+R5YWJID09PT09ICovCi5jYmktdGFibWVudSB7IGRpc3BsYXk6IGZsZXggIWltcG9ydGFudDsgZmxleC13cmFwOiB3cmFwOyBnYXA6IDEwcHg7IG1hcmdpbjogNHB4IDAgMTRweCAhaW1wb3J0YW50OyBwYWRkaW5nOiAwICFpbXBvcnRhbnQ7IGJvcmRlcjogMCAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBsaXN0LXN0eWxlOiBub25lOyBib3gtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7IH0KLmNiaS10YWJtZW51ID4gbGkgeyBtYXJnaW46IDAgIWltcG9ydGFudDsgfQouY2JpLXRhYm1lbnUgPiBsaSA+IGEgewogIGRpc3BsYXk6IGJsb2NrOyBwYWRkaW5nOiA4cHggMThweCAhaW1wb3J0YW50OyBmb250LXdlaWdodDogNjAwOyBib3JkZXItcmFkaXVzOiA5OTlweCAhaW1wb3J0YW50OyB0ZXh0LWRlY29yYXRpb246IG5vbmU7CiAgY29sb3I6IHZhcigtLXNtYWxsLWluaykgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdmFyKC0tc21hbGwtYmcpICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHZhcigtLXNtYWxsLWVkZ2UpICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogdmFyKC0tc21hbGwtc2hhZG93KTsgb3BhY2l0eTogMSAhaW1wb3J0YW50OyB0ZXh0LXNoYWRvdzogbm9uZSAhaW1wb3J0YW50OyBvdXRsaW5lOiAwICFpbXBvcnRhbnQ7Cn0KLmNiaS10YWJtZW51ID4gbGk6aG92ZXIgPiBhIHsgZmlsdGVyOiBicmlnaHRuZXNzKDEuMDcpOyB9Ci5jYmktdGFibWVudSA+IGxpLmNiaS10YWIgPiBhLCAuY2JpLXRhYm1lbnUgPiBsaS5hY3RpdmUgPiBhIHsKICBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB2YXIoLS1hY3QtYmcpICFpbXBvcnRhbnQ7IGJvcmRlci1jb2xvcjogcmdiYSgyNTUsMjU1LDI1NSwuOSkgIWltcG9ydGFudDsKICBib3gtc2hhZG93OiAwIDAgMTRweCByZ2JhKDQ3LDE1NywyMzIsLjgwKSwgaW5zZXQgMCAycHggMnB4IHJnYmEoMjU1LDI1NSwyNTUsLjY1KSwgaW5zZXQgMCAtNHB4IDhweCByZ2JhKDAsMzAsMTEwLC4zNSk7Cn0KCi8qID09PT09IOmAiemhueihjO+8muW5s+mTuiArIOe7huWIhumalOe6vyA9PT09PSAqLwouY2JpLXZhbHVlIHsKICBib3gtc2l6aW5nOiBib3JkZXItYm94OyBkaXNwbGF5OiBmbGV4OyBmbGV4LXdyYXA6IHdyYXA7IGFsaWduLWl0ZW1zOiBmbGV4LXN0YXJ0OwogIG1hcmdpbjogMCAhaW1wb3J0YW50OyBwYWRkaW5nOiAxMHB4IDRweCAhaW1wb3J0YW50OyBjb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IHRyYW5zcGFyZW50ICFpbXBvcnRhbnQ7IGJvcmRlcjogMCAhaW1wb3J0YW50OyBib3JkZXItYm90dG9tOiAxcHggc29saWQgdmFyKC0tcm93LWxpbmUpICFpbXBvcnRhbnQ7CiAgYm9yZGVyLXJhZGl1czogMCAhaW1wb3J0YW50OyBib3gtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7Cn0KLmNiaS12YWx1ZS5oaWRkZW4sIC5jYmktdmFsdWVbaGlkZGVuXSB7IGRpc3BsYXk6IG5vbmUgIWltcG9ydGFudDsgfQouY2JpLXZhbHVlOmxhc3QtY2hpbGQgeyBib3JkZXItYm90dG9tOiAwICFpbXBvcnRhbnQ7IH0KLmNiaS12YWx1ZSA+IC5jYmktdmFsdWUtdGl0bGUgeyBmbGV4OiAwIDAgMTYwcHggIWltcG9ydGFudDsgd2lkdGg6IDE2MHB4ICFpbXBvcnRhbnQ7IG1heC13aWR0aDogMTYwcHggIWltcG9ydGFudDsgbWluLXdpZHRoOiAwICFpbXBvcnRhbnQ7IHBhZGRpbmctcmlnaHQ6IDEycHggIWltcG9ydGFudDsgZm9udC13ZWlnaHQ6IDYwMCAhaW1wb3J0YW50OyBjb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OyBvcGFjaXR5OiAxICFpbXBvcnRhbnQ7IH0KLmNiaS12YWx1ZSA+IC5jYmktdmFsdWUtZmllbGQgeyBmbGV4OiAxIDEgMCAhaW1wb3J0YW50OyB3aWR0aDogYXV0byAhaW1wb3J0YW50OyBtaW4td2lkdGg6IDAgIWltcG9ydGFudDsgbWF4LXdpZHRoOiAxMDAlICFpbXBvcnRhbnQ7IGNvbG9yOiB2YXIoLS1tYWpvci1pbmspICFpbXBvcnRhbnQ7IH0KLmNiaS12YWx1ZS1kZXNjcmlwdGlvbiB7IGZvbnQtd2VpZ2h0OiA2MDA7IGNvbG9yOiB2YXIoLS1tYWpvci1zdWIpICFpbXBvcnRhbnQ7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsgfQouY2JpLXZhbHVlLWZpZWxkIGxhYmVsLCAuY2JpLXZhbHVlLWZpZWxkIHNtYWxsLCAuY2JpLXZhbHVlLWZpZWxkIHN0cm9uZywgLmNiaS12YWx1ZS1maWVsZCBzcGFuIHsgY29sb3I6IGluaGVyaXQ7IHRleHQtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7IH0KLyog6IqC54K56YCJ5oup5Zmo5omA5Zyo6KGM77ya6ZqQ6JeP5qCH6aKY77yM5pW06KGM6ZO65ruh77yI6KKr5L6d6LWW6aG56ZqQ6JeP55qE6KGM5LuN54S25L+d5oyB6ZqQ6JeP77yJICovCi5jYmktdmFsdWU6aGFzKC5ocC11cykgeyBwYWRkaW5nOiAwICFpbXBvcnRhbnQ7IG1hcmdpbjogNHB4IDAgIWltcG9ydGFudDsgYm9yZGVyOiAwICFpbXBvcnRhbnQ7IH0KLmNiaS12YWx1ZTpoYXMoLmhwLXVzKTpub3QoLmhpZGRlbik6bm90KFtoaWRkZW5dKTpub3QoW3N0eWxlKj0iZGlzcGxheTogbm9uZSJdKTpub3QoW3N0eWxlKj0iZGlzcGxheTpub25lIl0pIHsgZGlzcGxheTogYmxvY2sgIWltcG9ydGFudDsgfQouY2JpLXZhbHVlOmhhcyguaHAtdXMpID4gLmNiaS12YWx1ZS10aXRsZSB7IGRpc3BsYXk6IG5vbmUgIWltcG9ydGFudDsgfQouY2JpLXZhbHVlOmhhcyguaHAtdXMpID4gLmNiaS12YWx1ZS1maWVsZCB7IGRpc3BsYXk6IGJsb2NrICFpbXBvcnRhbnQ7IHdpZHRoOiAxMDAlICFpbXBvcnRhbnQ7IG1heC13aWR0aDogMTAwJSAhaW1wb3J0YW50OyB9CgovKiA9PT09PSDooajmoLzvvJrmlbTooYzpk7rmu6HvvJvooYwgPSAzRCDnjrvnkoPlsI/ljaHniYcgPT09PT0gKi8KLmNiaS1zZWN0aW9uLXRhYmxlLCB0YWJsZS50YWJsZSwgLnRhYmxlIHsgd2lkdGg6IDEwMCUgIWltcG9ydGFudDsgYm94LXNpemluZzogYm9yZGVyLWJveDsgaGVpZ2h0OiBhdXRvICFpbXBvcnRhbnQ7IG1heC1oZWlnaHQ6IG5vbmUgIWltcG9ydGFudDsgb3ZlcmZsb3c6IHZpc2libGUgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdHJhbnNwYXJlbnQgIWltcG9ydGFudDsgfQouY2JpLXNlY3Rpb24tdGFibGUtdGl0bGVzIC50aCwgLmNiaS1zZWN0aW9uLXRhYmxlLXRpdGxlcyB0aCwgLnRhYmxlIC50ci50YWJsZS10aXRsZXMgLnRoLCB0YWJsZS50YWJsZSB0aCwgLnRhYmxlIC50aCB7CiAgZm9udC13ZWlnaHQ6IDcwMCAhaW1wb3J0YW50OyBjb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBib3JkZXI6IDAgIWltcG9ydGFudDsKICBib3JkZXItYm90dG9tOiAycHggc29saWQgdmFyKC0tcm93LWxpbmUpICFpbXBvcnRhbnQ7IHBhZGRpbmc6IDhweCAxMHB4ICFpbXBvcnRhbnQ7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsKfQouY2JpLXNlY3Rpb24tdGFibGUtcm93LCAudGFibGUgLnRyLmNiaS1zZWN0aW9uLXRhYmxlLXJvdyB7CiAgY29sb3I6IHZhcigtLXNtYWxsLWluaykgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdmFyKC0tc21hbGwtc29saWQpICFpbXBvcnRhbnQ7IGJhY2tncm91bmQtaW1hZ2U6IG5vbmUgIWltcG9ydGFudDsgYm94LXNoYWRvdzogbm9uZSAhaW1wb3J0YW50Owp9Ci5jYmktc2VjdGlvbi10YWJsZS1yb3cgPiAudGQsIC5jYmktc2VjdGlvbi10YWJsZS1yb3cgdGQsIC50YWJsZSAudHIuY2JpLXNlY3Rpb24tdGFibGUtcm93ID4gLnRkIHsKICBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kLWltYWdlOiBub25lICFpbXBvcnRhbnQ7IGNvbG9yOiB2YXIoLS1zbWFsbC1pbmspICFpbXBvcnRhbnQ7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsKICBib3JkZXItYm90dG9tOiAxcHggc29saWQgdmFyKC0tc21hbGwtZWRnZSkgIWltcG9ydGFudDsKfQouY2JpLXNlY3Rpb24tdGFibGUtcm93IGEsIC5jYmktc2VjdGlvbi10YWJsZS1yb3cgc21hbGwgeyBjb2xvcjogdmFyKC0tc21hbGwtaW5rKSAhaW1wb3J0YW50OyB9Ci5jYmktc2VjdGlvbi10YWJsZS1yb3c6aG92ZXIsIC50YWJsZSAudHIuY2JpLXNlY3Rpb24tdGFibGUtcm93OmhvdmVyIHsgYmFja2dyb3VuZDogdmFyKC0tc21hbGwtc29saWQtaG92ZXIpICFpbXBvcnRhbnQ7IH0KLmNiaS1zZWN0aW9uLXRhYmxlLXJvdzpoYXMoaW5wdXRbdHlwZT1jaGVja2JveF06Y2hlY2tlZCkgeyBib3gtc2hhZG93OiBpbnNldCA1cHggMCAwIHZhcigtLWFjYzIpICFpbXBvcnRhbnQ7IH0KLmNiaS1zZWN0aW9uLXRhYmxlLXJvdy5ocC1ub2RlLWN1cnJlbnQgeyBib3gtc2hhZG93OiBpbnNldCA1cHggMCAwICMzNEQzOTkgIWltcG9ydGFudDsgfQouY2JpLXNlY3Rpb24tdGFibGUtcm93LmhwLW5vZGUtc2VsZWN0ZWQgeyBib3gtc2hhZG93OiBpbnNldCA1cHggMCAwICNGODcxNzEgIWltcG9ydGFudDsgfQoKLyogPT09PT0g5oyJ6ZKu77yaM0Qg546755KD6IO25ZuKID09PT09ICovCi5jYmktYnV0dG9uLCBidXR0b24uYnRuLCAuYnRuLCAuY2JpLXBhZ2UtYWN0aW9ucyAuY2JpLWRyb3Bkb3duIHsKICBmb250LXdlaWdodDogNjAwICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHJnYmEoMjU1LDI1NSwyNTUsLjkpICFpbXBvcnRhbnQ7IGJvcmRlci1yYWRpdXM6IDk5OXB4ICFpbXBvcnRhbnQ7CiAgY29sb3I6IHZhcigtLWN0bC1pbmspICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiB2YXIoLS1jdGwtaW5rKSAhaW1wb3J0YW50OyB0ZXh0LXNoYWRvdzogbm9uZSAhaW1wb3J0YW50OyBvcGFjaXR5OiAxICFpbXBvcnRhbnQ7CiAgYmFja2dyb3VuZDogdmFyKC0tZ2xvc3MpLCBsaW5lYXItZ3JhZGllbnQoMTM1ZGVnLCAjRjZGQUZGLCAjQzlERkY2KSAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMnB4IDJweCAjZmZmLCBpbnNldCAwIC0zcHggNnB4IHJnYmEoMjUsOTUsMTkwLC4yMiksIDAgNXB4IDEwcHggLTNweCByZ2JhKDgsNDAsOTAsLjQwKSAhaW1wb3J0YW50Owp9Ci5jYmktYnV0dG9uLWFjdGlvbiwgLmNiaS1idXR0b24tYXBwbHksIC5jYmktYnV0dG9uLXNhdmUsIC5jYmktYnV0dG9uLXBvc2l0aXZlLCAuY2JpLWJ1dHRvbi1hZGQsCi5jYmktcGFnZS1hY3Rpb25zIC5jYmktZHJvcGRvd24sIC5jYmktZHJvcGRvd24uYnRuLCAuY2JpLWRyb3Bkb3duW2NsYXNzKj0iY2JpLWJ1dHRvbiJdIHsKICBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI2ZmZiAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB2YXIoLS1hY3QtYmcpICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogaW5zZXQgMCAycHggMnB4IHJnYmEoMjU1LDI1NSwyNTUsLjYpLCBpbnNldCAwIC0zcHggNnB4IHJnYmEoMCwzMCwxMTAsLjM1KSwgMCA1cHggMTBweCAtM3B4IHJnYmEoOCw0MCwxMTAsLjUwKSAhaW1wb3J0YW50Owp9Ci5jYmktYnV0dG9uLW5lZ2F0aXZlLCAuY2JpLWJ1dHRvbi1yZW1vdmUsIC5jYmktYnV0dG9uLXJlc2V0IHsKICBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI2ZmZiAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IHZhcigtLWdsb3NzKSwgbGluZWFyLWdyYWRpZW50KDEzNWRlZywgI0U1NDg0RCwgI0YyNzA2QSkgIWltcG9ydGFudDsKICBib3gtc2hhZG93OiBpbnNldCAwIDJweCAycHggcmdiYSgyNTUsMjU1LDI1NSwuNTUpLCBpbnNldCAwIC0zcHggNnB4IHJnYmEoMTIwLDAsMTAsLjMwKSwgMCA1cHggMTBweCAtM3B4IHJnYmEoMTUwLDIwLDMwLC40NSkgIWltcG9ydGFudDsKfQouY2JpLWJ1dHRvbi1lZGl0LCAuY2JpLWJ1dHRvbi1uZXV0cmFsIHsgY29sb3I6IHZhcigtLWN0bC1pbmspICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiB2YXIoLS1jdGwtaW5rKSAhaW1wb3J0YW50OyB9Ci5jYmktYnV0dG9uOmhvdmVyLCBidXR0b24uYnRuOmhvdmVyIHsgZmlsdGVyOiBicmlnaHRuZXNzKDEuMDcpOyB9Ci5jYmktYnV0dG9uW2Rpc2FibGVkXSwgYnV0dG9uLmJ0bltkaXNhYmxlZF0geyBvcGFjaXR5OiAuNzIgIWltcG9ydGFudDsgZmlsdGVyOiBzYXR1cmF0ZSguNyk7IGN1cnNvcjogZGVmYXVsdDsgfQovKiDlupXpg6jmjInpkq7ljLrlubLlh4DjgIHkuI3lpZfoibLlnZcgKi8KLmNiaS1wYWdlLWFjdGlvbnMsIC5jYmktcGFnZS1hY3Rpb25zID4gZGl2LCAucGFnZS1hY3Rpb25zLCAuY2JpLXNlY3Rpb24tYWN0aW9ucyB7IGJhY2tncm91bmQ6IHRyYW5zcGFyZW50ICFpbXBvcnRhbnQ7IGJvcmRlcjogMCAhaW1wb3J0YW50OyBib3gtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7IH0KLyog44CM5L+d5a2Y5bm25bqU55So44CN5LiL5ouJ5oyJ6ZKu77ya5qCH6aKY5paH5a2X5peg55m95bqV5pa55Z2X77yM5bGV5byA5ZCO5omN5piv55m96Imy6I+c5Y2VICovCi5jYmktcGFnZS1hY3Rpb25zIC5jYmktZHJvcGRvd24gPiB1bCwgLmNiaS1kcm9wZG93bi5idG4gPiB1bCwgLmNiaS1kcm9wZG93bltjbGFzcyo9ImNiaS1idXR0b24iXSA+IHVsIHsgYmFja2dyb3VuZDogdHJhbnNwYXJlbnQgIWltcG9ydGFudDsgYm9yZGVyOiAwICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsgfQouY2JpLXBhZ2UtYWN0aW9ucyAuY2JpLWRyb3Bkb3duID4gdWwgPiBsaSwgLmNiaS1kcm9wZG93bi5idG4gPiB1bCA+IGxpLCAuY2JpLWRyb3Bkb3duW2NsYXNzKj0iY2JpLWJ1dHRvbiJdID4gdWwgPiBsaSwKLmNiaS1wYWdlLWFjdGlvbnMgLmNiaS1kcm9wZG93biA+IHVsID4gbGkgPiAqLCAuY2JpLWRyb3Bkb3duLmJ0biA+IHVsID4gbGkgPiAqIHsKICBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI2ZmZiAhaW1wb3J0YW50OyBib3gtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7IHRleHQtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7Cn0KLmNiaS1wYWdlLWFjdGlvbnMgLmNiaS1kcm9wZG93biA+IC5vcGVuLCAuY2JpLWRyb3Bkb3duLmJ0biA+IC5vcGVuLCAuY2JpLWRyb3Bkb3duW2NsYXNzKj0iY2JpLWJ1dHRvbiJdID4gLm9wZW4geyBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyBib3JkZXItbGVmdDogMXB4IHNvbGlkIHJnYmEoMjU1LDI1NSwyNTUsLjU1KSAhaW1wb3J0YW50OyB9Ci5jYmktcGFnZS1hY3Rpb25zIC5jYmktZHJvcGRvd25bb3Blbl0gPiB1bC5kcm9wZG93biwgLmNiaS1kcm9wZG93bi5idG5bb3Blbl0gPiB1bC5kcm9wZG93biwgLmNiaS1kcm9wZG93bltjbGFzcyo9ImNiaS1idXR0b24iXVtvcGVuXSA+IHVsLmRyb3Bkb3duIHsgYmFja2dyb3VuZDogI2ZmZiAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiAxNHB4ICFpbXBvcnRhbnQ7IH0KLmNiaS1wYWdlLWFjdGlvbnMgLmNiaS1kcm9wZG93bltvcGVuXSA+IHVsLmRyb3Bkb3duID4gbGksIC5jYmktZHJvcGRvd24uYnRuW29wZW5dID4gdWwuZHJvcGRvd24gPiBsaSwgLmNiaS1kcm9wZG93bltjbGFzcyo9ImNiaS1idXR0b24iXVtvcGVuXSA+IHVsLmRyb3Bkb3duID4gbGkgewogIGNvbG9yOiAjMEEyRjVBICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjMEEyRjVBICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6ICNmZmYgIWltcG9ydGFudDsKfQouY2JpLXBhZ2UtYWN0aW9ucyAuY2JpLWRyb3Bkb3duW29wZW5dID4gdWwuZHJvcGRvd24gPiBsaTpob3ZlciwgLmNiaS1kcm9wZG93bi5idG5bb3Blbl0gPiB1bC5kcm9wZG93biA+IGxpOmhvdmVyIHsgYmFja2dyb3VuZDogI0UxRUZGRCAhaW1wb3J0YW50OyB9Ci5jYmktc2VjdGlvbi1jcmVhdGUgeyBkaXNwbGF5OiBmbGV4OyBmbGV4LXdyYXA6IHdyYXA7IGFsaWduLWl0ZW1zOiBjZW50ZXI7IGdhcDogMTBweDsgbWFyZ2luLXRvcDogMTJweDsgfQoKLyogPT09PT0g5aSN6YCJ5qGGIC8g5Y2V6YCJ5qGG77yaM0Qg546755KD77yM6YCJ5Lit5Lqu6JOd77yI5Y6L6L+H5Li76aKY6Ieq5bim55qE6I2n5YWJ57u/77yJID09PT09ICovCmlucHV0W3R5cGU9Y2hlY2tib3hdLCBpbnB1dFt0eXBlPXJhZGlvXSB7CiAgLXdlYmtpdC1hcHBlYXJhbmNlOiBub25lICFpbXBvcnRhbnQ7IGFwcGVhcmFuY2U6IG5vbmUgIWltcG9ydGFudDsgYm94LXNpemluZzogYm9yZGVyLWJveDsKICB3aWR0aDogMjFweCAhaW1wb3J0YW50OyBoZWlnaHQ6IDIxcHggIWltcG9ydGFudDsgbWluLXdpZHRoOiAyMXB4OyBtYXJnaW46IDAgIWltcG9ydGFudDsgcGFkZGluZzogMCAhaW1wb3J0YW50OyBmbGV4OiAwIDAgYXV0bzsgY3Vyc29yOiBwb2ludGVyOyB2ZXJ0aWNhbC1hbGlnbjogbWlkZGxlOyBwb3NpdGlvbjogcmVsYXRpdmU7CiAgYmFja2dyb3VuZDogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0ZGRkZGRiwgI0RDRUFGOCkgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgdmFyKC0tY3RsLWVkZ2UpICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogaW5zZXQgMCAycHggM3B4IHJnYmEoMjUsOTUsMTkwLC4yNSksIDAgMXB4IDAgcmdiYSgyNTUsMjU1LDI1NSwuNykgIWltcG9ydGFudDsgYWNjZW50LWNvbG9yOiB2YXIoLS1hY2MxKSAhaW1wb3J0YW50Owp9CmlucHV0W3R5cGU9Y2hlY2tib3hdIHsgYm9yZGVyLXJhZGl1czogN3B4ICFpbXBvcnRhbnQ7IH0KaW5wdXRbdHlwZT1yYWRpb10geyBib3JkZXItcmFkaXVzOiA1MCUgIWltcG9ydGFudDsgfQppbnB1dFt0eXBlPWNoZWNrYm94XTo6YmVmb3JlLCBpbnB1dFt0eXBlPWNoZWNrYm94XTo6YWZ0ZXIsIGlucHV0W3R5cGU9cmFkaW9dOjpiZWZvcmUsIGlucHV0W3R5cGU9cmFkaW9dOjphZnRlciB7IGNvbnRlbnQ6IG5vbmUgIWltcG9ydGFudDsgZGlzcGxheTogbm9uZSAhaW1wb3J0YW50OyB9Cmh0bWwgaW5wdXRbdHlwZT1jaGVja2JveF06Y2hlY2tlZCB7CiAgYmFja2dyb3VuZDogdXJsKCJkYXRhOmltYWdlL3N2Zyt4bWwsJTNDc3ZnIHhtbG5zPSdodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2Zycgdmlld0JveD0nMCAwIDIwIDIwJyUzRSUzQ3BhdGggZD0nTTUgMTAuNWwzLjIgMy4yTDE1IDYuOCcgZmlsbD0nbm9uZScgc3Ryb2tlPSd3aGl0ZScgc3Ryb2tlLXdpZHRoPScyLjYnIHN0cm9rZS1saW5lY2FwPSdyb3VuZCcgc3Ryb2tlLWxpbmVqb2luPSdyb3VuZCcvJTNFJTNDL3N2ZyUzRSIpIGNlbnRlciAvIDEwMCUgMTAwJSBuby1yZXBlYXQsIHZhcigtLWFjdC1iZykgIWltcG9ydGFudDsKICBib3JkZXItY29sb3I6ICNmZmYgIWltcG9ydGFudDsgYm94LXNoYWRvdzogMCAwIDhweCByZ2JhKDQ3LDE1NywyMzIsLjYpLCBpbnNldCAwIC0zcHggNXB4IHJnYmEoMCwzMCwxMTAsLjM1KSAhaW1wb3J0YW50Owp9Cmh0bWwgaW5wdXRbdHlwZT1yYWRpb106Y2hlY2tlZCB7CiAgYmFja2dyb3VuZDogcmFkaWFsLWdyYWRpZW50KGNpcmNsZSwgI2ZmZiAwIDMwJSwgcmdiYSgyNTUsMjU1LDI1NSwwKSAzNCUpLCB2YXIoLS1hY3QtYmcpICFpbXBvcnRhbnQ7CiAgYm9yZGVyLWNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IDAgMCA4cHggcmdiYSg0NywxNTcsMjMyLC42KSwgaW5zZXQgMCAtM3B4IDVweCByZ2JhKDAsMzAsMTEwLC4zNSkgIWltcG9ydGFudDsKfQoKLyogPT09PT0g6L6T5YWl5qGGIC8g5LiL5ouJIC8g5paH5pys5qGG77ya55m95bqV5rex5a2X77yM5YaF5Ye556uL5L2TID09PT09ICovCmlucHV0Om5vdChbdHlwZT1jaGVja2JveF0pOm5vdChbdHlwZT1yYWRpb10pOm5vdChbdHlwZT1idXR0b25dKTpub3QoW3R5cGU9c3VibWl0XSk6bm90KFt0eXBlPXJlc2V0XSk6bm90KFt0eXBlPWhpZGRlbl0pOm5vdChbdHlwZT1yYW5nZV0pOm5vdCguY2JpLWJ1dHRvbiksCnNlbGVjdCwgdGV4dGFyZWEgewogIGNvbG9yOiB2YXIoLS1jdGwtaW5rKSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogdmFyKC0tY3RsLWluaykgIWltcG9ydGFudDsgY2FyZXQtY29sb3I6IHZhcigtLWN0bC1pbmspICFpbXBvcnRhbnQ7CiAgYmFja2dyb3VuZDogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0YzRjhGRSAwJSwgI0ZGRkZGRiA0MCUpICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHZhcigtLWN0bC1lZGdlKSAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiAxMnB4ICFpbXBvcnRhbnQ7IGZvbnQtd2VpZ2h0OiA2MDA7IGJveC1zaXppbmc6IGJvcmRlci1ib3g7CiAgYm94LXNoYWRvdzogaW5zZXQgMCAycHggNHB4IHJnYmEoMjUsOTUsMTkwLC4xOCksIDAgMXB4IDAgcmdiYSgyNTUsMjU1LDI1NSwuNykgIWltcG9ydGFudDsgdGV4dC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsgb3BhY2l0eTogMSAhaW1wb3J0YW50Owp9CmlucHV0OmZvY3VzLCBzZWxlY3Q6Zm9jdXMsIHRleHRhcmVhOmZvY3VzIHsgYm9yZGVyLWNvbG9yOiB2YXIoLS1hY2MyKSAhaW1wb3J0YW50OyBvdXRsaW5lOiBub25lICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IGluc2V0IDAgMnB4IDRweCByZ2JhKDI1LDk1LDE5MCwuMTgpLCAwIDAgMCAzcHggcmdiYSg0NywxNTcsMjMyLC4zMikgIWltcG9ydGFudDsgfQppbnB1dDo6cGxhY2Vob2xkZXIsIHRleHRhcmVhOjpwbGFjZWhvbGRlciB7IGNvbG9yOiAjNUE3QTk4ICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjNUE3QTk4ICFpbXBvcnRhbnQ7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsgfQouY2JpLXZhbHVlLWZpZWxkIHRleHRhcmVhIHsgbWluLWhlaWdodDogOTBweDsgb3ZlcmZsb3c6IGhpZGRlbiAhaW1wb3J0YW50OyByZXNpemU6IHZlcnRpY2FsOyBsaW5lLWhlaWdodDogMS41NTsgfQoKLyog5LiL5ouJ6YCJ5oup5qGG77yI5pmu6YCa77yJICovCi5jYmktZHJvcGRvd246bm90KC5idG4pOm5vdChbY2xhc3MqPSJjYmktYnV0dG9uIl0pIHsKICBjb2xvcjogdmFyKC0tY3RsLWluaykgIWltcG9ydGFudDsgYmFja2dyb3VuZDogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0YzRjhGRSAwJSwgI0ZGRkZGRiA0MCUpICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHZhcigtLWN0bC1lZGdlKSAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiAxMnB4ICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogaW5zZXQgMCAycHggNHB4IHJnYmEoMjUsOTUsMTkwLC4xOCksIDAgMXB4IDAgcmdiYSgyNTUsMjU1LDI1NSwuNykgIWltcG9ydGFudDsgZm9udC13ZWlnaHQ6IDcwMDsKfQouY2JpLWRyb3Bkb3duOm5vdCguYnRuKTpub3QoW2NsYXNzKj0iY2JpLWJ1dHRvbiJdKTpmb2N1cy13aXRoaW4sIC5jYmktZHJvcGRvd25bb3Blbl06bm90KC5idG4pIHsgYm9yZGVyLWNvbG9yOiB2YXIoLS1hY2MyKSAhaW1wb3J0YW50OyBib3gtc2hhZG93OiAwIDAgMCAzcHggcmdiYSg0NywxNTcsMjMyLC4zMikgIWltcG9ydGFudDsgb3V0bGluZTogbm9uZSAhaW1wb3J0YW50OyB9Ci5jYmktZHJvcGRvd246bm90KC5idG4pOm5vdChbY2xhc3MqPSJjYmktYnV0dG9uIl0pID4gdWwgPiBsaSB7IGJhY2tncm91bmQ6IHRyYW5zcGFyZW50ICFpbXBvcnRhbnQ7IGNvbG9yOiB2YXIoLS1jdGwtaW5rKSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogdmFyKC0tY3RsLWluaykgIWltcG9ydGFudDsgfQouY2JpLWRyb3Bkb3duW29wZW5dIHsgcG9zaXRpb246IHJlbGF0aXZlICFpbXBvcnRhbnQ7IHotaW5kZXg6IDEwMDAwMSAhaW1wb3J0YW50OyB9Ci5jYmktZHJvcGRvd25bb3Blbl0gPiB1bC5kcm9wZG93biB7IHotaW5kZXg6IDEwMDAwMiAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiAjZmZmICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHZhcigtLWN0bC1lZGdlKSAhaW1wb3J0YW50OyBib3gtc2hhZG93OiAwIDEwcHggMjhweCByZ2JhKDAsMCwwLC4yOCkgIWltcG9ydGFudDsgfQouY2JpLWRyb3Bkb3duW29wZW5dID4gdWwuZHJvcGRvd24gPiBsaSB7IGNvbG9yOiB2YXIoLS1jdGwtaW5rKSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogdmFyKC0tY3RsLWluaykgIWltcG9ydGFudDsgYmFja2dyb3VuZDogI2ZmZiAhaW1wb3J0YW50OyB9Ci5jYmktZHJvcGRvd25bb3Blbl0gPiB1bC5kcm9wZG93biA+IGxpOmhvdmVyIHsgYmFja2dyb3VuZDogI0UxRUZGRCAhaW1wb3J0YW50OyB9Ci5jYmktZHJvcGRvd25bb3Blbl0gPiB1bC5kcm9wZG93biA+IGxpW3NlbGVjdGVkXSB7IGJhY2tncm91bmQ6ICNDRkU0RkIgIWltcG9ydGFudDsgZm9udC13ZWlnaHQ6IDYwMDsgfQouY2JpLXNlY3Rpb246aGFzKC5jYmktZHJvcGRvd25bb3Blbl0pLCAuY2JpLXZhbHVlOmhhcyguY2JpLWRyb3Bkb3duW29wZW5dKSB7IHBvc2l0aW9uOiByZWxhdGl2ZSAhaW1wb3J0YW50OyB6LWluZGV4OiAxMDAwMDAgIWltcG9ydGFudDsgb3ZlcmZsb3c6IHZpc2libGUgIWltcG9ydGFudDsgfQoKLyogPT09PT0g5Yqo5oCB5YiX6KGo77yIRE5TIOacjeWKoeWZqCAvIOiuoumYheWcsOWdgO+8ie+8mjNEIOeZveiJsuiDtuWbiu+8jOerlue6v+WcqOaWh+Wtl+S5i+WQju+8jOKclSDlnKjmnIDlj7MgPT09PT0gKi8KLmNiaS1keW5saXN0IHsgd2lkdGg6IDEwMCUgIWltcG9ydGFudDsgbWF4LXdpZHRoOiAxMDAlICFpbXBvcnRhbnQ7IGRpc3BsYXk6IGZsZXggIWltcG9ydGFudDsgZmxleC1kaXJlY3Rpb246IGNvbHVtbiAhaW1wb3J0YW50OyBhbGlnbi1pdGVtczogZmxleC1zdGFydCAhaW1wb3J0YW50OyBnYXA6IDhweCAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBib3JkZXI6IDAgIWltcG9ydGFudDsgcGFkZGluZzogMCAhaW1wb3J0YW50OyB9Ci5jYmktZHlubGlzdCA+IC5pdGVtIHsKICBwb3NpdGlvbjogcmVsYXRpdmU7IGJveC1zaXppbmc6IGJvcmRlci1ib3g7IGRpc3BsYXk6IGlubGluZS1mbGV4ICFpbXBvcnRhbnQ7IGFsaWduLWl0ZW1zOiBjZW50ZXI7IHdpZHRoOiBmaXQtY29udGVudCAhaW1wb3J0YW50OyBtYXgtd2lkdGg6IDEwMCUgIWltcG9ydGFudDsKICBtaW4taGVpZ2h0OiAzOHB4OyBtYXJnaW46IDAgIWltcG9ydGFudDsgcGFkZGluZzogN3B4IDUwcHggN3B4IDE2cHggIWltcG9ydGFudDsgb3ZlcmZsb3c6IGhpZGRlbiAhaW1wb3J0YW50OwogIGNvbG9yOiB2YXIoLS1jdGwtaW5rKSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCAjRkZGRkZGIDAlLCAjRTRGMEZDIDEwMCUpICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkICNmZmYgIWltcG9ydGFudDsgYm9yZGVyLXJhZGl1czogOTk5cHggIWltcG9ydGFudDsKICBib3gtc2hhZG93OiBpbnNldCAwIDJweCAycHggI2ZmZiwgaW5zZXQgMCAtM3B4IDZweCByZ2JhKDI1LDk1LDE5MCwuMjApLCAwIDVweCAxMHB4IC00cHggcmdiYSg4LDQwLDkwLC40MCkgIWltcG9ydGFudDsgZm9udC13ZWlnaHQ6IDcwMDsKfQouY2JpLWR5bmxpc3QgPiAuaXRlbSA+IHNwYW4sIC5jYmktZHlubGlzdCA+IC5pdGVtID4gZGl2IHsKICBmbGV4OiAwIDEgYXV0bzsgbWluLXdpZHRoOiAwOyBtYXgtd2lkdGg6IDEwMCU7IG92ZXJmbG93OiBoaWRkZW47IHRleHQtb3ZlcmZsb3c6IGVsbGlwc2lzOyB3aGl0ZS1zcGFjZTogbm93cmFwOwogIGNvbG9yOiB2YXIoLS1jdGwtaW5rKSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogdmFyKC0tY3RsLWluaykgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdHJhbnNwYXJlbnQgIWltcG9ydGFudDsgZm9udC13ZWlnaHQ6IDcwMDsKfQouY2JpLWR5bmxpc3QgPiAuaXRlbTo6YWZ0ZXIgewogIGNvbnRlbnQ6ICLinJUiOyBwb3NpdGlvbjogYWJzb2x1dGUgIWltcG9ydGFudDsgdG9wOiAwICFpbXBvcnRhbnQ7IHJpZ2h0OiAwICFpbXBvcnRhbnQ7IGJvdHRvbTogMCAhaW1wb3J0YW50OyBsZWZ0OiBhdXRvICFpbXBvcnRhbnQ7CiAgd2lkdGg6IDQwcHggIWltcG9ydGFudDsgaGVpZ2h0OiBhdXRvICFpbXBvcnRhbnQ7IG1hcmdpbjogMCAhaW1wb3J0YW50OyBwYWRkaW5nOiAwICFpbXBvcnRhbnQ7CiAgZGlzcGxheTogZmxleCAhaW1wb3J0YW50OyBhbGlnbi1pdGVtczogY2VudGVyOyBqdXN0aWZ5LWNvbnRlbnQ6IGNlbnRlcjsgYm94LXNpemluZzogYm9yZGVyLWJveDsKICBmb250LXNpemU6IDE0cHg7IGZvbnQtd2VpZ2h0OiA3MDA7IGxpbmUtaGVpZ2h0OiAxOyBjb2xvcjogIzRFNkY5MCAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogIzRFNkY5MCAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IHRyYW5zcGFyZW50ICFpbXBvcnRhbnQ7IGJvcmRlcjogMCAhaW1wb3J0YW50OyBib3JkZXItbGVmdDogMXB4IHNvbGlkICNCQ0QzRUEgIWltcG9ydGFudDsgYm9yZGVyLXJhZGl1czogMCA5OTlweCA5OTlweCAwICFpbXBvcnRhbnQ7IGN1cnNvcjogcG9pbnRlcjsKfQouY2JpLWR5bmxpc3QgPiAuaXRlbTpob3Zlcjo6YWZ0ZXIgeyBiYWNrZ3JvdW5kOiAjRkZFMEUwICFpbXBvcnRhbnQ7IGNvbG9yOiAjRDkyRDNBICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjRDkyRDNBICFpbXBvcnRhbnQ7IGJvcmRlci1sZWZ0LWNvbG9yOiAjRjJCMkIyICFpbXBvcnRhbnQ7IH0KLmNiaS1keW5saXN0ID4gLmFkZC1pdGVtIHsgZGlzcGxheTogZmxleCAhaW1wb3J0YW50OyBhbGlnbi1pdGVtczogc3RyZXRjaDsgZ2FwOiAwOyB3aWR0aDogYXV0byAhaW1wb3J0YW50OyBtaW4td2lkdGg6IDIyMHB4OyBtYXgtd2lkdGg6IDEwMCUgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdHJhbnNwYXJlbnQgIWltcG9ydGFudDsgYm9yZGVyOiAwICFpbXBvcnRhbnQ7IH0KLmNiaS1keW5saXN0ID4gLmFkZC1pdGVtID4gaW5wdXQsIC5jYmktZHlubGlzdCA+IC5hZGQtaXRlbSA+IC5jYmktZHJvcGRvd24geyBmbGV4OiAxIDEgYXV0bzsgbWluLXdpZHRoOiAwOyBib3JkZXItcmFkaXVzOiA5OTlweCAwIDAgOTk5cHggIWltcG9ydGFudDsgfQouY2JpLWR5bmxpc3QgPiAuYWRkLWl0ZW0gPiAuY2JpLWJ1dHRvbiB7IGJvcmRlci1yYWRpdXM6IDAgOTk5cHggOTk5cHggMCAhaW1wb3J0YW50OyBtaW4td2lkdGg6IDQ0cHg7IH0KCi8qID09PT09IOW8ueeql++8iOiKgueCuee8lui+keetie+8ie+8mua1heiJsueOu+eSg++8jOWGheWuuea3seWtlyA9PT09PSAqLwoubW9kYWwgewogIC0tbWFqb3ItaW5rOiAjMEEyRjVBOyAtLW1ham9yLXN1YjogIzJGNUM4RTsgLS1saW5rLWluazogIzBBNUFBNjsgLS1yb3ctbGluZTogcmdiYSgxMCw0Nyw5MCwuMTQpOwogIG1heC13aWR0aDogMTEwMHB4ICFpbXBvcnRhbnQ7IGNvbG9yOiAjMEEyRjVBICFpbXBvcnRhbnQ7CiAgYmFja2dyb3VuZDogbGluZWFyLWdyYWRpZW50KDEzNWRlZywgI0YxRjhGRiAwJSwgI0NGRTRGOCAxMDAlKSAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCAjZmZmICFpbXBvcnRhbnQ7CiAgYm9yZGVyLXJhZGl1czogMjBweCAhaW1wb3J0YW50OyBib3gtc2hhZG93OiAwIDIwcHggNTBweCByZ2JhKDAsNDAsOTAsLjM4KSwgaW5zZXQgMCAycHggMnB4ICNmZmYgIWltcG9ydGFudDsKfQoubW9kYWwgPiBoNCB7IGNvbG9yOiAjRjJGRkZDICFpbXBvcnRhbnQ7IGZvbnQtd2VpZ2h0OiA3MDA7IGJhY2tncm91bmQ6IGxpbmVhci1ncmFkaWVudCgxMzVkZWcsICMwRjY1NjAsICMwOTNGNDcpOyBib3JkZXItcmFkaXVzOiAxMnB4OyBwYWRkaW5nOiA4cHggMTRweDsgdGV4dC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsgfQoubW9kYWwgLmNiaS1zZWN0aW9uLCAubW9kYWwgLmNiaS1zZWN0aW9uIC5jYmktc2VjdGlvbiB7IGNvbG9yOiAjMEEyRjVBICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6IHRyYW5zcGFyZW50ICFpbXBvcnRhbnQ7IGJvcmRlcjogMCAhaW1wb3J0YW50OyBib3gtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7IHBhZGRpbmc6IDAgIWltcG9ydGFudDsgbWFyZ2luOiAwICFpbXBvcnRhbnQ7IH0KLm1vZGFsIC5jYmktc2VjdGlvbi1kZXNjciwgLm1vZGFsIC5jYmktdGFiLWRlc2NyLCAubW9kYWwgLmNiaS12YWx1ZS1kZXNjcmlwdGlvbiB7IGNvbG9yOiAjMkY1QzhFICFpbXBvcnRhbnQ7IH0KCi8qID09PT09IOaXpeW/lyAvIOS7o+eggei+k+WHuu+8mua1heW6lea3seWtlyA9PT09PSAqLwpwcmUsIGNvZGUsIGtiZCwgc2FtcCwgLmxvZ3JlYWQsIC5sb2dyZWFkLW91dHB1dCwgcHJlLmxvZyB7IGNvbG9yOiAjMTIzMjRBICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjMTIzMjRBICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6ICNGNkZBRkQgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgI0M4RDlFOCAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiA4cHg7IHRleHQtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsgfQpwcmUsIC5sb2dyZWFkLCAubG9ncmVhZC1vdXRwdXQsIHByZS5sb2cgeyBkaXNwbGF5OiBibG9jazsgcGFkZGluZzogMTBweCAxMnB4ICFpbXBvcnRhbnQ7IG1heC1oZWlnaHQ6IDYwdmg7IG92ZXJmbG93OiBhdXRvICFpbXBvcnRhbnQ7IHdoaXRlLXNwYWNlOiBwcmUtd3JhcDsgb3ZlcmZsb3ctd3JhcDogYW55d2hlcmU7IGxpbmUtaGVpZ2h0OiAxLjU1OyB9CgovKiA9PT09PSDoioLngrnpgInmi6nlmajvvIjorqLpmIXnu4TljaHniYcgKyDlj4zmoI/oioLngrnvvInvvJozRCDnjrvnkoPog7blm4rljaHniYcgPT09PT0gKi8KLmhwLXVzIHsgY29sb3I6IHZhcigtLW1ham9yLWluaykgIWltcG9ydGFudDsgfQouaHAtdXMgc3VtbWFyeSwgLmhwLXVzIC5ocC11cy1oZWxwLCAuaHAtdXMgLmhwLXVzLXBhbmUgaDQsIC5ocC11cyAuaHAtdXMtZm9vdCB7IGNvbG9yOiB2YXIoLS1tYWpvci1pbmspICFpbXBvcnRhbnQ7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsgdGV4dC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsgfQouaHAtdXMgLmhwLXVzLWhlbHAsIC5ocC11cyAuaHAtdXMtZm9vdCB7IGNvbG9yOiB2YXIoLS1tYWpvci1zdWIpICFpbXBvcnRhbnQ7IH0KLmhwLXVzIC5ocC11cy1ncm91cCwgLmhwLXVzIC5ocC11cy1ub2RlIHsKICBjb2xvcjogdmFyKC0tc21hbGwtaW5rKSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB2YXIoLS1zbWFsbC1iZykgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgdmFyKC0tc21hbGwtZWRnZSkgIWltcG9ydGFudDsKICBib3gtc2hhZG93OiB2YXIoLS1zbWFsbC1zaGFkb3cpICFpbXBvcnRhbnQ7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsKfQouaHAtdXMgLmhwLXVzLW5vZGUgeyBib3JkZXItcmFkaXVzOiAxNnB4ICFpbXBvcnRhbnQ7IHBhZGRpbmc6IDdweCAxMnB4ICFpbXBvcnRhbnQ7IH0KLmhwLXVzIC5ocC11cy1ncm91cCB7IGJvcmRlci1yYWRpdXM6IDE4cHggIWltcG9ydGFudDsgcGFkZGluZzogMTJweCAxNHB4ICFpbXBvcnRhbnQ7IH0KLmhwLXVzIC5ocC11cy1ncm91cDpob3ZlciwgLmhwLXVzIC5ocC11cy1ub2RlOmhvdmVyIHsgZmlsdGVyOiBicmlnaHRuZXNzKDEuMDcpOyB0cmFuc2Zvcm06IHRyYW5zbGF0ZVkoLTFweCk7IH0KLmhwLXVzIC5ocC11cy1ncm91cC5vbiB7IGJvcmRlcjogMXB4IHNvbGlkICNmZmYgIWltcG9ydGFudDsgYm94LXNoYWRvdzogMCAwIDAgMnB4IHZhcigtLWFjYzIpLCAwIDAgMTRweCByZ2JhKDQ3LDE1NywyMzIsLjU1KSwgdmFyKC0tc21hbGwtc2hhZG93KSAhaW1wb3J0YW50OyB9Ci5ocC11cyAuaHAtdXMtbm9kZS5zZWwgeyBib3gtc2hhZG93OiBpbnNldCA1cHggMCAwIHZhcigtLWFjYzIpLCB2YXIoLS1zbWFsbC1zaGFkb3cpICFpbXBvcnRhbnQ7IH0KLmhwLXVzIC5ocC11cy1ncm91cC1uYW1lLCAuaHAtdXMgLmhwLXVzLWxhYmVsLCAuaHAtdXMgLmhwLXVzLXBvcyB7IGNvbG9yOiB2YXIoLS1zbWFsbC1pbmspICFpbXBvcnRhbnQ7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsgdGV4dC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsgfQouaHAtdXMgLmhwLXVzLWdyb3VwLXN1YiwgLmhwLXVzIC5ocC11cy10YWcsIC5ocC11cyAuaHAtdXMtZW1wdHksIC5ocC11cyAuaHAtdXMtbW9yZSB7IGNvbG9yOiB2YXIoLS1zbWFsbC1zdWIpICFpbXBvcnRhbnQ7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdHJhbnNwYXJlbnQgIWltcG9ydGFudDsgfQouaHAtdXMgLmhwLXVzLWVtcHR5LCAuaHAtdXMgLmhwLXVzLW1vcmUgeyBjb2xvcjogdmFyKC0tbWFqb3Itc3ViKSAhaW1wb3J0YW50OyB9Ci5ocC11cyAuaHAtdXMtdGFrZSwgLmhwLXVzIC5ocC11cy10YWtlIHNwYW4geyBjb2xvcjogdmFyKC0tc21hbGwtc3ViKSAhaW1wb3J0YW50OyB9Ci5ocC11cy1hY3QgeyBkaXNwbGF5OiBpbmxpbmUtZ3JpZDsgcGxhY2UtaXRlbXM6IGNlbnRlcjsgbWluLXdpZHRoOiAyOHB4OyBoZWlnaHQ6IDI4cHg7IGJvcmRlci1yYWRpdXM6IDk5OXB4OyBsaW5lLWhlaWdodDogMTsgY29sb3I6IHZhcigtLXNtYWxsLWluaykgIWltcG9ydGFudDsgb3BhY2l0eTogMSAhaW1wb3J0YW50OyB9Ci5ocC11cyAuaHAtdXMtbm9kZSA+IC5ocC11cy1hY3Q6bGFzdC1jaGlsZCB7IGNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6IHZhcigtLWFjdC1iZykgIWltcG9ydGFudDsgYm94LXNoYWRvdzogaW5zZXQgMCAycHggMnB4IHJnYmEoMjU1LDI1NSwyNTUsLjYpLCBpbnNldCAwIC0zcHggNXB4IHJnYmEoMCwzMCwxMTAsLjM1KSwgMCAzcHggN3B4IC0ycHggcmdiYSgwLDMwLDExMCwuNSk7IH0KLmhwLXVzIC5ocC11cy1ub2RlLnNlbCA+IC5ocC11cy1hY3Q6bGFzdC1jaGlsZCB7IGJhY2tncm91bmQ6IHZhcigtLWdsb3NzKSwgbGluZWFyLWdyYWRpZW50KDEzNWRlZywgI0U1NDg0RCwgI0YyNzA2QSkgIWltcG9ydGFudDsgYm94LXNoYWRvdzogaW5zZXQgMCAycHggMnB4IHJnYmEoMjU1LDI1NSwyNTUsLjU1KSwgaW5zZXQgMCAtM3B4IDVweCByZ2JhKDEyMCwwLDEwLC4zMCksIDAgM3B4IDdweCAtMnB4IHJnYmEoMTUwLDIwLDMwLC41KTsgfQouaHAtdXMgLmhwLXVzLWFjdDpob3ZlciB7IGZpbHRlcjogYnJpZ2h0bmVzcygxLjEpOyB9Ci8qIOWNj+iurumrmOS6riBbdmxlc3NdIOS4juOAjOS8mOmAieWfn+WQjeOAjeWwj+W+veaghyAqLwouaHAtdXMtcHJvdG8sIC5ocC11cy1iYWRnZSB7IGRpc3BsYXk6IGlubGluZS1ibG9jazsgbWFyZ2luLXJpZ2h0OiA2cHg7IHBhZGRpbmc6IDAgOHB4OyBib3JkZXItcmFkaXVzOiA5OTlweDsgZm9udC13ZWlnaHQ6IDYwMDsgZm9udC1zaXplOiAuOTJlbTsgbGluZS1oZWlnaHQ6IDEuNTU7IGNvbG9yOiAjMDUyRTQ1ICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjMDUyRTQ1ICFpbXBvcnRhbnQ7IHRleHQtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7IH0KLmhwLXVzLXByb3RvIHsgYmFja2dyb3VuZDogdmFyKC0tZ2xvc3MpLCBsaW5lYXItZ3JhZGllbnQoMTM1ZGVnLCAjN0FEQkY3LCAjMzVCOUU4KTsgYm94LXNoYWRvdzogaW5zZXQgMCAxcHggMXB4IHJnYmEoMjU1LDI1NSwyNTUsLjcpLCAwIDFweCAzcHggcmdiYSgwLDQwLDgwLC4zKTsgfQouaHAtdXMtYmFkZ2UgeyBiYWNrZ3JvdW5kOiB2YXIoLS1nbG9zcyksIGxpbmVhci1ncmFkaWVudCgxMzVkZWcsICNCOUYwRjgsICM2RkQ2RUMpOyBib3gtc2hhZG93OiBpbnNldCAwIDFweCAxcHggcmdiYSgyNTUsMjU1LDI1NSwuOCksIDAgMXB4IDNweCByZ2JhKDAsNDAsODAsLjMpOyB9Ci5ocC11cyAuaHAtdXMtc3RhdHMgeyBjb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiByZ2JhKDI1NSwyNTUsMjU1LC4xMikgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgdmFyKC0tbmVzdC1lZGdlKSAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiAxNHB4ICFpbXBvcnRhbnQ7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsgfQo6cm9vdFtkYXRhLWhwLW1vZGU9ImJsdWUiXSAuaHAtdXMgLmhwLXVzLXN0YXRzIHsgYmFja2dyb3VuZDogcmdiYSgyNTUsMjU1LDI1NSwuNjIpICFpbXBvcnRhbnQ7IH0KLmhwLXVzIGlucHV0LCAuaHAtdXMgc2VsZWN0LCAuaHAtdXMgLmhwLXVzLXRvb2xiYXIgaW5wdXQsIC5ocC11cyAuaHAtdXMtdG9vbGJhciBzZWxlY3QgeyBjb2xvcjogdmFyKC0tY3RsLWluaykgIWltcG9ydGFudDsgfQouaHAtdXMgLmhwLXVzLXNlYXJjaCwgLmhwLXVzIC5ocC11cy1maWx0ZXIgeyBib3JkZXItcmFkaXVzOiA5OTlweCAhaW1wb3J0YW50OyB9Ci5ocC11cyAuaHAtdXMtYnRuIHsgbWFyZ2luOiAwICFpbXBvcnRhbnQ7IH0KLmhwLXVzIC5ocC11cy1lcnIgeyBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiAjQzAzOTJCICFpbXBvcnRhbnQ7IH0KCi8qID09PT09IOiuoumYheabtOaWsOaYn+acnyAvIOaJuemHj+aTjeS9nOadoSA9PT09PSAqLwouaHAtd2Vlay1waWNrZXIgeyBkaXNwbGF5OiBmbGV4ICFpbXBvcnRhbnQ7IGZsZXgtd3JhcDogd3JhcCAhaW1wb3J0YW50OyBnYXA6IDhweCAhaW1wb3J0YW50OyBhbGlnbi1pdGVtczogY2VudGVyICFpbXBvcnRhbnQ7IG1hcmdpbjogNHB4IDAgOHB4ICFpbXBvcnRhbnQ7IH0KLmhwLXdlZWstY2hpcCwgLmhwLXdlZWstY2hpcC5hbGwgewogIG1hcmdpbjogMCAhaW1wb3J0YW50OyBtaW4td2lkdGg6IDYycHg7IHBhZGRpbmc6IDdweCAxNXB4ICFpbXBvcnRhbnQ7IGN1cnNvcjogcG9pbnRlcjsgZm9udC13ZWlnaHQ6IDYwMCAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiA5OTlweCAhaW1wb3J0YW50OwogIGNvbG9yOiB2YXIoLS1jdGwtaW5rKSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogdmFyKC0tY3RsLWluaykgIWltcG9ydGFudDsgYmFja2dyb3VuZDogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0ZGRkZGRiAwJSwgI0UwRURGQSAxMDAlKSAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCAjZmZmICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogaW5zZXQgMCAycHggMnB4ICNmZmYsIGluc2V0IDAgLTNweCA2cHggcmdiYSgyNSw5NSwxOTAsLjIwKSwgMCA1cHggMTBweCAtNHB4IHJnYmEoOCw0MCw5MCwuNDApICFpbXBvcnRhbnQ7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsKfQouaHAtd2Vlay1jaGlwLmFsbCB7IG1pbi13aWR0aDogMDsgfQouaHAtd2Vlay1jaGlwOmhvdmVyIHsgZmlsdGVyOiBicmlnaHRuZXNzKC45Nyk7IH0KLmhwLXdlZWstY2hpcC5vbiB7IGNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6IHZhcigtLWFjdC1iZykgIWltcG9ydGFudDsgYm94LXNoYWRvdzogMCAwIDEycHggcmdiYSg0NywxNTcsMjMyLC42NSksIGluc2V0IDAgMnB4IDJweCByZ2JhKDI1NSwyNTUsMjU1LC42KSwgaW5zZXQgMCAtM3B4IDZweCByZ2JhKDAsMzAsMTEwLC4zNSkgIWltcG9ydGFudDsgfQouaHAtd2Vlay1jaGlwLmFsbC5vbiB7IGJhY2tncm91bmQ6IHZhcigtLWdsb3NzKSwgbGluZWFyLWdyYWRpZW50KDEzNWRlZywgIzVCNzE4OSwgIzdDOTNBOSkgIWltcG9ydGFudDsgfQouaHAtbm9kZS1iYXRjaGJhciwgLmhwLW5vZGUtYmF0Y2hiYXIgLmhwLWNvdW50IHsgY29sb3I6IHZhcigtLW1ham9yLWluaykgIWltcG9ydGFudDsgb3BhY2l0eTogMSAhaW1wb3J0YW50OyBmb250LXdlaWdodDogNjAwOyB9Ci5ocC1ub2RlLWJhdGNoYmFyIHsgZGlzcGxheTogZmxleDsgZmxleC13cmFwOiB3cmFwOyBhbGlnbi1pdGVtczogY2VudGVyOyBnYXA6IDhweDsgfQoKLyogPT09PT0g5LiA6ZSu5LqS5o2i5byA5YWz77ya5rex6ImyIDNEIOeOu+eSg+iDtuWbiu+8jOaUvuWcqOmhtemdouWvvOiIquWQjOS4gOihjOWPs+S+pyA9PT09PSAqLwojaHAtbW9kZS10b2dnbGUgewogIGZsb2F0OiByaWdodDsgZGlzcGxheTogaW5saW5lLWZsZXg7IGFsaWduLWl0ZW1zOiBjZW50ZXI7IGdhcDogMTBweDsgbWFyZ2luOiA4cHggMnB4IDhweCAxMnB4OyBwYWRkaW5nOiA2cHggMTRweDsgYm9yZGVyLXJhZGl1czogOTk5cHg7CiAgY3Vyc29yOiBwb2ludGVyOyB1c2VyLXNlbGVjdDogbm9uZTsgZm9udC13ZWlnaHQ6IDYwMDsgZm9udC1zaXplOiAxNHB4OyBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI2ZmZiAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IHZhcigtLXRnLWJnKSAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCByZ2JhKDI1NSwyNTUsMjU1LC43NSkgIWltcG9ydGFudDsKICBib3gtc2hhZG93OiAwIDZweCAxNHB4IC00cHggcmdiYSg2LDQwLDgwLC41NSksIGluc2V0IDAgMnB4IDJweCByZ2JhKDI1NSwyNTUsMjU1LC40NSksIGluc2V0IDAgLTNweCA2cHggcmdiYSgwLDIwLDQwLC40MCk7CiAgcG9zaXRpb246IHJlbGF0aXZlOyB6LWluZGV4OiAzMDsKfQojaHAtbW9kZS10b2dnbGUuaHAtZml4ZWQgeyBwb3NpdGlvbjogZml4ZWQ7IGZsb2F0OiBub25lOyB0b3A6IDY0cHg7IHJpZ2h0OiAxOHB4OyBtYXJnaW46IDA7IHotaW5kZXg6IDkwMDsgfQojaHAtbW9kZS10b2dnbGU6aG92ZXIgeyBmaWx0ZXI6IGJyaWdodG5lc3MoMS4xKTsgfQojaHAtbW9kZS10b2dnbGU6Zm9jdXMtdmlzaWJsZSB7IG91dGxpbmU6IDNweCBzb2xpZCByZ2JhKDQ3LDE1NywyMzIsLjU1KTsgfQojaHAtbW9kZS10b2dnbGUgLmxiIHsgY29sb3I6ICNmZmYgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICNmZmYgIWltcG9ydGFudDsgdGV4dC1zaGFkb3c6IDAgMXB4IDJweCByZ2JhKDAsMCwwLC4zNSk7IH0KI2hwLW1vZGUtdG9nZ2xlIC5zdyB7IHBvc2l0aW9uOiByZWxhdGl2ZTsgd2lkdGg6IDQ4cHg7IGhlaWdodDogMjZweDsgYm9yZGVyLXJhZGl1czogMTNweDsgYmFja2dyb3VuZDogcmdiYSgwLDAsMCwuMzgpOyBib3gtc2hhZG93OiBpbnNldCAwIDJweCA0cHggcmdiYSgwLDAsMCwuNTApLCAwIDFweCAwIHJnYmEoMjU1LDI1NSwyNTUsLjI1KTsgfQojaHAtbW9kZS10b2dnbGUgLmtub2IgeyBwb3NpdGlvbjogYWJzb2x1dGU7IHRvcDogM3B4OyBsZWZ0OiAzcHg7IHdpZHRoOiAyMHB4OyBoZWlnaHQ6IDIwcHg7IGJvcmRlci1yYWRpdXM6IDUwJTsgYmFja2dyb3VuZDogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0ZGRkZGRiwgI0NGRTBGMik7IGJveC1zaGFkb3c6IDAgMnB4IDVweCByZ2JhKDAsMCwwLC40NSk7IHRyYW5zaXRpb246IGxlZnQgLjJzOyB9Cjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdICNocC1tb2RlLXRvZ2dsZSAua25vYiB7IGxlZnQ6IDI1cHg7IH0KCkBtZWRpYSAobWF4LXdpZHRoOiA4NTBweCkgewogIC5jYmktc2VjdGlvbiB7IHBhZGRpbmc6IDEwcHggIWltcG9ydGFudDsgfQogIC5jYmktdmFsdWUgPiAuY2JpLXZhbHVlLXRpdGxlIHsgZmxleDogMCAwIDEwMCUgIWltcG9ydGFudDsgd2lkdGg6IDEwMCUgIWltcG9ydGFudDsgbWF4LXdpZHRoOiAxMDAlICFpbXBvcnRhbnQ7IH0KICAuY2JpLXRhYm1lbnUgPiBsaSA+IGEgeyBwYWRkaW5nOiA2cHggMTJweCAhaW1wb3J0YW50OyB9CiAgI2hwLW1vZGUtdG9nZ2xlIHsgbWFyZ2luOiA0cHggMCA4cHggOHB4OyBwYWRkaW5nOiA0cHggMTBweDsgZm9udC1zaXplOiAxMnB4OyB9Cn0KCi8qID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09CiAgIOeQhuaDs+WbvumjjuagvOWxgu+8iOimhuebluS4iumdoueahOmAmueUqOagt+W8j++8iQogICA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PSAqLwovKiAtLS0g5qCH6aKYICsg6K+05piO77ya5ouG5oiQ5Lik5q615Lmf6KaB6L+e5oiQ5LiA5byg5Y2h77yI546v5b2i5o+P6L655Y+q55S75aSW5L6n5LiJ6L6577yJIC0tLSAqLwouY2JpLW1hcCA+IGgyLCAjbWFpbmNvbnRlbnQgPiBoMiwgLm1haW4gaDIgewogIGZvbnQtc2l6ZTogMS43NWVtOyBmb250LXdlaWdodDogNzAwICFpbXBvcnRhbnQ7IGxldHRlci1zcGFjaW5nOiAuMnB4OyBwYWRkaW5nOiAxNHB4IDIycHggMnB4ICFpbXBvcnRhbnQ7CiAgYm9yZGVyLXJhZGl1czogMTZweCAxNnB4IDAgMCAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCB2YXIoLS1iaWctZWRnZSkgIWltcG9ydGFudDsgYm9yZGVyLWJvdHRvbTogMCAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDNweCAwIDAgMCB2YXIoLS1yaW5nLWdhcCksIGluc2V0IC0zcHggMCAwIDAgdmFyKC0tcmluZy1nYXApLCBpbnNldCAwIDNweCAwIDAgdmFyKC0tcmluZy1nYXApLAogICAgICAgICAgICAgIGluc2V0IDRweCAwIDAgMCB2YXIoLS1yaW5nLWxpbmUpLCBpbnNldCAtNHB4IDAgMCAwIHZhcigtLXJpbmctbGluZSksIGluc2V0IDAgNHB4IDAgMCB2YXIoLS1yaW5nLWxpbmUpICFpbXBvcnRhbnQ7Cn0KLmNiaS1tYXAtZGVzY3IgewogIGZvbnQtd2VpZ2h0OiA0MDAgIWltcG9ydGFudDsgZm9udC1zaXplOiAuOThlbTsgcGFkZGluZzogMCAyMnB4IDE0cHggIWltcG9ydGFudDsKICBib3JkZXItcmFkaXVzOiAwIDAgMTZweCAxNnB4ICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHZhcigtLWJpZy1lZGdlKSAhaW1wb3J0YW50OyBib3JkZXItdG9wOiAwICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogaW5zZXQgM3B4IDAgMCAwIHZhcigtLXJpbmctZ2FwKSwgaW5zZXQgLTNweCAwIDAgMCB2YXIoLS1yaW5nLWdhcCksIGluc2V0IDAgLTNweCAwIDAgdmFyKC0tcmluZy1nYXApLAogICAgICAgICAgICAgIGluc2V0IDRweCAwIDAgMCB2YXIoLS1yaW5nLWxpbmUpLCBpbnNldCAtNHB4IDAgMCAwIHZhcigtLXJpbmctbGluZSksIGluc2V0IDAgLTRweCAwIDAgdmFyKC0tcmluZy1saW5lKSwKICAgICAgICAgICAgICAwIDE0cHggMzBweCAtMTRweCByZ2JhKDAsNDAsMzQsLjU1KSAhaW1wb3J0YW50Owp9Cjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdIC5jYmktbWFwLWRlc2NyIHsgYm94LXNoYWRvdzogaW5zZXQgM3B4IDAgMCAwIHZhcigtLXJpbmctZ2FwKSwgaW5zZXQgLTNweCAwIDAgMCB2YXIoLS1yaW5nLWdhcCksIGluc2V0IDAgLTNweCAwIDAgdmFyKC0tcmluZy1nYXApLCBpbnNldCA0cHggMCAwIDAgdmFyKC0tcmluZy1saW5lKSwgaW5zZXQgLTRweCAwIDAgMCB2YXIoLS1yaW5nLWxpbmUpLCBpbnNldCAwIC00cHggMCAwIHZhcigtLXJpbmctbGluZSksIDAgMTRweCAzMHB4IC0xNHB4IHJnYmEoMzAsODAsMTQwLC40NSkgIWltcG9ydGFudDsgfQoKLyogLS0tIOWIhuWMuuWkp+WNoeeJh++8muWPjOWxguaPj+i+uSAtLS0gKi8KLmNiaS1zZWN0aW9uIHsgYm9yZGVyLXJhZGl1czogMTZweCAhaW1wb3J0YW50OyBwYWRkaW5nOiAxOHB4IDIycHggIWltcG9ydGFudDsgfQouY2JpLXNlY3Rpb24gPiBoMywgLmNiaS1zZWN0aW9uID4gbGVnZW5kLCAuY2JpLXNlY3Rpb24gPiBoNCwgLmNiaS1zZWN0aW9uLXRpdGxlIHsgZm9udC13ZWlnaHQ6IDcwMCAhaW1wb3J0YW50OyB9Ci5jYmktdmFsdWUgPiAuY2JpLXZhbHVlLXRpdGxlIHsgZm9udC13ZWlnaHQ6IDYwMCAhaW1wb3J0YW50OyB9Ci5jYmktdmFsdWUtZGVzY3JpcHRpb24sIC5jYmktc2VjdGlvbi1kZXNjciwgLmNiaS10YWItZGVzY3IgeyBmb250LXdlaWdodDogNDAwICFpbXBvcnRhbnQ7IH0KLmNiaS1zZWN0aW9uIC5jYmktc2VjdGlvbiB7IGJvcmRlci1yYWRpdXM6IDEycHggIWltcG9ydGFudDsgfQoKLyogLS0tIOeKtuaAgeiDtuWbiu+8muS6rumdkuaPj+i+uSArIOWkluWPkeWFie+8jOWtl+S9k+W4uOinhOS4jeaWnOS9k++8jOacq+Wwvue7v+iJsuW/g+i3syAtLS0gKi8KI3N0YXR1c19iYXIgeyBwYWRkaW5nOiAxNHB4IDIwcHggIWltcG9ydGFudDsgfQojc2VydmljZV9zdGF0dXMgewogIGRpc3BsYXk6IGJsb2NrOyB3aWR0aDogZml0LWNvbnRlbnQ7IG1heC13aWR0aDogMTAwJTsgcGFkZGluZzogOHB4IDIwcHggOXB4ICFpbXBvcnRhbnQ7IGJvcmRlci1yYWRpdXM6IDIycHg7CiAgY29sb3I6IHZhcigtLXBpbGwtaW5rKSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB2YXIoLS1waWxsLWJnKSAhaW1wb3J0YW50OyBib3JkZXI6IDJweCBzb2xpZCB2YXIoLS1waWxsLWVkZ2UpICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogdmFyKC0tcGlsbC1nbG93KSAhaW1wb3J0YW50OyBmb250LXdlaWdodDogNDAwOwp9CiNzZXJ2aWNlX3N0YXR1cyBlbSB7IGZvbnQtc3R5bGU6IG5vcm1hbCAhaW1wb3J0YW50OyB9CiNzZXJ2aWNlX3N0YXR1cyBzdHJvbmcgeyBmb250LXdlaWdodDogNTAwOyB9CiNzZXJ2aWNlX3N0YXR1cyBzcGFuW3N0eWxlKj0iY29sb3I6Z3JlZW4iXSwgI3NlcnZpY2Vfc3RhdHVzIHNwYW5bc3R5bGUqPSIxNmEzNGEiXSB7IGNvbG9yOiB2YXIoLS1waWxsLWluaykgIWltcG9ydGFudDsgfQojc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImNvbG9yOmdyZWVuIl0gc3Ryb25nOjphZnRlciB7CiAgY29udGVudDogIiI7IGRpc3BsYXk6IGlubGluZS1ibG9jazsgd2lkdGg6IDIwcHg7IGhlaWdodDogMTZweDsgbWFyZ2luLWxlZnQ6IDhweDsgdmVydGljYWwtYWxpZ246IC0ycHg7CiAgYmFja2dyb3VuZDogdXJsKCJkYXRhOmltYWdlL3N2Zyt4bWwsJTNDc3ZnIHhtbG5zPSdodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2Zycgdmlld0JveD0nMCAwIDIwIDE2JyUzRSUzQ3BhdGggZD0nTTEgOGg0bDIuNS02IDQgMTIgMi41LTZIMTknIGZpbGw9J25vbmUnIHN0cm9rZT0nJTIzMzhFMjdBJyBzdHJva2Utd2lkdGg9JzInIHN0cm9rZS1saW5lY2FwPSdyb3VuZCcgc3Ryb2tlLWxpbmVqb2luPSdyb3VuZCcvJTNFJTNDL3N2ZyUzRSIpIGNlbnRlciAvIGNvbnRhaW4gbm8tcmVwZWF0Owp9Cjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdICNzZXJ2aWNlX3N0YXR1cyBzcGFuW3N0eWxlKj0iY29sb3I6Z3JlZW4iXSBzdHJvbmc6OmFmdGVyIHsKICBiYWNrZ3JvdW5kLWltYWdlOiB1cmwoImRhdGE6aW1hZ2Uvc3ZnK3htbCwlM0NzdmcgeG1sbnM9J2h0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnJyB2aWV3Qm94PScwIDAgMjAgMTYnJTNFJTNDcGF0aCBkPSdNMSA4aDRsMi41LTYgNCAxMiAyLjUtNkgxOScgZmlsbD0nbm9uZScgc3Ryb2tlPSclMjMxNEE0NEQnIHN0cm9rZS13aWR0aD0nMicgc3Ryb2tlLWxpbmVjYXA9J3JvdW5kJyBzdHJva2UtbGluZWpvaW49J3JvdW5kJy8lM0UlM0Mvc3ZnJTNFIik7Cn0KI3NlcnZpY2Vfc3RhdHVzIHNwYW5bc3R5bGUqPSJmb250LXdlaWdodDpib2xkIl0geyBmb250LXdlaWdodDogNjAwOyBiYWNrZ3JvdW5kOiByZ2JhKDAsMCwwLC4yNik7IH0KOnJvb3RbZGF0YS1ocC1tb2RlPSJibHVlIl0gI3NlcnZpY2Vfc3RhdHVzIHNwYW5bc3R5bGUqPSJmb250LXdlaWdodDpib2xkIl0geyBiYWNrZ3JvdW5kOiByZ2JhKDI1NSwyNTUsMjU1LC45KTsgfQoKLyogLS0tIOagh+etvu+8muaVtOe7hOaUvui/m+WNiumAj+aYjuWuueWZqO+8jOmAieS4rSA9IOmdm+iTnSAvIOS6ruiTneeOu+eSgyArIOWFieaZlSAtLS0gKi8KdWwudGFicywgLmNiaS10YWJtZW51IHsKICBkaXNwbGF5OiBmbGV4ICFpbXBvcnRhbnQ7IGZsZXgtd3JhcDogd3JhcDsgZ2FwOiA0cHggIWltcG9ydGFudDsgd2lkdGg6IGZpdC1jb250ZW50OyBtYXgtd2lkdGg6IDEwMCU7CiAgcGFkZGluZzogNHB4ICFpbXBvcnRhbnQ7IG1hcmdpbjogNnB4IDAgMTRweCAhaW1wb3J0YW50OyBsaXN0LXN0eWxlOiBub25lOwogIGJhY2tncm91bmQ6IHZhcigtLWdycC1iZykgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgdmFyKC0tZ3JwLWVkZ2UpICFpbXBvcnRhbnQ7IGJvcmRlci1yYWRpdXM6IDEycHggIWltcG9ydGFudDsKICBib3gtc2hhZG93OiBpbnNldCAwIDFweCAxcHggcmdiYSgyNTUsMjU1LDI1NSwuMzUpLCBpbnNldCAwIC0ycHggNHB4IHJnYmEoMCwwLDAsLjE4KSwgMCA2cHggMTRweCAtOHB4IHJnYmEoMCwzMCw2MCwuNSkgIWltcG9ydGFudDsKfQp1bC50YWJzID4gbGkgPiBhLCAuY2JpLXRhYm1lbnUgPiBsaSA+IGEgewogIGRpc3BsYXk6IGJsb2NrOyBwYWRkaW5nOiA3cHggMTZweCAhaW1wb3J0YW50OyBmb250LXdlaWdodDogNjAwICFpbXBvcnRhbnQ7IGJvcmRlci1yYWRpdXM6IDlweCAhaW1wb3J0YW50OyB0ZXh0LWRlY29yYXRpb246IG5vbmU7CiAgY29sb3I6IHZhcigtLXRhYi1pbmspICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiB2YXIoLS10YWItaW5rKSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OwogIGJvcmRlcjogMXB4IHNvbGlkIHRyYW5zcGFyZW50ICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsgdGV4dC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsgb3V0bGluZTogMCAhaW1wb3J0YW50OyBvcGFjaXR5OiAxICFpbXBvcnRhbnQ7Cn0KdWwudGFicyA+IGxpOmhvdmVyID4gYSwgLmNiaS10YWJtZW51ID4gbGk6aG92ZXIgPiBhIHsgYmFja2dyb3VuZDogcmdiYSgyNTUsMjU1LDI1NSwuMTQpICFpbXBvcnRhbnQ7IGZpbHRlcjogbm9uZTsgfQp1bC50YWJzID4gbGkuYWN0aXZlID4gYSwgdWwudGFicyA+IGxpLnNlbGVjdGVkID4gYSwgLmNiaS10YWJtZW51ID4gbGkuY2JpLXRhYiA+IGEsIC5jYmktdGFibWVudSA+IGxpLmFjdGl2ZSA+IGEgewogIGNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7CiAgYmFja2dyb3VuZDogdmFyKC0tdGFiLWFjdC1iZykgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgdmFyKC0tdGFiLWFjdC1lZGdlKSAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IHZhcigtLXRhYi1hY3QtZ2xvdyksIGluc2V0IDAgMXB4IDJweCByZ2JhKDI1NSwyNTUsMjU1LC41NSksIGluc2V0IDAgLTNweCA1cHggcmdiYSgwLDEwLDYwLC4zMCkgIWltcG9ydGFudDsKfQoKLyogLS0tIOaMiemSru+8muWchuinkiA4cHjvvIzpnZLoibIgLyDnjrvnkoMgLyDpspHnuqIgLS0tICovCi5jYmktYnV0dG9uLCBidXR0b24uYnRuLCAuYnRuLCAuY2JpLXBhZ2UtYWN0aW9ucyAuY2JpLWRyb3Bkb3duIHsKICBib3JkZXItcmFkaXVzOiA4cHggIWltcG9ydGFudDsgZm9udC13ZWlnaHQ6IDYwMCAhaW1wb3J0YW50OwogIGNvbG9yOiB2YXIoLS1idG4taW5rKSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogdmFyKC0tYnRuLWluaykgIWltcG9ydGFudDsKICBiYWNrZ3JvdW5kOiB2YXIoLS1idG4tYmcpICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHZhcigtLWJ0bi1lZGdlKSAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMXB4IDFweCByZ2JhKDI1NSwyNTUsMjU1LC40NSksIGluc2V0IDAgLTJweCAzcHggcmdiYSgwLDAsMCwuMTIpLCAwIDRweCAxMHB4IC00cHggcmdiYSgwLDMwLDQwLC41MCkgIWltcG9ydGFudDsKfQouY2JpLWJ1dHRvbi1hY3Rpb24sIC5jYmktYnV0dG9uLWFwcGx5LCAuY2JpLWJ1dHRvbi1zYXZlLCAuY2JpLWJ1dHRvbi1wb3NpdGl2ZSwgLmNiaS1idXR0b24tYWRkLAouY2JpLXBhZ2UtYWN0aW9ucyAuY2JpLWRyb3Bkb3duLCAuY2JpLWRyb3Bkb3duLmJ0biwgLmNiaS1kcm9wZG93bltjbGFzcyo9ImNiaS1idXR0b24iXSB7CiAgY29sb3I6ICNmZmYgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICNmZmYgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdmFyKC0tYWN0LWJnKSAhaW1wb3J0YW50OyBib3JkZXItY29sb3I6IHJnYmEoMTkwLDI1MCwyNTUsLjg1KSAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMXB4IDFweCByZ2JhKDI1NSwyNTUsMjU1LC42NSksIGluc2V0IDAgLTNweCA1cHggcmdiYSgwLDYwLDExMCwuMjUpLCAwIDAgMTBweCByZ2JhKDQwLDE5MCwyMzUsLjQ1KSwgMCA0cHggMTBweCAtNHB4IHJnYmEoMCw0MCw4MCwuNSkgIWltcG9ydGFudDsKfQouY2JpLWJ1dHRvbi1uZWdhdGl2ZSwgLmNiaS1idXR0b24tcmVtb3ZlLCAuY2JpLWJ1dHRvbi1yZXNldCB7CiAgY29sb3I6ICNmZmYgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICNmZmYgIWltcG9ydGFudDsKICBiYWNrZ3JvdW5kOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCAjRkY5NDgyIDAlLCAjRUM1QjRBIDEwMCUpICFpbXBvcnRhbnQ7IGJvcmRlci1jb2xvcjogcmdiYSgyNTUsMjA1LDE5NSwuOTApICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogaW5zZXQgMCAxcHggMXB4IHJnYmEoMjU1LDI1NSwyNTUsLjU1KSwgaW5zZXQgMCAtM3B4IDVweCByZ2JhKDEyMCwxMCwwLC4yNSksIDAgMCA4cHggcmdiYSgyNTUsMTIwLDEwMCwuMzUpLCAwIDRweCAxMHB4IC00cHggcmdiYSgxMjAsMjAsMTAsLjUpICFpbXBvcnRhbnQ7Cn0KLmNiaS1idXR0b24tZWRpdCwgLmNiaS1idXR0b24tbmV1dHJhbCB7IGNvbG9yOiB2YXIoLS1idG4taW5rKSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogdmFyKC0tYnRuLWluaykgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdmFyKC0tYnRuLWJnKSAhaW1wb3J0YW50OyB9Ci5jYmktcGFnZS1hY3Rpb25zIC5jYmktZHJvcGRvd24gPiAub3BlbiwgLmNiaS1kcm9wZG93bi5idG4gPiAub3BlbiB7IGJvcmRlci1sZWZ0OiAxcHggc29saWQgcmdiYSgyNTUsMjU1LDI1NSwuNTUpICFpbXBvcnRhbnQ7IH0KCi8qIC0tLSDoioLngrnpgInmi6nlmajvvJrmnKrpgInkuK0gPSDnjrvnkoPvvIzpgInkuK0gPSDljprnjrvnkoPlnZfvvIjpnZLok50gLyDkuq7ok53vvInvvIzlnIbop5IgOHB4IC0tLSAqLwouaHAtdXMgLmhwLXVzLWdyb3VwIHsgYm9yZGVyLXJhZGl1czogOHB4ICFpbXBvcnRhbnQ7IGJvcmRlcjogMnB4IHNvbGlkIHZhcigtLXNtYWxsLWVkZ2UpICFpbXBvcnRhbnQ7IHBhZGRpbmc6IDEycHggMTZweCAhaW1wb3J0YW50OyB9Ci5ocC11cyAuaHAtdXMtZ3JvdXAub24geyBiYWNrZ3JvdW5kOiB2YXIoLS1zbGFiLWJnKSAhaW1wb3J0YW50OyBib3JkZXI6IDJweCBzb2xpZCB2YXIoLS1zbGFiLWVkZ2UpICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IHZhcigtLXNsYWItc2hhZG93KSAhaW1wb3J0YW50OyB9Ci5ocC11cyAuaHAtdXMtZ3JvdXAub24gLmhwLXVzLWdyb3VwLW5hbWUsIC5ocC11cyAuaHAtdXMtZ3JvdXAub24gLmhwLXVzLWdyb3VwLXN1YiB7IGNvbG9yOiAjRkZGRkZGICFpbXBvcnRhbnQ7IH0KLmhwLXVzIC5ocC11cy1ncm91cC1uYW1lIHsgZm9udC13ZWlnaHQ6IDYwMCAhaW1wb3J0YW50OyB9Ci5ocC11cyAuaHAtdXMtZ3JvdXAtc3ViIHsgZm9udC13ZWlnaHQ6IDQwMCAhaW1wb3J0YW50OyB9Ci5ocC11cyAuaHAtdXMtZ3JvdXA6aG92ZXIsIC5ocC11cyAuaHAtdXMtbm9kZTpob3ZlciB7IGZpbHRlcjogYnJpZ2h0bmVzcygxLjA4KTsgdHJhbnNmb3JtOiBub25lOyB9Ci5ocC11cyAuaHAtdXMtbm9kZSB7IGJvcmRlci1yYWRpdXM6IDhweCAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCB2YXIoLS1zbWFsbC1lZGdlKSAhaW1wb3J0YW50OyB9Ci5ocC11cyAuaHAtdXMtbGFiZWwsIC5ocC11cyAuaHAtdXMtcG9zIHsgZm9udC13ZWlnaHQ6IDUwMCAhaW1wb3J0YW50OyB9Ci5ocC11cyAuaHAtdXMtbm9kZS5zZWwgeyBib3gtc2hhZG93OiBpbnNldCA0cHggMCAwIHZhcigtLWFjYzIpLCB2YXIoLS1zbWFsbC1zaGFkb3cpICFpbXBvcnRhbnQ7IH0KLmhwLXVzIC5ocC11cy1ub2RlID4gLmhwLXVzLWFjdDpsYXN0LWNoaWxkIHsgYm9yZGVyLXJhZGl1czogOHB4OyB9Ci5ocC11cy1hY3QgeyBib3JkZXItcmFkaXVzOiA4cHg7IH0KLmhwLXVzLXByb3RvLCAuaHAtdXMtYmFkZ2UgeyBib3JkZXItcmFkaXVzOiA1cHg7IGZvbnQtd2VpZ2h0OiA2MDA7IH0KLmhwLXVzIC5ocC11cy1zdGF0cyB7IGJvcmRlci1yYWRpdXM6IDEwcHggIWltcG9ydGFudDsgfQoKLyogLS0tIOW8gOWFsyAvIOaYn+acnyAvIOWKqOaAgeWIl+ihqO+8muWwj+Wchuinkue7n+S4gCAtLS0gKi8KI2hwLW1vZGUtdG9nZ2xlIHsgYm9yZGVyLXJhZGl1czogMTJweDsgZm9udC13ZWlnaHQ6IDYwMDsgfQojaHAtbW9kZS10b2dnbGUgLmxiIHsgZm9udC13ZWlnaHQ6IDYwMDsgfQouaHAtd2Vlay1jaGlwLCAuaHAtd2Vlay1jaGlwLmFsbCB7IGJvcmRlci1yYWRpdXM6IDhweCAhaW1wb3J0YW50OyBmb250LXdlaWdodDogNjAwICFpbXBvcnRhbnQ7IH0KLmhwLXdlZWstY2hpcC5vbiB7IGJhY2tncm91bmQ6IHZhcigtLWFjdC1iZykgIWltcG9ydGFudDsgYm9yZGVyLWNvbG9yOiByZ2JhKDE5MCwyNTAsMjU1LC45KSAhaW1wb3J0YW50OyB9Ci5jYmktZHlubGlzdCA+IC5pdGVtIHsgYm9yZGVyLXJhZGl1czogMTBweCAhaW1wb3J0YW50OyBmb250LXdlaWdodDogNTAwOyB9Ci5jYmktZHlubGlzdCA+IC5pdGVtOjphZnRlciB7IGJvcmRlci1yYWRpdXM6IDAgMTBweCAxMHB4IDAgIWltcG9ydGFudDsgfQouY2JpLWR5bmxpc3QgPiAuYWRkLWl0ZW0gPiBpbnB1dCwgLmNiaS1keW5saXN0ID4gLmFkZC1pdGVtID4gLmNiaS1kcm9wZG93biB7IGJvcmRlci1yYWRpdXM6IDhweCAwIDAgOHB4ICFpbXBvcnRhbnQ7IH0KLmNiaS1keW5saXN0ID4gLmFkZC1pdGVtID4gLmNiaS1idXR0b24geyBib3JkZXItcmFkaXVzOiAwIDhweCA4cHggMCAhaW1wb3J0YW50OyB9Ci5jYmktdmFsdWUtZmllbGQgW3N0eWxlKj0iZ3JlZW4iXSwgLmNiaS12YWx1ZS1maWVsZCBbc3R5bGUqPSJyZWQiXTpub3QoLmNiaS1idXR0b24pLCAuY2JpLXZhbHVlLWZpZWxkIFtzdHlsZSo9ImdyYXkiXSwgLmNiaS12YWx1ZS1maWVsZCBbc3R5bGUqPSJncmV5Il0sIC5jYmktdmFsdWUtZmllbGQgW3N0eWxlKj0ib3JhbmdlIl0geyBib3JkZXItcmFkaXVzOiA4cHg7IGZvbnQtd2VpZ2h0OiA2MDA7IH0KCi8qIC0tLSDpobXpnaLpobbpg6jlr7zoiKrlnKjmtYXoibLpobXpnaLkuIrvvJrnmb3oibLno6jnoIIgKyDmt7Hok53lrZfvvIzpgInkuK3ku43mmK/pnZvok50gLyDkuq7ok53njrvnkoMgLS0tICovCnVsLnRhYnMgewogIC0tZ3JwLWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCByZ2JhKDI1NSwyNTUsMjU1LC45MCksIHJnYmEoMjM2LDI0NCwyNTEsLjcyKSk7CiAgLS1ncnAtZWRnZTogcmdiYSgyNTUsMjU1LDI1NSwxKTsKICAtLXRhYi1pbms6ICMxNDQwNkE7CiAgLS10YWItYWN0LWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCAjNUE5Q0YyIDAlLCAjMkY2RkUwIDEwMCUpOwogIC0tdGFiLWFjdC1lZGdlOiByZ2JhKDI1NSwyNTUsMjU1LC45NSk7CiAgLS10YWItYWN0LWdsb3c6IDAgMCAxMnB4IHJnYmEoNzAsMTMwLDI0MCwuNjApOwp9CnVsLnRhYnMgeyBib3gtc2hhZG93OiBpbnNldCAwIDJweCAycHggI2ZmZiwgaW5zZXQgMCAtMnB4IDRweCByZ2JhKDMwLDEwMCwxOTAsLjEyKSwgMCA2cHggMTRweCAtNnB4IHJnYmEoMjAsNzAsMTMwLC4zNSkgIWltcG9ydGFudDsgfQp1bC50YWJzID4gbGk6aG92ZXIgPiBhIHsgYmFja2dyb3VuZDogcmdiYSgzMCwxMDAsMjAwLC4xMCkgIWltcG9ydGFudDsgfQoKLyogPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0KICAgdjbvvJrmoIfnrb7lvLrliLbkuIDmjpIgLyDlv4Pot7PliqjnlLsgLyDoioLngrnljaHniYfpk7rmu6EgLyDop4TliJnooaggLyDlvIDlhbPmlL7ov5vlr7zoiKrmnaEKICAgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gKi8KCi8qIC0tLSDmiYDmnInmoIfnrb7mnaHvvJrkuIDmjpLlnIbop5Log7blm4rvvIzmsLjkuI3nq5bmjpLvvIjpmpDol4/nmoTmoIfnrb7ku43kv53mjIHpmpDol4/vvIkgLS0tICovCnVsLnRhYnMsIC5jYmktdGFibWVudSB7CiAgZGlzcGxheTogZmxleCAhaW1wb3J0YW50OyBmbGV4LWRpcmVjdGlvbjogcm93ICFpbXBvcnRhbnQ7IGZsZXgtd3JhcDogd3JhcCAhaW1wb3J0YW50OyBhbGlnbi1pdGVtczogY2VudGVyICFpbXBvcnRhbnQ7CiAgd2lkdGg6IGZpdC1jb250ZW50OyBtYXgtd2lkdGg6IDEwMCU7IGJveC1zaXppbmc6IGJvcmRlci1ib3g7Cn0KdWwudGFicyA+IGxpLCAuY2JpLXRhYm1lbnUgPiBsaSB7CiAgZGlzcGxheTogYmxvY2sgIWltcG9ydGFudDsgZmxvYXQ6IG5vbmUgIWltcG9ydGFudDsgZmxleDogMCAwIGF1dG8gIWltcG9ydGFudDsgd2lkdGg6IGF1dG8gIWltcG9ydGFudDsgbWFyZ2luOiAwICFpbXBvcnRhbnQ7IHBhZGRpbmc6IDAgIWltcG9ydGFudDsKICBib3JkZXI6IDAgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdHJhbnNwYXJlbnQgIWltcG9ydGFudDsgbGlzdC1zdHlsZTogbm9uZSAhaW1wb3J0YW50Owp9CnVsLnRhYnMgPiBsaS5oaWRkZW4sIC5jYmktdGFibWVudSA+IGxpLmhpZGRlbiwgLmNiaS10YWJtZW51ID4gbGlbc3R5bGUqPSJkaXNwbGF5Om5vbmUiXSwgLmNiaS10YWJtZW51ID4gbGlbc3R5bGUqPSJkaXNwbGF5OiBub25lIl0sCnVsLnRhYnMgPiBsaVtzdHlsZSo9ImRpc3BsYXk6bm9uZSJdLCB1bC50YWJzID4gbGlbc3R5bGUqPSJkaXNwbGF5OiBub25lIl0geyBkaXNwbGF5OiBub25lICFpbXBvcnRhbnQ7IH0KdWwudGFicyA+IGxpID4gYSwgLmNiaS10YWJtZW51ID4gbGkgPiBhIHsgd2hpdGUtc3BhY2U6IG5vd3JhcDsgfQovKiDliIbljLrlhoXnmoTmoIfnrb7mnaHnlKjlkIzmrL7njrvnkoPlupXvvIzlkozpobXpnaLlr7zoiKrnu5/kuIAgKi8KLmNiaS10YWJtZW51IHsKICAtLWdycC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgcmdiYSgyNTUsMjU1LDI1NSwuOTApLCByZ2JhKDIzNiwyNDQsMjUxLC43MikpOwogIC0tZ3JwLWVkZ2U6IHJnYmEoMjU1LDI1NSwyNTUsMSk7CiAgLS10YWItaW5rOiAjMTQ0MDZBOwogIC0tdGFiLWFjdC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgIzVBOUNGMiAwJSwgIzJGNkZFMCAxMDAlKTsKICAtLXRhYi1hY3QtZWRnZTogcmdiYSgyNTUsMjU1LDI1NSwuOTUpOwogIC0tdGFiLWFjdC1nbG93OiAwIDAgMTJweCByZ2JhKDcwLDEzMCwyNDAsLjYwKTsKICBib3gtc2hhZG93OiBpbnNldCAwIDJweCAycHggI2ZmZiwgaW5zZXQgMCAtMnB4IDRweCByZ2JhKDMwLDEwMCwxOTAsLjEyKSwgMCA2cHggMTRweCAtNnB4IHJnYmEoMjAsNzAsMTMwLC4zNSkgIWltcG9ydGFudDsKfQouY2JpLXRhYm1lbnUgPiBsaTpob3ZlciA+IGEgeyBiYWNrZ3JvdW5kOiByZ2JhKDMwLDEwMCwyMDAsLjEwKSAhaW1wb3J0YW50OyB9CgovKiAtLS0g54q25oCB6IO25ZuK77ya5b+D6Lez5Zu+5qCH5Yqo6LW35p2lIC0tLSAqLwpAa2V5ZnJhbWVzIGhwLWJlYXQgewogIDAlLCAxMDAlIHsgdHJhbnNmb3JtOiBzY2FsZSgxKTsgZmlsdGVyOiBkcm9wLXNoYWRvdygwIDAgMnB4IHJnYmEoNTYsMjI2LDEyMiwuNTUpKTsgfQogIDE0JSB7IHRyYW5zZm9ybTogc2NhbGUoMS4zMik7IGZpbHRlcjogZHJvcC1zaGFkb3coMCAwIDdweCByZ2JhKDU2LDIyNiwxMjIsLjk1KSk7IH0KICAyOCUgeyB0cmFuc2Zvcm06IHNjYWxlKDEpOyB9CiAgNDIlIHsgdHJhbnNmb3JtOiBzY2FsZSgxLjIwKTsgZmlsdGVyOiBkcm9wLXNoYWRvdygwIDAgNXB4IHJnYmEoNTYsMjI2LDEyMiwuODApKTsgfQogIDcwJSB7IHRyYW5zZm9ybTogc2NhbGUoMSk7IH0KfQojc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImNvbG9yOmdyZWVuIl0gc3Ryb25nOjphZnRlciB7IHRyYW5zZm9ybS1vcmlnaW46IGNlbnRlcjsgYW5pbWF0aW9uOiBocC1iZWF0IDEuNHMgZWFzZS1pbi1vdXQgaW5maW5pdGU7IH0KQG1lZGlhIChwcmVmZXJzLXJlZHVjZWQtbW90aW9uOiByZWR1Y2UpIHsgI3NlcnZpY2Vfc3RhdHVzIHNwYW5bc3R5bGUqPSJjb2xvcjpncmVlbiJdIHN0cm9uZzo6YWZ0ZXIgeyBhbmltYXRpb246IG5vbmU7IH0gfQoKLyogLS0tIOiKgueCueWIl+ihqO+8mueUseiEmuacrOaMieWIl+WQjeagh+iusCAuaHAtbm9kZXMgLyAuaHAtbmNhcmTvvIzlt6blj7Ppk7rmu6HnmoTljaHniYcgLS0tICovCi5jYmktc2VjdGlvbjpoYXMoLmhwLW5vZGVzKSwgLmNiaS1zZWN0aW9uLW5vZGU6aGFzKC5ocC1ub2RlcyksIC5jYmktdGFiY29udGFpbmVyOmhhcyguaHAtbm9kZXMpIHsgd2lkdGg6IDEwMCUgIWltcG9ydGFudDsgbWF4LXdpZHRoOiBub25lICFpbXBvcnRhbnQ7IH0KLmhwLW5vZGVzIHsKICBkaXNwbGF5OiBncmlkICFpbXBvcnRhbnQ7IGdyaWQtdGVtcGxhdGUtY29sdW1uczogcmVwZWF0KDIsIG1pbm1heCgwLCAxZnIpKTsgZ2FwOiAxMHB4OyB3aWR0aDogMTAwJSAhaW1wb3J0YW50OyBtYXgtd2lkdGg6IG5vbmUgIWltcG9ydGFudDsKICBtYXJnaW46IDAgIWltcG9ydGFudDsgcGFkZGluZzogMCAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBib3JkZXI6IDAgIWltcG9ydGFudDsgYm94LXNoYWRvdzogbm9uZSAhaW1wb3J0YW50Owp9CkBtZWRpYSAobWF4LXdpZHRoOiAxMDAwcHgpIHsgLmhwLW5vZGVzIHsgZ3JpZC10ZW1wbGF0ZS1jb2x1bW5zOiBtaW5tYXgoMCwgMWZyKTsgfSB9Ci5ocC1ub2RlcyA+IDpub3QoLmhwLW5jYXJkKSB7IGRpc3BsYXk6IG5vbmUgIWltcG9ydGFudDsgfQouY2JpLXNlY3Rpb24tdGFibGUtcm93LmhwLW5jYXJkIHsKICBkaXNwbGF5OiBncmlkICFpbXBvcnRhbnQ7IGdyaWQtdGVtcGxhdGUtY29sdW1uczogYXV0byBtaW5tYXgoMCwgMWZyKSA3MnB4IGF1dG8gYXV0bzsKICBncmlkLXRlbXBsYXRlLWFyZWFzOiAiY2hrIG5tIG5tIGFwIGFjdCIgImNoayBhZCBwbyB0eSBhY3QiOwogIGNvbHVtbi1nYXA6IDEwcHg7IHJvdy1nYXA6IDRweDsgYWxpZ24taXRlbXM6IGNlbnRlcjsgYm94LXNpemluZzogYm9yZGVyLWJveDsgd2lkdGg6IGF1dG8gIWltcG9ydGFudDsgbWluLXdpZHRoOiAwOyBtYXJnaW46IDAgIWltcG9ydGFudDsgcGFkZGluZzogMTBweCAxNHB4ICFpbXBvcnRhbnQ7CiAgYmFja2dyb3VuZDogdmFyKC0tc21hbGwtYmcpICFpbXBvcnRhbnQ7IGJvcmRlcjogMnB4IHNvbGlkIHZhcigtLXNtYWxsLWVkZ2UpICFpbXBvcnRhbnQ7IGJvcmRlci1yYWRpdXM6IDE0cHggIWltcG9ydGFudDsgYm94LXNoYWRvdzogdmFyKC0tc21hbGwtc2hhZG93KSAhaW1wb3J0YW50Owp9Ci5jYmktc2VjdGlvbi10YWJsZS1yb3cuaHAtbmNhcmQ6aG92ZXIgeyBiYWNrZ3JvdW5kOiB2YXIoLS1zbWFsbC1iZykgIWltcG9ydGFudDsgZmlsdGVyOiBicmlnaHRuZXNzKDEuMDUpOyB9Ci50YWJsZSAudHIuY2JpLXNlY3Rpb24tdGFibGUtcm93LmhwLW5jYXJkID4gLnRkLCAuY2JpLXNlY3Rpb24tdGFibGUtcm93LmhwLW5jYXJkID4gLnRkLCAuY2JpLXNlY3Rpb24tdGFibGUtcm93LmhwLW5jYXJkID4gdGQgewogIGRpc3BsYXk6IGJsb2NrOyBtaW4td2lkdGg6IDA7IHdpZHRoOiBhdXRvICFpbXBvcnRhbnQ7IG1hcmdpbjogMCAhaW1wb3J0YW50OyBwYWRkaW5nOiAwICFpbXBvcnRhbnQ7IGJvcmRlcjogMCAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OwogIG92ZXJmbG93OiBoaWRkZW47IHRleHQtb3ZlcmZsb3c6IGVsbGlwc2lzOyB3aGl0ZS1zcGFjZTogbm93cmFwOwp9Ci5ocC1uY2FyZCA+IC50ZDo6YmVmb3JlLCAuaHAtbmNhcmQgPiB0ZDo6YmVmb3JlIHsgY29udGVudDogbm9uZSAhaW1wb3J0YW50OyBkaXNwbGF5OiBub25lICFpbXBvcnRhbnQ7IH0KLmhwLW5jYXJkID4gW2RhdGEtaHBrPSIiXSB7IGRpc3BsYXk6IG5vbmUgIWltcG9ydGFudDsgfQouaHAtbmNhcmQgPiBbZGF0YS1ocGs9ImNoayJdIHsgZ3JpZC1hcmVhOiBjaGs7IH0KLmhwLW5jYXJkID4gW2RhdGEtaHBrPSJubSJdIHsgZ3JpZC1hcmVhOiBubTsgZm9udC13ZWlnaHQ6IDYwMDsgZm9udC1zaXplOiAxLjA0ZW07IH0KLmhwLW5jYXJkID4gW2RhdGEtaHBrPSJhcCJdIHsgZ3JpZC1hcmVhOiBhcDsgb3ZlcmZsb3c6IHZpc2libGU7IHRleHQtYWxpZ246IHJpZ2h0OyB9Ci5ocC1uY2FyZCA+IFtkYXRhLWhwaz0idHkiXSB7IGdyaWQtYXJlYTogdHk7IGZvbnQtc2l6ZTogLjg4ZW07IGZvbnQtd2VpZ2h0OiA2MDA7IGNvbG9yOiB2YXIoLS1zbWFsbC1zdWIpICFpbXBvcnRhbnQ7IHRleHQtYWxpZ246IHJpZ2h0OyB9Ci5ocC1uY2FyZCA+IFtkYXRhLWhwaz0iYWQiXSB7IGdyaWQtYXJlYTogYWQ7IGZvbnQtc2l6ZTogLjllbTsgfQouaHAtbmNhcmQgPiBbZGF0YS1ocGs9InBvIl0geyBncmlkLWFyZWE6IHBvOyBmb250LXNpemU6IC45ZW07IGNvbG9yOiB2YXIoLS1zbWFsbC1zdWIpICFpbXBvcnRhbnQ7IH0KLmhwLW5jYXJkID4gW2RhdGEtaHBrPSJhY3QiXSB7IGdyaWQtYXJlYTogYWN0OyBvdmVyZmxvdzogdmlzaWJsZTsgd2hpdGUtc3BhY2U6IG5vd3JhcDsgfQouY2JpLXNlY3Rpb24tdGFibGUtcm93LmhwLW5jYXJkOmhhcyhpbnB1dFt0eXBlPWNoZWNrYm94XTpjaGVja2VkKSB7CiAgYmFja2dyb3VuZDogdmFyKC0tc2xhYi1iZykgIWltcG9ydGFudDsgYm9yZGVyLWNvbG9yOiB2YXIoLS1zbGFiLWVkZ2UpICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IHZhcigtLXNsYWItc2hhZG93KSAhaW1wb3J0YW50Owp9Ci5jYmktc2VjdGlvbi10YWJsZS1yb3cuaHAtbmNhcmQ6aGFzKGlucHV0W3R5cGU9Y2hlY2tib3hdOmNoZWNrZWQpID4gLnRkLAouY2JpLXNlY3Rpb24tdGFibGUtcm93LmhwLW5jYXJkOmhhcyhpbnB1dFt0eXBlPWNoZWNrYm94XTpjaGVja2VkKSA+IC50ZCAqIHsgY29sb3I6ICNmZmYgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICNmZmY7IH0KLmNiaS1zZWN0aW9uLXRhYmxlLXJvdy5ocC1uY2FyZDpoYXMoaW5wdXRbdHlwZT1jaGVja2JveF06Y2hlY2tlZCkgLmNiaS1idXR0b24geyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogaW5pdGlhbDsgfQoKLyogLS0tIOWFtuWug+ihqOagvO+8iOi3r+eUseinhOWImSAvIEROUyDop4TliJkg4oCm77yJ77ya5pW06KGM6ZO65ruh77yM5o6n5Lu2546755KD5YyWIC0tLSAqLwouY2JpLXZhbHVlOm5vdCguaGlkZGVuKTpub3QoW2hpZGRlbl0pOm5vdChbc3R5bGUqPSJkaXNwbGF5Om5vbmUiXSk6bm90KFtzdHlsZSo9ImRpc3BsYXk6IG5vbmUiXSk6aGFzKD4gLmNiaS12YWx1ZS1maWVsZCA+IC5jYmktc2VjdGlvbi10YWJsZSkgeyBkaXNwbGF5OiBibG9jayAhaW1wb3J0YW50OyB9Ci5jYmktdmFsdWU6aGFzKD4gLmNiaS12YWx1ZS1maWVsZCA+IC5jYmktc2VjdGlvbi10YWJsZSkgPiAuY2JpLXZhbHVlLXRpdGxlIHsgZGlzcGxheTogbm9uZSAhaW1wb3J0YW50OyB9Ci5jYmktdmFsdWU6aGFzKD4gLmNiaS12YWx1ZS1maWVsZCA+IC5jYmktc2VjdGlvbi10YWJsZSkgPiAuY2JpLXZhbHVlLWZpZWxkIHsgd2lkdGg6IDEwMCUgIWltcG9ydGFudDsgbWF4LXdpZHRoOiBub25lICFpbXBvcnRhbnQ7IGZsZXg6IDEgMSAxMDAlICFpbXBvcnRhbnQ7IG1hcmdpbjogMCAhaW1wb3J0YW50OyBwYWRkaW5nOiAwICFpbXBvcnRhbnQ7IH0KLmNiaS1zZWN0aW9uLXRhYmxlOm5vdCguaHAtbnRhYmxlKSAuY2JpLWRyb3Bkb3duOm5vdCguYnRuKTpub3QoW2NsYXNzKj0iY2JpLWJ1dHRvbiJdKSwKLmNiaS1zZWN0aW9uLXRhYmxlOm5vdCguaHAtbnRhYmxlKSBzZWxlY3QsCi5jYmktc2VjdGlvbi10YWJsZTpub3QoLmhwLW50YWJsZSkgaW5wdXQ6bm90KFt0eXBlPWNoZWNrYm94XSk6bm90KFt0eXBlPXJhZGlvXSk6bm90KFt0eXBlPWJ1dHRvbl0pOm5vdChbdHlwZT1zdWJtaXRdKTpub3QoW3R5cGU9aGlkZGVuXSk6bm90KC5jYmktYnV0dG9uKSB7CiAgYmFja2dyb3VuZDogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0U0RUZGQiAwJSwgI0QyRTRGNyAxMDAlKSAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCB2YXIoLS1jdGwtZWRnZSkgIWltcG9ydGFudDsgYm9yZGVyLXJhZGl1czogMTBweCAhaW1wb3J0YW50OwogIGNvbG9yOiB2YXIoLS1jdGwtaW5rKSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogdmFyKC0tY3RsLWluaykgIWltcG9ydGFudDsgZm9udC13ZWlnaHQ6IDYwMDsKICBib3gtc2hhZG93OiBpbnNldCAwIDJweCAzcHggcmdiYSgyNSw5NSwxOTAsLjE4KSwgMCAxcHggMCByZ2JhKDI1NSwyNTUsMjU1LC43KSAhaW1wb3J0YW50Owp9Cmh0bWwgYm9keSAuY2JpLXNlY3Rpb24tdGFibGUgaW5wdXRbdHlwZT1jaGVja2JveF06Y2hlY2tlZCwgaHRtbCBib2R5IC5jYmktc2VjdGlvbi10YWJsZS1yb3cgaW5wdXRbdHlwZT1jaGVja2JveF06Y2hlY2tlZCB7CiAgYmFja2dyb3VuZDogdXJsKCJkYXRhOmltYWdlL3N2Zyt4bWwsJTNDc3ZnIHhtbG5zPSdodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2Zycgdmlld0JveD0nMCAwIDIwIDIwJyUzRSUzQ3BhdGggZD0nTTUgMTAuNWwzLjIgMy4yTDE1IDYuOCcgZmlsbD0nbm9uZScgc3Ryb2tlPSd3aGl0ZScgc3Ryb2tlLXdpZHRoPScyLjYnIHN0cm9rZS1saW5lY2FwPSdyb3VuZCcgc3Ryb2tlLWxpbmVqb2luPSdyb3VuZCcvJTNFJTNDL3N2ZyUzRSIpIGNlbnRlciAvIDEwMCUgMTAwJSBuby1yZXBlYXQsIHZhcigtLWFjdC1iZykgIWltcG9ydGFudDsKICBib3JkZXItY29sb3I6ICNmZmYgIWltcG9ydGFudDsgYWNjZW50LWNvbG9yOiB2YXIoLS1hY2MyKSAhaW1wb3J0YW50Owp9Ci5jYmktc2VjdGlvbi1jcmVhdGUgLmNiaS1idXR0b24sIC5jYmktc2VjdGlvbi1jcmVhdGUgaW5wdXQuY2JpLWJ1dHRvbiwgLmNiaS1zZWN0aW9uLWNyZWF0ZSAuY2JpLWJ1dHRvbi1hZGQgewogIGNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6IHZhcigtLWFjdC1iZykgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgcmdiYSgxOTAsMjUwLDI1NSwuODUpICFpbXBvcnRhbnQ7IGJvcmRlci1yYWRpdXM6IDhweCAhaW1wb3J0YW50OwogIGZvbnQtd2VpZ2h0OiA2MDAgIWltcG9ydGFudDsgb3BhY2l0eTogMSAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMXB4IDFweCByZ2JhKDI1NSwyNTUsMjU1LC42NSksIGluc2V0IDAgLTNweCA1cHggcmdiYSgwLDYwLDExMCwuMjUpLCAwIDAgMTBweCByZ2JhKDQwLDE5MCwyMzUsLjQ1KSwgMCA0cHggMTBweCAtNHB4IHJnYmEoMCw0MCw4MCwuNSkgIWltcG9ydGFudDsKfQouY2JpLXNlY3Rpb24tY3JlYXRlIGlucHV0LmNiaS1pbnB1dC10ZXh0LCAuY2JpLXNlY3Rpb24tY3JlYXRlID4gaW5wdXRbdHlwZT10ZXh0XSB7IG1pbi13aWR0aDogMTgwcHg7IH0KCi8qIC0tLSDkuIDplK7kupLmjaLlvIDlhbPvvJrmlL7ov5vpobXpnaLlr7zoiKrmnaHlj7Pnq6/vvIjlm7rlrprlnKjooajlpLTvvIkgLS0tICovCnVsLnRhYnM6aGFzKD4gI2hwLW1vZGUtdG9nZ2xlKSB7IHdpZHRoOiAxMDAlICFpbXBvcnRhbnQ7IH0KI2hwLW1vZGUtdG9nZ2xlLmhwLWludGFiIHsgZmxvYXQ6IG5vbmU7IGRpc3BsYXk6IGlubGluZS1mbGV4OyBtYXJnaW46IDAgMnB4IDAgYXV0byAhaW1wb3J0YW50OyBhbGlnbi1zZWxmOiBjZW50ZXI7IGZsZXg6IDAgMCBhdXRvOyB9CiNocC1tb2RlLXRvZ2dsZS5ocC1maXhlZCB7IHRvcDogMTBweDsgcmlnaHQ6IDE4cHg7IH0KQG1lZGlhIChtYXgtd2lkdGg6IDg1MHB4KSB7IHVsLnRhYnM6aGFzKD4gI2hwLW1vZGUtdG9nZ2xlKSB7IHdpZHRoOiAxMDAlICFpbXBvcnRhbnQ7IH0gI2hwLW1vZGUtdG9nZ2xlLmhwLWludGFiIHsgbWFyZ2luOiA0cHggMCAwIGF1dG8gIWltcG9ydGFudDsgfSB9CgovKiA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PQogICB2N++8muagh+etviA9IOavj+mhueeLrOeri+eahOeOu+eSg+iDtuWbiu+8iOS4gOaOku+8ie+8m+iKgueCueWNoeeJh+mHjOeahOaMiemSruaUuea1heiJsueOu+eSg++8jOWtl+eci+W+l+a4hQogICA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PSAqLwp1bC50YWJzLCAuY2JpLXRhYm1lbnUgewogIGdhcDogMTBweCAhaW1wb3J0YW50OyBwYWRkaW5nOiAwICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6IHRyYW5zcGFyZW50ICFpbXBvcnRhbnQ7IGJvcmRlcjogMCAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiAwICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsKfQp1bC50YWJzID4gbGkgPiBhLCAuY2JpLXRhYm1lbnUgPiBsaSA+IGEgewogIHBhZGRpbmc6IDhweCAyMHB4ICFpbXBvcnRhbnQ7IGJvcmRlci1yYWRpdXM6IDk5OXB4ICFpbXBvcnRhbnQ7IGZvbnQtd2VpZ2h0OiA2MDAgIWltcG9ydGFudDsKICBjb2xvcjogIzE0NDA2QSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogIzE0NDA2QSAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IHZhcigtLWdsb3NzKSwgbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0ZGRkZGRiwgI0UxRUNGOCkgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgI0ZGRkZGRiAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMnB4IDJweCAjZmZmLCBpbnNldCAwIC0zcHggNnB4IHJnYmEoMjUsOTUsMTkwLC4xOCksIDAgNXB4IDEwcHggLTNweCByZ2JhKDgsNDAsOTAsLjQwKSAhaW1wb3J0YW50Owp9CnVsLnRhYnMgPiBsaTpob3ZlciA+IGEsIC5jYmktdGFibWVudSA+IGxpOmhvdmVyID4gYSB7IGJhY2tncm91bmQ6IHZhcigtLWdsb3NzKSwgbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0ZGRkZGRiwgI0NGRTJGNikgIWltcG9ydGFudDsgZmlsdGVyOiBub25lOyB9CnVsLnRhYnMgPiBsaS5hY3RpdmUgPiBhLCB1bC50YWJzID4gbGkuc2VsZWN0ZWQgPiBhLCAuY2JpLXRhYm1lbnUgPiBsaS5jYmktdGFiID4gYSwgLmNiaS10YWJtZW51ID4gbGkuYWN0aXZlID4gYSB7CiAgY29sb3I6ICNmZmYgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICNmZmYgIWltcG9ydGFudDsgYmFja2dyb3VuZDogdmFyKC0tYWN0LWJnKSAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCByZ2JhKDI1NSwyNTUsMjU1LC45KSAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IDAgMCAxNHB4IHJnYmEoNDcsMTU3LDIzMiwuODApLCBpbnNldCAwIDJweCAycHggcmdiYSgyNTUsMjU1LDI1NSwuNjUpLCBpbnNldCAwIC00cHggOHB4IHJnYmEoMCwzMCwxMTAsLjM1KSAhaW1wb3J0YW50Owp9CgouY2JpLXNlY3Rpb24tdGFibGUtcm93LmhwLW5jYXJkIC50ZCAuY2JpLWJ1dHRvbjpub3QoLmNiaS1idXR0b24tYXBwbHkpOm5vdCguY2JpLWJ1dHRvbi1yZW1vdmUpOm5vdCguY2JpLWJ1dHRvbi1uZWdhdGl2ZSk6bm90KC5jYmktYnV0dG9uLWFjdGlvbiksCi5jYmktc2VjdGlvbi10YWJsZS1yb3cuaHAtbmNhcmQgLnRkIC5kcmFnLWhhbmRsZSwgLmNiaS1zZWN0aW9uLXRhYmxlLXJvdy5ocC1uY2FyZCAudGQgW2NsYXNzKj0iZHJhZyJdIHsKICBjb2xvcjogIzBBMkY1QSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogIzBBMkY1QSAhaW1wb3J0YW50OyB0ZXh0LXNoYWRvdzogbm9uZSAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IHZhcigtLWdsb3NzKSwgbGluZWFyLWdyYWRpZW50KDEzNWRlZywgI0Y2RkFGRiwgI0M5REZGNikgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgI2ZmZiAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMnB4IDJweCAjZmZmLCBpbnNldCAwIC0zcHggNXB4IHJnYmEoMjUsOTUsMTkwLC4yMiksIDAgNHB4IDhweCAtM3B4IHJnYmEoOCw0MCw5MCwuNDApICFpbXBvcnRhbnQ7Cn0KLmNiaS1zZWN0aW9uLXRhYmxlLXJvdy5ocC1uY2FyZDpoYXMoaW5wdXRbdHlwZT1jaGVja2JveF06Y2hlY2tlZCkgLnRkIC5jYmktYnV0dG9uOm5vdCguY2JpLWJ1dHRvbi1hcHBseSk6bm90KC5jYmktYnV0dG9uLXJlbW92ZSk6bm90KC5jYmktYnV0dG9uLW5lZ2F0aXZlKTpub3QoLmNiaS1idXR0b24tYWN0aW9uKSB7CiAgY29sb3I6ICMwQTJGNUEgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICMwQTJGNUEgIWltcG9ydGFudDsKfQouY2JpLXNlY3Rpb24tdGFibGUtcm93LmhwLW5jYXJkIC50ZCAuY2JpLWJ1dHRvbi1yZW1vdmUsIC5jYmktc2VjdGlvbi10YWJsZS1yb3cuaHAtbmNhcmQgLnRkIC5jYmktYnV0dG9uLW5lZ2F0aXZlIHsKICBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI2ZmZiAhaW1wb3J0YW50Owp9CgovKiAtLS0gdjjvvJrlvIDlhbPmlL7ov5vnirbmgIHljaHniYflj7PkvqfvvJvlvLnnqpfmjInpkq7vvJvor7TmmI7mloflrZfmjaLooYzvvJvmoIfpopjooYzpmpDol48gLS0tICovCiNzdGF0dXNfYmFyIHsgcG9zaXRpb246IHJlbGF0aXZlOyB9CiNocC1tb2RlLXRvZ2dsZS5ocC1pbnN0YXR1cyB7IHBvc2l0aW9uOiBhYnNvbHV0ZTsgZmxvYXQ6IG5vbmU7IHJpZ2h0OiAyMHB4OyB0b3A6IDUwJTsgdHJhbnNmb3JtOiB0cmFuc2xhdGVZKC01MCUpOyBtYXJnaW46IDAgIWltcG9ydGFudDsgei1pbmRleDogNTsgfQpAbWVkaWEgKG1heC13aWR0aDogODUwcHgpIHsgI2hwLW1vZGUtdG9nZ2xlLmhwLWluc3RhdHVzIHsgcG9zaXRpb246IHN0YXRpYzsgdHJhbnNmb3JtOiBub25lOyBtYXJnaW46IDhweCAwIDAgIWltcG9ydGFudDsgfSB9Ci5ocC1udGFibGUgLmNiaS1zZWN0aW9uLXRhYmxlLXRpdGxlcywgLmhwLW50YWJsZSAudGFibGUtdGl0bGVzLCAuaHAtbnRhYmxlIHRoZWFkIHsgZGlzcGxheTogbm9uZSAhaW1wb3J0YW50OyB9Ci5jYmktdmFsdWUtZGVzY3JpcHRpb24geyB3aGl0ZS1zcGFjZTogbm9ybWFsICFpbXBvcnRhbnQ7IG92ZXJmbG93LXdyYXA6IGFueXdoZXJlOyBtYXgtd2lkdGg6IDEwMCU7IH0KaHRtbCBib2R5IC5tb2RhbCAuY2JpLWJ1dHRvbiwgaHRtbCBib2R5IC5tb2RhbCBidXR0b24sIGh0bWwgYm9keSAubW9kYWwgLmJ0biwgaHRtbCBib2R5ICNtb2RhbF9vdmVybGF5IC5jYmktYnV0dG9uLCBodG1sIGJvZHkgI21vZGFsX292ZXJsYXkgYnV0dG9uIHsKICBtaW4td2lkdGg6IDk2cHg7IHBhZGRpbmc6IDdweCAyMHB4ICFpbXBvcnRhbnQ7IGJvcmRlci1yYWRpdXM6IDk5OXB4ICFpbXBvcnRhbnQ7IGZvbnQtd2VpZ2h0OiA2MDAgIWltcG9ydGFudDsKICBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI2ZmZiAhaW1wb3J0YW50OyB0ZXh0LXNoYWRvdzogbm9uZSAhaW1wb3J0YW50OyBvcGFjaXR5OiAxICFpbXBvcnRhbnQ7CiAgYmFja2dyb3VuZDogdmFyKC0tYWN0LWJnKSAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCByZ2JhKDI1NSwyNTUsMjU1LC45KSAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IDAgMCAxMnB4IHJnYmEoNDcsMTU3LDIzMiwuNiksIGluc2V0IDAgMnB4IDJweCByZ2JhKDI1NSwyNTUsMjU1LC42KSwgaW5zZXQgMCAtM3B4IDZweCByZ2JhKDAsMzAsMTEwLC4zNSkgIWltcG9ydGFudDsKfQpodG1sIGJvZHkgLm1vZGFsIC5jYmktYnV0dG9uLW5lZ2F0aXZlLCBodG1sIGJvZHkgLm1vZGFsIC5jYmktYnV0dG9uLW5ldXRyYWwgeyBjb2xvcjogIzBBMkY1QSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogIzBBMkY1QSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB2YXIoLS1nbG9zcyksIGxpbmVhci1ncmFkaWVudCgxMzVkZWcsICNGNkZBRkYsICNDOURGRjYpICFpbXBvcnRhbnQ7IH0KCi8qIC0tLSB2Oe+8mueKtuaAgeiDtuWbiiA9IOWSjOagh+etviAvIOaMiemSruWQjOasviAzRCDnmb3njrvnkoPvvIzmloflrZfkuI7lv4Pot7Pnu5/kuIDnu7/oibIgLS0tICovCiNzZXJ2aWNlX3N0YXR1cyB7CiAgYmFja2dyb3VuZDogdmFyKC0tZ2xvc3MpLCBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCAjRkZGRkZGLCAjRTFFQ0Y4KSAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCAjRkZGRkZGICFpbXBvcnRhbnQ7IGJvcmRlci1yYWRpdXM6IDIycHggIWltcG9ydGFudDsKICBib3gtc2hhZG93OiBpbnNldCAwIDJweCAycHggI2ZmZiwgaW5zZXQgMCAtM3B4IDZweCByZ2JhKDI1LDk1LDE5MCwuMTgpLCAwIDVweCAxMHB4IC0zcHggcmdiYSg4LDQwLDkwLC40MCkgIWltcG9ydGFudDsKICBjb2xvcjogIzBCN0EzRSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogIzBCN0EzRTsgdGV4dC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsKfQojc2VydmljZV9zdGF0dXMgZW0sICNzZXJ2aWNlX3N0YXR1cyBzdHJvbmcsICNzZXJ2aWNlX3N0YXR1cyBzcGFuW3N0eWxlKj0iY29sb3I6Z3JlZW4iXSwgI3NlcnZpY2Vfc3RhdHVzIHNwYW5bc3R5bGUqPSIxNmEzNGEiXSB7IGNvbG9yOiAjMEI3QTNFICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjMEI3QTNFOyB9CiNzZXJ2aWNlX3N0YXR1cyBzcGFuW3N0eWxlKj0iY29sb3I6cmVkIl0sICNzZXJ2aWNlX3N0YXR1cyBzcGFuW3N0eWxlKj0iZGMyNjI2Il0geyBjb2xvcjogI0IwMTkxOSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI0IwMTkxOTsgfQojc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImQ5NzcwNiJdLCAjc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9Im9yYW5nZSJdIHsgY29sb3I6ICM4QTRGMDUgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICM4QTRGMDU7IH0KI3NlcnZpY2Vfc3RhdHVzIHNwYW5bc3R5bGUqPSJmb250LXdlaWdodDpib2xkIl0geyBiYWNrZ3JvdW5kOiByZ2JhKDExLDEyMiw2MiwuMTApICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIGN1cnJlbnRDb2xvciAhaW1wb3J0YW50OyB9CiNzZXJ2aWNlX3N0YXR1cyBzcGFuW3N0eWxlKj0iY29sb3I6Z3JlZW4iXSBzdHJvbmc6OmFmdGVyIHsKICBiYWNrZ3JvdW5kLWltYWdlOiB1cmwoImRhdGE6aW1hZ2Uvc3ZnK3htbCwlM0NzdmcgeG1sbnM9J2h0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnJyB2aWV3Qm94PScwIDAgMjAgMTYnJTNFJTNDcGF0aCBkPSdNMSA4aDRsMi41LTYgNCAxMiAyLjUtNkgxOScgZmlsbD0nbm9uZScgc3Ryb2tlPSclMjMxNEE0NEQnIHN0cm9rZS13aWR0aD0nMicgc3Ryb2tlLWxpbmVjYXA9J3JvdW5kJyBzdHJva2UtbGluZWpvaW49J3JvdW5kJy8lM0UlM0Mvc3ZnJTNFIikgIWltcG9ydGFudDsKfQouaHAtbm9kZS1iYXRjaGJhciBzZWxlY3QuaHAtbm9kZS1zY29wZSB7IHBhZGRpbmc6IDZweCAxMnB4ICFpbXBvcnRhbnQ7IH0KCi8qIC0tLSB2MTDvvJrlvLnnqpfmmK/mtYXoibLlupXvvIzph4zpnaLnmoTlsI/ljaHniYcgLyDmloflrZfkuIDlvovnlKjmt7HoibLmloflrZfnmoTlhrDlt53phY3oibLvvIzpgb/lhY3nmb3lrZfokL3lnKjnmb3lupXkuIogLS0tICovCmh0bWwgLm1vZGFsLCBodG1sICNtb2RhbF9vdmVybGF5IC5tb2RhbCB7CgogIC8qIOWkp+WNoeeJhyA9IOWGsOW3neiTne+8mua3oeiTneejqOeggiArIOeZveiJsuWPjOWxguaPj+i+uSAqLwogIC0tYmlnLWJnOiByYWRpYWwtZ3JhZGllbnQoMTIwJSA5MCUgYXQgNiUgMCUsIHJnYmEoMjU1LDI1NSwyNTUsLjQ1KSwgcmdiYSgyNTUsMjU1LDI1NSwwKSA1NSUpLCBsaW5lYXItZ3JhZGllbnQoMTYwZGVnLCAjOEZDMEVBIDAlLCAjQjdEOUYyIDM4JSwgI0M5RTNGNiA2MiUsICNBNkNCRUIgMTAwJSk7CiAgLS1iaWctZWRnZTogcmdiYSgyNTUsMjU1LDI1NSwuOTUpOwogIC0tYmlnLXNoYWRvdzogaW5zZXQgMCAwIDAgM3B4IHJnYmEoMjU1LDI1NSwyNTUsLjg1KSwgaW5zZXQgMCAwIDAgNHB4IHJnYmEoMTEwLDE2NSwyMTUsLjQ1KSwgaW5zZXQgMCA4cHggMTJweCAtNnB4ICNmZmYsIDAgMTRweCAzMHB4IC0xMnB4IHJnYmEoMzAsODAsMTQwLC40NSk7CiAgLS1yaW5nLWdhcDogcmdiYSgyNTUsMjU1LDI1NSwuODUpOwogIC0tcmluZy1saW5lOiByZ2JhKDExMCwxNjUsMjE1LC41MCk7CiAgLS1tYWpvci1pbms6ICMwQjJBNEE7CiAgLS1tYWpvci1zdWI6ICMyNTUwN0M7CiAgLS1saW5rLWluazogIzBBNUFBNjsKICAtLW5lc3QtYmc6IHJnYmEoMjU1LDI1NSwyNTUsLjMwKTsKICAtLW5lc3QtZWRnZTogcmdiYSgyNTUsMjU1LDI1NSwuNzUpOwogIC0tcm93LWxpbmU6IHJnYmEoMTAsNTAsMTAwLC4xNCk7CgogIC8qIOWwj+WNoeeJh++8iOacqumAieS4re+8iT0g55m96Imy56Oo56CC546755KDICovCiAgLS1zbWFsbC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgcmdiYSgyNTUsMjU1LDI1NSwuNzApIDAlLCByZ2JhKDI1NSwyNTUsMjU1LC4yNCkgMTAwJSk7CiAgLS1zbWFsbC1zb2xpZDogcmdiYSgyNTUsMjU1LDI1NSwuNDgpOwogIC0tc21hbGwtc29saWQtaG92ZXI6IHJnYmEoMjU1LDI1NSwyNTUsLjY2KTsKICAtLXNtYWxsLWVkZ2U6IHJnYmEoMjU1LDI1NSwyNTUsLjk1KTsKICAtLXNtYWxsLXNoYWRvdzogaW5zZXQgMCAycHggMXB4ICNmZmYsIGluc2V0IDAgLTJweCA0cHggcmdiYSg2MCwxMjAsMTkwLC4zMCksIDAgNnB4IDEycHggLTZweCByZ2JhKDMwLDgwLDE1MCwuNDUpOwogIC0tc21hbGwtaW5rOiAjMEIyQTRBOwogIC0tc21hbGwtc3ViOiAjMkY1QTg2OwoKICAvKiDljprnjrvnkoPlnZfvvIjpgInkuK0gLyDlvZPliY3vvIk9IOS6ruiTnSAqLwogIC0tc2xhYi1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgIzdDQzRGQSAwJSwgIzNFOUNFRSAyNSUsICMxRjdBRTAgNzAlLCAjM0E5M0YwIDEwMCUpOwogIC0tc2xhYi1lZGdlOiByZ2JhKDI1NSwyNTUsMjU1LC45Mik7CiAgLS1zbGFiLXNoYWRvdzogaW5zZXQgMCAycHggMXB4IHJnYmEoMjU1LDI1NSwyNTUsLjcwKSwgaW5zZXQgMCAtM3B4IDVweCByZ2JhKDE1MCwyMTUsMjU1LC42MCksIGluc2V0IDNweCAwIDJweCByZ2JhKDI1NSwyNTUsMjU1LC4yOCksIGluc2V0IC00cHggMCAzcHggcmdiYSgxOTAsMjMwLDI1NSwuNDApLCAwIDAgMTRweCByZ2JhKDcwLDE2MCwyNTUsLjUwKSwgMCA4cHggMTZweCAtNnB4IHJnYmEoMjAsNzAsMTUwLC41NSk7CgogIC0tZ3JwLWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCByZ2JhKDI1NSwyNTUsMjU1LC41NSksIHJnYmEoMjU1LDI1NSwyNTUsLjMyKSk7CiAgLS1ncnAtZWRnZTogcmdiYSgyNTUsMjU1LDI1NSwuOTUpOwogIC0tdGFiLWluazogIzBCMkE0QTsKICAtLXRhYi1hY3QtYmc6IGxpbmVhci1ncmFkaWVudCgxODBkZWcsICM4RUQwRkIgMCUsICMzQzlBRUMgMTAwJSk7CiAgLS10YWItYWN0LWVkZ2U6IHJnYmEoMjU1LDI1NSwyNTUsLjk1KTsKICAtLXRhYi1hY3QtZ2xvdzogMCAwIDEycHggcmdiYSg4MCwxNzAsMjU1LC43MCk7CgogIC0tYnRuLWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCByZ2JhKDI1NSwyNTUsMjU1LC44MCksIHJnYmEoMjA1LDIyNSwyNDUsLjY1KSk7CiAgLS1idG4taW5rOiAjMEIyQTRBOwogIC0tYnRuLWVkZ2U6IHJnYmEoMjU1LDI1NSwyNTUsLjk1KTsKICAtLWFjdC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgIzVDQzRGQSAwJSwgIzFCOEJFNiAxMDAlKTsKICAtLWFjYzE6ICMxRjdBRTA7CiAgLS1hY2MyOiAjNEFBOEY1OwoKICAtLXRnLWJnOiB2YXIoLS1nbG9zcy1kYXJrKSwgbGluZWFyLWdyYWRpZW50KDEzNWRlZywgIzEyM0Y4MCAwJSwgIzIyNjhCOCAxMDAlKTsKCiAgLS1waWxsLWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCAjRkZGRkZGIDAlLCAjRENFQkY5IDEwMCUpOwogIC0tcGlsbC1lZGdlOiAjRkZGRkZGOwogIC0tcGlsbC1nbG93OiAwIDAgMTJweCByZ2JhKDI1NSwyNTUsMjU1LC45NSksIDAgNHB4IDEwcHggLTRweCByZ2JhKDMwLDgwLDE1MCwuNDUpOwogIC0tcGlsbC1pbms6ICMwRjNGNkE7Cn0KLyog5Yaw5bed6JOd77ya5bqV6Imy5Y+W55CG5oOz5Zu+6YeM4pGj5Y+36Z2S6JOd5Y6a546755KD55qE6Imy55u477yM5pW05L2T5pu06JOd44CB5pu06YCa6YCPICovCjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdIHsKICAtLXBhZ2UtYmc6IGxpbmVhci1ncmFkaWVudCgxNjBkZWcsICNEQ0VCRkEgMCUsICNDNkUwRjcgNTUlLCAjREFFQUY4IDEwMCUpOwogIC0tYmlnLWJnOiByYWRpYWwtZ3JhZGllbnQoMTIwJSA5MCUgYXQgNiUgMCUsIHJnYmEoMjU1LDI1NSwyNTUsLjQ1KSwgcmdiYSgyNTUsMjU1LDI1NSwwKSA1NSUpLCBsaW5lYXItZ3JhZGllbnQoMTYwZGVnLCAjNUZCMUVFIDAlLCAjOENDQkY0IDM4JSwgI0FFREJGOCA2MiUsICM3MkI5RUYgMTAwJSk7Cn0KLyog5bu26L+f5bCP6IO25ZuK77ya5ZKM5qCH562+5ZCM5qy+IDNEIOeZveeOu+eSg++8m+eKtuaAgeiDtuWbiuW6leiJsueVpeW4pua3oeiTne+8jOiuqeWwj+iDtuWbiuiDvea1ruWHuuadpSAqLwojc2VydmljZV9zdGF0dXMgeyBiYWNrZ3JvdW5kOiB2YXIoLS1nbG9zcyksIGxpbmVhci1ncmFkaWVudCgxODBkZWcsICNGMkY5RkYsICNEM0U2RjcpICFpbXBvcnRhbnQ7IH0KI3NlcnZpY2Vfc3RhdHVzIHNwYW5bc3R5bGUqPSJmb250LXdlaWdodDpib2xkIl0gewogIGRpc3BsYXk6IGlubGluZS1ibG9jazsgcGFkZGluZzogMXB4IDE0cHggIWltcG9ydGFudDsgbWFyZ2luLWxlZnQ6IDRweDsgYm9yZGVyLXJhZGl1czogOTk5cHggIWltcG9ydGFudDsgZm9udC13ZWlnaHQ6IDYwMCAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IHZhcigtLWdsb3NzKSwgbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0ZGRkZGRiwgI0U2RjBGQSkgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgI0ZGRkZGRiAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMnB4IDJweCAjZmZmLCBpbnNldCAwIC0zcHggNXB4IHJnYmEoMjUsOTUsMTkwLC4xNiksIDAgNHB4IDhweCAtMnB4IHJnYmEoOCw0MCw5MCwuNDApICFpbXBvcnRhbnQ7Cn0KCi8qIC0tLSB2MTHvvJrlhrDlt53ok50gPSDmt7Hok53lpKfljaHniYfvvIjlj5blvIDlhbPog7blm4rnmoTok53vvIkrIOWNiumAj+aYjueOu+eSg+Wwj+WNoeeJh++8jOe7k+aehOS4juaegeWFiemdkuS4gOiHtCAtLS0gKi8KOnJvb3RbZGF0YS1ocC1tb2RlPSJibHVlIl0gewogIC0tYmlnLWJnOiByYWRpYWwtZ3JhZGllbnQoMTIwJSA5MCUgYXQgNiUgMCUsIHJnYmEoMjU1LDI1NSwyNTUsLjE0KSwgcmdiYSgyNTUsMjU1LDI1NSwwKSA1NSUpLCBsaW5lYXItZ3JhZGllbnQoMTY1ZGVnLCAjMEUzQTc4IDAlLCAjMTk1M0EzIDQyJSwgIzIzNjdCQyA3NiUsICMyQjc2Q0UgMTAwJSk7CiAgLS1iaWctZWRnZTogcmdiYSgxNzAsMjA4LDI1MCwuNzUpOwogIC0tYmlnLXNoYWRvdzogaW5zZXQgMCAwIDAgM3B4IHJnYmEoOCwzMCw3MCwuNTUpLCBpbnNldCAwIDAgMCA0cHggcmdiYSgxNzAsMjA4LDI1MCwuNTUpLCBpbnNldCAwIDhweCAxMnB4IC02cHggcmdiYSgyNTUsMjU1LDI1NSwuMjIpLCAwIDE0cHggMzBweCAtMTJweCByZ2JhKDEwLDQwLDEwMCwuNjApOwogIC0tcmluZy1nYXA6IHJnYmEoOCwzMCw3MCwuNTUpOwogIC0tcmluZy1saW5lOiByZ2JhKDE3MCwyMDgsMjUwLC41NSk7CiAgLS1tYWpvci1pbms6ICNGRkZGRkY7CiAgLS1tYWpvci1zdWI6IHJnYmEoMjU1LDI1NSwyNTUsLjg4KTsKICAtLWxpbmstaW5rOiAjQkZFMEZGOwogIC0tbmVzdC1iZzogcmdiYSgwLDAsMCwuMTQpOwogIC0tbmVzdC1lZGdlOiByZ2JhKDE3MCwyMDgsMjUwLC4zMCk7CiAgLS1yb3ctbGluZTogcmdiYSgyNTUsMjU1LDI1NSwuMTYpOwogIC0tc21hbGwtYmc6IGxpbmVhci1ncmFkaWVudCgxODBkZWcsIHJnYmEoMjU1LDI1NSwyNTUsLjIwKSAwJSwgcmdiYSgyNTUsMjU1LDI1NSwuMDcpIDEwMCUpOwogIC0tc21hbGwtc29saWQ6IHJnYmEoMjU1LDI1NSwyNTUsLjEyKTsKICAtLXNtYWxsLXNvbGlkLWhvdmVyOiByZ2JhKDI1NSwyNTUsMjU1LC4yMCk7CiAgLS1zbWFsbC1lZGdlOiByZ2JhKDI1NSwyNTUsMjU1LC42MCk7CiAgLS1zbWFsbC1zaGFkb3c6IGluc2V0IDAgMXB4IDFweCByZ2JhKDI1NSwyNTUsMjU1LC41MCksIGluc2V0IDAgLTJweCA0cHggcmdiYSgwLDAsMCwuMjUpLCAwIDZweCAxMnB4IC02cHggcmdiYSgwLDIwLDYwLC42MCk7CiAgLS1zbWFsbC1pbms6ICNGRkZGRkY7CiAgLS1zbWFsbC1zdWI6IHJnYmEoMjU1LDI1NSwyNTUsLjgyKTsKfQo6cm9vdFtkYXRhLWhwLW1vZGU9ImJsdWUiXSAuaHAtdXMgLmhwLXVzLXN0YXRzIHsgYmFja2dyb3VuZDogcmdiYSgwLDAsMCwuMTgpICFpbXBvcnRhbnQ7IH0KCi8qIC0tLSDoioLngrnljaHniYfvvJrlj7PkvqfmjInpkq7kuI3lho3ooqvljovnvKnvvJvooajmoLzkuI3lho3lkJHlt6blj7PmuqLlh7rvvJvmjInpkq7mjInmloflrZfkuIroibLvvIjliKDpmaQgPSDnuqLoibLvvIkgLS0tICovCi5ocC1udGFibGUgeyBkaXNwbGF5OiBibG9jayAhaW1wb3J0YW50OyB3aWR0aDogMTAwJSAhaW1wb3J0YW50OyBtYXgtd2lkdGg6IDEwMCUgIWltcG9ydGFudDsgbWFyZ2luOiAwICFpbXBvcnRhbnQ7IHBhZGRpbmc6IDAgIWltcG9ydGFudDsgYm9yZGVyLXNwYWNpbmc6IDA7IGJveC1zaXppbmc6IGJvcmRlci1ib3g7IG92ZXJmbG93OiB2aXNpYmxlICFpbXBvcnRhbnQ7IH0KLmhwLW50YWJsZSA+IHRib2R5LCAuaHAtbm9kZXMgeyB3aWR0aDogMTAwJSAhaW1wb3J0YW50OyBtYXgtd2lkdGg6IDEwMCUgIWltcG9ydGFudDsgYm94LXNpemluZzogYm9yZGVyLWJveDsgfQouY2JpLXNlY3Rpb24tdGFibGUtcm93LmhwLW5jYXJkIHsgZ3JpZC10ZW1wbGF0ZS1jb2x1bW5zOiBhdXRvIG1pbm1heCgwLCAxZnIpIDY0cHggbWF4LWNvbnRlbnQgbWF4LWNvbnRlbnQgIWltcG9ydGFudDsgfQouaHAtbmNhcmQgPiBbZGF0YS1ocGs9ImFwIl0sIC5ocC1uY2FyZCA+IFtkYXRhLWhwaz0idHkiXSwgLmhwLW5jYXJkID4gW2RhdGEtaHBrPSJhY3QiXSB7IG1pbi13aWR0aDogbWF4LWNvbnRlbnQ7IG92ZXJmbG93OiB2aXNpYmxlICFpbXBvcnRhbnQ7IH0KaHRtbCBib2R5IC5jYmktc2VjdGlvbi10YWJsZS1yb3cuaHAtbmNhcmQgW2RhdGEtaHBiXSB7IG1pbi13aWR0aDogNTRweDsgb3BhY2l0eTogMSAhaW1wb3J0YW50OyB0ZXh0LXNoYWRvdzogbm9uZSAhaW1wb3J0YW50OyB9Cmh0bWwgYm9keSAuY2JpLXNlY3Rpb24tdGFibGUtcm93LmhwLW5jYXJkIFtkYXRhLWhwYj0iZGVsIl0gewogIGNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHJnYmEoMjU1LDIwNSwxOTUsLjkwKSAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IGxpbmVhci1ncmFkaWVudCgxODBkZWcsICNGRjk0ODIgMCUsICNFQzVCNEEgMTAwJSkgIWltcG9ydGFudDsKICBib3gtc2hhZG93OiBpbnNldCAwIDFweCAxcHggcmdiYSgyNTUsMjU1LDI1NSwuNTUpLCBpbnNldCAwIC0zcHggNXB4IHJnYmEoMTIwLDEwLDAsLjI1KSwgMCAwIDhweCByZ2JhKDI1NSwxMjAsMTAwLC4zNSksIDAgNHB4IDEwcHggLTRweCByZ2JhKDEyMCwyMCwxMCwuNSkgIWltcG9ydGFudDsKfQpodG1sIGJvZHkgLmNiaS1zZWN0aW9uLXRhYmxlLXJvdy5ocC1uY2FyZCBbZGF0YS1ocGI9ImVkaXQiXSwgaHRtbCBib2R5IC5jYmktc2VjdGlvbi10YWJsZS1yb3cuaHAtbmNhcmQgW2RhdGEtaHBiPSJkcmFnIl0gewogIGNvbG9yOiAjMEEyRjVBICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjMEEyRjVBICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkICNmZmYgIWltcG9ydGFudDsKICBiYWNrZ3JvdW5kOiB2YXIoLS1nbG9zcyksIGxpbmVhci1ncmFkaWVudCgxMzVkZWcsICNGNkZBRkYsICNDOURGRjYpICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogaW5zZXQgMCAycHggMnB4ICNmZmYsIGluc2V0IDAgLTNweCA1cHggcmdiYSgyNSw5NSwxOTAsLjIyKSwgMCA0cHggOHB4IC0zcHggcmdiYSg4LDQwLDkwLC40MCkgIWltcG9ydGFudDsKfQpodG1sIGJvZHkgLmNiaS1zZWN0aW9uLXRhYmxlLXJvdy5ocC1uY2FyZCBbZGF0YS1ocGI9ImFwcCJdIHsKICBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI2ZmZiAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCByZ2JhKDI1NSwyNTUsMjU1LC45KSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB2YXIoLS1hY3QtYmcpICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogaW5zZXQgMCAycHggMnB4IHJnYmEoMjU1LDI1NSwyNTUsLjYpLCBpbnNldCAwIC0zcHggNnB4IHJnYmEoMCwzMCwxMTAsLjM1KSwgMCA0cHggMTBweCAtM3B4IHJnYmEoOCw0MCwxMTAsLjQ1KSAhaW1wb3J0YW50Owp9CgovKiAtLS0gdjEy77ya56ys5LiA6KGMID0g5ZCN56ew77yb56ys5LqM6KGMID0g5Zyw5Z2AIOerr+WPoyDljY/orq4g57Sn5oyo552A6Z2g5bem77yM5bqU55SoIC8g4omhIC8g57yW6L6RIC8g5Yig6ZmkIOW5tuaOkumdoOWPsyAtLS0gKi8KLmNiaS1zZWN0aW9uLXRhYmxlLXJvdy5ocC1uY2FyZCB7CiAgZ3JpZC10ZW1wbGF0ZS1jb2x1bW5zOiBhdXRvIG1pbm1heCgwLCBtYXgtY29udGVudCkgbWF4LWNvbnRlbnQgbWF4LWNvbnRlbnQgbWlubWF4KDhweCwgMWZyKSBtYXgtY29udGVudCBtYXgtY29udGVudCAhaW1wb3J0YW50OwogIGdyaWQtdGVtcGxhdGUtYXJlYXM6ICJjaGsgbm0gbm0gbm0gbm0gbm0gbm0iICJjaGsgYWQgcG8gdHkgZ2FwIGFwIGFjdCIgIWltcG9ydGFudDsKICBjb2x1bW4tZ2FwOiAxNHB4ICFpbXBvcnRhbnQ7IHJvdy1nYXA6IDhweCAhaW1wb3J0YW50OyBhbGlnbi1pdGVtczogY2VudGVyICFpbXBvcnRhbnQ7Cn0KLmhwLW5jYXJkID4gW2RhdGEtaHBrPSJhcCJdIHsgZ3JpZC1hcmVhOiBhcCAhaW1wb3J0YW50OyB0ZXh0LWFsaWduOiBsZWZ0ICFpbXBvcnRhbnQ7IH0KLmhwLW5jYXJkID4gW2RhdGEtaHBrPSJ0eSJdIHsgZ3JpZC1hcmVhOiB0eSAhaW1wb3J0YW50OyB0ZXh0LWFsaWduOiBsZWZ0ICFpbXBvcnRhbnQ7IH0KLmhwLW5jYXJkID4gW2RhdGEtaHBrPSJhY3QiXSB7IGdyaWQtYXJlYTogYWN0ICFpbXBvcnRhbnQ7IG1hcmdpbi1sZWZ0OiAtNnB4ICFpbXBvcnRhbnQ7IH0KLmhwLW5jYXJkID4gW2RhdGEtaHBrPSJubSJdIHsgZ3JpZC1hcmVhOiBubSAhaW1wb3J0YW50OyB9CgovKiA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PQogICB2MTTvvJrnirbmgIHog7blm4rlrZfoibLlj43lt64gLyDpgInmi6nlmajmoIfpopjkuI7mj5DnpLrog7blm4ogLyDml6Xlv5fmjInpkq4gLyDmj5DnpLrmnaHog7blm4oKICAgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gKi8KCi8qIC0tLSDnirbmgIHog7blm4rvvJrmraPmlofmt7Hmtbflhpvok53vvIzjgIzov5DooYzkuK3jgI0r5b+D6Lez57u/77yM5bu26L+f5bCP6IO25ZuKPea3seiTneW6leeZveWtl++8iOS4ieenjeminOiJsuS6kuebuOWPjeW3ru+8iSAtLS0gKi8KaHRtbCBib2R5ICNzZXJ2aWNlX3N0YXR1cyB7IGNvbG9yOiAjMTIzNTZCICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjMTIzNTZCICFpbXBvcnRhbnQ7IH0KaHRtbCBib2R5ICNzZXJ2aWNlX3N0YXR1cyBlbSwgaHRtbCBib2R5ICNzZXJ2aWNlX3N0YXR1cyBzdHJvbmcsIGh0bWwgYm9keSAjc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImNvbG9yOmdyZWVuIl0sIGh0bWwgYm9keSAjc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImNvbG9yOiBncmVlbiJdIHsKICBjb2xvcjogIzBBOEY0NSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogIzBBOEY0NSAhaW1wb3J0YW50Owp9Cmh0bWwgYm9keSAjc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImZvbnQtd2VpZ2h0OmJvbGQiXSB7CiAgY29sb3I6ICNGRkZGRkYgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICNGRkZGRkYgIWltcG9ydGFudDsgdGV4dC1zaGFkb3c6IDAgMXB4IDJweCByZ2JhKDAsMzAsOTAsLjU1KSAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IHZhcigtLWdsb3NzLWRhcmssIGxpbmVhci1ncmFkaWVudCgxODBkZWcsIHJnYmEoMjU1LDI1NSwyNTUsLjI4KSwgcmdiYSgyNTUsMjU1LDI1NSwwKSA1MCUpKSwgbGluZWFyLWdyYWRpZW50KDE4MGRlZywgIzNEOEJFQSAwJSwgIzE2NUJDMCAxMDAlKSAhaW1wb3J0YW50OwogIGJvcmRlcjogMXB4IHNvbGlkIHJnYmEoMjU1LDI1NSwyNTUsLjg1KSAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMnB4IDJweCByZ2JhKDI1NSwyNTUsMjU1LC41NSksIGluc2V0IDAgLTNweCA1cHggcmdiYSgwLDMwLDExMCwuMzUpLCAwIDRweCA4cHggLTJweCByZ2JhKDgsNDAsOTAsLjQ1KSAhaW1wb3J0YW50Owp9Cmh0bWwgYm9keSAjc2VydmljZV9zdGF0dXMgc3BhbltzdHlsZSo9ImZvbnQtd2VpZ2h0OmJvbGQiXSAqIHsgY29sb3I6ICNGRkZGRkYgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICNGRkZGRkYgIWltcG9ydGFudDsgfQoKLyogLS0tIOi0n+i9veWdh+ihoeiKgueCuemAieaLqeWZqO+8muagh+mimCArIOaPkOekuiA9IOWtkOW8ueiDtuWbiiAtLS0gKi8KLmhwLXVzIHN1bW1hcnkgewogIGRpc3BsYXk6IGlubGluZS1mbGV4ICFpbXBvcnRhbnQ7IGFsaWduLWl0ZW1zOiBjZW50ZXI7IGdhcDogOHB4OyB3aWR0aDogZml0LWNvbnRlbnQ7IG1heC13aWR0aDogMTAwJTsgYm94LXNpemluZzogYm9yZGVyLWJveDsKICBwYWRkaW5nOiA4cHggMjJweCAhaW1wb3J0YW50OyBtYXJnaW46IDRweCAwIDhweCAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiA5OTlweCAhaW1wb3J0YW50OyBmb250LXdlaWdodDogNzAwICFpbXBvcnRhbnQ7CiAgY29sb3I6ICMwQTJGNUEgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICMwQTJGNUEgIWltcG9ydGFudDsgdGV4dC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsKICBiYWNrZ3JvdW5kOiB2YXIoLS1nbG9zcyksIGxpbmVhci1ncmFkaWVudCgxODBkZWcsICNGRkZGRkYsICNFMUVDRjgpICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkICNGRkZGRkYgIWltcG9ydGFudDsKICBib3gtc2hhZG93OiBpbnNldCAwIDJweCAycHggI2ZmZiwgaW5zZXQgMCAtM3B4IDZweCByZ2JhKDI1LDk1LDE5MCwuMTgpLCAwIDVweCAxMHB4IC0zcHggcmdiYSg4LDQwLDkwLC40MCkgIWltcG9ydGFudDsKfQouaHAtdXMgc3VtbWFyeTpiZWZvcmUgeyBtYXJnaW4tcmlnaHQ6IDAgIWltcG9ydGFudDsgY29sb3I6ICMxQjZGRDg7IH0KLmhwLXVzIC5ocC11cy1oZWxwIHsKICBkaXNwbGF5OiBibG9jazsgd2lkdGg6IGZpdC1jb250ZW50OyBtYXgtd2lkdGg6IDEwMCU7IGJveC1zaXppbmc6IGJvcmRlci1ib3g7IG9wYWNpdHk6IDEgIWltcG9ydGFudDsKICBwYWRkaW5nOiA3cHggMjBweCAhaW1wb3J0YW50OyBtYXJnaW46IDJweCAwIDEycHggIWltcG9ydGFudDsgYm9yZGVyLXJhZGl1czogMjJweCAhaW1wb3J0YW50OyBsaW5lLWhlaWdodDogMS41OyBmb250LXdlaWdodDogNjAwOwogIGNvbG9yOiAjRkZGRkZGICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjRkZGRkZGICFpbXBvcnRhbnQ7CiAgYmFja2dyb3VuZDogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgcmdiYSgyNTUsMjU1LDI1NSwuMjYpLCByZ2JhKDI1NSwyNTUsMjU1LC4xMCkpICFpbXBvcnRhbnQ7CiAgYm9yZGVyOiAxcHggc29saWQgcmdiYSgyNTUsMjU1LDI1NSwuNTUpICFpbXBvcnRhbnQ7CiAgYm94LXNoYWRvdzogaW5zZXQgMCAxcHggMnB4IHJnYmEoMjU1LDI1NSwyNTUsLjU1KSwgaW5zZXQgMCAtMnB4IDRweCByZ2JhKDAsMzAsOTAsLjIwKSwgMCA0cHggOHB4IC0zcHggcmdiYSgwLDIwLDYwLC40MCkgIWltcG9ydGFudDsKfQouaHAtdXMgLmhwLXVzLWZvb3QgewogIGRpc3BsYXk6IGJsb2NrOyB3aWR0aDogZml0LWNvbnRlbnQ7IG1heC13aWR0aDogMTAwJTsgYm94LXNpemluZzogYm9yZGVyLWJveDsgb3BhY2l0eTogMSAhaW1wb3J0YW50OwogIHBhZGRpbmc6IDVweCAxNnB4ICFpbXBvcnRhbnQ7IGJvcmRlci1yYWRpdXM6IDE4cHggIWltcG9ydGFudDsKICBjb2xvcjogI0ZGRkZGRiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI0ZGRkZGRiAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IGxpbmVhci1ncmFkaWVudCgxODBkZWcsIHJnYmEoMjU1LDI1NSwyNTUsLjIwKSwgcmdiYSgyNTUsMjU1LDI1NSwuMDcpKSAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCByZ2JhKDI1NSwyNTUsMjU1LC40MCkgIWltcG9ydGFudDsKfQoKLyogLS0tIOaXpeW/l++8mua7muWKqOWMuiArIOaaguWBnCAvIOWkjeWItuaMiemSriAtLS0gKi8KI2xvZ190ZXh0YXJlYSB7IG92ZXJmbG93OiB2aXNpYmxlICFpbXBvcnRhbnQ7IG1heC1oZWlnaHQ6IG5vbmUgIWltcG9ydGFudDsgYm94LXNpemluZzogYm9yZGVyLWJveDsgfQojbG9nX3RleHRhcmVhIHByZSB7IHdoaXRlLXNwYWNlOiBwcmUtd3JhcCAhaW1wb3J0YW50OyBtYXgtaGVpZ2h0OiBtaW4oNjJ2aCwgNjQwcHgpICFpbXBvcnRhbnQ7IG92ZXJmbG93OiBhdXRvICFpbXBvcnRhbnQ7IH0KLmhwLWxvZy1idG4geyBtYXJnaW4tbGVmdDogNnB4ICFpbXBvcnRhbnQ7IH0KLmhwLWxvZy1idG4uaHAtb24gewogIGNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6IHZhcigtLWFjdC1iZykgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgcmdiYSgyNTUsMjU1LDI1NSwuOSkgIWltcG9ydGFudDsKfQoKLyogLS0tIOaPkOekuuadoe+8iOWQq+OAjOabtOaWsOiuoumYheaXtuWPkeeUn+mUmeivr+OAje+8iT0g546755KD6IO25ZuKIC0tLSAqLwpodG1sIGJvZHkgLmFsZXJ0LW1lc3NhZ2UsIGh0bWwgYm9keSAjbWFpbmNvbnRlbnQgPiAuYWxlcnQtbWVzc2FnZSwgaHRtbCBib2R5IC5jYmktbWFwID4gLmFsZXJ0LW1lc3NhZ2UgewogIGRpc3BsYXk6IGJsb2NrICFpbXBvcnRhbnQ7IGJveC1zaXppbmc6IGJvcmRlci1ib3g7IHdpZHRoOiBmaXQtY29udGVudDsgbWF4LXdpZHRoOiAxMDAlOwogIG1hcmdpbjogMTBweCAwICFpbXBvcnRhbnQ7IHBhZGRpbmc6IDEwcHggMjRweCAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiAyNnB4ICFpbXBvcnRhbnQ7CiAgY29sb3I6ICMwQTJGNUEgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICMwQTJGNUEgIWltcG9ydGFudDsgZm9udC13ZWlnaHQ6IDcwMCAhaW1wb3J0YW50OyB0ZXh0LXNoYWRvdzogbm9uZSAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IHZhcigtLWdsb3NzKSwgbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0ZGRkZGRiwgI0UxRUNGOCkgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgI0ZGRkZGRiAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMnB4IDJweCAjZmZmLCBpbnNldCAwIC0zcHggNnB4IHJnYmEoMjUsOTUsMTkwLC4xOCksIDAgNnB4IDE0cHggLTRweCByZ2JhKDgsNDAsOTAsLjQ1KSAhaW1wb3J0YW50Owp9Cmh0bWwgYm9keSAuYWxlcnQtbWVzc2FnZSA+ICosIGh0bWwgYm9keSAuYWxlcnQtbWVzc2FnZSBwLCBodG1sIGJvZHkgLmFsZXJ0LW1lc3NhZ2UgaDQgeyBtYXJnaW46IDJweCAwICFpbXBvcnRhbnQ7IGNvbG9yOiBpbmhlcml0ICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiBpbmhlcml0ICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6IHRyYW5zcGFyZW50ICFpbXBvcnRhbnQ7IH0KaHRtbCBib2R5IC5hbGVydC1tZXNzYWdlLmRhbmdlciwgaHRtbCBib2R5IC5hbGVydC1tZXNzYWdlLmVycm9yIHsKICBiYWNrZ3JvdW5kOiB2YXIoLS1nbG9zcyksIGxpbmVhci1ncmFkaWVudCgxODBkZWcsICNGRkYzRjIsICNGRkQ5RDYpICFpbXBvcnRhbnQ7IGNvbG9yOiAjOEExQzE0ICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjOEExQzE0ICFpbXBvcnRhbnQ7CiAgYm9yZGVyLWNvbG9yOiAjRkZFMURFICFpbXBvcnRhbnQ7Cn0KaHRtbCBib2R5IC5hbGVydC1tZXNzYWdlLndhcm5pbmcgeyBiYWNrZ3JvdW5kOiB2YXIoLS1nbG9zcyksIGxpbmVhci1ncmFkaWVudCgxODBkZWcsICNGRkZCRUEsICNGRkU5QTgpICFpbXBvcnRhbnQ7IGNvbG9yOiAjNkI0QTAwICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjNkI0QTAwICFpbXBvcnRhbnQ7IH0KCi8qIC0tLSB2MTXvvJrmj5DnpLov6K+05piO6IO25ZuK55SoICM1NmNjZjLihpIjMmY4MGVkIOiTneiJsua4kOWPmCArIOeZveWtl++8iOW8ueeql+mHjOS5n+eci+W+l+a4he+8ie+8m+mdouWMheWxkSAvIOmhtemdouWvvOiIquihpeWwj+WNoeeJhyAtLS0gKi8KaHRtbCBib2R5IC5ocC11cyAuaHAtdXMtaGVscCwgaHRtbCBib2R5IC5ocC11cyAuaHAtdXMtZm9vdCwgaHRtbCBib2R5IC5tb2RhbCAuaHAtdXMgLmhwLXVzLWhlbHAsIGh0bWwgYm9keSAubW9kYWwgLmhwLXVzIC5ocC11cy1mb290IHsKICBjb2xvcjogI0ZGRkZGRiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI0ZGRkZGRiAhaW1wb3J0YW50OyB0ZXh0LXNoYWRvdzogMCAxcHggMnB4IHJnYmEoMCw0MCwxMTAsLjU1KSAhaW1wb3J0YW50OwogIGJhY2tncm91bmQtaW1hZ2U6IGxpbmVhci1ncmFkaWVudCh0byByaWdodCwgIzU2Y2NmMiwgIzJmODBlZCkgIWltcG9ydGFudDsgYmFja2dyb3VuZC1jb2xvcjogIzJmODBlZCAhaW1wb3J0YW50OwogIGJvcmRlcjogMXB4IHNvbGlkIHJnYmEoMjU1LDI1NSwyNTUsLjg1KSAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMnB4IDJweCByZ2JhKDI1NSwyNTUsMjU1LC41NSksIGluc2V0IDAgLTNweCA1cHggcmdiYSgwLDMwLDExMCwuMjUpLCAwIDRweCA4cHggLTNweCByZ2JhKDgsNDAsOTAsLjQ1KSAhaW1wb3J0YW50Owp9CgovKiAtLS0gdjE377ya6aG15aS05pCc57Si5qGG5Y675o6J6YeM6Z2i5aSa5Ye65p2l55qE55m96Imy6IO25ZuKIC0tLSAqLwpodG1sIGJvZHkgW2RhdGEtaHBjYXJkPSIxIl0gaW5wdXQsIGh0bWwgYm9keSBbZGF0YS1ocGNhcmQ9IjEiXSBpbnB1dDpmb2N1cywgaHRtbCBib2R5IFtkYXRhLWhwY2FyZD0iMSJdIGlucHV0OmhvdmVyIHsKICBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kLWltYWdlOiBub25lICFpbXBvcnRhbnQ7IGJvcmRlcjogMCAhaW1wb3J0YW50OyBib3gtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7IG91dGxpbmU6IG5vbmUgIWltcG9ydGFudDsKICBib3JkZXItcmFkaXVzOiAwICFpbXBvcnRhbnQ7IHBhZGRpbmctbGVmdDogNHB4ICFpbXBvcnRhbnQ7IG1hcmdpbjogMCAhaW1wb3J0YW50OyBmb250LXdlaWdodDogNTAwICFpbXBvcnRhbnQ7CiAgY29sb3I6ICMxMjM1NkIgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICMxMjM1NkIgIWltcG9ydGFudDsKfQoKLyogLS0tIHYyMe+8muacjeWKoeerr+etiemhtemdoueahOihqOagvCAvIOihqOWNleS4jeWGjei0tOedgOWNoeeJh+W3pui+ue+8mue7n+S4gOW3puWGhei+uei3nSAyMnB477yM5ZKM5YW25a6D6aG15a+56b2QIC0tLSAqLwpodG1sIGJvZHkgLmNiaS1zZWN0aW9uLXRhYmxlOm5vdCguaHAtbnRhYmxlKSAudGg6Zmlyc3QtY2hpbGQsIGh0bWwgYm9keSAuY2JpLXNlY3Rpb24tdGFibGU6bm90KC5ocC1udGFibGUpIC50ZDpmaXJzdC1jaGlsZCwKaHRtbCBib2R5IC5jYmktc2VjdGlvbi10YWJsZTpub3QoLmhwLW50YWJsZSkgdGg6Zmlyc3QtY2hpbGQsIGh0bWwgYm9keSAuY2JpLXNlY3Rpb24tdGFibGU6bm90KC5ocC1udGFibGUpIHRkOmZpcnN0LWNoaWxkIHsgcGFkZGluZy1sZWZ0OiAyMnB4ICFpbXBvcnRhbnQ7IH0KaHRtbCBib2R5IC5jYmktc2VjdGlvbi10YWJsZTpub3QoLmhwLW50YWJsZSkgeyB3aWR0aDogMTAwJSAhaW1wb3J0YW50OyBib3gtc2l6aW5nOiBib3JkZXItYm94OyB9Cmh0bWwgYm9keSAuY2JpLXNlY3Rpb24tdGFibGU6bm90KC5ocC1udGFibGUpIC50ci5wbGFjZWhvbGRlciA+IC50ZCwgaHRtbCBib2R5IC5jYmktc2VjdGlvbi10YWJsZTpub3QoLmhwLW50YWJsZSkgdHIucGxhY2Vob2xkZXIgPiB0ZCB7IHdpZHRoOiBhdXRvICFpbXBvcnRhbnQ7IHRleHQtYWxpZ246IGxlZnQgIWltcG9ydGFudDsgfQpodG1sIGJvZHkgLmNiaS1zZWN0aW9uID4gaDMsIGh0bWwgYm9keSAuY2JpLXNlY3Rpb24gPiBsZWdlbmQsIGh0bWwgYm9keSAuY2JpLXNlY3Rpb24tbm9kZSA+IGgzIHsgcGFkZGluZy1sZWZ0OiAyMnB4OyB9Cmh0bWwgYm9keSAuY2JpLXNlY3Rpb24tbm9kZSA+IC5jYmktdmFsdWUsIGh0bWwgYm9keSAuY2JpLXNlY3Rpb24gPiAuY2JpLXZhbHVlIHsgcGFkZGluZy1sZWZ0OiAyMnB4OyBwYWRkaW5nLXJpZ2h0OiAyMnB4OyBib3gtc2l6aW5nOiBib3JkZXItYm94OyB9CgovKiAtLS0gdjIy77ya6YCJ5oup5ZmoID0g5LiA5pW05Z2X546755KD5aSn5Z2X77yM5LiK6Z2i5Y+g5Yqg5qCH6aKY6IO25ZuKIC8g5o+Q56S66IO25ZuKIC8g6K6i6ZiF57uE5bCP5Y2h54mHIC0tLSAqLwpodG1sIGJvZHkgLmhwLXVzIHsKICBkaXNwbGF5OiBibG9jazsgYm94LXNpemluZzogYm9yZGVyLWJveDsgcGFkZGluZzogMTRweCAxOHB4IDE2cHggIWltcG9ydGFudDsgbWFyZ2luOiAxMnB4IDAgIWltcG9ydGFudDsgYm9yZGVyLXJhZGl1czogMjJweCAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IGxpbmVhci1ncmFkaWVudCgxODBkZWcsIHJnYmEoMjU1LDI1NSwyNTUsLjEyKSwgcmdiYSgwLDAsMCwuMjApKSAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCByZ2JhKDI1NSwyNTUsMjU1LC4zMikgIWltcG9ydGFudDsKICBib3gtc2hhZG93OiBpbnNldCAwIDFweCAycHggcmdiYSgyNTUsMjU1LDI1NSwuMzApLCBpbnNldCAwIC0zcHggOHB4IHJnYmEoMCwwLDAsLjE4KSwgMCA4cHggMThweCAtOHB4IHJnYmEoMCwyMCw0MCwuNTUpICFpbXBvcnRhbnQ7Cn0KaHRtbCBib2R5IC5tb2RhbCAuaHAtdXMsIGh0bWwgYm9keSAjbW9kYWxfb3ZlcmxheSAuaHAtdXMgewogIGJhY2tncm91bmQ6IGxpbmVhci1ncmFkaWVudCgxODBkZWcsIHJnYmEoMjU1LDI1NSwyNTUsLjc1KSwgcmdiYSgyMDAsMjI1LDI1MCwuNTUpKSAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCByZ2JhKDQwLDExMCwyMDAsLjMwKSAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMXB4IDJweCAjZmZmLCAwIDZweCAxNHB4IC04cHggcmdiYSgxMCw2MCwxMzAsLjM1KSAhaW1wb3J0YW50Owp9Cmh0bWwgYm9keSAuaHAtdXMgLmhwLXVzLXRha2UgeyBkaXNwbGF5OiBub25lICFpbXBvcnRhbnQ7IH0KCi8qID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09CiAgIHYyNO+8muaVtOmhtSA9IOS4gOaVtOWdl+Wkp+WNoeeJh++8iOaXoOWIhuWJsuOAgeaXoOepuueZveOAgeS4jemUmeS9je+8ie+8m+S4iumdouWFqOmDqOWPoOWKoOiDtuWbiiAvIOWwj+WNoeeJhwogICA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PSAqLwpodG1sIGJvZHkgI21haW5jb250ZW50IHsKICBiYWNrZ3JvdW5kOiB2YXIoLS1iaWctYmcpICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHZhcigtLWJpZy1lZGdlKSAhaW1wb3J0YW50OyBib3gtc2hhZG93OiB2YXIoLS1iaWctc2hhZG93KSAhaW1wb3J0YW50OwogIGJvcmRlci1yYWRpdXM6IDI0cHggIWltcG9ydGFudDsgYm94LXNpemluZzogYm9yZGVyLWJveCAhaW1wb3J0YW50OyBwYWRkaW5nOiAxOHB4IDI2cHggMjhweCAhaW1wb3J0YW50OyBtYXJnaW46IDhweCA2cHggMThweCAhaW1wb3J0YW50OwogIHdpZHRoOiBhdXRvICFpbXBvcnRhbnQ7IG1heC13aWR0aDogbm9uZSAhaW1wb3J0YW50Owp9Ci8qIOmHjOmdouWOn+adpeeahOS4gOWxguWxguWkp+WNoeeJh+WFqOmDqOaLjeW5s++8jOWPmOaIkOi/meWdl+Wkp+WNoeeJh+S4iueahOWGheWuuSAqLwpodG1sIGJvZHkgI21haW5jb250ZW50IC5jYmktc2VjdGlvbiwgaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLXNlY3Rpb24gLmNiaS1zZWN0aW9uLApodG1sIGJvZHkgI21haW5jb250ZW50IC5jYmktbWFwID4gaDIsIGh0bWwgYm9keSAjbWFpbmNvbnRlbnQgPiBoMiwgaHRtbCBib2R5ICNtYWluY29udGVudCBoMiwKaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLW1hcC1kZXNjciwgaHRtbCBib2R5ICNtYWluY29udGVudCAjc3RhdHVzX2JhciwKaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLXNlY3Rpb24tbm9kZSwgaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLXRhYmNvbnRhaW5lciwgaHRtbCBib2R5ICNtYWluY29udGVudCBmaWVsZHNldCwgaHRtbCBib2R5ICNtYWluY29udGVudCAuaHAtdXMgewogIGJhY2tncm91bmQ6IHRyYW5zcGFyZW50ICFpbXBvcnRhbnQ7IGJhY2tncm91bmQtaW1hZ2U6IG5vbmUgIWltcG9ydGFudDsgYm9yZGVyOiAwICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsgYm9yZGVyLXJhZGl1czogMCAhaW1wb3J0YW50OwogIC13ZWJraXQtYmFja2Ryb3AtZmlsdGVyOiBub25lICFpbXBvcnRhbnQ7IGJhY2tkcm9wLWZpbHRlcjogbm9uZSAhaW1wb3J0YW50Owp9Cmh0bWwgYm9keSAjbWFpbmNvbnRlbnQgLmNiaS1zZWN0aW9uIHsgcGFkZGluZzogNnB4IDAgIWltcG9ydGFudDsgbWFyZ2luOiAwIDAgOHB4ICFpbXBvcnRhbnQ7IH0KaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLXNlY3Rpb24gLmNiaS1zZWN0aW9uIHsgcGFkZGluZzogNHB4IDAgIWltcG9ydGFudDsgbWFyZ2luOiA0cHggMCAhaW1wb3J0YW50OyB9Cmh0bWwgYm9keSAjbWFpbmNvbnRlbnQgaDIgeyBwYWRkaW5nOiA0cHggMCAycHggIWltcG9ydGFudDsgbWFyZ2luOiAwICFpbXBvcnRhbnQ7IH0KaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLW1hcC1kZXNjciB7IHBhZGRpbmc6IDAgMCAxMHB4ICFpbXBvcnRhbnQ7IG1hcmdpbjogMCAhaW1wb3J0YW50OyB9Cmh0bWwgYm9keSAjbWFpbmNvbnRlbnQgI3N0YXR1c19iYXIgeyBwYWRkaW5nOiA2cHggMCAhaW1wb3J0YW50OyBtYXJnaW46IDAgMCA2cHggIWltcG9ydGFudDsgfQpodG1sIGJvZHkgI21haW5jb250ZW50IC5ocC11cyB7IHBhZGRpbmc6IDRweCAwICFpbXBvcnRhbnQ7IG1hcmdpbjogNnB4IDAgIWltcG9ydGFudDsgfQovKiDljrvmjonmiYDmnInliIblibLnur8gKi8KaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLXZhbHVlLCBodG1sIGJvZHkgI21haW5jb250ZW50IC5jYmktc2VjdGlvbi10YWJsZS10aXRsZXMsIGh0bWwgYm9keSAjbWFpbmNvbnRlbnQgLmNiaS1zZWN0aW9uLXRhYmxlLXRpdGxlcyAudGgsIGh0bWwgYm9keSAjbWFpbmNvbnRlbnQgLmNiaS1zZWN0aW9uLXRhYmxlIC50aCwKaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLXNlY3Rpb24tdGFibGU6bm90KC5ocC1udGFibGUpIC50ZCwgaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLXNlY3Rpb24tdGFibGU6bm90KC5ocC1udGFibGUpIC50ciwgaHRtbCBib2R5ICNtYWluY29udGVudCBociB7CiAgYm9yZGVyLXRvcDogMCAhaW1wb3J0YW50OyBib3JkZXItYm90dG9tOiAwICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IG5vbmUgIWltcG9ydGFudDsKfQpodG1sIGJvZHkgI21haW5jb250ZW50IC5jYmktdmFsdWUgeyBwYWRkaW5nOiA4cHggMCAhaW1wb3J0YW50OyB9Ci8qIOmhtemdoumhtumDqOmhteWktOWNoeeJh+S/neaMgeeLrOeri++8iOmhtuagj++8iSAqLwoKLyogPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0KICAgdjI177yI5oyJ55CG5oOz5Zu+5L6L77yJ77yaCiAgIMK3IOWGsOW3neiTnSA9IOa3oeiTneejqOegguWkp+WNoeeJhyArIOa3seiJsuaWh+Wtl++8iOS4jeWGjeaYr+a3seiTneW6le+8ie+8m+aegeWFiemdkiA9IOa3seelluavjee7vyArIOmdkuiJsuWFieaZlQogICDCtyDnirbmgIHog7blm4rlj6rljIXkvY/jgIxIb21lUHJveHkgKGhpZGRpZnktY29yZSB24oCmKSDov5DooYzkuK0g4pml44CN77yM5b2T5YmN6IqC54K55pS+5Zyo6IO25ZuK5LiL6Z2i5LiA6KGM5pmu6YCa5paH5a2XCiAgIMK3IOWIhuWMuuagh+etviA9IOS4gOe7hOWIhuauteiDtuWbiu+8iOi3r+eUseiuvue9riB8IOS4u+iKgueCuei0n+i9veWdh+ihoe+8ie+8jOmAieS4remhueWPkeWFiQogICDCtyDorqLpmIXnu4TlsI/ljaHniYcgPSAzRCDljprnjrvnkoPlnZfvvJvlhajpg6jliqDlhaUgPSDpnZLoibLvvIzlhajpg6jnp7vpmaQgPSDnjrvnkoPvvIzmuIXnqbrlt7LpgIkgPSDpspHnuqIKICAgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gKi8KOnJvb3RbZGF0YS1ocC1tb2RlPSJibHVlIl0gewogIC0tcGFnZS1iZzogbGluZWFyLWdyYWRpZW50KDE2MGRlZywgI0U0RUZGQSAwJSwgI0QzRTZGNiA1NSUsICNFNkYwRkEgMTAwJSk7CiAgLS1iaWctYmc6IHJhZGlhbC1ncmFkaWVudCgxMjAlIDkwJSBhdCA2JSAwJSwgcmdiYSgyNTUsMjU1LDI1NSwuNzApLCByZ2JhKDI1NSwyNTUsMjU1LDApIDU1JSksIGxpbmVhci1ncmFkaWVudCgxNjVkZWcsICNDRkU2RjggMCUsICNCOURBRjQgNDAlLCAjQzhFMkY3IDcwJSwgI0FERDJGMSAxMDAlKTsKICAtLWJpZy1lZGdlOiByZ2JhKDI1NSwyNTUsMjU1LC45NSk7CiAgLS1iaWctc2hhZG93OiBpbnNldCAwIDAgMCAzcHggcmdiYSgyNTUsMjU1LDI1NSwuODApLCBpbnNldCAwIDAgMCA0cHggcmdiYSgxMTAsMTcwLDIyNSwuNDUpLCBpbnNldCAwIDEwcHggMTZweCAtOHB4ICNmZmYsIDAgMTRweCAzMHB4IC0xMnB4IHJnYmEoMzAsODAsMTQwLC40MCk7CiAgLS1yaW5nLWdhcDogcmdiYSgyNTUsMjU1LDI1NSwuODUpOwogIC0tcmluZy1saW5lOiByZ2JhKDExMCwxNzAsMjI1LC40NSk7CiAgLS1tYWpvci1pbms6ICMwQjJBNEE7CiAgLS1tYWpvci1zdWI6ICMyQTU1ODI7CiAgLS1saW5rLWluazogIzBBNUFBNjsKICAtLW5lc3QtYmc6IHJnYmEoMjU1LDI1NSwyNTUsLjM1KTsKICAtLW5lc3QtZWRnZTogcmdiYSgyNTUsMjU1LDI1NSwuODUpOwogIC0tcm93LWxpbmU6IHJnYmEoMTAsNTAsMTAwLC4xMik7CiAgLS1zbWFsbC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgcmdiYSgyNTUsMjU1LDI1NSwuNzgpIDAlLCByZ2JhKDI1NSwyNTUsMjU1LC4zMCkgMTAwJSk7CiAgLS1zbWFsbC1zb2xpZDogcmdiYSgyNTUsMjU1LDI1NSwuNTUpOwogIC0tc21hbGwtc29saWQtaG92ZXI6IHJnYmEoMjU1LDI1NSwyNTUsLjcyKTsKICAtLXNtYWxsLWVkZ2U6IHJnYmEoMjU1LDI1NSwyNTUsLjk1KTsKICAtLXNtYWxsLXNoYWRvdzogaW5zZXQgMCAycHggMXB4ICNmZmYsIGluc2V0IDAgLTNweCA2cHggcmdiYSg3MCwxMzAsMjAwLC4yOCksIDAgOHB4IDE0cHggLThweCByZ2JhKDMwLDgwLDE1MCwuNDUpOwogIC0tc21hbGwtaW5rOiAjMEIyQTRBOwogIC0tc21hbGwtc3ViOiAjMkY1QTg2OwogIC0tc2xhYi1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgIzhBQ0NGQiAwJSwgIzRBQTZGMCAyOCUsICMyMTgzRTQgNzIlLCAjNDhBMEYyIDEwMCUpOwogIC0tc2xhYi1lZGdlOiByZ2JhKDI1NSwyNTUsMjU1LC45NSk7CiAgLS1zbGFiLXNoYWRvdzogaW5zZXQgMCAycHggMXB4IHJnYmEoMjU1LDI1NSwyNTUsLjc1KSwgaW5zZXQgMCAtNHB4IDZweCByZ2JhKDE2MCwyMjAsMjU1LC42NSksIGluc2V0IDNweCAwIDJweCByZ2JhKDI1NSwyNTUsMjU1LC4zMCksIGluc2V0IC00cHggMCAzcHggcmdiYSgyMDAsMjM1LDI1NSwuNDUpLCAwIDAgMTZweCByZ2JhKDcwLDE2MCwyNTUsLjU1KSwgMCA4cHggMTZweCAtNnB4IHJnYmEoMjAsNzAsMTUwLC41MCk7CiAgLS1zZWctZ3JwLWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCByZ2JhKDI1NSwyNTUsMjU1LC42MiksIHJnYmEoMjU1LDI1NSwyNTUsLjM0KSk7CiAgLS1zZWctZ3JwLWVkZ2U6IHJnYmEoMjU1LDI1NSwyNTUsLjk1KTsKICAtLXNlZy10YWItaW5rOiAjMEIyQTRBOwogIC0tc2VnLXRhYi1hY3QtYmc6IGxpbmVhci1ncmFkaWVudCgxODBkZWcsICNBNkRDRkMgMCUsICM1NUFFRjIgMTAwJSk7CiAgLS1zZWctdGFiLWFjdC1lZGdlOiByZ2JhKDI1NSwyNTUsMjU1LC45NSk7CiAgLS1zZWctdGFiLWFjdC1nbG93OiAwIDAgMTJweCByZ2JhKDgwLDE3MCwyNTUsLjY1KTsKICAtLWJ0bi1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgcmdiYSgyNTUsMjU1LDI1NSwuODgpLCByZ2JhKDIxNCwyMzIsMjQ4LC43MCkpOwogIC0tYnRuLWluazogIzBCMkE0QTsKICAtLWJ0bi1lZGdlOiByZ2JhKDI1NSwyNTUsMjU1LC45NSk7CiAgLS1hY3QtYmc6IGxpbmVhci1ncmFkaWVudCgxODBkZWcsICM4RkQ4RkIgMCUsICMzRkE5RUUgMTAwJSk7CiAgLS1waWxsLWJnOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCByZ2JhKDI1NSwyNTUsMjU1LC45MikgMCUsIHJnYmEoMjIyLDIzOCwyNTAsLjg1KSAxMDAlKTsKICAtLXBpbGwtZWRnZTogcmdiYSgxMjAsMjMwLDIwMCwuOTUpOwogIC0tcGlsbC1nbG93OiAwIDAgMTRweCByZ2JhKDExMCwyMzUsMjAwLC43NSksIGluc2V0IDAgMCA4cHggcmdiYSgyNTUsMjU1LDI1NSwuOSk7CiAgLS1waWxsLWluazogIzBGM0Y2QTsKICAtLXRnLWJnOiB2YXIoLS1nbG9zcyksIGxpbmVhci1ncmFkaWVudCgxMzVkZWcsICNGRkZGRkYgMCUsICNENkU4RjggMTAwJSk7Cn0KOnJvb3Q6bm90KFtkYXRhLWhwLW1vZGU9ImJsdWUiXSkgewogIC0tc2VnLWdycC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgcmdiYSgyMCw2MCwxMjAsLjYyKSwgcmdiYSgxNCw0NCw5NiwuNTIpKTsKICAtLXNlZy1ncnAtZWRnZTogcmdiYSgxNTAsMjAwLDI0MCwuNTUpOwogIC0tc2VnLXRhYi1pbms6ICNGRkZGRkY7CiAgLS1zZWctdGFiLWFjdC1iZzogbGluZWFyLWdyYWRpZW50KDE4MGRlZywgIzZBODZGMCAwJSwgIzNBNTVEMCAxMDAlKTsKICAtLXNlZy10YWItYWN0LWVkZ2U6IHJnYmEoMjAwLDIxNSwyNTUsLjkwKTsKICAtLXNlZy10YWItYWN0LWdsb3c6IDAgMCAxNHB4IHJnYmEoMTAwLDE0MCwyNTUsLjgwKTsKICAtLXBpbGwtYmc6IGxpbmVhci1ncmFkaWVudCgxODBkZWcsIHJnYmEoNjAsMjAwLDIxNSwuNTUpIDAlLCByZ2JhKDE4LDExMCwxMjUsLjU1KSAxMDAlKTsKICAtLXBpbGwtZWRnZTogIzNFRTZGMDsKICAtLXBpbGwtZ2xvdzogMCAwIDE2cHggcmdiYSg2MCwyMjUsMjQwLC43MCksIGluc2V0IDAgMCAxMnB4IHJnYmEoMTQwLDI0NSwyNTAsLjQwKTsKICAtLXBpbGwtaW5rOiAjRTZGRkZCOwp9CgovKiDmoIfpopggLyDor7TmmI4gKi8KaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLW1hcCA+IGgyLCBodG1sIGJvZHkgI21haW5jb250ZW50ID4gaDIgeyBjb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OyBmb250LXNpemU6IDEuOWVtICFpbXBvcnRhbnQ7IH0KaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLW1hcC1kZXNjciB7IGNvbG9yOiB2YXIoLS1tYWpvci1zdWIpICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiB2YXIoLS1tYWpvci1zdWIpICFpbXBvcnRhbnQ7IH0KCi8qIOeKtuaAge+8muWkluahhumAj+aYju+8jOWPquacieesrOS4gOihjOaYr+WPkeWFieiDtuWbiu+8m+W9k+WJjeiKgueCueWcqOS4i+mdouS4gOihjCAqLwpodG1sIGJvZHkgI21haW5jb250ZW50ICNzZXJ2aWNlX3N0YXR1cyB7CiAgZGlzcGxheTogYmxvY2sgIWltcG9ydGFudDsgd2lkdGg6IGF1dG8gIWltcG9ydGFudDsgcGFkZGluZzogMCAhaW1wb3J0YW50OyBtYXJnaW46IDRweCAwIDAgIWltcG9ydGFudDsKICBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBib3JkZXI6IDAgIWltcG9ydGFudDsgYm94LXNoYWRvdzogbm9uZSAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiAwICFpbXBvcnRhbnQ7CiAgY29sb3I6IHZhcigtLW1ham9yLWluaykgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6IHZhcigtLW1ham9yLWluaykgIWltcG9ydGFudDsgbGluZS1oZWlnaHQ6IDEuNSAhaW1wb3J0YW50Owp9Cmh0bWwgYm9keSAjbWFpbmNvbnRlbnQgI3NlcnZpY2Vfc3RhdHVzID4gZW0gewogIGRpc3BsYXk6IGlubGluZS1mbGV4ICFpbXBvcnRhbnQ7IGFsaWduLWl0ZW1zOiBjZW50ZXI7IHBhZGRpbmc6IDhweCAyMnB4ICFpbXBvcnRhbnQ7IG1hcmdpbjogMCAwIDEwcHggIWltcG9ydGFudDsgYm9yZGVyLXJhZGl1czogOTk5cHggIWltcG9ydGFudDsKICBmb250LXN0eWxlOiBub3JtYWwgIWltcG9ydGFudDsgZm9udC1zaXplOiAxLjA4ZW07IGJhY2tncm91bmQ6IHZhcigtLXBpbGwtYmcpICFpbXBvcnRhbnQ7IGJvcmRlcjogMnB4IHNvbGlkIHZhcigtLXBpbGwtZWRnZSkgIWltcG9ydGFudDsgYm94LXNoYWRvdzogdmFyKC0tcGlsbC1nbG93KSAhaW1wb3J0YW50OwogIC13ZWJraXQtYmFja2Ryb3AtZmlsdGVyOiBibHVyKDZweCk7IGJhY2tkcm9wLWZpbHRlcjogYmx1cig2cHgpOwp9Cmh0bWwgYm9keSAjbWFpbmNvbnRlbnQgI3NlcnZpY2Vfc3RhdHVzID4gZW0sIGh0bWwgYm9keSAjbWFpbmNvbnRlbnQgI3NlcnZpY2Vfc3RhdHVzID4gZW0gKiB7IGNvbG9yOiB2YXIoLS1waWxsLWluaykgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6IHZhcigtLXBpbGwtaW5rKSAhaW1wb3J0YW50OyB9Cmh0bWwgYm9keSAjbWFpbmNvbnRlbnQgI3NlcnZpY2Vfc3RhdHVzID4gZW0gc3BhbltzdHlsZSo9ImNvbG9yOnJlZCJdLCBodG1sIGJvZHkgI21haW5jb250ZW50ICNzZXJ2aWNlX3N0YXR1cyA+IGVtIHNwYW5bc3R5bGUqPSJjb2xvcjpyZWQiXSAqIHsgY29sb3I6ICNGRjhBOEEgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICNGRjhBOEEgIWltcG9ydGFudDsgfQo6cm9vdFtkYXRhLWhwLW1vZGU9ImJsdWUiXSBib2R5ICNtYWluY29udGVudCAjc2VydmljZV9zdGF0dXMgPiBlbSBzcGFuW3N0eWxlKj0iY29sb3I6cmVkIl0sIDpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdIGJvZHkgI21haW5jb250ZW50ICNzZXJ2aWNlX3N0YXR1cyA+IGVtIHNwYW5bc3R5bGUqPSJjb2xvcjpyZWQiXSAqIHsgY29sb3I6ICNDMDI0MjQgIWltcG9ydGFudDsgLXdlYmtpdC10ZXh0LWZpbGwtY29sb3I6ICNDMDI0MjQgIWltcG9ydGFudDsgfQpodG1sIGJvZHkgI21haW5jb250ZW50ICNzZXJ2aWNlX3N0YXR1cyA+IGVtIHN0cm9uZyB7IGZvbnQtd2VpZ2h0OiA1MDAgIWltcG9ydGFudDsgfQpodG1sIGJvZHkgI21haW5jb250ZW50ICNzZXJ2aWNlX3N0YXR1cyA+IGVtIHNwYW5bc3R5bGUqPSJjb2xvcjpncmVlbiJdIHN0cm9uZzo6YWZ0ZXIgewogIGJhY2tncm91bmQtaW1hZ2U6IHVybCgiZGF0YTppbWFnZS9zdmcreG1sLCUzQ3N2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyMCAxNiclM0UlM0NwYXRoIGQ9J00xIDhoNGwyLjUtNiA0IDEyIDIuNS02SDE5JyBmaWxsPSdub25lJyBzdHJva2U9JyUyMzM4RTI3QScgc3Ryb2tlLXdpZHRoPScyLjInIHN0cm9rZS1saW5lY2FwPSdyb3VuZCcgc3Ryb2tlLWxpbmVqb2luPSdyb3VuZCcvJTNFJTNDL3N2ZyUzRSIpICFpbXBvcnRhbnQ7Cn0KaHRtbCBib2R5ICNtYWluY29udGVudCAjc2VydmljZV9zdGF0dXMgPiBiciB7IGRpc3BsYXk6IG5vbmU7IH0KaHRtbCBib2R5ICNtYWluY29udGVudCAjc2VydmljZV9zdGF0dXMgPiBzcGFuW3N0eWxlKj0iZm9udC1zaXplOjAuOWVtIl0gewogIGRpc3BsYXk6IGJsb2NrOyBwYWRkaW5nOiAwIDAgMCAxNHB4OyBmb250LXNpemU6IDFlbSAhaW1wb3J0YW50OyBmb250LXdlaWdodDogNTAwOwogIGNvbG9yOiB2YXIoLS1tYWpvci1pbmspICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiB2YXIoLS1tYWpvci1pbmspICFpbXBvcnRhbnQ7Cn0KaHRtbCBib2R5ICNtYWluY29udGVudCAjc2VydmljZV9zdGF0dXMgPiBzcGFuW3N0eWxlKj0iZm9udC1zaXplOjAuOWVtIl0gPiBzdHJvbmcgeyBmb250LXdlaWdodDogNTAwICFpbXBvcnRhbnQ7IGNvbG9yOiB2YXIoLS1tYWpvci1pbmspICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiB2YXIoLS1tYWpvci1pbmspICFpbXBvcnRhbnQ7IH0KCi8qIOWIhuWMuuagh+etvu+8muWIhuauteiDtuWbiue7hO+8iOmhtemdouWvvOiIqiB1bC50YWJzIOS7jeaYr+eLrOeri+eZveiJsuiDtuWbiu+8iSAqLwpodG1sIGJvZHkgLmNiaS10YWJtZW51IHsKICBkaXNwbGF5OiBpbmxpbmUtZmxleCAhaW1wb3J0YW50OyB3aWR0aDogZml0LWNvbnRlbnQgIWltcG9ydGFudDsgZ2FwOiAycHggIWltcG9ydGFudDsgcGFkZGluZzogNHB4ICFpbXBvcnRhbnQ7IG1hcmdpbjogNnB4IDAgMTRweCAhaW1wb3J0YW50OwogIGJhY2tncm91bmQ6IHZhcigtLXNlZy1ncnAtYmcpICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHZhcigtLXNlZy1ncnAtZWRnZSkgIWltcG9ydGFudDsgYm9yZGVyLXJhZGl1czogMTJweCAhaW1wb3J0YW50OwogIGJveC1zaGFkb3c6IGluc2V0IDAgMXB4IDFweCByZ2JhKDI1NSwyNTUsMjU1LC4zNSksIGluc2V0IDAgLTJweCA1cHggcmdiYSgwLDAsMCwuMTYpLCAwIDZweCAxNHB4IC04cHggcmdiYSgwLDMwLDYwLC40NSkgIWltcG9ydGFudDsKfQpodG1sIGJvZHkgI21haW5jb250ZW50IC5jYmktdGFibWVudSA+IGxpID4gYSB7CiAgcGFkZGluZzogN3B4IDE4cHggIWltcG9ydGFudDsgYm9yZGVyLXJhZGl1czogOXB4ICFpbXBvcnRhbnQ7IGZvbnQtd2VpZ2h0OiA2MDAgIWltcG9ydGFudDsKICBjb2xvcjogdmFyKC0tc2VnLXRhYi1pbmspICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiB2YXIoLS1zZWctdGFiLWluaykgIWltcG9ydGFudDsKICBiYWNrZ3JvdW5kOiB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBib3JkZXI6IDFweCBzb2xpZCB0cmFuc3BhcmVudCAhaW1wb3J0YW50OyBib3gtc2hhZG93OiBub25lICFpbXBvcnRhbnQ7Cn0KaHRtbCBib2R5ICNtYWluY29udGVudCAuY2JpLXRhYm1lbnUgPiBsaTpob3ZlciA+IGEgeyBiYWNrZ3JvdW5kOiByZ2JhKDI1NSwyNTUsMjU1LC4xNCkgIWltcG9ydGFudDsgfQpodG1sIGJvZHkgI21haW5jb250ZW50IC5jYmktdGFibWVudSA+IGxpLmNiaS10YWIgPiBhLCBodG1sIGJvZHkgI21haW5jb250ZW50IC5jYmktdGFibWVudSA+IGxpLmFjdGl2ZSA+IGEgewogIGNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjZmZmICFpbXBvcnRhbnQ7IGJhY2tncm91bmQ6IHZhcigtLXNlZy10YWItYWN0LWJnKSAhaW1wb3J0YW50OwogIGJvcmRlcjogMXB4IHNvbGlkIHZhcigtLXNlZy10YWItYWN0LWVkZ2UpICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IHZhcigtLXNlZy10YWItYWN0LWdsb3cpLCBpbnNldCAwIDJweCAycHggcmdiYSgyNTUsMjU1LDI1NSwuNDUpLCBpbnNldCAwIC0zcHggNnB4IHJnYmEoMCwyMCw5MCwuMzApICFpbXBvcnRhbnQ7Cn0KOnJvb3RbZGF0YS1ocC1tb2RlPSJibHVlIl0gYm9keSAjbWFpbmNvbnRlbnQgLmNiaS10YWJtZW51ID4gbGkuY2JpLXRhYiA+IGEsIDpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdIGJvZHkgI21haW5jb250ZW50IC5jYmktdGFibWVudSA+IGxpLmFjdGl2ZSA+IGEgeyBjb2xvcjogIzBCMkE0QSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogIzBCMkE0QSAhaW1wb3J0YW50OyB9CgovKiDorqLpmIXnu4TlsI/ljaHniYfvvJozRCDljprnjrvnkoPlnZcgKi8KaHRtbCBib2R5IC5ocC11cyAuaHAtdXMtZ3JvdXBzIHsgZ3JpZC10ZW1wbGF0ZS1jb2x1bW5zOiByZXBlYXQoYXV0by1maWxsLCBtaW5tYXgoMjAwcHgsIDFmcikpICFpbXBvcnRhbnQ7IGdhcDogMTRweCAhaW1wb3J0YW50OyB9Cmh0bWwgYm9keSAuaHAtdXMgLmhwLXVzLWdyb3VwIHsKICBib3JkZXItcmFkaXVzOiAxMHB4ICFpbXBvcnRhbnQ7IHBhZGRpbmc6IDEycHggMTZweCAxM3B4ICFpbXBvcnRhbnQ7IGJvcmRlcjogMnB4IHNvbGlkIHZhcigtLXNtYWxsLWVkZ2UpICFpbXBvcnRhbnQ7CiAgYmFja2dyb3VuZDogdmFyKC0tc21hbGwtYmcpICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IHZhcigtLXNtYWxsLXNoYWRvdyksIGluc2V0IDAgMXB4IDAgcmdiYSgyNTUsMjU1LDI1NSwuNikgIWltcG9ydGFudDsKfQpodG1sIGJvZHkgLmhwLXVzIC5ocC11cy1ncm91cC5vbiB7IGJhY2tncm91bmQ6IHZhcigtLXNsYWItYmcpICFpbXBvcnRhbnQ7IGJvcmRlcjogMnB4IHNvbGlkIHZhcigtLXNsYWItZWRnZSkgIWltcG9ydGFudDsgYm94LXNoYWRvdzogdmFyKC0tc2xhYi1zaGFkb3cpICFpbXBvcnRhbnQ7IH0KaHRtbCBib2R5IC5ocC11cyAuaHAtdXMtZ3JvdXAtbmFtZSB7IGZvbnQtc2l6ZTogMS4xMmVtOyBmb250LXdlaWdodDogNjAwICFpbXBvcnRhbnQ7IH0KaHRtbCBib2R5IC5ocC11cyAuaHAtdXMtZ3JvdXAub24gLmhwLXVzLWdyb3VwLW5hbWUsIGh0bWwgYm9keSAuaHAtdXMgLmhwLXVzLWdyb3VwLm9uIC5ocC11cy1ncm91cC1zdWIgeyBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI2ZmZiAhaW1wb3J0YW50OyB0ZXh0LXNoYWRvdzogMCAxcHggMnB4IHJnYmEoMCw0MCw5MCwuMzUpICFpbXBvcnRhbnQ7IH0KCi8qIOWFqOmDqOWKoOWFpSAvIOWFqOmDqOenu+mZpCAvIOa4heepuuW3sumAiSAqLwpodG1sIGJvZHkgLmhwLXVzIC5ocC11cy10b29sYmFyIHsgZ2FwOiAxMHB4ICFpbXBvcnRhbnQ7IH0KaHRtbCBib2R5IC5ocC11cyAuaHAtdXMtYnRuIHsgcGFkZGluZzogOHB4IDE4cHggIWltcG9ydGFudDsgZm9udC1zaXplOiAxZW0gIWltcG9ydGFudDsgbGluZS1oZWlnaHQ6IDEuMyAhaW1wb3J0YW50OyBib3JkZXItcmFkaXVzOiA4cHggIWltcG9ydGFudDsgbWluLWhlaWdodDogMCAhaW1wb3J0YW50OyBoZWlnaHQ6IGF1dG8gIWltcG9ydGFudDsgfQpodG1sIGJvZHkgLmhwLXVzIC5ocC11cy1idG4uY2JpLWJ1dHRvbi1hY3Rpb24geyBjb2xvcjogI2ZmZiAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogI2ZmZiAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCAjNUZFMEZBIDAlLCAjMTZBRUUwIDEwMCUpICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHJnYmEoMjAwLDI1MCwyNTUsLjkpICFpbXBvcnRhbnQ7IGJveC1zaGFkb3c6IDAgMCAxMnB4IHJnYmEoNTAsMjAwLDI0MCwuNTUpLCBpbnNldCAwIDJweCAycHggcmdiYSgyNTUsMjU1LDI1NSwuNTUpLCBpbnNldCAwIC0zcHggNXB4IHJnYmEoMCw2MCwxMTAsLjI1KSAhaW1wb3J0YW50OyB9Cmh0bWwgYm9keSAuaHAtdXMgLmhwLXVzLWJ0bjpub3QoLmNiaS1idXR0b24tYWN0aW9uKTpub3QoLmNiaS1idXR0b24tbmVnYXRpdmUpIHsgY29sb3I6IHZhcigtLWJ0bi1pbmspICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiB2YXIoLS1idG4taW5rKSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiB2YXIoLS1idG4tYmcpICFpbXBvcnRhbnQ7IGJvcmRlcjogMXB4IHNvbGlkIHZhcigtLWJ0bi1lZGdlKSAhaW1wb3J0YW50OyB9Cjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdIGJvZHkgLmhwLXVzIC5ocC11cy1idG4uY2JpLWJ1dHRvbi1hY3Rpb24geyBjb2xvcjogIzBCMkE0QSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogIzBCMkE0QSAhaW1wb3J0YW50OyBiYWNrZ3JvdW5kOiBsaW5lYXItZ3JhZGllbnQoMTgwZGVnLCAjQjhFOUZEIDAlLCAjNkNDNkY1IDEwMCUpICFpbXBvcnRhbnQ7IH0KaHRtbCBib2R5IC5ocC11cyAuaHAtdXMtc2VhcmNoLCBodG1sIGJvZHkgLmhwLXVzIC5ocC11cy1maWx0ZXIgeyBwYWRkaW5nOiA3cHggMTRweCAhaW1wb3J0YW50OyBoZWlnaHQ6IGF1dG8gIWltcG9ydGFudDsgfQoKLyog5Yaw5bed6JOd77ya5rWF6Imy5bqV5LiK55qE5byA5YWz6IO25ZuK44CB6aG16Z2i5a+86Iiq5LiO5Y2h54mH6YeM55qE55m95a2X57uf5LiA5pS55rex6ImyICovCjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdIGJvZHkgI2hwLW1vZGUtdG9nZ2xlIC5sYiB7IGNvbG9yOiAjMEIyQTRBICFpbXBvcnRhbnQ7IC13ZWJraXQtdGV4dC1maWxsLWNvbG9yOiAjMEIyQTRBICFpbXBvcnRhbnQ7IH0KOnJvb3RbZGF0YS1ocC1tb2RlPSJibHVlIl0gYm9keSAjbWFpbmNvbnRlbnQgLmNiaS12YWx1ZS10aXRsZSwgOnJvb3RbZGF0YS1ocC1tb2RlPSJibHVlIl0gYm9keSAjbWFpbmNvbnRlbnQgbGFiZWwsCjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdIGJvZHkgI21haW5jb250ZW50IC5jYmktc2VjdGlvbiA+IGgzLCA6cm9vdFtkYXRhLWhwLW1vZGU9ImJsdWUiXSBib2R5ICNtYWluY29udGVudCBsZWdlbmQsCjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdIGJvZHkgI21haW5jb250ZW50IC5ocC11cy1wYW5lIGg0LCA6cm9vdFtkYXRhLWhwLW1vZGU9ImJsdWUiXSBib2R5ICNtYWluY29udGVudCAuaHAtdXMtc3RhdHMgeyBjb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OyAtd2Via2l0LXRleHQtZmlsbC1jb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OyB9Cmh0bWwgYm9keSAuaHAtdXMgLmhwLXVzLXN0YXRzIHsgYmFja2dyb3VuZDogdmFyKC0tbmVzdC1iZykgIWltcG9ydGFudDsgYm9yZGVyOiAxcHggc29saWQgdmFyKC0tbmVzdC1lZGdlKSAhaW1wb3J0YW50OyBjb2xvcjogdmFyKC0tbWFqb3ItaW5rKSAhaW1wb3J0YW50OyB9Cjpyb290W2RhdGEtaHAtbW9kZT0iYmx1ZSJdIGJvZHkgLmhwLXVzIC5ocC11cy1zdGF0cyB7IGJhY2tncm91bmQ6IHJnYmEoMjU1LDI1NSwyNTUsLjU1KSAhaW1wb3J0YW50OyB9CmA7CgovKiA9PT09PSDoi7Hmlocg4oaSIOS4reaWh++8iOaVtOWPpeWujOWFqOWMuemFjeaJjeabv+aNou+8iSA9PT09PSAqLwpjb25zdCBIUF9JMThOID0gewoJJ1RoZSBtb2Rlcm4gSW1tb3J0YWxXcnQgcHJveHkgcGxhdGZvcm0gZm9yIEFSTTY0L0FNRDY0LiBQb3dlcmVkIGJ5IEhpZGRpZnktQ29yZSc6ICfkuLogQVJNNjQvQU1ENjQg6K6+6K6h55qE546w5LujIEltbW9ydGFsV3J0IOS7o+eQhuW5s+WPsO+8jFBvd2VyZWQgYnkgSGlkZGlmeS1Db3JlJywKCSdIb21lUHJveHknOiAnSG9tZVByb3h5IOS7o+eQhicsICdFZGl0IG5vZGVzJzogJ+iKgueCueiuvue9ricsICdOb2Rlcyc6ICfoioLngrknLCAnTm9kZSc6ICfoioLngrknLAoJJ0NsaWVudCBzZXR0aW5ncyc6ICflrqLmiLfnq6/orr7nva4nLCAnTm9kZSBzZXR0aW5ncyc6ICfoioLngrnorr7nva4nLCAnU2VydmVyIHNldHRpbmdzJzogJ+acjeWKoeWZqOiuvue9ricsICdTZXJ2aWNlIHN0YXR1cyc6ICfmnI3liqHnirbmgIEnLAoJJ1JvdXRpbmcgU2V0dGluZ3MnOiAn6Lev55Sx6K6+572uJywgJ0ROUyBTZXR0aW5ncyc6ICdETlMg6K6+572uJywgJ1JvdXRpbmcgUnVsZXMnOiAn5YiG5rWB6KeE5YiZJywgJ0Rhc2hib2FyZCc6ICfku6rooajnm5gnLAoJJ0FjY2VzcyBDb250cm9sJzogJ+iuv+mXruaOp+WIticsICdUYWlsc2NhbGUnOiAnVGFpbHNjYWxlIOe7hOe9kScsICdTdWJzY3JpcHRpb25zJzogJ+iuoumYhScsICdJbnRlcmZhY2UgQ29udHJvbCc6ICfmjqXlj6PmjqfliLYnLAoJJ0xBTiBJUCBQb2xpY3knOiAn5bGA5Z+f572RIElQIOetlueVpScsICdXQU4gSVAgUG9saWN5JzogJ+W5v+Wfn+e9kSBJUCDnrZbnlaUnLCAnUHJveHkgRG9tYWluIExpc3QnOiAn5Luj55CG5Z+f5ZCN5YiX6KGoJywgJ0RpcmVjdCBEb21haW4gTGlzdCc6ICfnm7Tov57ln5/lkI3liJfooagnLAoJJ01haW4gbm9kZSc6ICfkuLvoioLngrknLCAnRGlzYWJsZSc6ICflhbPpl60nLCAnVVJMVGVzdCc6ICfoh6rliqjmtYvpgJ8nLCAnVGVzdCBpbnRlcnZhbCc6ICfmtYvpgJ/pl7TpmpQnLCAnVGVzdCB0b2xlcmFuY2UnOiAn5rWL6YCf5a655beuJywKCSdETlMgc2VydmVyJzogJ0ROUyDmnI3liqHlmagnLCAnQ2hpbmEgRE5TIHNlcnZlcic6ICflm73lhoUgRE5TIOacjeWKoeWZqCcsICdETlMgc2VydmVyIChmYWxsYmFjayknOiAnRE5TIOacjeWKoeWZqO+8iOWkh+eUqO+8iScsCgknQ2hpbmEgRE5TIHNlcnZlciAoZmFsbGJhY2spJzogJ+WbveWGhSBETlMg5pyN5Yqh5Zmo77yI5aSH55So77yJJywgJ0ROUyBmYWxsYmFjayBzdHJhdGVneSc6ICdETlMg5aSH55So562W55WlJywgJ0ROUyBmYWxsYmFjayB0aW1lb3V0JzogJ0ROUyDlpIfnlKjotoXml7YnLAoJJ1JvdXRpbmcgbW9kZSc6ICfot6/nlLHmqKHlvI8nLCAnQnlwYXNzIG1haW5sYW5kIENoaW5hJzogJ+e7lei/h+S4reWbveWkp+mZhicsICdHbG9iYWwnOiAn5YWo5bGAJywgJ1JvdXRpbmcgcG9ydHMnOiAn6Lev55Sx56uv5Y+jJywKCSdBbGwgcG9ydHMnOiAn5omA5pyJ56uv5Y+jJywgJ1Byb3h5IG1vZGUnOiAn5Luj55CG5qih5byPJywgJ1RDUC9JUCBzdGFjayc6ICdUQ1AvSVAg5Y2P6K6u5qCIJywgJ0J5cGFzcyBDaGluYSB0cmFmZmljJzogJ+e7lei/h+S4reWbvea1gemHjycsCgknUmVqZWN0IFFVSUMgdG8gbm9uLUNoaW5hJzogJ+aLkue7nemdnuS4reWbvSBRVUlDJywgJ0lQdjYgc3VwcG9ydCc6ICdJUHY2IOaUr+aMgScsICdSb3V0aW5nIHJ1bGUnOiAn5YiG5rWB6KeE5YiZJywgJ0FkZCBhIHJvdXRpbmcgcnVsZSc6ICfmt7vliqDliIbmtYHop4TliJknLAoJJ0VuYWJsZSc6ICflkK/nlKgnLCAnU2VydmljZSc6ICfmnI3liqEnLCAnU2VydmljZSBuYW1lJzogJ+acjeWKoeWQjeensCcsICdDdXN0b20nOiAn6Ieq5a6a5LmJJywgJ0N1c3RvbSBydWxlIHR5cGUnOiAn6Ieq5a6a5LmJ6KeE5YiZ57G75Z6LJywKCSdEb21haW4gbGlzdCc6ICfln5/lkI3liJfooagnLCAnQ3VzdG9tIGRvbWFpbnMnOiAn6Ieq5a6a5LmJ5Z+f5ZCNJywgJ0RpcmVjdCc6ICfnm7Tov54nLCAnUmVqZWN0JzogJ+aLkue7nScsICdTYW1lIGFzIG1haW4gbm9kZSc6ICflkIzkuLvoioLngrknLAoJJ1NlcGFyYXRlIFVSTFRlc3QnOiAn54us56uL6Ieq5Yqo5rWL6YCfJywgJ0ludGVycnVwdCBleGlzdGluZyBjb25uZWN0aW9ucyc6ICfkuK3mlq3njrDmnInov57mjqUnLCAnTGlzdGVuIHBvcnQnOiAn55uR5ZCs56uv5Y+jJywgJ0FQSSBzZWNyZXQnOiAnQVBJIOWvhumSpScsCgknT3BlbiBkYXNoYm9hcmQnOiAn5omT5byA5Luq6KGo55uYJywgJ0xpc3RlbiBpbnRlcmZhY2VzJzogJ+ebkeWQrOaOpeWPoycsICdCaW5kIGludGVyZmFjZSc6ICfnu5HlrprmjqXlj6MnLCAnUHJveHkgZmlsdGVyIG1vZGUnOiAn5Luj55CG6L+H5ruk5qih5byPJywKCSdQcm94eSBsaXN0ZWQgb25seSc6ICfku4Xku6PnkIbliJfooajlhoUnLCAnUHJveHkgYWxsIGV4Y2VwdCBsaXN0ZWQnOiAn5Luj55CG6Zmk5YiX6KGo5aSW5YWo6YOoJywgJ0RpcmVjdCBJUHY0IElQLXMnOiAn55u06L+eIElQdjQg5Zyw5Z2AJywgJ0RpcmVjdCBJUHY2IElQLXMnOiAn55u06L+eIElQdjYg5Zyw5Z2AJywKCSdQcm94eSBJUHY0IElQLXMnOiAn5Luj55CGIElQdjQg5Zyw5Z2AJywgJ1Byb3h5IElQdjYgSVAtcyc6ICfku6PnkIYgSVB2NiDlnLDlnYAnLCAnRGlyZWN0IE1BQy1zJzogJ+ebtOi/niBNQUMg5Zyw5Z2AJywgJ1Byb3h5IE1BQy1zJzogJ+S7o+eQhiBNQUMg5Zyw5Z2AJywKCSdHYW1pbmcgbW9kZSBJUHY0IElQLXMnOiAn5ri45oiP5qih5byPIElQdjQg5Zyw5Z2AJywgJ0dhbWluZyBtb2RlIElQdjYgSVAtcyc6ICfmuLjmiI/mqKHlvI8gSVB2NiDlnLDlnYAnLCAnR2FtaW5nIG1vZGUgTUFDLXMnOiAn5ri45oiP5qih5byPIE1BQyDlnLDlnYAnLAoJJ0dsb2JhbCBwcm94eSBJUHY0IElQLXMnOiAn5YWo5bGA5Luj55CGIElQdjQg5Zyw5Z2AJywgJ0dsb2JhbCBwcm94eSBJUHY2IElQLXMnOiAn5YWo5bGA5Luj55CGIElQdjYg5Zyw5Z2AJywgJ0dsb2JhbCBwcm94eSBNQUMtcyc6ICflhajlsYDku6PnkIYgTUFDIOWcsOWdgCcsCgknRW5hYmxlIFRhaWxzY2FsZSc6ICflkK/nlKggVGFpbHNjYWxlJywgJ0F1dGhlbnRpY2F0aW9uIGtleSc6ICforqTor4Hlr4bpkqUnLCAnTG9naW4gc3RhdHVzJzogJ+eZu+W9leeKtuaAgScsICdDb250cm9sIHNlcnZlcic6ICfmjqfliLbmnI3liqHlmagnLAoJJ0hvc3RuYW1lJzogJ+S4u+acuuWQjScsICdBY2NlcHQgcm91dGVzJzogJ+aOpeWPl+i3r+eUsScsICdFeGl0IG5vZGUnOiAn5Ye65Y+j6IqC54K5JywgJ0FkdmVydGlzZWQgcm91dGVzJzogJ+mAmuWRiui3r+eUsScsICdBZHZlcnRpc2UgYXMgZXhpdCBub2RlJzogJ+mAmuWRiuS4uuWHuuWPo+iKgueCuScsCgknQWxsb3cgTEFOIGFjY2VzcyB3aXRoIGV4aXQgbm9kZSc6ICflh7rlj6PoioLngrnml7blhYHorrjorr/pl67lsYDln5/nvZEnLAoJJ0FwcGx5JzogJ+W6lOeUqCcsICdBcHBsaWVkJzogJ+W3suW6lOeUqCcsICdMYWJlbCc6ICflkI3np7AnLCAnVHlwZSc6ICfnsbvlnosnLCAnQWRkcmVzcyc6ICflnLDlnYAnLCAnUG9ydCc6ICfnq6/lj6MnLCAnVXNlcm5hbWUnOiAn55So5oi35ZCNJywgJ1Bhc3N3b3JkJzogJ+WvhueggScsCgknQWRkIGEgbm9kZSc6ICfmt7vliqDoioLngrknLCAnSW1wb3J0IHNoYXJlIGxpbmtzJzogJ+WvvOWFpeWIhuS6q+mTvuaOpScsICdJbXBvcnQnOiAn5a+85YWlJywgJ0NhbmNlbCc6ICflj5bmtognLCAnU2F2ZSc6ICfkv53lrZgnLCAnU2F2ZSAmIEFwcGx5JzogJ+S/neWtmOW5tuW6lOeUqCcsCgknUmVzZXQnOiAn6YeN572uJywgJ0FkZCc6ICfmt7vliqAnLCAnRGVsZXRlJzogJ+WIoOmZpCcsICdFZGl0JzogJ+e8lui+kScsICdEaXNtaXNzJzogJ+WFs+mXrScsICdDbG9zZSc6ICflhbPpl60nLAoJJ0RhaWx5IEdlb0lQIHJlZnJlc2ggdGltZS4gU3Vic2NyaXB0aW9uIHVwZGF0ZXMgYXJlIGNvbmZpZ3VyZWQgaW5kZXBlbmRlbnRseSBmb3IgZWFjaCBVUkwgYmVsb3cuJzogJ+avj+aXpSBHZW9JUCDliLfmlrDml7bpl7TjgILorqLpmIXmm7TmlrDlnKjkuIvmlrnmjInmr4/kuKrorqLpmIXlnLDlnYDliIbliKvorr7nva7jgIInLCAnQXV0byB1cGRhdGUnOiAn6Ieq5Yqo5pu05pawJywgJ0dlb2RhdGEgdXBkYXRlIHRpbWUnOiAn5Zyw55CG5pWw5o2u5pu05paw5pe26Ze0JywgJ1VwZGF0ZSB2aWEgcHJveHknOiAn6YCa6L+H5Luj55CG5pu05pawJywgJ1N1YnNjcmlwdGlvbiBVUkwtcyc6ICforqLpmIXlnLDlnYAnLAoJJ0ZpbHRlciBub2Rlcyc6ICfov4fmu6ToioLngrknLCAnQmxhY2tsaXN0IG1vZGUnOiAn6buR5ZCN5Y2V5qih5byPJywgJ1doaXRlbGlzdCBtb2RlJzogJ+eZveWQjeWNleaooeW8jycsICdGaWx0ZXIga2V5d29yZHMnOiAn6L+H5ruk5YWz6ZSu6K+NJywKCSdVc2VyLUFnZW50JzogJ+eUqOaIt+S7o+eQhihVQSknLCAnQWxsb3cgaW5zZWN1cmUnOiAn5YWB6K645LiN5a6J5YWo6L+e5o6lJywgJ0RlZmF1bHQgcGFja2V0IGVuY29kaW5nJzogJ+m7mOiupOWMhee8lueggScsCgknU2F2ZSBzdWJzY3JpcHRpb25zIHNldHRpbmdzJzogJ+S/neWtmOiuoumYheiuvue9ricsICdTYXZlIGN1cnJlbnQgc2V0dGluZ3MnOiAn5L+d5a2Y5b2T5YmN6K6+572uJywgJ1VwZGF0ZSBub2RlcyBmcm9tIHN1YnNjcmlwdGlvbnMnOiAn5LuO6K6i6ZiF5pu05paw6IqC54K5JywKCSdSZW1vdmUgYWxsIG5vZGVzIGZyb20gc3Vic2NyaXB0aW9ucyc6ICfnp7vpmaTmiYDmnInorqLpmIXoioLngrknLCAnTm8gc3Vic2NyaXB0aW9uIGF2YWlsYWJsZSc6ICfmsqHmnInlj6/nlKjorqLpmIUnLCAnTm8gc3Vic2NyaXB0aW9uIG5vZGUnOiAn5rKh5pyJ6K6i6ZiF6IqC54K5JywKCSdUcmFuc3BvcnQnOiAn5Lyg6L6T5pa55byPJywgJ1RMUyc6ICdUTFMg5Yqg5a+GJywgJ1RMUyBTTkknOiAnVExTIFNOSScsICdUTFMgQUxQTic6ICdUTFMgQUxQTicsICdNdWx0aXBsZXgnOiAn5aSa6Lev5aSN55SoJywgJ1BhdGgnOiAn6Lev5b6EJywgJ0hvc3QnOiAn5Li75py6JywKCSdOb25lJzogJ+aXoCcsICdub25lJzogJ+aXoCcsICdkZWZhdWx0JzogJ+m7mOiupCcsICdEZWZhdWx0JzogJ+m7mOiupCcsICdhdXRvJzogJ+iHquWKqCcsICdDb2xsZWN0aW5nIGRhdGEuLi4nOiAn5q2j5Zyo5pS26ZuG5pWw5o2u4oCm4oCmJywKCSdSVU5OSU5HJzogJ+i/kOihjOS4rScsICdOT1QgUlVOTklORyc6ICfmnKrov5DooYwnLCAnQ3VycmVudCBub2RlJzogJ+W9k+WJjeiKgueCuScsCgknVW5zYXZlZCBDaGFuZ2VzJzogJ+acquS/neWtmOeahOabtOaUuScsICdDaGFuZ2VzJzogJ+abtOaUuScsICdDb25maWd1cmF0aW9uJzogJ+mFjee9ricKfTsKCmNvbnN0IEhQX1NLSVBfVEFHUyA9IHsgU0NSSVBUOiAxLCBTVFlMRTogMSwgVEVYVEFSRUE6IDEsIElOUFVUOiAxLCBDT0RFOiAxLCBQUkU6IDEgfTsKCmZ1bmN0aW9uIGhwVHJhbnNsYXRlKHJvb3QpIHsKCWlmICghcm9vdCB8fCAhZG9jdW1lbnQuY3JlYXRlVHJlZVdhbGtlcikgcmV0dXJuOwoJY29uc3Qgd2Fsa2VyID0gZG9jdW1lbnQuY3JlYXRlVHJlZVdhbGtlcihyb290LCBOb2RlRmlsdGVyLlNIT1dfVEVYVCwgbnVsbCk7Cgljb25zdCBub2RlcyA9IFtdOwoJd2hpbGUgKHdhbGtlci5uZXh0Tm9kZSgpKSBub2Rlcy5wdXNoKHdhbGtlci5jdXJyZW50Tm9kZSk7CgoJbm9kZXMuZm9yRWFjaCgobikgPT4gewoJCWNvbnN0IHAgPSBuLnBhcmVudE5vZGU7CgkJaWYgKCFwIHx8IEhQX1NLSVBfVEFHU1twLm5vZGVOYW1lXSkgcmV0dXJuOwoJCWNvbnN0IHJhdyA9IG4ubm9kZVZhbHVlOwoJCWlmICghcmF3KSByZXR1cm47CgkJY29uc3QgdCA9IHJhdy50cmltKCk7CgkJaWYgKCF0IHx8ICFPYmplY3QucHJvdG90eXBlLmhhc093blByb3BlcnR5LmNhbGwoSFBfSTE4TiwgdCkpIHJldHVybjsKCQluLm5vZGVWYWx1ZSA9IHJhdy5yZXBsYWNlKHQsIEhQX0kxOE5bdF0pOwoJfSk7CgoJcm9vdC5xdWVyeVNlbGVjdG9yQWxsKCdpbnB1dFt0eXBlPWJ1dHRvbl0sIGlucHV0W3R5cGU9c3VibWl0XScpLmZvckVhY2goKGIpID0+IHsKCQljb25zdCB2ID0gKGIudmFsdWUgfHwgJycpLnRyaW0oKTsKCQlpZiAoT2JqZWN0LnByb3RvdHlwZS5oYXNPd25Qcm9wZXJ0eS5jYWxsKEhQX0kxOE4sIHYpKSBiLnZhbHVlID0gSFBfSTE4Tlt2XTsKCX0pOwp9CgpmdW5jdGlvbiBocEF1dG9Hcm93KHJvb3QpIHsKCXJvb3QgPSByb290IHx8IGRvY3VtZW50OwoJY29uc3QgdGFyZ2V0cyA9IFtdOwoJaWYgKHJvb3Qubm9kZVR5cGUgPT09IDEgJiYgcm9vdC5tYXRjaGVzICYmIHJvb3QubWF0Y2hlcygndGV4dGFyZWEnKSkgdGFyZ2V0cy5wdXNoKHJvb3QpOwoJaWYgKHJvb3QucXVlcnlTZWxlY3RvckFsbCkgcm9vdC5xdWVyeVNlbGVjdG9yQWxsKCd0ZXh0YXJlYScpLmZvckVhY2goKHRhKSA9PiB0YXJnZXRzLnB1c2godGEpKTsKCXRhcmdldHMuZm9yRWFjaCgodGEpID0+IHsKCQl0YS5zdHlsZS5oZWlnaHQgPSAnYXV0byc7CgkJdGEuc3R5bGUuaGVpZ2h0ID0gKHRhLnNjcm9sbEhlaWdodCArIDQpICsgJ3B4JzsKCQlpZiAoIXRhLmRhdGFzZXQuaHBHcm93KSB7CgkJCXRhLmRhdGFzZXQuaHBHcm93ID0gJzEnOwoJCQl0YS5hZGRFdmVudExpc3RlbmVyKCdpbnB1dCcsICgpID0+IHsgdGEuc3R5bGUuaGVpZ2h0ID0gJ2F1dG8nOyB0YS5zdHlsZS5oZWlnaHQgPSAodGEuc2Nyb2xsSGVpZ2h0ICsgNCkgKyAncHgnOyB9KTsKCQl9Cgl9KTsKfQoKZnVuY3Rpb24gaHBJbmplY3RDc3MoKSB7CglsZXQgc3R5bGUgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZChIUF9USEVNRV9JRCk7CglpZiAoIXN0eWxlKSB7CgkJc3R5bGUgPSBkb2N1bWVudC5jcmVhdGVFbGVtZW50KCdzdHlsZScpOwoJCXN0eWxlLmlkID0gSFBfVEhFTUVfSUQ7CgkJZG9jdW1lbnQuaGVhZC5hcHBlbmRDaGlsZChzdHlsZSk7Cgl9CglzdHlsZS50ZXh0Q29udGVudCA9IEhQX1RIRU1FX0NTUzsKfQoKZnVuY3Rpb24gaHBUaWR5U3RhdHVzKCkgewoJY29uc3QgYm94ID0gZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ3NlcnZpY2Vfc3RhdHVzJyk7CglpZiAoIWJveCkgcmV0dXJuOwoJYm94LnF1ZXJ5U2VsZWN0b3JBbGwoJ3NwYW5bc3R5bGUqPSJmb250LXdlaWdodDpib2xkIl0nKS5mb3JFYWNoKChzcCkgPT4gewoJCWNvbnN0IHByZXYgPSBzcC5wcmV2aW91c1NpYmxpbmcsIG5leHQgPSBzcC5uZXh0U2libGluZzsKCQlpZiAocHJldiAmJiBwcmV2Lm5vZGVUeXBlID09PSAzICYmIC9cKFxzKiQvLnRlc3QocHJldi5ub2RlVmFsdWUpKSBwcmV2Lm5vZGVWYWx1ZSA9IHByZXYubm9kZVZhbHVlLnJlcGxhY2UoL1xzKlwoXHMqJC8sICcgJyk7CgkJaWYgKG5leHQgJiYgbmV4dC5ub2RlVHlwZSA9PT0gMyAmJiAvXlxzKlwpLy50ZXN0KG5leHQubm9kZVZhbHVlKSkgbmV4dC5ub2RlVmFsdWUgPSBuZXh0Lm5vZGVWYWx1ZS5yZXBsYWNlKC9eXHMqXCkvLCAnJyk7Cgl9KTsKCWJveC5xdWVyeVNlbGVjdG9yQWxsKCdzdHJvbmcnKS5mb3JFYWNoKChzdCkgPT4gewoJCWNvbnN0IHQgPSBzdC5maXJzdENoaWxkOwoJCWlmICh0ICYmIHQubm9kZVR5cGUgPT09IDMgJiYgL1xidnZcZC8udGVzdCh0Lm5vZGVWYWx1ZSkpIHQubm9kZVZhbHVlID0gdC5ub2RlVmFsdWUucmVwbGFjZSgvXGJ2dihcZCkvZywgJ3YkMScpOwoJfSk7Cgljb25zdCBuZCA9IGJveC5xdWVyeVNlbGVjdG9yKCdzcGFuW3N0eWxlKj0iZm9udC1zaXplOjAuOWVtIl0nKTsKCWlmIChuZCAmJiAv5b2T5YmN6IqC54K5fEN1cnJlbnQgbm9kZS8udGVzdChuZC50ZXh0Q29udGVudCkgJiYgIW5kLnF1ZXJ5U2VsZWN0b3IoJ3NwYW5bc3R5bGUqPSJmb250LXdlaWdodDpib2xkIl0sIC5ocC1ub2RlbGF5JykpIHsKCQljb25zdCB4ID0gZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgnc3BhbicpOwoJCXguY2xhc3NOYW1lID0gJ2hwLW5vZGVsYXknOwoJCXguc2V0QXR0cmlidXRlKCdzdHlsZScsICdjb2xvcjojZGMyNjI2O2ZvbnQtd2VpZ2h0OmJvbGQ7bWFyZ2luLWxlZnQ6NnB4Jyk7CgkJeC50ZXh0Q29udGVudCA9ICfmtYvpgJ/mnKrpgJrov4cnOwoJCW5kLmFwcGVuZENoaWxkKHgpOwoJfQp9CgpmdW5jdGlvbiBocEltcChuLCBwcm9wLCB2YWwpIHsKCWlmIChuLnN0eWxlLmdldFByb3BlcnR5VmFsdWUocHJvcCkgIT09IHZhbCB8fCBuLnN0eWxlLmdldFByb3BlcnR5UHJpb3JpdHkocHJvcCkgIT09ICdpbXBvcnRhbnQnKSBuLnN0eWxlLnNldFByb3BlcnR5KHByb3AsIHZhbCwgJ2ltcG9ydGFudCcpOwp9CgpmdW5jdGlvbiBocEtleU9mKHR4dCkgewoJdHh0ID0gU3RyaW5nKHR4dCB8fCAnJykucmVwbGFjZSgvXHMrL2csICcnKTsKCWlmICgv5bqU55SofEFwcGx5L2kudGVzdCh0eHQpKSByZXR1cm4gJ2FwJzsKCWlmICgv57G75Z6LfFR5cGUvaS50ZXN0KHR4dCkpIHJldHVybiAndHknOwoJaWYgKC/lnLDlnYB8QWRkcmVzcy9pLnRlc3QodHh0KSkgcmV0dXJuICdhZCc7CglpZiAoL+err+WPo3xQb3J0L2kudGVzdCh0eHQpKSByZXR1cm4gJ3BvJzsKCWlmICgv5ZCN56ewfOagh+etvnxMYWJlbHxOYW1lL2kudGVzdCh0eHQpKSByZXR1cm4gJ25tJzsKCXJldHVybiAnJzsKfQoKZnVuY3Rpb24gaHBGaXhUYWJzKCkgewoJZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbCgndWwudGFicywgLmNiaS10YWJtZW51JykuZm9yRWFjaCgodWwpID0+IHsKCQlocEltcCh1bCwgJ2Rpc3BsYXknLCAnZmxleCcpOwoJCWhwSW1wKHVsLCAnZmxleC1kaXJlY3Rpb24nLCAncm93Jyk7CgkJaHBJbXAodWwsICdmbGV4LXdyYXAnLCAnd3JhcCcpOwoJCWhwSW1wKHVsLCAnYWxpZ24taXRlbXMnLCAnY2VudGVyJyk7CgkJaHBJbXAodWwsICdtYXgtd2lkdGgnLCAnMTAwJScpOwoJCWNvbnN0IGlzTmF2ID0gdWwuZ2V0QXR0cmlidXRlKCdkYXRhLWhwbmF2JykgPT09ICcxJzsKCQkvKiB2MjXvvJrliIbljLrmoIfnrb7vvIguY2JpLXRhYm1lbnXvvInmmK/liIbmrrXog7blm4rnu4TvvIzlpJbop4Llhajpg6jkuqTnu5kgQ1NT77yM6L+Z6YeM5Y+q566h5o6S54mIICovCgkJY29uc3Qgc2VnID0gdWwuY2xhc3NMaXN0LmNvbnRhaW5zKCdjYmktdGFibWVudScpICYmICF1bC5xdWVyeVNlbGVjdG9yKCc6c2NvcGUgPiAjaHAtbW9kZS10b2dnbGUnKTsKCQlpZiAoIWlzTmF2KSBocEltcCh1bCwgJ3dpZHRoJywgdWwucXVlcnlTZWxlY3RvcignOnNjb3BlID4gI2hwLW1vZGUtdG9nZ2xlJykgPyAnMTAwJScgOiAnZml0LWNvbnRlbnQnKTsKCQlpZiAoc2VnKSBocEltcCh1bCwgJ2Rpc3BsYXknLCAnaW5saW5lLWZsZXgnKTsKCQlpZiAodWwuZ2V0QXR0cmlidXRlKCdkYXRhLWhwdCcpICE9PSAnMScgJiYgIWlzTmF2ICYmICFzZWcpIHsKCQkJdWwuc2V0QXR0cmlidXRlKCdkYXRhLWhwdCcsICcxJyk7CgkJCWhwSW1wKHVsLCAnYmFja2dyb3VuZCcsICd0cmFuc3BhcmVudCcpOwoJCQlocEltcCh1bCwgJ2JvcmRlcicsICcwJyk7CgkJCWhwSW1wKHVsLCAnYm94LXNoYWRvdycsICdub25lJyk7CgkJCWhwSW1wKHVsLCAncGFkZGluZycsICcwJyk7CgkJCWhwSW1wKHVsLCAnZ2FwJywgJzEwcHgnKTsKCQl9CgkJQXJyYXkucHJvdG90eXBlLmZvckVhY2guY2FsbCh1bC5jaGlsZHJlbiwgKGxpKSA9PiB7CgkJCWlmIChsaS5pZCA9PT0gJ2hwLW1vZGUtdG9nZ2xlJykgcmV0dXJuOwoJCQlpZiAobGkuY2xhc3NMaXN0LmNvbnRhaW5zKCdoaWRkZW4nKSB8fCBsaS5oYXNBdHRyaWJ1dGUoJ2hpZGRlbicpKSByZXR1cm47CgkJCWlmIChsaS5zdHlsZS5kaXNwbGF5ID09PSAnbm9uZScgJiYgbGkuc3R5bGUuZ2V0UHJvcGVydHlQcmlvcml0eSgnZGlzcGxheScpICE9PSAnaW1wb3J0YW50JykgcmV0dXJuOwoJCQlocEltcChsaSwgJ2Rpc3BsYXknLCAnYmxvY2snKTsKCQkJaHBJbXAobGksICdmbG9hdCcsICdub25lJyk7CgkJCWhwSW1wKGxpLCAnd2lkdGgnLCAnYXV0bycpOwoJCQlocEltcChsaSwgJ2ZsZXgnLCAnMCAwIGF1dG8nKTsKCQkJaHBJbXAobGksICdtYXJnaW4nLCAnMCcpOwoJCQljb25zdCBhID0gbGkucXVlcnlTZWxlY3RvcignOnNjb3BlID4gYScpOwoJCQlpZiAoIWEpIHJldHVybjsKCQkJY29uc3QgYWN0ID0gbGkuY2xhc3NMaXN0LmNvbnRhaW5zKCdhY3RpdmUnKSB8fCBsaS5jbGFzc0xpc3QuY29udGFpbnMoJ3NlbGVjdGVkJykgfHwgbGkuY2xhc3NMaXN0LmNvbnRhaW5zKCdjYmktdGFiJykgfHwgYS5jbGFzc0xpc3QuY29udGFpbnMoJ2FjdGl2ZScpOwoJCQljb25zdCBrZXkgPSBhY3QgPyAnYScgOiAnaSc7CgkJCWlmIChhLmdldEF0dHJpYnV0ZSgnZGF0YS1ocHQnKSA9PT0ga2V5KSByZXR1cm47CgkJCWEuc2V0QXR0cmlidXRlKCdkYXRhLWhwdCcsIGtleSk7CgkJCWlmIChzZWcpIHsKCQkJCVsnYmFja2dyb3VuZCcsICdib3JkZXInLCAnYm94LXNoYWRvdycsICdjb2xvcicsICctd2Via2l0LXRleHQtZmlsbC1jb2xvcicsICdwYWRkaW5nJywgJ2JvcmRlci1yYWRpdXMnXS5mb3JFYWNoKChwcikgPT4geyBhLnN0eWxlLnJlbW92ZVByb3BlcnR5KHByKTsgbGkuc3R5bGUucmVtb3ZlUHJvcGVydHkocHIpOyB9KTsKCQkJCWhwSW1wKGEsICdkaXNwbGF5JywgJ2lubGluZS1ibG9jaycpOwoJCQkJaHBJbXAoYSwgJ3doaXRlLXNwYWNlJywgJ25vd3JhcCcpOwoJCQkJaHBJbXAoYSwgJ3RleHQtZGVjb3JhdGlvbicsICdub25lJyk7CgkJCQlyZXR1cm47CgkJCX0KCQkJaHBJbXAobGksICdiYWNrZ3JvdW5kJywgJ3RyYW5zcGFyZW50Jyk7CgkJCWhwSW1wKGxpLCAnYm9yZGVyJywgJzAnKTsKCQkJaHBJbXAoYSwgJ2Rpc3BsYXknLCAnaW5saW5lLWJsb2NrJyk7CgkJCWhwSW1wKGEsICdwYWRkaW5nJywgJzhweCAyMHB4Jyk7CgkJCWhwSW1wKGEsICdib3JkZXItcmFkaXVzJywgJzk5OXB4Jyk7CgkJCWhwSW1wKGEsICdmb250LXdlaWdodCcsICc2MDAnKTsKCQkJaHBJbXAoYSwgJ3doaXRlLXNwYWNlJywgJ25vd3JhcCcpOwoJCQlocEltcChhLCAndGV4dC1kZWNvcmF0aW9uJywgJ25vbmUnKTsKCQkJaHBJbXAoYSwgJ3RleHQtc2hhZG93JywgJ25vbmUnKTsKCQkJaWYgKGFjdCkgewoJCQkJaHBJbXAoYSwgJ2NvbG9yJywgJyNmZmYnKTsKCQkJCWhwSW1wKGEsICctd2Via2l0LXRleHQtZmlsbC1jb2xvcicsICcjZmZmJyk7CgkJCQlocEltcChhLCAnYmFja2dyb3VuZCcsICd2YXIoLS1hY3QtYmcpJyk7CgkJCQlocEltcChhLCAnYm9yZGVyJywgJzFweCBzb2xpZCByZ2JhKDI1NSwyNTUsMjU1LC45KScpOwoJCQkJaHBJbXAoYSwgJ2JveC1zaGFkb3cnLCAnMCAwIDE0cHggcmdiYSg0NywxNTcsMjMyLC44MCksIGluc2V0IDAgMnB4IDJweCByZ2JhKDI1NSwyNTUsMjU1LC42NSksIGluc2V0IDAgLTRweCA4cHggcmdiYSgwLDMwLDExMCwuMzUpJyk7CgkJCX0gZWxzZSB7CgkJCQlocEltcChhLCAnY29sb3InLCAnIzE0NDA2QScpOwoJCQkJaHBJbXAoYSwgJy13ZWJraXQtdGV4dC1maWxsLWNvbG9yJywgJyMxNDQwNkEnKTsKCQkJCWhwSW1wKGEsICdiYWNrZ3JvdW5kJywgJ3ZhcigtLWdsb3NzKSwgbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0ZGRkZGRiwgI0UxRUNGOCknKTsKCQkJCWhwSW1wKGEsICdib3JkZXInLCAnMXB4IHNvbGlkICNGRkZGRkYnKTsKCQkJCWhwSW1wKGEsICdib3gtc2hhZG93JywgJ2luc2V0IDAgMnB4IDJweCAjZmZmLCBpbnNldCAwIC0zcHggNnB4IHJnYmEoMjUsOTUsMTkwLC4xOCksIDAgNXB4IDEwcHggLTNweCByZ2JhKDgsNDAsOTAsLjQwKScpOwoJCQl9CgkJfSk7Cgl9KTsKfQoKZnVuY3Rpb24gaHBUYWdOb2RlcygpIHsKCWRvY3VtZW50LnF1ZXJ5U2VsZWN0b3JBbGwoJy5jYmktc2VjdGlvbi10YWJsZScpLmZvckVhY2goKHRiKSA9PiB7CgkJY29uc3Qgcm93cyA9IEFycmF5LnByb3RvdHlwZS5zbGljZS5jYWxsKHRiLnF1ZXJ5U2VsZWN0b3JBbGwoJy5jYmktc2VjdGlvbi10YWJsZS1yb3cnKSk7CgkJaWYgKCFyb3dzLmxlbmd0aCkgcmV0dXJuOwoJCWNvbnN0IHRpdGxlUm93ID0gdGIucXVlcnlTZWxlY3RvcignLmNiaS1zZWN0aW9uLXRhYmxlLXRpdGxlcywgLnRhYmxlLXRpdGxlcywgdGhlYWQgdHInKTsKCQljb25zdCB0aHMgPSB0aXRsZVJvdyA/IEFycmF5LnByb3RvdHlwZS5zbGljZS5jYWxsKHRpdGxlUm93LmNoaWxkcmVuKSA6IFtdOwoJCWNvbnN0IGtleUZvciA9IChjLCBpLCBuKSA9PiB7CgkJCWlmIChjLmNsYXNzTGlzdC5jb250YWlucygnaHAtbm9kZS1jaGVja2JveC1jZWxsJykpIHJldHVybiAnY2hrJzsKCQkJbGV0IGsgPSBocEtleU9mKGMuZ2V0QXR0cmlidXRlKCdkYXRhLW5hbWUnKSA9PT0gJ19hcHBseScgPyAn5bqU55SoJyA6IChjLmdldEF0dHJpYnV0ZSgnZGF0YS1uYW1lJykgfHwgJycpKTsKCQkJaWYgKCFrKSBrID0gaHBLZXlPZihjLmdldEF0dHJpYnV0ZSgnZGF0YS10aXRsZScpKTsKCQkJaWYgKCFrICYmIHRocy5sZW5ndGggPT09IG4gJiYgdGhzW2ldKSBrID0gaHBLZXlPZih0aHNbaV0udGV4dENvbnRlbnQpOwoJCQlyZXR1cm4gazsKCQl9OwoJCWNvbnN0IGZpcnN0ID0gQXJyYXkucHJvdG90eXBlLnNsaWNlLmNhbGwocm93c1swXS5jaGlsZHJlbik7CgkJY29uc3Qga2V5cyA9IGZpcnN0Lm1hcCgoYywgaSkgPT4ga2V5Rm9yKGMsIGksIGZpcnN0Lmxlbmd0aCkpOwoJCWNvbnN0IGlzTm9kZSA9IGtleXMuaW5kZXhPZigndHknKSA+PSAwICYmIGtleXMuaW5kZXhPZignYWQnKSA+PSAwICYmIGtleXMuaW5kZXhPZigncG8nKSA+PSAwOwoJCWNvbnN0IGhvbGRlciA9IHJvd3NbMF0ucGFyZW50RWxlbWVudDsKCQlpZiAoIWlzTm9kZSkgewoJCQl0Yi5jbGFzc0xpc3QucmVtb3ZlKCdocC1udGFibGUnKTsKCQkJaWYgKGhvbGRlcikgaG9sZGVyLmNsYXNzTGlzdC5yZW1vdmUoJ2hwLW5vZGVzJyk7CgkJCXJldHVybjsKCQl9CgkJdGIuY2xhc3NMaXN0LmFkZCgnaHAtbnRhYmxlJyk7CgkJaG9sZGVyLmNsYXNzTGlzdC5hZGQoJ2hwLW5vZGVzJyk7CgkJaHBJbXAoaG9sZGVyLCAnZGlzcGxheScsICdncmlkJyk7CgkJaWYgKGhvbGRlciAhPT0gdGIpIGhwSW1wKHRiLCAnZGlzcGxheScsICdibG9jaycpOwoJCXRiLnF1ZXJ5U2VsZWN0b3JBbGwoJy5jYmktc2VjdGlvbi10YWJsZS10aXRsZXMsIC50YWJsZS10aXRsZXMsIHRoZWFkJykuZm9yRWFjaCgoaCkgPT4gaHBJbXAoaCwgJ2Rpc3BsYXknLCAnbm9uZScpKTsKCQlyb3dzLmZvckVhY2goKHIpID0+IHsKCQkJci5jbGFzc0xpc3QuYWRkKCdocC1uY2FyZCcpOwoJCQlpZiAoci5jbGFzc0xpc3QuY29udGFpbnMoJ2hwLWdycC1oaWRlJykpIGhwSW1wKHIsICdkaXNwbGF5JywgJ25vbmUnKTsgZWxzZSBocEltcChyLCAnZGlzcGxheScsICdncmlkJyk7CgkJCWNvbnN0IGNlbGxzID0gQXJyYXkucHJvdG90eXBlLnNsaWNlLmNhbGwoci5jaGlsZHJlbik7CgkJCWNvbnN0IHBvczcgPSBbJ2NoaycsICdubScsICdhcCcsICd0eScsICdhZCcsICdwbycsICdhY3QnXTsKCQkJY2VsbHMuZm9yRWFjaCgoYywgaSkgPT4gewoJCQkJbGV0IGsgPSAoY2VsbHMubGVuZ3RoID09PSA3KSA/IHBvczdbaV0gOiBrZXlGb3IoYywgaSwgY2VsbHMubGVuZ3RoKTsKCQkJCWlmICghayAmJiBpID09PSBjZWxscy5sZW5ndGggLSAxKSBrID0gJ2FjdCc7CgkJCQlpZiAoIWspIGsgPSAnbm0nOwoJCQkJaWYgKGMuZ2V0QXR0cmlidXRlKCdkYXRhLWhwaycpICE9PSBrKSBjLnNldEF0dHJpYnV0ZSgnZGF0YS1ocGsnLCBrKTsKCQkJfSk7CgkJCUFycmF5LnByb3RvdHlwZS5mb3JFYWNoLmNhbGwoci5xdWVyeVNlbGVjdG9yQWxsKCdidXR0b24sIC5jYmktYnV0dG9uLCBpbnB1dFt0eXBlPWJ1dHRvbl0nKSwgKGJ0KSA9PiB7CgkJCQljb25zdCB0eCA9IFN0cmluZyhidC50ZXh0Q29udGVudCB8fCBidC52YWx1ZSB8fCAnJykucmVwbGFjZSgvXHMrL2csICcnKTsKCQkJCWxldCBiayA9ICcnOwoJCQkJaWYgKC9eKOWIoOmZpHxEZWxldGV8UmVtb3ZlKSQvaS50ZXN0KHR4KSkgYmsgPSAnZGVsJzsKCQkJCWVsc2UgaWYgKC9eKOe8lui+kXxFZGl0KSQvaS50ZXN0KHR4KSkgYmsgPSAnZWRpdCc7CgkJCQllbHNlIGlmICgvXijlt7LlupTnlKh85bqU55SofEFwcGxpZWR8QXBwbHkpJC9pLnRlc3QodHgpKSBiayA9ICdhcHAnOwoJCQkJZWxzZSBpZiAoYnQuY2xhc3NMaXN0LmNvbnRhaW5zKCdkcmFnLWhhbmRsZScpIHx8IC9eW+KJoeKYsF0kLy50ZXN0KHR4KSkgYmsgPSAnZHJhZyc7CgkJCQlpZiAoYmsgJiYgYnQuZ2V0QXR0cmlidXRlKCdkYXRhLWhwYicpICE9PSBiaykgYnQuc2V0QXR0cmlidXRlKCdkYXRhLWhwYicsIGJrKTsKCQkJfSk7CgkJfSk7Cgl9KTsKfQoKZnVuY3Rpb24gaHBGaXhUZXh0KCkgewoJY29uc3Qgc2V0ID0gKG5hbWUsIHRleHQpID0+IHsKCQljb25zdCByb3cgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKCcuY2JpLXZhbHVlW2RhdGEtbmFtZT0iJyArIG5hbWUgKyAnIl0nKTsKCQlpZiAoIXJvdykgcmV0dXJuOwoJCWNvbnN0IGZpZWxkID0gcm93LnF1ZXJ5U2VsZWN0b3IoJy5jYmktdmFsdWUtZmllbGQnKSB8fCByb3c7CgkJbGV0IGQgPSByb3cucXVlcnlTZWxlY3RvcignLmNiaS12YWx1ZS1kZXNjcmlwdGlvbicpOwoJCWlmICghZCkgeyBkID0gZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgnZGl2Jyk7IGQuY2xhc3NOYW1lID0gJ2NiaS12YWx1ZS1kZXNjcmlwdGlvbic7IGZpZWxkLmFwcGVuZENoaWxkKGQpOyB9CgkJaWYgKGQuZ2V0QXR0cmlidXRlKCdkYXRhLWhwdCcpICE9PSAnMScpIHsgZC50ZXh0Q29udGVudCA9IHRleHQ7IGQuc2V0QXR0cmlidXRlKCdkYXRhLWhwdCcsICcxJyk7IH0KCX07CglzZXQoJ2F1dG9fdXBkYXRlJywgJ+aAu+W8gOWFs++8muW8gOWQr+WQjuWQr+eUqOiHquWKqOabtOaWsOOAguS4i+mdoueahOOAjOabtOaWsOaXtumXtOOAjeWPqueuoeWcsOeQhuaVsOaNru+8iOS4reWbvSBJUCDliJfooajnrYnvvInvvJvmr4/kuKrorqLpmIXnmoTmm7TmlrDmmJ/mnJ8gLyDml7bpl7TlnKjlkITorqLpmIXkuIvmlrnljZXni6zorr7nva7vvIzkuZ/pnIDopoHlhYjlvIDlkK/mnKzlvIDlhbPjgIInKTsKCXNldCgnYXV0b191cGRhdGVfdGltZScsICfov5nkuKrml7bpl7Tlj6rmmK/lnLDnkIbmlbDmja7nmoTmr4/ml6Xmm7TmlrDml7bpl7TvvIzkuI3mmK/orqLpmIXmm7TmlrDml7bpl7TvvJvorqLpmIXnmoTmm7TmlrDml7bpl7TlnKjlkITorqLpmIXph4zljZXni6zorr7nva7jgIInKTsKfQoKZnVuY3Rpb24gaHBMb2coKSB7Cglkb2N1bWVudC5xdWVyeVNlbGVjdG9yQWxsKCdbaWQ9ImxvZ190ZXh0YXJlYSJdJykuZm9yRWFjaCgoYm94KSA9PiB7CgkJaWYgKGJveC5nZXRBdHRyaWJ1dGUoJ2RhdGEtaHBsb2cnKSA9PT0gJzEnKSByZXR1cm47CgkJYm94LnNldEF0dHJpYnV0ZSgnZGF0YS1ocGxvZycsICcxJyk7CgkJY29uc3Qgc3QgPSB7IHN0aWNrOiB0cnVlLCB0b3A6IDAsIHBhdXNlZDogZmFsc2UsIGZyb3plbjogbnVsbCB9OwoJCWNvbnN0IGF0Qm90dG9tID0gKGUpID0+IGUuc2Nyb2xsSGVpZ2h0IC0gZS5zY3JvbGxUb3AgLSBlLmNsaWVudEhlaWdodCA8IDQwOwoJCWNvbnN0IGp1bXAgPSAoZSwgeSkgPT4geyB0cnkgeyBlLnNjcm9sbFRvKHsgdG9wOiB5LCBsZWZ0OiAwLCBiZWhhdmlvcjogJ2luc3RhbnQnIH0pOyB9IGNhdGNoIChlcikgeyBlLnNjcm9sbFRvcCA9IHk7IH0gfTsKCQljb25zdCBzeW5jID0gKCkgPT4gewoJCQlpZiAoc3QucGF1c2VkICYmIHN0LmZyb3plbikgYm94LnJlcGxhY2VDaGlsZHJlbihzdC5mcm96ZW4uY2xvbmVOb2RlKHRydWUpKTsKCQkJY29uc3QgZSA9IGJveC5xdWVyeVNlbGVjdG9yKCdwcmUnKTsKCQkJaWYgKCFlKSByZXR1cm47CgkJCWlmIChzdC5wYXVzZWQpIGp1bXAoZSwgc3QudG9wKTsKCQkJZWxzZSBpZiAoc3Quc3RpY2spIGp1bXAoZSwgZS5zY3JvbGxIZWlnaHQpOwoJCQllbHNlIGp1bXAoZSwgc3QudG9wKTsKCQl9OwoJCWJveC5hZGRFdmVudExpc3RlbmVyKCdzY3JvbGwnLCAoZXYpID0+IHsKCQkJY29uc3QgZSA9IGV2LnRhcmdldDsKCQkJaWYgKGUgJiYgZS50YWdOYW1lID09PSAnUFJFJykgeyBzdC5zdGljayA9IGF0Qm90dG9tKGUpOyBzdC50b3AgPSBlLnNjcm9sbFRvcDsgfQoJCX0sIHRydWUpOwoJCWNvbnN0IG9icyA9IG5ldyBNdXRhdGlvbk9ic2VydmVyKCgpID0+IHsKCQkJb2JzLmRpc2Nvbm5lY3QoKTsKCQkJdHJ5IHsgc3luYygpOyB9IGZpbmFsbHkgeyBvYnMub2JzZXJ2ZShib3gsIHsgY2hpbGRMaXN0OiB0cnVlIH0pOyB9CgkJfSk7CgkJb2JzLm9ic2VydmUoYm94LCB7IGNoaWxkTGlzdDogdHJ1ZSB9KTsKCQlzeW5jKCk7CgkJY29uc3QgbWFwID0gYm94LmNsb3Nlc3QoJy5jYmktbWFwJyk7CgkJY29uc3QgaDMgPSBtYXAgPyBtYXAucXVlcnlTZWxlY3RvcignaDMnKSA6IG51bGw7CgkJaWYgKCFoMyB8fCBoMy5xdWVyeVNlbGVjdG9yKCcuaHAtbG9nLWJ0bicpKSByZXR1cm47CgkJY29uc3QgbWsgPSAobGFiZWwpID0+IHsKCQkJY29uc3QgYiA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoJ2J1dHRvbicpOwoJCQliLnR5cGUgPSAnYnV0dG9uJzsKCQkJYi5jbGFzc05hbWUgPSAnYnRuIGNiaS1idXR0b24gY2JpLWJ1dHRvbi1hY3Rpb24gaHAtbG9nLWJ0bic7CgkJCWIudGV4dENvbnRlbnQgPSBsYWJlbDsKCQkJcmV0dXJuIGI7CgkJfTsKCQljb25zdCBicCA9IG1rKCfmmoLlgZzliLfmlrAnKTsKCQljb25zdCBidCA9IG1rKCfot7PliLDmnIDmlrAnKTsgLyogSFBfTE9HX0ZPTExPV19WMSAqLwoJCWNvbnN0IGJjID0gbWsoJ+WkjeWItuaXpeW/lycpOwoJCWJwLmFkZEV2ZW50TGlzdGVuZXIoJ2NsaWNrJywgKGV2KSA9PiB7CgkJCWV2LnByZXZlbnREZWZhdWx0KCk7CgkJCXN0LnBhdXNlZCA9ICFzdC5wYXVzZWQ7CgkJCWlmIChzdC5wYXVzZWQpIHsKCQkJCWNvbnN0IHByZSA9IGJveC5xdWVyeVNlbGVjdG9yKCdwcmUnKTsKCQkJCXN0LmZyb3plbiA9IHByZSA/IHByZS5jbG9uZU5vZGUodHJ1ZSkgOiBudWxsOwoJCQkJc3QudG9wID0gcHJlID8gcHJlLnNjcm9sbFRvcCA6IDA7CgkJCX0gZWxzZSB7CgkJCQlzdC5mcm96ZW4gPSBudWxsOwoJCQl9CgkJCWJwLnRleHRDb250ZW50ID0gc3QucGF1c2VkID8gJ+e7p+e7reWIt+aWsCcgOiAn5pqC5YGc5Yi35pawJzsKCQkJYnAuY2xhc3NMaXN0LnRvZ2dsZSgnaHAtb24nLCBzdC5wYXVzZWQpOwoJCX0pOwoJCWJ0LmFkZEV2ZW50TGlzdGVuZXIoJ2NsaWNrJywgKGV2KSA9PiB7CgkJCWV2LnByZXZlbnREZWZhdWx0KCk7CgkJCXN0LnBhdXNlZCA9IGZhbHNlOyBzdC5mcm96ZW4gPSBudWxsOyBzdC5zdGljayA9IHRydWU7CgkJCWJwLnRleHRDb250ZW50ID0gJ+aaguWBnOWIt+aWsCc7IGJwLmNsYXNzTGlzdC5yZW1vdmUoJ2hwLW9uJyk7CgkJCWNvbnN0IHByZSA9IGJveC5xdWVyeVNlbGVjdG9yKCdwcmUnKTsKCQkJaWYgKHByZSkgeyBqdW1wKHByZSwgcHJlLnNjcm9sbEhlaWdodCk7IHN0LnRvcCA9IHByZS5zY3JvbGxUb3A7IH0KCQl9KTsKCQliYy5hZGRFdmVudExpc3RlbmVyKCdjbGljaycsIChldikgPT4gewoJCQlldi5wcmV2ZW50RGVmYXVsdCgpOwoJCQljb25zdCBwcmUgPSAoc3QucGF1c2VkICYmIHN0LmZyb3plbikgPyBzdC5mcm96ZW4gOiBib3gucXVlcnlTZWxlY3RvcigncHJlJyk7CgkJCWNvbnN0IHR4dCA9IHByZSA/IHByZS50ZXh0Q29udGVudCA6IGJveC50ZXh0Q29udGVudDsKCQkJY29uc3QgZG9uZSA9ICgpID0+IHsgYmMudGV4dENvbnRlbnQgPSAn5bey5aSN5Yi2IOKckyc7IHNldFRpbWVvdXQoKCkgPT4geyBiYy50ZXh0Q29udGVudCA9ICflpI3liLbml6Xlv5cnOyB9LCAxNTAwKTsgfTsKCQkJY29uc3QgZmFsbGJhY2sgPSAoKSA9PiB7CgkJCQljb25zdCB0YSA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoJ3RleHRhcmVhJyk7CgkJCQl0YS52YWx1ZSA9IHR4dDsKCQkJCXRhLnN0eWxlLmNzc1RleHQgPSAncG9zaXRpb246Zml4ZWQ7bGVmdDotOTk5OXB4O3RvcDowO29wYWNpdHk6MCc7CgkJCQlkb2N1bWVudC5ib2R5LmFwcGVuZENoaWxkKHRhKTsKCQkJCXRhLnNlbGVjdCgpOwoJCQkJbGV0IG9rID0gZmFsc2U7CgkJCQl0cnkgeyBvayA9IGRvY3VtZW50LmV4ZWNDb21tYW5kKCdjb3B5Jyk7IH0gY2F0Y2ggKGUpIHsgfQoJCQkJdGEucmVtb3ZlKCk7CgkJCQlpZiAob2spIGRvbmUoKTsgZWxzZSB7IGJjLnRleHRDb250ZW50ID0gJ+WkjeWItuWksei0pSc7IHNldFRpbWVvdXQoKCkgPT4geyBiYy50ZXh0Q29udGVudCA9ICflpI3liLbml6Xlv5cnOyB9LCAxNTAwKTsgfQoJCQl9OwoJCQlpZiAobmF2aWdhdG9yLmNsaXBib2FyZCAmJiB3aW5kb3cuaXNTZWN1cmVDb250ZXh0KSBuYXZpZ2F0b3IuY2xpcGJvYXJkLndyaXRlVGV4dCh0eHQpLnRoZW4oZG9uZSwgZmFsbGJhY2spOyBlbHNlIGZhbGxiYWNrKCk7CgkJfSk7CgkJaDMuYXBwZW5kQ2hpbGQoYnApOwoJCWgzLmFwcGVuZENoaWxkKGJ0KTsKCQloMy5hcHBlbmRDaGlsZChiYyk7Cgl9KTsKfQoKbGV0IGhwVWNpID0gbnVsbDsKZnVuY3Rpb24gaHBSQ2FwKHNwKSB7CglocEltcChzcCwgJ2Rpc3BsYXknLCAnaW5saW5lLWJsb2NrJyk7CglocEltcChzcCwgJ3BhZGRpbmcnLCAnOHB4IDE4cHgnKTsKCWhwSW1wKHNwLCAnYm9yZGVyLXJhZGl1cycsICcxNHB4Jyk7CglocEltcChzcCwgJ2JvcmRlcicsICcxcHggc29saWQgdmFyKC0tY3RsLWVkZ2UpJyk7CglocEltcChzcCwgJ2JhY2tncm91bmQnLCAnbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0YzRjhGRSAwJSwgI0RDRUFGQiAxMDAlKScpOwoJaHBJbXAoc3AsICdjb2xvcicsICd2YXIoLS1jdGwtaW5rKScpOwoJaHBJbXAoc3AsICctd2Via2l0LXRleHQtZmlsbC1jb2xvcicsICd2YXIoLS1jdGwtaW5rKScpOwoJaHBJbXAoc3AsICdmb250LXdlaWdodCcsICc3MDAnKTsKCWhwSW1wKHNwLCAnYm94LXNoYWRvdycsICdpbnNldCAwIDJweCA0cHggcmdiYSgyNSw5NSwxOTAsLjE0KSwgMCAycHggNnB4IHJnYmEoMCwwLDAsLjE4KScpOwoJaHBJbXAoc3AsICdsaW5lLWhlaWdodCcsICcxLjMnKTsKfQpjb25zdCBIUF9TUkNfQ04gPSB7IHlvdXR1YmU6ICfmsrnnrqHop4bpopEnLCB0aWt0b2s6ICfmipbpn7Plm73pmYXniYgnLCB0ZWxlZ3JhbTogJ+eUteaKpScsIHR3aXR0ZXI6ICfmjqjnibkgLyBYJywgZ29vZ2xlOiAn6LC35q2MJywgY2xvdWRmbGFyZTogJ+WliOmjnuS4jkNG572R57ucJywgZ2l0aHViOiAn5Luj56CB5omY566hJywgYWlfbm9uY246ICdBSSDmnI3liqHvvIjpnZ7lpKfpmYbvvIknIH07CmZ1bmN0aW9uIGhwUnVsZU5hbWVzKCkgewoJY29uc3QgY2VsbHMgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yQWxsKCd0cltkYXRhLXNlY3Rpb24taWRdIHRkW2RhdGEtbmFtZT0ic291cmNlIl0nKTsKCWlmICghY2VsbHMubGVuZ3RoKSByZXR1cm47CglpZiAoIWhwVWNpKSB7CgkJaWYgKGhwVWNpID09PSBmYWxzZSB8fCAhd2luZG93LkwgfHwgIUwucmVxdWlyZSkgcmV0dXJuOwoJCWhwVWNpID0gZmFsc2U7CgkJTC5yZXF1aXJlKCd1Y2knKS50aGVuKCh1KSA9PiB7IGhwVWNpID0gdTsgaHBSdWxlTmFtZXMoKTsgfSkuY2F0Y2goKCkgPT4geyB9KTsKCQlyZXR1cm47Cgl9CgljZWxscy5mb3JFYWNoKCh0ZCkgPT4gewoJCWNvbnN0IHRyID0gdGQuY2xvc2VzdCgndHJbZGF0YS1zZWN0aW9uLWlkXScpOwoJCWxldCBuYW1lID0gJyc7CgkJdHJ5IHsKCQkJY29uc3Qgc2lkID0gdHIuZ2V0QXR0cmlidXRlKCdkYXRhLXNlY3Rpb24taWQnKTsKCQkJY29uc3Qgc3JjID0gaHBVY2kuZ2V0KCdob21lcHJveHknLCBzaWQsICdzb3VyY2UnKTsKCQkJbmFtZSA9IHNyYyA9PT0gJ2N1c3RvbScgPyBTdHJpbmcoaHBVY2kuZ2V0KCdob21lcHJveHknLCBzaWQsICdjdXN0b21fc2VydmljZV9uYW1lJykgfHwgJycpLnRyaW0oKSA6IChIUF9TUkNfQ05bc3JjXSB8fCAnJyk7CgkJfSBjYXRjaCAoZSkgeyB9CgkJaWYgKCFuYW1lKSByZXR1cm47CgkJbGV0IHNwID0gdGQucXVlcnlTZWxlY3RvcignOnNjb3BlID4gLmhwLXJuYW1lJyk7CgkJaWYgKCFzcCkgewoJCQlzcCA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoJ3NwYW4nKTsKCQkJc3AuY2xhc3NOYW1lID0gJ2hwLXJuYW1lJzsKCQkJdGQuYXBwZW5kQ2hpbGQoc3ApOwoJCX0KCQlpZiAoc3AudGV4dENvbnRlbnQgIT09IG5hbWUpIHNwLnRleHRDb250ZW50ID0gbmFtZTsKCQlocFJDYXAoc3ApOwoJCUFycmF5LnByb3RvdHlwZS5mb3JFYWNoLmNhbGwodGQuY2hpbGRyZW4sIChjKSA9PiB7CgkJCWlmIChjICE9PSBzcCAmJiBjLnN0eWxlLmdldFByb3BlcnR5VmFsdWUoJ2Rpc3BsYXknKSAhPT0gJ25vbmUnKSBjLnN0eWxlLnNldFByb3BlcnR5KCdkaXNwbGF5JywgJ25vbmUnLCAnaW1wb3J0YW50Jyk7CgkJfSk7CgkJLyog5ZCN56ew5YiX77ya5LiN5ZCr5Lit5paH77yI5aaCIFlPdVR1YmXjgIFBaeOAgTDvvInlsLHnu5/kuIDmmL7npLrkuK3mlofmnI3liqHlkI3vvIzlkIzmoLfnlKjog7blm4ogKi8KCQljb25zdCBmaXJzdCA9IHRyLnF1ZXJ5U2VsZWN0b3IoJ3RkJyk7CgkJaWYgKGZpcnN0ICYmIGZpcnN0ICE9PSB0ZCAmJiAhZmlyc3QucXVlcnlTZWxlY3RvcignaW5wdXQsIHNlbGVjdCwgYnV0dG9uLCAuY2JpLWRyb3Bkb3duLCAuY2JpLWNoZWNrYm94JykpIHsKCQkJbGV0IHNwMiA9IGZpcnN0LnF1ZXJ5U2VsZWN0b3IoJzpzY29wZSA+IC5ocC1ybmFtZScpOwoJCQlpZiAoIXNwMikgewoJCQkJY29uc3Qgb3JpZyA9IGZpcnN0LnRleHRDb250ZW50LnRyaW0oKTsKCQkJCWZpcnN0LnRleHRDb250ZW50ID0gJyc7CgkJCQlzcDIgPSBkb2N1bWVudC5jcmVhdGVFbGVtZW50KCdzcGFuJyk7CgkJCQlzcDIuY2xhc3NOYW1lID0gJ2hwLXJuYW1lJzsKCQkJCXNwMi5zZXRBdHRyaWJ1dGUoJ2RhdGEtb3JpZycsIG9yaWcpOwoJCQkJZmlyc3QuYXBwZW5kQ2hpbGQoc3AyKTsKCQkJfQoJCQljb25zdCBvcmlnMiA9IHNwMi5nZXRBdHRyaWJ1dGUoJ2RhdGEtb3JpZycpIHx8ICcnOwoJCQljb25zdCBzaG93ID0gL1vkuIAt6b6lXS8udGVzdChvcmlnMikgPyBvcmlnMiA6IG5hbWU7CgkJCWlmIChzcDIudGV4dENvbnRlbnQgIT09IHNob3cpIHNwMi50ZXh0Q29udGVudCA9IHNob3c7CgkJCWhwUkNhcChzcDIpOwoJCX0KCX0pOwoJZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbCgndGhbZGF0YS1uYW1lPSJzb3VyY2UiXScpLmZvckVhY2goKHRoKSA9PiB7CgkJaWYgKHRoLnRleHRDb250ZW50LnRyaW0oKSA9PT0gJ+acjeWKoScpIHRoLnRleHRDb250ZW50ID0gJ+acjeWKoeWQjSc7Cgl9KTsKfQoKZnVuY3Rpb24gaHBDYXBTdHlsZShhLCBhY3QpIHsKCWNvbnN0IGtleSA9IGFjdCA/ICdhJyA6ICdpJzsKCWlmIChhLmdldEF0dHJpYnV0ZSgnZGF0YS1ocGMnKSA9PT0ga2V5KSByZXR1cm47CglhLnNldEF0dHJpYnV0ZSgnZGF0YS1ocGMnLCBrZXkpOwoJaHBJbXAoYSwgJ2Rpc3BsYXknLCAnaW5saW5lLWJsb2NrJyk7CglocEltcChhLCAncGFkZGluZycsICc2cHggMThweCcpOwoJaHBJbXAoYSwgJ21hcmdpbicsICcwIDRweCcpOwoJaHBJbXAoYSwgJ2JvcmRlci1yYWRpdXMnLCAnOTk5cHgnKTsKCWhwSW1wKGEsICdmb250LXdlaWdodCcsICc2MDAnKTsKCWhwSW1wKGEsICd3aGl0ZS1zcGFjZScsICdub3dyYXAnKTsKCWhwSW1wKGEsICd0ZXh0LXNoYWRvdycsICdub25lJyk7CglocEltcChhLCAnZmxleCcsICcwIDAgYXV0bycpOwoJaHBJbXAoYSwgJ3dpZHRoJywgJ2F1dG8nKTsKCWhwSW1wKGEsICd0ZXh0LWFsaWduJywgJ2NlbnRlcicpOwoJaWYgKGFjdCkgewoJCWhwSW1wKGEsICdjb2xvcicsICcjZmZmJyk7CgkJaHBJbXAoYSwgJy13ZWJraXQtdGV4dC1maWxsLWNvbG9yJywgJyNmZmYnKTsKCQlocEltcChhLCAnYmFja2dyb3VuZCcsICd2YXIoLS1hY3QtYmcpJyk7CgkJaHBJbXAoYSwgJ2JvcmRlcicsICcxcHggc29saWQgcmdiYSgyNTUsMjU1LDI1NSwuOSknKTsKCQlocEltcChhLCAnYm94LXNoYWRvdycsICcwIDAgMTJweCByZ2JhKDQ3LDE1NywyMzIsLjcwKSwgaW5zZXQgMCAycHggMnB4IHJnYmEoMjU1LDI1NSwyNTUsLjY1KSwgaW5zZXQgMCAtM3B4IDZweCByZ2JhKDAsMzAsMTEwLC4zNSknKTsKCX0gZWxzZSB7CgkJaHBJbXAoYSwgJ2NvbG9yJywgJyMxNDQwNkEnKTsKCQlocEltcChhLCAnLXdlYmtpdC10ZXh0LWZpbGwtY29sb3InLCAnIzE0NDA2QScpOwoJCWhwSW1wKGEsICdiYWNrZ3JvdW5kJywgJ3ZhcigtLWdsb3NzKSwgbGluZWFyLWdyYWRpZW50KDE4MGRlZywgI0ZGRkZGRiwgI0UxRUNGOCknKTsKCQlocEltcChhLCAnYm9yZGVyJywgJzFweCBzb2xpZCAjRkZGRkZGJyk7CgkJaHBJbXAoYSwgJ2JveC1zaGFkb3cnLCAnaW5zZXQgMCAycHggMnB4ICNmZmYsIGluc2V0IDAgLTNweCA2cHggcmdiYSgyNSw5NSwxOTAsLjE4KSwgMCA0cHggOHB4IC0zcHggcmdiYSg4LDQwLDkwLC40MCknKTsKCX0KfQoKZnVuY3Rpb24gaHBDYXBzdWxlcygpIHsKCWNvbnN0IE5BViA9IFsn5a6i5oi356uv6K6+572uJywgJ+iKgueCueiuvue9ricsICfmnI3liqHlmajorr7nva4nLCAn5pyN5Yqh54q25oCBJ107Cgljb25zdCBtaW5lID0gKG4pID0+IG4uY2xvc2VzdCAmJiBuLmNsb3Nlc3QoJy5tb2RhbCwgI21vZGFsX292ZXJsYXksIHVsLnRhYnMsIC5jYmktdGFibWVudSwgI2hwLW1vZGUtdG9nZ2xlJyk7CgkvKiDpobXpnaLlr7zoiKrvvJrlkIzkuIDniLbnuqfkuIvlh7rnjrAgPj0yIOS4qui/meexu+agh+etvu+8jOWwsemAkOS4quWBmuaIkOiDtuWbiiAqLwoJY29uc3QgZ3JvdXBzID0gbmV3IE1hcCgpOwoJZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbCgnYSwgYnV0dG9uLCBsaSwgc3BhbiwgZGl2JykuZm9yRWFjaCgobikgPT4gewoJCWlmIChuLmNoaWxkcmVuLmxlbmd0aCA+IDEgfHwgbWluZShuKSkgcmV0dXJuOwoJCWNvbnN0IHR4ID0gKG4udGV4dENvbnRlbnQgfHwgJycpLnJlcGxhY2UoL1xzKy9nLCAnJyk7CgkJaWYgKE5BVi5pbmRleE9mKHR4KSA8IDApIHJldHVybjsKCQljb25zdCBob3N0ID0gbi5wYXJlbnRFbGVtZW50OwoJCWlmICghaG9zdCkgcmV0dXJuOwoJCWlmICghZ3JvdXBzLmhhcyhob3N0KSkgZ3JvdXBzLnNldChob3N0LCBbXSk7CgkJZ3JvdXBzLmdldChob3N0KS5wdXNoKG4pOwoJfSk7Cglncm91cHMuZm9yRWFjaCgoaXRlbXMpID0+IHsKCQlpZiAoaXRlbXMubGVuZ3RoIDwgMikgcmV0dXJuOwoJCWl0ZW1zLmZvckVhY2goKG4pID0+IHsKCQkJY29uc3QgY2xzID0gKG4uY2xhc3NOYW1lICYmIG4uY2xhc3NOYW1lLmJhc2VWYWwgPT09IHVuZGVmaW5lZCA/IFN0cmluZyhuLmNsYXNzTmFtZSkgOiAnJykgKyAnICcgKyAoKG4ucGFyZW50RWxlbWVudCAmJiBuLnBhcmVudEVsZW1lbnQuY2xhc3NOYW1lKSB8fCAnJyk7CgkJCWNvbnN0IGFjdCA9IC9hY3RpdmV8c2VsZWN0ZWR8Y3VycmVudC9pLnRlc3QoU3RyaW5nKG4uY2xhc3NOYW1lKSkgfHwgbi5nZXRBdHRyaWJ1dGUoJ2FyaWEtc2VsZWN0ZWQnKSA9PT0gJ3RydWUnIHx8IG4uZ2V0QXR0cmlidXRlKCdhcmlhLWN1cnJlbnQnKSAhPSBudWxsOwoJCQlocENhcFN0eWxlKG4sIGFjdCk7CgkJfSk7Cgl9KTsKCS8qIOmdouWMheWxke+8muacjeWKoSDigLogSG9tZVByb3h5IOKAuiDlrqLmiLfnq6/orr7nva4gKi8KCWNvbnN0IGJjID0gQXJyYXkucHJvdG90eXBlLmZpbmQuY2FsbChkb2N1bWVudC5xdWVyeVNlbGVjdG9yQWxsKCduYXYsIG9sLCB1bCwgZGl2LCBoZWFkZXIsIHNwYW4nKSwgKG4pID0+IHsKCQlpZiAobWluZShuKSB8fCBuLmNoaWxkcmVuLmxlbmd0aCA8IDIgfHwgbi5jaGlsZHJlbi5sZW5ndGggPiA5KSByZXR1cm4gZmFsc2U7CgkJY29uc3QgdHggPSAobi50ZXh0Q29udGVudCB8fCAnJykucmVwbGFjZSgvXHMrL2csICcnKTsKCQlyZXR1cm4gL17mnI3liqFb4oC6PlwvwrvCt10/SG9tZVByb3h5Ly50ZXN0KHR4KSAmJiB0eC5sZW5ndGggPCA0MDsKCX0pOwoJaWYgKGJjKSB7CgkJQXJyYXkucHJvdG90eXBlLmZvckVhY2guY2FsbChiYy5xdWVyeVNlbGVjdG9yQWxsKCdhLCBzcGFuLCBsaSwgYnV0dG9uJyksIChuKSA9PiB7CgkJCWlmIChuLmNoaWxkcmVuLmxlbmd0aCA+IDAgJiYgbi5xdWVyeVNlbGVjdG9yKCdhLCBzcGFuLCBsaSwgYnV0dG9uJykpIHJldHVybjsKCQkJY29uc3QgdHggPSAobi50ZXh0Q29udGVudCB8fCAnJykudHJpbSgpOwoJCQlpZiAoIXR4IHx8IC9eW+KAuj5cL8K7wrddJC8udGVzdCh0eCkgfHwgdHgubGVuZ3RoID4gMTIpIHJldHVybjsKCQkJaWYgKCFuLmdldEF0dHJpYnV0ZSgnZGF0YS1ocGMnKSAmJiAhL1tBLVphLXrkuIAt6b6lXS8udGVzdCh0eCkpIHJldHVybjsKCQkJaHBDYXBTdHlsZShuLCBOQVYuaW5kZXhPZih0eCkgPj0gMCB8fCBuLmdldEF0dHJpYnV0ZSgnYXJpYS1jdXJyZW50JykgIT0gbnVsbCk7CgkJfSk7Cgl9Cn0KCmZ1bmN0aW9uIGhwQmlnQ2FyZChuLCBwYWQpIHsKCWlmIChuLmdldEF0dHJpYnV0ZSgnZGF0YS1ocGNhcmQnKSA9PT0gJzEnKSByZXR1cm47CgluLnNldEF0dHJpYnV0ZSgnZGF0YS1ocGNhcmQnLCAnMScpOwoJaHBJbXAobiwgJ2JhY2tncm91bmQnLCAndmFyKC0tYmlnLWJnKScpOwoJaHBJbXAobiwgJ2JvcmRlcicsICcxcHggc29saWQgdmFyKC0tYmlnLWVkZ2UpJyk7CglocEltcChuLCAnYm94LXNoYWRvdycsICd2YXIoLS1iaWctc2hhZG93KScpOwoJaHBJbXAobiwgJ2JvcmRlci1yYWRpdXMnLCAnMjJweCcpOwoJaHBJbXAobiwgJ3BhZGRpbmcnLCBwYWQpOwoJaHBJbXAobiwgJ2JveC1zaXppbmcnLCAnYm9yZGVyLWJveCcpOwp9CgpmdW5jdGlvbiBocFJlZkxlZnQoY2FyZCkgewoJY29uc3QgcmVmID0gaHBSZWZDYXJkKGNhcmQpOwoJcmV0dXJuIHJlZiA/IHJlZi5nZXRCb3VuZGluZ0NsaWVudFJlY3QoKS5sZWZ0ICsgMjIgOiBudWxsOwp9CgpmdW5jdGlvbiBocEFsaWduRmlyc3QoY2FyZCwgZmlyc3QpIHsKCWNvbnN0IHRhcmdldCA9IGhwUmVmTGVmdChjYXJkKTsKCWlmICh0YXJnZXQgPT0gbnVsbCB8fCAhZmlyc3QpIHJldHVybjsKCWNvbnN0IGRlbHRhID0gdGFyZ2V0IC0gZmlyc3QuZ2V0Qm91bmRpbmdDbGllbnRSZWN0KCkubGVmdDsKCWlmIChNYXRoLmFicyhkZWx0YSkgPD0gMSkgcmV0dXJuOwoJY29uc3QgcGwgPSBwYXJzZUZsb2F0KGdldENvbXB1dGVkU3R5bGUoY2FyZCkucGFkZGluZ0xlZnQpIHx8IDA7CglocEltcChjYXJkLCAncGFkZGluZy1sZWZ0JywgTWF0aC5tYXgoOCwgTWF0aC5taW4oMTIwLCBNYXRoLnJvdW5kKHBsICsgZGVsdGEpKSkgKyAncHgnKTsKfQoKZnVuY3Rpb24gaHBOZXh0RWwoY2FyZCkgewoJY29uc3QgciA9IGNhcmQuZ2V0Qm91bmRpbmdDbGllbnRSZWN0KCk7Cgljb25zdCBjeCA9IE1hdGgucm91bmQoTWF0aC5taW4od2luZG93LmlubmVyV2lkdGggLSAyMCwgci5sZWZ0ICsgci53aWR0aCAvIDIpKTsKCWNvbnN0IHNlZW4gPSAoZSkgPT4gewoJCWNvbnN0IGNzID0gZ2V0Q29tcHV0ZWRTdHlsZShlKTsKCQlpZiAoY3MuYmFja2dyb3VuZEltYWdlICE9PSAnbm9uZScpIHJldHVybiB0cnVlOwoJCWNvbnN0IG0gPSBjcy5iYWNrZ3JvdW5kQ29sb3IubWF0Y2goL3JnYmE/XCgoW14pXSspXCkvKTsKCQlpZiAoIW0pIHJldHVybiBmYWxzZTsKCQljb25zdCBwYXJ0cyA9IG1bMV0uc3BsaXQoJywnKTsKCQlyZXR1cm4gKHBhcnRzLmxlbmd0aCA+IDMgPyBwYXJzZUZsb2F0KHBhcnRzWzNdKSA6IDEpID4gMC4yOwoJfTsKCWZvciAobGV0IHkgPSBNYXRoLnJvdW5kKHIuYm90dG9tKSArIDE7IHkgPCByLmJvdHRvbSArIDIyMDsgeSArPSAyKSB7CgkJY29uc3QgZWxzID0gZG9jdW1lbnQuZWxlbWVudHNGcm9tUG9pbnQoY3gsIHkpOwoJCWZvciAobGV0IGkgPSAwOyBpIDwgZWxzLmxlbmd0aDsgaSsrKSB7CgkJCWNvbnN0IGUgPSBlbHNbaV07CgkJCWlmIChlID09PSBkb2N1bWVudC5ib2R5IHx8IGUgPT09IGRvY3VtZW50LmRvY3VtZW50RWxlbWVudCB8fCBlLmNvbnRhaW5zKGNhcmQpIHx8IGNhcmQuY29udGFpbnMoZSkpIGNvbnRpbnVlOwoJCQlpZiAoZS5nZXRCb3VuZGluZ0NsaWVudFJlY3QoKS53aWR0aCA+PSB3aW5kb3cuaW5uZXJXaWR0aCAqIDAuNSAmJiBzZWVuKGUpKSByZXR1cm4gZTsKCQl9Cgl9CglyZXR1cm4gbnVsbDsKfQoKZnVuY3Rpb24gaHBOZXh0VG9wKGNhcmQpIHsKCWNvbnN0IGUgPSBocE5leHRFbChjYXJkKTsKCXJldHVybiBlID8gZS5nZXRCb3VuZGluZ0NsaWVudFJlY3QoKS50b3AgOiBudWxsOwp9CgpmdW5jdGlvbiBocFJlZkNhcmQoY2FyZCkgewoJbGV0IHJlZiA9IGRvY3VtZW50LmdldEVsZW1lbnRCeUlkKCdzZXJ2aWNlX3N0YXR1cycpOwoJd2hpbGUgKHJlZiAmJiByZWYgIT09IGRvY3VtZW50LmJvZHkgJiYgcmVmLmdldEJvdW5kaW5nQ2xpZW50UmVjdCgpLndpZHRoIDwgd2luZG93LmlubmVyV2lkdGggKiAwLjgpIHJlZiA9IHJlZi5wYXJlbnRFbGVtZW50OwoJaWYgKHJlZiAmJiByZWYgIT09IGRvY3VtZW50LmJvZHkgJiYgcmVmICE9PSBjYXJkICYmICFjYXJkLmNvbnRhaW5zKHJlZikpIHJldHVybiByZWY7CglyZXR1cm4gaHBOZXh0RWwoY2FyZCk7Cn0KCmZ1bmN0aW9uIGhwVHVuZUdhcChjYXJkKSB7Cglmb3IgKGxldCBrID0gMDsgayA8IDQ7IGsrKykgewoJCWNvbnN0IHRvcCA9IGhwTmV4dFRvcChjYXJkKTsKCQlpZiAodG9wID09IG51bGwpIHJldHVybjsKCQljb25zdCBnYXAgPSB0b3AgLSBjYXJkLmdldEJvdW5kaW5nQ2xpZW50UmVjdCgpLmJvdHRvbTsKCQlpZiAoZ2FwIDwgMCB8fCBnYXAgPiAxMjAgfHwgTWF0aC5hYnMoZ2FwIC0gMTQpIDw9IDEpIHJldHVybjsKCQljb25zdCBtYiA9IHBhcnNlRmxvYXQoZ2V0Q29tcHV0ZWRTdHlsZShjYXJkKS5tYXJnaW5Cb3R0b20pIHx8IDA7CgkJbGV0IG52ID0gKGdhcCA+IDE0KSA/IE1hdGgubWluKG1iLCAwKSAtIChnYXAgLSAxNCkgOiBtYiArICgxNCAtIGdhcCk7CgkJbnYgPSBNYXRoLm1heCgtNDAsIE1hdGgubWluKDIwLCBudikpOwoJCWhwSW1wKGNhcmQsICdtYXJnaW4tYm90dG9tJywgTWF0aC5yb3VuZChudikgKyAncHgnKTsKCX0KfQoKZnVuY3Rpb24gaHBIZWFkQ2FyZHMoKSB7CglpZiAoIXdpbmRvdy5fX2hwSEMyKSB7IHdpbmRvdy5fX2hwSEMyID0gMTsgWzMwMCwgMTIwMCwgMzAwMF0uZm9yRWFjaCgobXMpID0+IHNldFRpbWVvdXQoaHBIZWFkQ2FyZHMsIG1zKSk7IH0KCWNvbnN0IE5BViA9IFsn5a6i5oi356uv6K6+572uJywgJ+iKgueCueiuvue9ricsICfmnI3liqHlmajorr7nva4nLCAn5pyN5Yqh54q25oCBJ107CgkvKiDpobXpnaLlr7zoiKrmnaEgKi8KCWNvbnN0IGdyb3VwcyA9IG5ldyBNYXAoKTsKCWRvY3VtZW50LnF1ZXJ5U2VsZWN0b3JBbGwoJ2EsIGJ1dHRvbiwgbGksIHNwYW4sIGRpdicpLmZvckVhY2goKG4pID0+IHsKCQlpZiAobi5jaGlsZHJlbi5sZW5ndGggPiAxIHx8IChuLmNsb3Nlc3QgJiYgbi5jbG9zZXN0KCcubW9kYWwsICNtb2RhbF9vdmVybGF5LCAjaHAtbW9kZS10b2dnbGUsIC5jYmktc2VjdGlvbicpKSkgcmV0dXJuOwoJCWNvbnN0IHR4ID0gKG4udGV4dENvbnRlbnQgfHwgJycpLnJlcGxhY2UoL1xzKy9nLCAnJyk7CgkJaWYgKE5BVi5pbmRleE9mKHR4KSA8IDApIHJldHVybjsKCQljb25zdCBoID0gbi5wYXJlbnRFbGVtZW50OwoJCWlmICghaCkgcmV0dXJuOwoJCWdyb3Vwcy5zZXQoaCwgKGdyb3Vwcy5nZXQoaCkgfHwgMCkgKyAxKTsKCX0pOwoJZ3JvdXBzLmZvckVhY2goKGNudCwgaG9zdCkgPT4gewoJCWlmIChjbnQgPCAyKSByZXR1cm47CgkJaWYgKGhvc3QuZ2V0QXR0cmlidXRlKCdkYXRhLWhwbmF2JykgIT09ICcxJykgewoJCQlob3N0LnNldEF0dHJpYnV0ZSgnZGF0YS1ocG5hdicsICcxJyk7CgkJCWhwSW1wKGhvc3QsICdkaXNwbGF5JywgJ2ZsZXgnKTsKCQkJaHBJbXAoaG9zdCwgJ2ZsZXgtd3JhcCcsICd3cmFwJyk7CgkJCWhwSW1wKGhvc3QsICdhbGlnbi1pdGVtcycsICdjZW50ZXInKTsKCQkJaHBJbXAoaG9zdCwgJ2dhcCcsICcxMHB4Jyk7CgkJCWhwSW1wKGhvc3QsICd3aWR0aCcsICcxMDAlJyk7CgkJCWhwSW1wKGhvc3QsICdtYXgtd2lkdGgnLCAnMTAwJScpOwoJCQlocEltcChob3N0LCAnbWFyZ2luJywgJzhweCAwIDE0cHgnKTsKCQl9CgkJaWYgKGhvc3QuZ2V0QXR0cmlidXRlKCdkYXRhLWhwZmxhdCcpICE9PSAnMScpIHsKCQkJaG9zdC5zZXRBdHRyaWJ1dGUoJ2RhdGEtaHBmbGF0JywgJzEnKTsKCQkJaHBJbXAoaG9zdCwgJ2JhY2tncm91bmQnLCAndHJhbnNwYXJlbnQnKTsKCQkJaHBJbXAoaG9zdCwgJ2JvcmRlcicsICcwJyk7CgkJCWhwSW1wKGhvc3QsICdib3gtc2hhZG93JywgJ25vbmUnKTsKCQkJaHBJbXAoaG9zdCwgJ3BhZGRpbmcnLCAnMnB4IDAnKTsKCQkJaHBJbXAoaG9zdCwgJ2JveC1zaXppbmcnLCAnYm9yZGVyLWJveCcpOwoJCX0KCQlBcnJheS5wcm90b3R5cGUuZm9yRWFjaC5jYWxsKGhvc3QuY2hpbGRyZW4sIChjKSA9PiB7IGlmIChjLmlkID09PSAnaHAtbW9kZS10b2dnbGUnKSB7IGhwSW1wKGMsICdtYXJnaW4nLCAnMCAycHggMCBhdXRvJyk7IHJldHVybjsgfSBocEltcChjLCAnZmxleCcsICcwIDAgYXV0bycpOyBocEltcChjLCAnd2lkdGgnLCAnYXV0bycpOyBocEltcChjLCAnbWFyZ2luJywgJzAnKTsgfSk7CgkJY29uc3QgbWMgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZCgnbWFpbmNvbnRlbnQnKTsKCQlpZiAobWMgJiYgIW1jLmNvbnRhaW5zKGhvc3QpKSB7CgkJCWNvbnN0IHJyID0gbWMuZ2V0Qm91bmRpbmdDbGllbnRSZWN0KCk7CgkJCWNvbnN0IGhyID0gaG9zdC5nZXRCb3VuZGluZ0NsaWVudFJlY3QoKTsKCQkJY29uc3QgbWwgPSBwYXJzZUZsb2F0KGdldENvbXB1dGVkU3R5bGUoaG9zdCkubWFyZ2luTGVmdCkgfHwgMDsKCQkJY29uc3QgZHggPSAocnIubGVmdCArIDI0KSAtIGhyLmxlZnQ7CgkJCWlmIChNYXRoLmFicyhkeCkgPiAxKSBocEltcChob3N0LCAnbWFyZ2luLWxlZnQnLCBNYXRoLnJvdW5kKG1sICsgZHgpICsgJ3B4Jyk7CgkJCWNvbnN0IHcgPSBNYXRoLnJvdW5kKHJyLndpZHRoIC0gNDgpOwoJCQlpZiAoTWF0aC5hYnModyAtIGhyLndpZHRoKSA+IDEpIHsgaHBJbXAoaG9zdCwgJ21heC13aWR0aCcsICdub25lJyk7IGhwSW1wKGhvc3QsICd3aWR0aCcsIHcgKyAncHgnKTsgfQoJCX0KCX0pOwoJY29uc3QgdGcgPSBkb2N1bWVudC5nZXRFbGVtZW50QnlJZCgnaHAtbW9kZS10b2dnbGUnKTsKCWlmICh0ZyAmJiAhZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ3N0YXR1c19iYXInKSAmJiBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKCdbZGF0YS1ocG5hdj0iMSJdJykpIGhwUGxhY2VUb2dnbGUodGcpOwoJLyog6aG26YOo6aG15aS077ya6Z2i5YyF5bGRICsg5pCc57SiICsg5Yi35pawICovCgljb25zdCBiYyA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoJ1tkYXRhLWhwY10nKTsKCWlmICghYmMpIHJldHVybjsKCWxldCBlbCA9IGJjLCBmb3VuZCA9IG51bGw7Cglmb3IgKGxldCBpID0gMDsgaSA8IDkgJiYgZWwgJiYgZWwgIT09IGRvY3VtZW50LmJvZHk7IGkrKywgZWwgPSBlbC5wYXJlbnRFbGVtZW50KSB7CgkJY29uc3QgciA9IGVsLmdldEJvdW5kaW5nQ2xpZW50UmVjdCgpOwoJCWlmIChyLndpZHRoID49IHdpbmRvdy5pbm5lcldpZHRoICogMC44ICYmIHIuaGVpZ2h0ID49IDQwICYmIHIuaGVpZ2h0IDw9IDE2MCkgeyBmb3VuZCA9IGVsOyBicmVhazsgfQoJfQoJaWYgKCFmb3VuZCkgcmV0dXJuOwoJaWYgKGZvdW5kLmdldEF0dHJpYnV0ZSgnZGF0YS1ocGNhcmQnKSAhPT0gJzEnKSB7CgkJaHBCaWdDYXJkKGZvdW5kLCAnOHB4IDE2cHgnKTsKCQlocEltcChmb3VuZCwgJ21hcmdpbicsICc2cHggMCA4cHgnKTsKCX0KCWhwQWxpZ25GaXJzdChmb3VuZCwgZm91bmQucXVlcnlTZWxlY3RvcignW2RhdGEtaHBjXScpKTsKCS8qIOWNoeeJh+S4iueahOWIhumalOespiAvIOijuOWbvuagh+aUueeZveiJsu+8jOmBv+WFjea3seiJsuW6leS4iueci+S4jeingSAqLwoJZm91bmQucXVlcnlTZWxlY3RvckFsbCgnKicpLmZvckVhY2goKG4pID0+IHsKCQlpZiAobi5nZXRBdHRyaWJ1dGUoJ2RhdGEtaHB3JykgPT09ICcxJykgcmV0dXJuOwoJCWNvbnN0IHR4ID0gKG4uY2hpbGRyZW4ubGVuZ3RoID8gJycgOiAobi50ZXh0Q29udGVudCB8fCAnJykudHJpbSgpKTsKCQljb25zdCBpc1NlcCA9IHR4ICYmIC9eW+KAuj5cL8K7wrddJC8udGVzdCh0eCk7CgkJbGV0IGJhcmUgPSBmYWxzZTsKCQlpZiAobi50YWdOYW1lID09PSAnc3ZnJyB8fCBuLnRhZ05hbWUgPT09ICdTVkcnIHx8IG4udGFnTmFtZSA9PT0gJ0knKSB7CgkJCWJhcmUgPSB0cnVlOwoJCQlmb3IgKGxldCBwID0gbi5wYXJlbnRFbGVtZW50OyBwICYmIHAgIT09IGZvdW5kOyBwID0gcC5wYXJlbnRFbGVtZW50KSB7CgkJCQljb25zdCBiZyA9IGdldENvbXB1dGVkU3R5bGUocCkuYmFja2dyb3VuZENvbG9yOwoJCQkJY29uc3QgbSA9IGJnLm1hdGNoKC9yZ2JhP1woKFteKV0rKVwpLyk7CgkJCQljb25zdCBhID0gbSA/IChtWzFdLnNwbGl0KCcsJykubGVuZ3RoID4gMyA/IHBhcnNlRmxvYXQobVsxXS5zcGxpdCgnLCcpWzNdKSA6IDEpIDogMDsKCQkJCWlmIChhID4gMC4yNSB8fCBnZXRDb21wdXRlZFN0eWxlKHApLmJhY2tncm91bmRJbWFnZSAhPT0gJ25vbmUnKSB7IGJhcmUgPSBmYWxzZTsgYnJlYWs7IH0KCQkJfQoJCX0KCQlpZiAoaXNTZXAgfHwgYmFyZSkgewoJCQluLnNldEF0dHJpYnV0ZSgnZGF0YS1ocHcnLCAnMScpOwoJCQlocEltcChuLCAnY29sb3InLCAnI2ZmZicpOwoJCQlocEltcChuLCAnLXdlYmtpdC10ZXh0LWZpbGwtY29sb3InLCAnI2ZmZicpOwoJCX0KCX0pOwp9CgpsZXQgaHBUaW1lciA9IG51bGw7CmxldCBocFBlbmRpbmdSb290cyA9IFtdOwpmdW5jdGlvbiBocFJlZnJlc2gocm9vdCkgewoJcm9vdCA9IHJvb3QgfHwgZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ21haW5jb250ZW50JykgfHwgZG9jdW1lbnQuYm9keTsKCWlmIChyb290Lm5vZGVUeXBlID09PSAzKSByb290ID0gcm9vdC5wYXJlbnRFbGVtZW50OwoJaWYgKCFyb290IHx8IHJvb3Qubm9kZVR5cGUgIT09IDEpIHJldHVybjsKCWlmICghaHBQZW5kaW5nUm9vdHMuc29tZSgoaXRlbSkgPT4gaXRlbSA9PT0gcm9vdCB8fCBpdGVtLmNvbnRhaW5zKHJvb3QpKSkgewoJCWhwUGVuZGluZ1Jvb3RzID0gaHBQZW5kaW5nUm9vdHMuZmlsdGVyKChpdGVtKSA9PiAhcm9vdC5jb250YWlucyhpdGVtKSk7CgkJaHBQZW5kaW5nUm9vdHMucHVzaChyb290KTsKCX0KCS8qIExhcmdlIG5vZGUgdGFibGVzIGNhbiBhcHBlbmQgaHVuZHJlZHMgb2Ygc2libGluZyByb3dzOyBjb2xsYXBzZSB0aGVtIHRvIHRoZWlyIGNvbW1vbiBwYXJlbnQuICovCglpZiAoaHBQZW5kaW5nUm9vdHMubGVuZ3RoID4gMzIpIHsKCQljb25zdCBwYXJlbnRzID0gaHBQZW5kaW5nUm9vdHMubWFwKChpdGVtKSA9PiBpdGVtLnBhcmVudEVsZW1lbnQpOwoJCWlmIChwYXJlbnRzLmxlbmd0aCAmJiBwYXJlbnRzWzBdICYmIHBhcmVudHMuZXZlcnkoKGl0ZW0pID0+IGl0ZW0gPT09IHBhcmVudHNbMF0pKQoJCQlocFBlbmRpbmdSb290cyA9IFsgcGFyZW50c1swXSBdOwoJfQoJaWYgKGhwVGltZXIpIHJldHVybjsKCWhwVGltZXIgPSBzZXRUaW1lb3V0KCgpID0+IHsKCQljb25zdCByb290cyA9IGhwUGVuZGluZ1Jvb3RzLnNwbGljZSgwKTsKCQlocFRpbWVyID0gbnVsbDsKCQlocEJ1aWxkVG9nZ2xlKCk7CgkJaHBUaWR5U3RhdHVzKCk7CgkJaHBUYWdOb2RlcygpOwoJCWhwRml4VGFicygpOwoJCWhwRml4VGV4dCgpOwoJCWhwUnVsZU5hbWVzKCk7CgkJaHBMb2coKTsKCQlocENhcHN1bGVzKCk7CgkJaHBIZWFkQ2FyZHMoKTsKCQlyb290cy5mb3JFYWNoKChpdGVtKSA9PiB7CgkJCWlmICghaXRlbS5pc0Nvbm5lY3RlZCkgcmV0dXJuOwoJCQlocFRyYW5zbGF0ZShpdGVtKTsKCQkJaHBBdXRvR3JvdyhpdGVtKTsKCQl9KTsKCX0sIDEwMCk7Cn0KCi8qID09PT09IOS4u+iJsiAvIOWJr+iJsiDliIfmjaLvvJrkuLvpnZLlia/ok50g4oeEIOS4u+iTneWJr+mdku+8iOiusOS9j+S4iuasoemAieaLqe+8iSA9PT09PSAqLwpjb25zdCBIUF9NT0RFX0tFWSA9ICdocC10aGVtZS1tb2RlJzsKCmZ1bmN0aW9uIGhwR2V0TW9kZSgpIHsKCXRyeSB7CgkJY29uc3QgdiA9IGxvY2FsU3RvcmFnZS5nZXRJdGVtKEhQX01PREVfS0VZKTsKCQlpZiAodiA9PT0gJ3RlYWwnIHx8IHYgPT09ICdibHVlJykgcmV0dXJuIHY7Cgl9IGNhdGNoIChlKSB7IH0KCXJldHVybiAnYmx1ZSc7Cn0KCmZ1bmN0aW9uIGhwVXBkYXRlVG9nZ2xlKCkgewoJY29uc3QgYm94ID0gZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ2hwLW1vZGUtdG9nZ2xlJyk7CglpZiAoIWJveCkgcmV0dXJuOwoJY29uc3QgbW9kZSA9IGRvY3VtZW50LmRvY3VtZW50RWxlbWVudC5nZXRBdHRyaWJ1dGUoJ2RhdGEtaHAtbW9kZScpIHx8ICdibHVlJzsKCWNvbnN0IGxhYmVsID0gYm94LnF1ZXJ5U2VsZWN0b3IoJy5sYicpOwoJY29uc3QgdHh0ID0gKG1vZGUgPT09ICd0ZWFsJykgPyAn5p6B5YWJ6Z2SIC8g5Yaw5bed6JOdJyA6ICflhrDlt53ok50gLyDmnoHlhYnpnZInOwoJaWYgKGxhYmVsICYmIGxhYmVsLnRleHRDb250ZW50ICE9PSB0eHQpIGxhYmVsLnRleHRDb250ZW50ID0gdHh0OwoJYm94LnNldEF0dHJpYnV0ZSgnYXJpYS1jaGVja2VkJywgbW9kZSA9PT0gJ2JsdWUnID8gJ3RydWUnIDogJ2ZhbHNlJyk7Cglib3gudGl0bGUgPSAobW9kZSA9PT0gJ3RlYWwnID8gJ+W9k+WJje+8muS4u+mdkuWJr+iTnScgOiAn5b2T5YmN77ya5Li76JOd5Ymv6Z2SJykgKyAn77yI54K55Ye75YiH5o2i77yJJzsKfQoKZnVuY3Rpb24gaHBQbGFjZVRvZ2dsZShib3gpIHsKCWNvbnN0IGJhciA9IGRvY3VtZW50LmdldEVsZW1lbnRCeUlkKCdzdGF0dXNfYmFyJyk7Cgljb25zdCB1bCA9IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoJ3VsLnRhYnMnKTsKCWJveC5jbGFzc0xpc3QucmVtb3ZlKCdocC1maXhlZCcsICdocC1pbnRhYicsICdocC1pbnN0YXR1cycpOwoJaWYgKGJhcikgewoJCWlmIChib3gucGFyZW50Tm9kZSAhPT0gYmFyKSBiYXIuYXBwZW5kQ2hpbGQoYm94KTsKCQlib3guY2xhc3NMaXN0LmFkZCgnaHAtaW5zdGF0dXMnKTsKCX0gZWxzZSBpZiAoZG9jdW1lbnQucXVlcnlTZWxlY3RvcignW2RhdGEtaHBuYXY9IjEiXScpKSB7CgkJY29uc3QgbnYgPSBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKCdbZGF0YS1ocG5hdj0iMSJdJyk7CgkJaWYgKGJveC5wYXJlbnROb2RlICE9PSBudiB8fCBib3ggIT09IG52Lmxhc3RFbGVtZW50Q2hpbGQpIG52LmFwcGVuZENoaWxkKGJveCk7CgkJYm94LmNsYXNzTGlzdC5hZGQoJ2hwLWludGFiJyk7Cgl9IGVsc2UgaWYgKHVsKSB7CgkJaWYgKGJveC5wYXJlbnROb2RlICE9PSB1bCB8fCBib3ggIT09IHVsLmxhc3RFbGVtZW50Q2hpbGQpIHVsLmFwcGVuZENoaWxkKGJveCk7CgkJYm94LmNsYXNzTGlzdC5hZGQoJ2hwLWludGFiJyk7Cgl9IGVsc2UgewoJCWlmIChib3gucGFyZW50Tm9kZSAhPT0gZG9jdW1lbnQuYm9keSkgZG9jdW1lbnQuYm9keS5hcHBlbmRDaGlsZChib3gpOwoJCWJveC5jbGFzc0xpc3QuYWRkKCdocC1maXhlZCcpOwoJfQp9CgpmdW5jdGlvbiBocFNldE1vZGUobW9kZSkgewoJZG9jdW1lbnQuZG9jdW1lbnRFbGVtZW50LnNldEF0dHJpYnV0ZSgnZGF0YS1ocC1tb2RlJywgbW9kZSk7Cgl0cnkgeyBsb2NhbFN0b3JhZ2Uuc2V0SXRlbShIUF9NT0RFX0tFWSwgbW9kZSk7IH0gY2F0Y2ggKGUpIHsgfQoJaHBVcGRhdGVUb2dnbGUoKTsKfQoKZnVuY3Rpb24gaHBCdWlsZFRvZ2dsZSgpIHsKCWlmICghZG9jdW1lbnQuYm9keSkgcmV0dXJuOwoJaWYgKCFkb2N1bWVudC5kb2N1bWVudEVsZW1lbnQuZ2V0QXR0cmlidXRlKCdkYXRhLWhwLW1vZGUnKSkKCQlkb2N1bWVudC5kb2N1bWVudEVsZW1lbnQuc2V0QXR0cmlidXRlKCdkYXRhLWhwLW1vZGUnLCBocEdldE1vZGUoKSk7Cgljb25zdCBoYXZlID0gZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ2hwLW1vZGUtdG9nZ2xlJyk7CglpZiAoaGF2ZSkgeyBocFBsYWNlVG9nZ2xlKGhhdmUpOyBocFVwZGF0ZVRvZ2dsZSgpOyByZXR1cm47IH0KCWNvbnN0IGJveCA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoJ2RpdicpOwoJYm94LmlkID0gJ2hwLW1vZGUtdG9nZ2xlJzsKCWJveC5zZXRBdHRyaWJ1dGUoJ3JvbGUnLCAnc3dpdGNoJyk7Cglib3guc2V0QXR0cmlidXRlKCd0YWJpbmRleCcsICcwJyk7Cgljb25zdCBsYWJlbCA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoJ3NwYW4nKTsKCWxhYmVsLmNsYXNzTmFtZSA9ICdsYic7Cgljb25zdCBzdyA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoJ3NwYW4nKTsKCXN3LmNsYXNzTmFtZSA9ICdzdyc7Cgljb25zdCBrbm9iID0gZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgnc3BhbicpOwoJa25vYi5jbGFzc05hbWUgPSAna25vYic7Cglzdy5hcHBlbmRDaGlsZChrbm9iKTsKCWJveC5hcHBlbmRDaGlsZChsYWJlbCk7Cglib3guYXBwZW5kQ2hpbGQoc3cpOwoJY29uc3QgZmxpcCA9ICgpID0+IGhwU2V0TW9kZSgoZG9jdW1lbnQuZG9jdW1lbnRFbGVtZW50LmdldEF0dHJpYnV0ZSgnZGF0YS1ocC1tb2RlJykgPT09ICdibHVlJykgPyAndGVhbCcgOiAnYmx1ZScpOwoJYm94LmFkZEV2ZW50TGlzdGVuZXIoJ2NsaWNrJywgZmxpcCk7Cglib3guYWRkRXZlbnRMaXN0ZW5lcigna2V5ZG93bicsIChldikgPT4gewoJCWlmIChldi5rZXkgPT09ICdFbnRlcicgfHwgZXYua2V5ID09PSAnICcpIHsgZXYucHJldmVudERlZmF1bHQoKTsgZmxpcCgpOyB9Cgl9KTsKCWhwUGxhY2VUb2dnbGUoYm94KTsKCWhwVXBkYXRlVG9nZ2xlKCk7Cn0KCmZ1bmN0aW9uIGhwSW5zdGFsbCgpIHsKCWhwSW5qZWN0Q3NzKCk7CglocEJ1aWxkVG9nZ2xlKCk7CglpZiAoIXdpbmRvdy5fX2hwVGhlbWVPYnNlcnZlciAmJiB3aW5kb3cuTXV0YXRpb25PYnNlcnZlcikgewoJCXdpbmRvdy5fX2hwVGhlbWVPYnNlcnZlciA9IG5ldyBNdXRhdGlvbk9ic2VydmVyKChyZWNvcmRzKSA9PiB7CgkJCWhwVGlkeVN0YXR1cygpOwoJCQlocFRhZ05vZGVzKCk7CgkJCWhwRml4VGFicygpOwoJCQlyZWNvcmRzLmZvckVhY2goKHJlY29yZCkgPT4gewoJCQkJcmVjb3JkLmFkZGVkTm9kZXMuZm9yRWFjaCgobm9kZSkgPT4gewoJCQkJCWNvbnN0IHRhcmdldCA9IG5vZGUubm9kZVR5cGUgPT09IDEgPyBub2RlIDogKG5vZGUubm9kZVR5cGUgPT09IDMgPyBub2RlLnBhcmVudEVsZW1lbnQgOiBudWxsKTsKCQkJCQlpZiAoIXRhcmdldCB8fCB0YXJnZXQubm9kZU5hbWUgPT09ICdTQ1JJUFQnIHx8IHRhcmdldC5ub2RlTmFtZSA9PT0gJ1NUWUxFJykgcmV0dXJuOwoJCQkJCQlpZiAodGFyZ2V0LmlkID09PSAnaHAtbW9kZS10b2dnbGUnIHx8ICh0YXJnZXQuY2xvc2VzdCAmJiB0YXJnZXQuY2xvc2VzdCgnI2hwLW1vZGUtdG9nZ2xlJykpKSByZXR1cm47CgkJCQkJaHBSZWZyZXNoKHRhcmdldCk7CgkJCQl9KTsKCQkJfSk7CgkJfSk7CgkJd2luZG93Ll9faHBUaGVtZU9ic2VydmVyLm9ic2VydmUoZG9jdW1lbnQuYm9keSwgeyBjaGlsZExpc3Q6IHRydWUsIHN1YnRyZWU6IHRydWUgfSk7Cgl9CgkvKiBPbmUgZnVsbCBwYXNzIGF0IHBhZ2UgZW50cnk7IGxhdGVyIG11dGF0aW9ucyBhcmUgcHJvY2Vzc2VkIGluY3JlbWVudGFsbHkuICovCglocFJlZnJlc2goZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ21haW5jb250ZW50JykgfHwgZG9jdW1lbnQuYm9keSk7Cn0KCmhwSW5zdGFsbCgpOwppZiAoZG9jdW1lbnQucmVhZHlTdGF0ZSA9PT0gJ2xvYWRpbmcnKSBkb2N1bWVudC5hZGRFdmVudExpc3RlbmVyKCdET01Db250ZW50TG9hZGVkJywgaHBCdWlsZFRvZ2dsZSk7CgpyZXR1cm4gYmFzZWNsYXNzLmV4dGVuZCh7CglhcHBseTogaHBJbnN0YWxsLAoJaW5pdDogaHBJbnN0YWxsLAoJaW5qZWN0OiBocEluc3RhbGwsCglpbnN0YWxsOiBocEluc3RhbGwsCglyZW5kZXI6IGhwSW5zdGFsbCwKCXJlZnJlc2g6IGhwUmVmcmVzaCwKCXRyYW5zbGF0ZTogaHBUcmFuc2xhdGUKfSk7Cg==
-__HP_THEME_DATA_END__
-__HP_THEME_EMBEDDED_BLOCK__
+const HP_MODE_KEY='hp-theme-mode';
+function hpSetMode(mode){document.documentElement.dataset.hpMode=mode;try{localStorage.setItem(HP_MODE_KEY,mode)}catch(e){} const b=document.getElementById('hp-mode-toggle');if(b){b.setAttribute('aria-checked',String(mode==='teal'));const tip=mode==='teal'?'当前深色，点击切换浅色':'当前浅色，点击切换深色';b.title=tip;b.setAttribute('aria-label',tip);const lb=b.querySelector('.lb');if(lb&&!lb.querySelector('.hp-mode-light'))lb.innerHTML='<span class="hp-mode-light">浅色</span><span class="hp-mode-sep">/</span><span class="hp-mode-dark">深色</span>'}}
+function hpBuildToggle(){if(!document.body)return;let b=document.getElementById('hp-mode-toggle');if(!b){b=document.createElement('button');b.type='button';b.id='hp-mode-toggle';b.setAttribute('role','switch');b.innerHTML='<span class="lb"></span><span class="sw" aria-hidden="true"><span class="knob"></span></span>';b.addEventListener('click',()=>hpSetMode(document.documentElement.dataset.hpMode==='teal'?'blue':'teal'));}
+ const host=document.querySelector('#status_bar')||document.querySelector('#view .cbi-map')||document.querySelector('#view');if(host&&!b.isConnected)host.prepend(b);hpSetMode(document.documentElement.dataset.hpMode||'teal');}
+function hpMarkInfo(root){
+	if(!root||!root.querySelectorAll)return;
+	const roots=[root];
+	document.querySelectorAll('.modal,#modal_overlay').forEach((m)=>{if(m!==root&&!(root.contains&&root.contains(m)))roots.push(m)});
+	roots.forEach((r)=>{
+		if(!r.querySelectorAll)return;
+		r.querySelectorAll('.cbi-value-title').forEach((label)=>{
+			let icon=null;
+			label.querySelectorAll('button,span,i,a,div,svg').forEach((n)=>{
+				const text=(n.textContent||'').trim();
+				const cls=(n.className&&n.className.baseVal!==undefined)?n.className.baseVal:(n.className||'');
+				const hint=cls+' '+((n.getAttribute&&n.getAttribute('title'))||'')+' '+((n.getAttribute&&n.getAttribute('aria-label'))||'');
+				if(/^(?:\u24d8|\u2139\ufe0f?|i)$/.test(text)||/info|help|tooltip/i.test(hint)||(n.tagName==='svg'&&!text))icon=n;
+			});
+			if(!icon)return;
+			icon.classList.add('hp-compact-info');
+			let unit=icon;
+			while(unit.parentNode&&unit.parentNode!==label)unit=unit.parentNode;
+			if(unit!==icon&&unit.parentNode===label)unit.classList.add('hp-compact-info-wrap');
+			const existing=label.querySelector(':scope > .hp-compact-label-text');
+			if(existing){
+				/* Icon nested inside the capsule: unit climbs to the capsule
+				   itself, so move the icon (not the capsule) out to the right. */
+				if(existing.contains(icon)&&icon!==existing)label.insertBefore(icon,existing.nextSibling);
+				else if(unit!==existing&&existing.contains(unit))label.insertBefore(unit,existing.nextSibling);
+				else if(unit.parentNode===label&&unit!==existing)label.insertBefore(unit,existing.nextSibling);
+				return;
+			}
+			const nodes=Array.from(label.childNodes).filter((t)=>t!==unit&&!(t.nodeType===1&&t.contains&&t.contains(icon))&&((t.nodeType===3&&t.nodeValue.trim())||(t.nodeType===1&&!t.classList.contains('hp-compact-info')&&!/^(?:INPUT|SELECT|TEXTAREA|BUTTON)$/.test(t.tagName))));
+			if(nodes.length){const span=document.createElement('span');span.className='hp-compact-label-text';label.insertBefore(span,nodes[0]);nodes.forEach((t)=>span.appendChild(t));if(unit.parentNode===label)label.insertBefore(unit,span.nextSibling);}
+		});
+		r.querySelectorAll('.cbi-value :is(button,span,i,a)').forEach((n)=>{
+			if(n.children.length||n.closest('.cbi-value-title'))return;
+			const text=(n.textContent||'').trim();
+			if(!/^(?:\u24d8|\u2139\ufe0f?|i)$/.test(text))return;
+			if(!(n.tagName==='BUTTON'||n.getAttribute('role')==='button'||n.classList.contains('hp35-info')||/info|help|tooltip/i.test(n.className||'')))return;
+			n.classList.add('hp-compact-info');
+		});
+	});
+}
+function hpMarkNodeCapsules(root){
+	if(!root||!root.querySelectorAll)return;
+	root.querySelectorAll('.cbi-section-table').forEach((table)=>{
+		const head=table.querySelector('thead tr')||table.querySelector(':scope > .tr');
+		if(!head)return;
+		const heads=Array.from(head.children).map((c)=>(c.textContent||'').trim());
+		let nameCol=heads.findIndex((t)=>t==='名称'||t==='节点名称'||t==='Name');
+		let labelCol=heads.findIndex((t)=>t==='卷标'||t==='标签'||t==='Label');
+		const serviceCol=heads.findIndex((t)=>t==='服务'||t==='Service');
+		if((nameCol<0||labelCol<0)&&table.querySelector('.hp-node-checkbox-cell')){
+			if(nameCol<0)nameCol=1;if(labelCol<0)labelCol=3;
+		}
+		if(serviceCol>=0)table.classList.add('hp-rule-table');
+		const HP_SVC_CN={YouTube:'油管视频',GitHub:'代码托管',Telegram:'电报','Twitter/X':'推特/X',TikTok:'抖音国际版',Cloudflare:'奈飞与CF网络',Google:'谷歌',Custom:'自定义规则'};
+		const cnService=(cell,rowName)=>{if(!cell)return;const rn=(HP_SVC_CN[rowName]||rowName||'').replace(/规则集$/,'');const seen=new Set();const hid=cell.querySelector('input[type=hidden]');const hv=hid?hid.value:null;cell.querySelectorAll('li,option').forEach((li)=>{const t=(li.textContent||'').trim();const val=li.getAttribute&&(li.getAttribute('data-value')||li.getAttribute('value'));const sel=(li.hasAttribute&&li.hasAttribute('selected'))||li.selected||(li.classList&&li.classList.contains('selected'))||(hv!=null&&val===hv);if((t==='Custom'||t==='自定义规则')&&rn&&sel)li.textContent=rn;else if(HP_SVC_CN[t]&&t!=='Custom')li.textContent=HP_SVC_CN[t];else if(/规则集$/.test(t))li.textContent=t.replace(/规则集$/,'');const key=(t==='Custom'||t==='自定义规则')?'自定义规则':(val||(li.textContent||'').trim());if(key){if(seen.has(key)&&!sel){li.style.display='none';li.setAttribute('aria-hidden','true')}else seen.add(key)}});const walker=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT,null);const texts=[];while(walker.nextNode())texts.push(walker.currentNode);texts.forEach((n)=>{if(n.parentNode&&n.parentNode.closest&&n.parentNode.closest('li,option'))return;const t=(n.nodeValue||'').trim();if((t==='Custom'||t==='自定义规则')&&rn)n.nodeValue=n.nodeValue.replace(t,rn);else if(HP_SVC_CN[t]&&t!=='Custom')n.nodeValue=n.nodeValue.replace(t,HP_SVC_CN[t]);else if(/规则集$/.test(t))n.nodeValue=n.nodeValue.replace(/规则集(\s*)$/,'$1')});};
+		const wrap=(cell,kind,n)=>{
+			if(!cell||cell.querySelector(':scope > .hp-node-capsule'))return;
+			if(cell.querySelector('input,select,textarea,button,a,.cbi-dropdown,.hp-lat,.hp-node-capsule'))return;
+			if(!(cell.textContent||'').trim())return;
+			if(kind==='name'&&serviceCol>=0){const w=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT,null);let tn;while(tn=w.nextNode())tn.nodeValue=tn.nodeValue.replace(/规则集(\s*)$/,'$1');}
+			const span=document.createElement('span');
+			span.className='hp-node-capsule hp-node-'+kind+'-capsule hp-cap-'+(n%6+1);
+			while(cell.firstChild)span.appendChild(cell.firstChild);
+			cell.appendChild(span);
+		};
+		Array.from(head.children).forEach((cell,c)=>wrap(cell,c===nameCol?'name':c===labelCol?'label':'head',c));
+		table.querySelectorAll('tbody tr, tr[data-section-id], :scope > .tr').forEach((row,i)=>{
+			if(row===head||!row.children.length)return;
+			Array.from(row.children).forEach((cell,c)=>{
+				if(c===serviceCol)return;
+				wrap(cell,c===nameCol?'name':c===labelCol?'label':'cell',i+c);
+			});
+			if(serviceCol>=0) {
+                const nameCell=nameCol>=0?row.children[nameCol]:null, service=row.children[serviceCol];
+                const sid=row.getAttribute('data-section-id')||row.getAttribute('data-sid');
+                let sec=null;
+                try { if(sid && typeof uci!=='undefined' && uci && typeof uci.get==='function') sec=uci.get('homeproxy',sid); } catch(e) {}
+                const hidden=service&&service.querySelector('input[type=hidden]');
+                const select=service&&service.querySelector('select');
+                const source=hidden ? hidden.value : select ? select.value : sec&&sec.source;
+                const custom=sec&&sec['.type']==='app_rule'&&source==='custom' ? String(sec.custom_service_name||'').trim() : '';
+                const nameEl=nameCell&&(nameCell.querySelector(':scope > .hp-node-capsule')||nameCell);
+                if(nameEl && !nameEl.querySelector('a,button,input,select,textarea,.cbi-dropdown') && sec && sec['.type']==='app_rule') {
+                  if(!nameEl.hasAttribute('data-hp-rule-original')) nameEl.setAttribute('data-hp-rule-original',(nameEl.textContent||'').trim());
+                  const desired=custom||nameEl.getAttribute('data-hp-rule-original');
+                  nameEl.classList.toggle('hp-rule-custom-name',!!custom);
+                  if(desired && nameEl.textContent!==desired) nameEl.textContent=desired;
+                }
+                const rowName=nameCell?(nameCell.textContent||'').trim():'';
+                cnService(service,custom||rowName);
+                if(service && sec && sec['.type']==='app_rule') {
+                  service.querySelectorAll('li[data-value="custom"], option[value="custom"]').forEach(el=>{
+                    const desired=custom||'自定义规则';
+                    if(el.textContent!==desired) el.textContent=desired;
+                  });
+                }
+              }
+		});
+	});
+}
+
+function hpMarkLatency(root){
+	if(!root||!root.querySelectorAll||!document.createTreeWalker)return;
+	const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null);
+	const nodes=[];
+	while(walker.nextNode())nodes.push(walker.currentNode);
+	nodes.forEach((n)=>{
+		const p=n.parentNode;
+		if(!p||HP_SKIP_TAGS[p.nodeName])return;
+		if(p.closest&&p.closest('.hp-lat,.hp-netq-card,.hp-netq-detail,script,style,textarea,input,code,pre'))return;
+		const raw=n.nodeValue||'';
+		if(!/\d+(?:\.\d+)?\s*ms\b/.test(raw))return;
+		const frag=document.createDocumentFragment();
+		let last=0,m;
+		const re=/(\d+(?:\.\d+)?)\s*ms\b/g;
+		while((m=re.exec(raw))){
+			if(m.index>last)frag.appendChild(document.createTextNode(raw.slice(last,m.index)));
+			const v=parseFloat(m[1]);
+			const span=document.createElement('span');
+			span.className='hp-lat '+(v<=120?'hp-lat-g':v<=400?'hp-lat-w':'hp-lat-b');
+			span.textContent=m[1]+'ms';
+			frag.appendChild(span);
+			last=m.index+m[0].length;
+		}
+		if(last<raw.length)frag.appendChild(document.createTextNode(raw.slice(last)));
+		p.replaceChild(frag,n);
+	});
+}
+function hpMarkStatus(root){
+	const st=(root&&root.querySelector&&root.querySelector('#service_status'))||document.getElementById('service_status');
+	if(!st)return;
+	/* Latency capsule stands alone: drop the parentheses around it. */
+	st.querySelectorAll('.hp-lat').forEach((lat)=>{
+		const strip=(dir)=>{
+			let n=lat;
+			while(n&&n!==st){
+				let sib=dir<0?n.previousSibling:n.nextSibling;
+				while(sib){
+					if(sib.nodeType===3){
+						const before=sib.nodeValue;
+						sib.nodeValue=dir<0?before.replace(/[(（]\s*$/,''):before.replace(/^\s*[)）]/,'');
+						if(sib.nodeValue!==before)return;
+						if(before.trim())return;
+					}else if(sib.nodeType===1){
+						const t=(sib.textContent||'').trim();
+						if(t===(dir<0?'(':' )').trim()||t===(dir<0?'（':'）')){sib.remove();return;}
+						if(t)return;
+					}
+					sib=dir<0?sib.previousSibling:sib.nextSibling;
+				}
+				n=n.parentNode;
+			}
+		};
+		strip(-1);strip(1);
+	});
+	if(st.querySelector(':scope > .hp-status-line'))return;
+	const groups=[];let cur=[];
+	Array.from(st.childNodes).forEach((n)=>{
+		if(n.nodeName==='BR'){groups.push(cur);cur=[];n.remove();return;}
+		if(n.nodeType===1&&/^(DIV|P)$/.test(n.nodeName)){if(cur.length){groups.push(cur);cur=[];}groups.push([n]);return;}
+		cur.push(n);
+	});
+	if(cur.length)groups.push(cur);
+	groups.forEach((g)=>{
+		if(!g.some((n)=>(n.textContent||'').trim()))return;
+		if(g.length===1&&g[0].nodeType===1&&/^(DIV|P)$/.test(g[0].nodeName)){g[0].classList.add('hp-status-line');return;}
+		const span=document.createElement('span');
+		span.className='hp-status-line';
+		st.insertBefore(span,g[0]);
+		g.forEach((n)=>span.appendChild(n));
+	});
+}
+function hpLogText(clearBtn){
+	let scope=clearBtn;
+	for(let i=0;i<8&&scope;i++){
+		const fields=scope.querySelectorAll?Array.from(scope.querySelectorAll('textarea,pre,code')):[];
+		const field=fields.filter((n)=>{
+			if(n===clearBtn||!(clearBtn.compareDocumentPosition(n)&4))return false;
+			const between=Array.from(scope.querySelectorAll('button,input[type=button],input[type=submit]')).some((b)=>b!==clearBtn&&/^(清空日志|Clean log|Clear log)$/i.test(String(b.value||b.textContent||'').trim())&&(clearBtn.compareDocumentPosition(b)&4)&&(b.compareDocumentPosition(n)&4));
+			return !between;
+		}).sort((a,b)=>String(b.value||b.textContent||'').length-String(a.value||a.textContent||'').length)[0];
+		if(field)return String(field.value!=null?field.value:field.textContent||'');
+		scope=scope.parentElement;
+	}
+	return '';
+}
+function hpLogButtons(root){
+	root.querySelectorAll('button,input[type=button],input[type=submit]').forEach((clearBtn)=>{
+		const label=String(clearBtn.value||clearBtn.textContent||'').trim();
+		if(!/^(清空日志|Clean log|Clear log)$/i.test(label)||clearBtn.dataset.hpLogTools)return;
+		clearBtn.dataset.hpLogTools='1';
+		const headings=Array.from(root.querySelectorAll('h2,h3,h4,legend')).filter((h)=>h.compareDocumentPosition(clearBtn)&4);
+		const title=(headings[headings.length-1]?.textContent||'HomeProxy 日志').trim();
+		const make=(text,action)=>{
+			const b=document.createElement('button');
+			b.type='button';b.className='cbi-button hp-log-tool';b.textContent=text;
+			b.addEventListener('click',async()=>{
+				const textValue=hpLogText(clearBtn);
+				if(action==='download'){
+					const a=document.createElement('a');
+					a.href=URL.createObjectURL(new Blob([textValue],{type:'text/plain;charset=utf-8'}));
+					a.download=title.replace(/[\\/:*?"<>|]+/g,'-')+'.log';
+					document.body.appendChild(a);a.click();a.remove();
+					setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+				}else{
+					try{await navigator.clipboard.writeText(textValue);}
+					catch(e){
+						const t=document.createElement('textarea');
+						t.value=textValue;t.style.position='fixed';t.style.opacity='0';
+						document.body.appendChild(t);t.select();document.execCommand('copy');t.remove();
+					}
+					b.textContent='已复制';setTimeout(()=>{b.textContent='复制日志';},1200);
+				}
+			});
+			return b;
+		};
+		clearBtn.after(make('复制日志','copy'));
+		clearBtn.after(make('下载日志','download'));
+	});
+}
+function hpVersionBadge(root){const host=root.id==='view'?root:document.getElementById('view');if(!host)return;let b=host.querySelector('#hp-layer-version');const t='● HomeProxy 界面 '+HP_LAYER_VERSION+' 已生效';if(!b){b=document.createElement('div');b.id='hp-layer-version';b.className='hp-layer-version';host.insertBefore(b,host.firstChild)}if(b.textContent!==t)b.textContent=t}
+const hpUciGet=rpc.declare({object:'uci',method:'get',params:['config','section','option'],expect:{value:''}});
+const hpUciSet=rpc.declare({object:'uci',method:'set',params:['config','section','values']});
+const hpUciCommit=rpc.declare({object:'uci',method:'commit',params:['config']});
+function hpMainMode(root){
+ const row=root.querySelector('.cbi-value[data-name="main_node"]')||root.querySelector('[id*="cbi-homeproxy-config-main_node"]');
+ if(!row||row.querySelector('#hp-main-mode'))return;
+ const b=document.createElement('button');b.type='button';b.id='hp-main-mode';b.className='hp-main-mode';
+ let manual=false;
+ const paint=()=>{b.innerHTML='主节点 <span class="'+(manual?'':'hp-mm-on')+'">自动测速</span>/<span class="'+(manual?'hp-mm-on':'')+'">手动选择</span>';b.title=manual?'当前手动：主组是选择组，在分组面板点选节点不被自动切换；点击改回自动测速':'当前自动：主组自动测速选最快；点击改手动选择';b.setAttribute('aria-label',b.title)};
+ paint();
+ hpUciGet('homeproxy','config','hp_main_manual').then((v)=>{manual=String(v)==='1';paint()}).catch(()=>{});
+ b.addEventListener('click',()=>{manual=!manual;paint();hpUciSet('homeproxy','config',{hp_main_manual:manual?'1':'0'}).then(()=>hpUciCommit('homeproxy')).then(()=>{b.title='已保存，点「保存并应用」后生效';}).catch(()=>{manual=!manual;paint();b.title='保存失败，请重试'})});
+ (row.querySelector('.cbi-value-field')||row).appendChild(b);
+}
+function hpRefresh(root){if(!root||!root.querySelectorAll)return;hpVersionBadge(root);hpTranslate(root);hpMarkInfo(root);hpMarkNodeCapsules(root);hpMarkLatency(root);hpMarkStatus(root);hpLogButtons(root);hpMainMode(root);hpBuildToggle()}
+function hpInstall(){
+ if(!window.__hpRuleDisplayChange){window.__hpRuleDisplayChange=true;document.addEventListener('cbi-dropdown-change',ev=>{if(ev.target && ev.target.closest && ev.target.closest('.hp-rule-table'))requestAnimationFrame(()=>hpMarkNodeCapsules(document.getElementById('view')));});}
+ document.documentElement.classList.add('hp-homeproxy-page');if(!document.getElementById('hp-theme-css')){const s=document.createElement('style');s.id='hp-theme-css';s.textContent=HP_THEME_CSS;document.head.appendChild(s)}let mode='teal';try{const saved=localStorage.getItem(HP_MODE_KEY);if(saved==='blue'||saved==='teal')mode=saved}catch(e){}document.documentElement.dataset.hpMode=mode;
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>hpRefresh(document.getElementById('view')||document.body),{once:true});else hpRefresh(document.getElementById('view')||document.body);
+ if(!window.__hpCleanThemeObserver&&window.MutationObserver){let pending=false;window.__hpCleanThemeObserver=new MutationObserver(()=>{if(pending)return;pending=true;const run=()=>{pending=false;const v=document.getElementById('view');if(v)hpRefresh(v)};if(window.requestAnimationFrame)requestAnimationFrame(run);else setTimeout(run,0)});window.__hpCleanThemeObserver.observe(document.documentElement,{childList:true,subtree:true})}}
+hpInstall();
+return baseclass.extend({apply:hpInstall,init:hpInstall,inject:hpInstall,install:hpInstall,render:hpInstall,refresh:hpRefresh,translate:hpTranslate});
+__HP_CLEAN_THEME__
+}
+
 # HP_NETQ_EMBED_BEGIN
 hp_netq_payloads() {
   cat > "$WORK/hp-netq.uc" <<'__HP_NETQ_NETQ_UC__'
 #!/usr/bin/ucode
-/* HomeProxy real-time network quality:
- *  - CN 4 sites + CN exit: strict Mainland direct DNS + direct WAN (never via proxy)
- *  - Overseas 6 sites: curl HEAD via the local mixed inbound (same split rules as LAN devices);
- *    the real group comes from Clash API /connections, failures are re-tested via /proxies/<group>/delay
- *    matching each site's HomeProxy app_rule group (balancer / urltest / chain / main-out)
- *  - Proxy exit IP: real-time trace via main proxy outbound */
+/* HomeProxy real-time network quality (Passwall status-page model):
+ *  - 4 connectivity cards exactly as Passwall: Aliyun + Google + GitHub +
+ *    YouTube, each probing its own real URL with a HEAD request.
+ *  - Aliyun probes router WAN direct. Google/GitHub/YouTube probe through
+ *    the current outbound via a loopback SOCKS inbound forced to route.final
+ *    (lee approved 2026-12-15): exactly one HEAD each, at most 3 Worker/KV
+ *    requests per round when the current node is a CF Worker. Manual only,
+ *    like Passwall: no auto probe on page open, no periodic probing.
+ *  - Latency = time_starttransfer - time_pretransfer (Passwall algorithm). */
 import {readfile,writefile,rename,unlink,stat,open,readlink,mkdir,popen} from 'fs';
 
 const TMP='/tmp/homeproxy-netq',RESULT=TMP+'/result.json';
 const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+/* Passwall 状态页同款 4 张连通卡（Openwrt-Passwall/openwrt-passwall
+ * status.htm + connect_status，2026-12-15 核对）：阿里云 / Google /
+ * GitHub / YouTube，有几个用几个，不再自编海外三站。每张卡真测自己
+ * 的实际地址，不拿公共 204 冒充站点。阿里云直连；海外三站经当前
+ * 出站 SOCKS 真测（lee 2026-12-15 决定），每站只发 1 个 HEAD、不重试
+ * 不换址，每轮最多扣 3 次 Worker 额度；延迟算法与 Passwall 相同。
+ * 与 Passwall 一样只点测：打开页面不自动测、不定时测，闲置扣 0/天。 */
 const CN=[
- ['baidu','百度','https://www.baidu.com/',0,'www.baidu.com'],
- ['qq','腾讯 QQ','https://im.qq.com/',0,'im.qq.com'],
- ['taobao','淘宝','https://www.taobao.com/',0,'www.taobao.com'],
- ['jd','京东','https://www.jd.com/',0,'www.jd.com']
+ ['aliyun','阿里云','https://www.aliyun.com/',0,'www.aliyun.com']
 ];
 const FG=[
- ['google','Google','https://www.gstatic.com/generate_204'],
- ['youtube','YouTube','https://www.youtube.com/generate_204'],
- ['github','GitHub','https://github.com/robots.txt'],
- ['chatgpt','ChatGPT','https://chatgpt.com/cdn-cgi/trace'],
- ['claude','Claude','https://claude.ai/cdn-cgi/trace'],
- ['cloudflare','Cloudflare','https://cp.cloudflare.com/generate_204']
+ ['google','Google','https://www.google.com/generate_204'],
+ ['github','GitHub','https://github.com/'],
+ ['youtube','YouTube','https://www.youtube.com/generate_204']
 ];
 const BUILTIN_NAMES={
  youtube:'YouTube',
@@ -10907,11 +12452,15 @@ const BUILTIN_NAMES={
  tiktok:'TikTok'
 };
 const CN_EXIT_URL='https://r.inews.qq.com/api/ip2city';
-const CN_EXIT_FALLBACK='https://4.ipw.cn/';
+const CN_EXIT_FALLBACK='https://ip.3322.net/';
+const CN_EXIT_FALLBACK2='https://myip.ipip.net/';
+const CN_EXIT_FALLBACK3='https://nstool.netease.com/';
 /* 落地 IP 用非 Cloudflare 的回显（ipinfo，带 ASN/机构名）：CF Workers 类节点访问 Cloudflare 托管的网站时走的是 PROXYIP，
  * 用 cloudflare trace 看到的是 PROXYIP 而不是普通网站看到的出口。ipinfo 拿不到（限流等）才退回 trace */
 const PROXY_EXIT_URL='https://ipinfo.io/json';
-const PROXY_EXIT_FALLBACK='https://www.cloudflare.com/cdn-cgi/trace';
+const PROXY_EXIT_FALLBACK='https://api.ip.sb/geoip';
+const PROXY_EXIT_FALLBACK2='https://ipv4.icanhazip.com/';
+const PROXY_EXIT_FALLBACK3='https://api.ipify.org/';
 const DC_ORG=['cloudflare','google','amazon','aws','microsoft','azure','oracle','digitalocean','akamai','linode','vultr','choopa','ovh','hetzner','alibaba','aliyun','tencent','contabo','leaseweb','m247','datacamp','cdn77','g-core','gcore','hostinger','hostwinds','racknerd','bandwagon','it7 ','dmit','colocrossing','psychz','zenlayer','cogent','hurricane','fastly','huawei cloud','byteplus','bytedance','scaleway','ionos','kamatera','netcup','buyvm','frantech','greencloud','misaka','hkt global','pccw global','servers.com','datapacket','quadranet','sharktech','egihosting','cloudie','dataidea'];
 function is_dc_org(org){org=lc(''+(org||''));if(!length(org))return null;for(let k in DC_ORG)if(index(org,k)>=0)return true;return false;}
 
@@ -10983,7 +12532,7 @@ function hp_api(h,path,timeout){
  fp.close();
  unlink(out);unlink(meta);
  let of=open(out,'w',0600);if(!of){unlink(cf);return {error:'无法创建本地 API 结果文件'};}of.close();
- let rc=system('curl -q --silent --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=http')+' --request GET --connect-timeout 2 --max-time '+timeout+
+ let rc=system('curl -q --http1.1 --silent --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=http')+' --request GET --connect-timeout 2 --max-time '+timeout+
   ' --max-filesize 2097152 --config '+sq(cf)+' --output '+sq(out)+' --write-out '+sq('%{http_code}')+' '+sq(h.base+path)+' >'+sq(meta)+' 2>/dev/null',int((timeout+2)*1000));
  let code=int(trim(readfile(meta)||'0')),body=hp_json(readfile(out));
  unlink(cf);unlink(out);unlink(meta);
@@ -11094,6 +12643,7 @@ function resolve_rule_outbound(r,px,cfg,nodeLabels){
  if(r.node){
   if(r.node=='main'){
    let ftag=(cfg.route||{}).final||'main-out';
+   if(ftag=='direct-out'||ftag=='block-out')ftag='main-out';
    return {tag:ftag,badge:title+' · 主节点',title:title,mode:'主节点'};
   }
   let nlabel=nodeLabels[r.node]||'';
@@ -11169,10 +12719,14 @@ function hp_context(h,answer){
  if(answer.rc!=0||answer.status!=200||type(answer.body.proxies)!='object')
   return {ok:false,reason:answer.status==401||answer.status==403?'本机 Clash API 认证失败':'本机 Clash API 不可用 ('+answer.status+')'};
  let cfg=h.cfg,px=answer.body.proxies,finalTag=(cfg.route||{}).final||'main-out';
+ if(finalTag=='direct-out'||finalTag=='block-out'){
+  /* bypass mode: final direct, overseas split rules still proxy; measure via main-out */
+  if(px['main-out']||find_cfg_item(cfg,'main-out'))finalTag='main-out';
+  else if(px['hp-score-out']||find_cfg_item(cfg,'hp-score-out'))finalTag='hp-score-out';
+  else return {ok:false,reason:'当前全局主出站为直连/阻断，且无主代理组，未启用代理节点'};
+ }
  if(!px[finalTag]&&!find_cfg_item(cfg,finalTag))
   return {ok:false,reason:'运行配置未找到默认主出站 '+finalTag};
- if(finalTag=='direct-out'||finalTag=='block-out')
-  return {ok:false,reason:'当前全局主出站为直连/阻断，未启用代理节点'};
  let info=describe_outbound(finalTag,px,cfg);
  let uciData=parse_hp_uci();
  let siteTargets={};
@@ -11226,8 +12780,22 @@ function hp_public(c){
  }:{ok:false,reason:c.reason};
 }
 
+function measure_info(p,ctx){
+ /* lee 决定（2026-12-15）：海外三站经当前出站 SOCKS 真测，接受每轮
+  * 最多扣 3 次 Worker 额度（每站 1 个 HEAD，不重试、不换址）。 */
+ let tag=ctx&&ctx.ok?(ctx.active_tag||ctx.final_tag):'当前出站';
+ return {mode:'passwall-proxy',tag:tag,kind:'Passwall同款真延迟经当前出站',quota_per_run:3,
+  proxy:p?p.proxy:null,
+  label:'Passwall同款实际站点经当前出站真测（每轮最多扣3次10W）'};
+}
+function measure_targets(measure){
+ let t={};
+ for(let s in FG)t[s[0]]={tag:measure.tag,badge:measure.label,active:measure.tag};
+ return t;
+}
 function paths(h){
- if(h.error)return {ok:false,reason:h.error};
+ if(h.error)return {ok:true,dedicated:false,has_cn_dns_rule:false,direct:null,proxy:null,mixed:null,
+  note:'核心未运行：阿里云直连实测，海外三站无法经当前出站真测（如实失败，不回退直连冒充）'};
  let cfg=h.cfg,inbs=cfg.inbounds||[],dPort=null,pPort=null,mPort=null,hasCnDnsRule=false;
  for(let i in inbs){
   if(i.tag=='hp-netq-direct'&&i.listen_port)dPort=int(i.listen_port);
@@ -11239,15 +12807,14 @@ function paths(h){
  }
  return {
   ok:true,
-  dedicated:!!(dPort&&pPort),
+  dedicated:!!dPort,
   has_cn_dns_rule:hasCnDnsRule,
   direct:dPort?('http://127.0.0.1:'+dPort):null,
-  proxy:pPort?('http://127.0.0.1:'+pPort):(mPort?('http://127.0.0.1:'+mPort):null),
+  proxy:pPort?('socks5h://127.0.0.1:'+pPort):null,
   mixed:mPort?('socks5h://127.0.0.1:'+mPort):null,
-  note:(dPort&&pPort&&hasCnDnsRule)?'':'提示：重启一次 HomeProxy 后将启用独立直连 DNS 检测入口（当前已用直连 DNS 保护与核心 API 正常实测）'
+  note:pPort?'':'提示：重启一次 HomeProxy 后将启用当前出站专用 SOCKS 检测入口；在此之前海外三站如实失败，不回退直连'
  };
 }
-
 function resolve_cn_ipv4(host){
  let out=sh('nslookup '+sq(host)+' 223.5.5.5 2>/dev/null || nslookup '+sq(host)+' 119.29.29.29 2>/dev/null');
  let seen=false;
@@ -11271,19 +12838,20 @@ function empty_rows(list,reason,targets){
   };
  });
 }
-function empty_exit(kind){
- return {id:'exit-'+kind,name:kind=='direct'?'国内直连出口':'当前节点出口',state:'unknown',ip:null,ms:null,reason:'等待实时测速'};
+function empty_exit(kind,measure){
+ let name=kind=='direct'?'国内直连出口':'公共直连出口（回显不经出站，不扣10W）';
+ return {id:'exit-'+kind,name:name,state:'unknown',ip:null,ms:null,reason:'等待实时测速'};
 }
 function recent(r){return r.checked&&time()-r.checked<=540;}
 function summary(rows,ctx,p){
- if(!ctx.ok)return ctx.reason;
+ if(!ctx.ok)return '核心状态：'+ctx.reason+'；海外三站无法经当前出站真测（如实失败）';
  let r=filter(rows,(x)=>recent(x)),passList=filter(r,(x)=>x.state=='pass');
  if(length(r)){
-  let nr=length(filter(r,(x)=>x.routed));
-  let base='海外实时真连接通过 '+length(passList)+'/'+length(r)+' 站（按实际分流规则实测'+(nr==length(r)?'，分组均取自核心真实连接':nr?('，'+nr+' 站分组取自核心真实连接、其余按规则名推测'):'，分组按规则名推测')+'）';
+  let m=measure_info(p,ctx);
+  let base='海外实时真连接通过 '+length(passList)+'/'+length(r)+' 站（'+m.label+'）';
   return (p&&length(p.note))?(base+' · '+p.note):base;
  }
- return (p&&length(p.note))?p.note:'点击「立即全量测速」即可并发实测国内 4 站 + 海外 6 站（按各自专用分组）+ 两路出口 IP';
+ let m2=measure_info(p,ctx);return ((p&&length(p.note))?p.note+' · ':'')+'点击「立即全量测速」实测国内 1 站（直连）+ 海外 3 站 + 两路出口 IP；海外走'+m2.label;
 }
 
 /* Passwall 同款计时：只发 HEAD、不下载正文；延迟 = time_starttransfer - time_pretransfer
@@ -11303,108 +12871,72 @@ function pw_rc_text(rc){
 }
 
 function cn_curl_cmd(job,p){
- let id=job.id,resolveArg='';
- if(!p.direct||!p.has_cn_dns_rule){
-  let rip=resolve_cn_ipv4(job.host);
-  if(rip)resolveArg=' --resolve '+sq(job.host+':443:'+rip);
- }
- let proxyArg=(p.direct&&p.has_cn_dns_rule)?(' --proxy '+sq(p.direct)+' --noproxy '+sq('')):(' --proxy '+sq('')+' --noproxy '+sq('*'));
- return 'curl -q --silent'+proxyArg+resolveArg+' --proto '+sq('=https')+
+ /* 真 WAN 直连：路由器本机 curl 不经核心入站（核心 direct-out/china-dns/fake-ip/IPv6 任一异常都会误报直连不通），
+  * 大陆 DNS 223.5.5.5 解析 IPv4 + --resolve 固定，-4 避开 AAAA 坏节点，SNI/证书仍按域名校验 */
+ let id=job.id,rip=resolve_cn_ipv4(job.host);
+ let resolveArg=rip?(' --resolve '+sq(job.host+':443:'+rip)):'';
+ let proxyArg=rip?(' --proxy '+sq('')+' --noproxy '+sq('*')+' -4'):((p.direct&&p.has_cn_dns_rule)?(' --proxy '+sq(p.direct)+' --noproxy '+sq('')):(' --proxy '+sq('')+' --noproxy '+sq('*')));
+ return 'curl -q --http1.1 --silent'+proxyArg+resolveArg+' --proto '+sq('=https')+
   ' -A '+sq(UA)+' -H '+sq('Accept: text/html,application/xhtml+xml,application/json,*/*;q=0.8')+
-  ' --head --connect-timeout 3 --max-time 5 --retry 0 --output /dev/null'+
+  ' --head --connect-timeout 3 --max-time 6 --retry 1 --retry-delay 1 --output /dev/null'+
   ' --write-out '+sq(PW_FMT)+' '+sq(job.url)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
 }
 
 function cn_exit_cmd(p){
- let id='exit-direct',resolve1='',resolve2='';
- if(!p.direct||!p.has_cn_dns_rule){
-  let ip1=resolve_cn_ipv4('r.inews.qq.com');
-  if(ip1)resolve1=' --resolve '+sq('r.inews.qq.com:443:'+ip1);
-  let ip2=resolve_cn_ipv4('4.ipw.cn');
-  if(ip2)resolve2=' --resolve '+sq('4.ipw.cn:443:'+ip2);
- }
- let proxyArg=(p.direct&&p.has_cn_dns_rule)?(' --proxy '+sq(p.direct)+' --noproxy '+sq('')):(' --proxy '+sq('')+' --noproxy '+sq('*'));
- return 'curl -q --silent'+proxyArg+resolve1+' --proto '+sq('=https')+' -A '+sq(UA)+
-  ' --connect-timeout 2 --max-time 4 --output '+sq(TMP+'/'+id+'.body')+
-  ' --write-out '+sq(PW_FMT)+' '+sq(CN_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; ' +
-  'if [ "$rc" != "0" ] || [ ! -s '+sq(TMP+'/'+id+'.body')+' ]; then ' +
-  'curl -q --silent'+proxyArg+resolve2+' --proto '+sq('=https')+' -A '+sq(UA)+
-  ' --connect-timeout 2 --max-time 4 --output '+sq(TMP+'/'+id+'.body')+
-  ' --write-out '+sq(PW_FMT)+' '+sq(CN_EXIT_FALLBACK)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; '+
-  'printf " %s\\n" "$rc" >>'+sq(TMP+'/'+id+'.meta');
+ /* 同 cn_curl_cmd：真 WAN 直连优先（大陆 DNS 解析 IPv4 + --resolve + -4，不经核心），
+  * qq 回显失败再试 3322、ipip（原 4.ipw.cn 已死，空回复），都失败才退回核心 hp-netq-direct 入站兜底 */
+ let id='exit-direct';
+ let ip1=resolve_cn_ipv4('r.inews.qq.com'),ip2=resolve_cn_ipv4('ip.3322.net'),ip3=resolve_cn_ipv4('myip.ipip.net'),ip4=resolve_cn_ipv4('nstool.netease.com');
+ let r1=ip1?(' --resolve '+sq('r.inews.qq.com:443:'+ip1)):'';
+ let r2=ip2?(' --resolve '+sq('ip.3322.net:443:'+ip2)):'';
+ let r3=ip3?(' --resolve '+sq('myip.ipip.net:443:'+ip3)):'';
+ let r4=ip4?(' --resolve '+sq('nstool.netease.com:443:'+ip4)):'';
+ let direct='curl -q --http1.1 --silent --proxy '+sq('')+' --noproxy '+sq('*')+' -4';
+ let via=(p.direct&&p.has_cn_dns_rule)?('curl -q --http1.1 --silent --proxy '+sq(p.direct)+' --noproxy '+sq('')):null;
+ let tail=' --proto '+sq('=https')+' -A '+sq(UA)+' --connect-timeout 3 --max-time 6 --retry 1 --retry-delay 1 --output '+sq(TMP+'/'+id+'.body')+
+  ' --write-out '+sq(PW_FMT)+' ';
+ let cmd=direct+r1+tail+sq(CN_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; '+
+  'if [ "$rc" != "0" ] || [ ! -s '+sq(TMP+'/'+id+'.body')+' ]; then '+
+  direct+r2+tail+sq(CN_EXIT_FALLBACK)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; '+
+  'if [ "$rc" != "0" ] || [ ! -s '+sq(TMP+'/'+id+'.body')+' ]; then '+
+  direct+r3+tail+sq(CN_EXIT_FALLBACK2)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; '+
+  'if [ "$rc" != "0" ] || [ ! -s '+sq(TMP+'/'+id+'.body')+' ]; then '+
+  direct+r4+tail+sq(CN_EXIT_FALLBACK3)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; ';
+ if(via)cmd+='if [ "$rc" != "0" ] || [ ! -s '+sq(TMP+'/'+id+'.body')+' ]; then '+
+  via+tail+sq(CN_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; ';
+ return cmd+'printf " %s\\n" "$rc" >>'+sq(TMP+'/'+id+'.meta');
 }
 
-function proxy_exit_cmd(p){
+function overseas_exit_cmd(){
+ /* 海外出口回显也直连（不经隧道/Worker）：ipinfo 失败依次换备用回显，全失败如实报 */
  let id='exit-proxy';
- if(!p.proxy)return 'printf "000 0 0 1\\n" >'+sq(TMP+'/'+id+'.meta');
- let base='curl -q --silent --proxy '+sq(p.proxy)+' --noproxy '+sq('')+' --proto '+sq('=https')+' -A '+sq(UA)+
+ let base='curl -q --http1.1 --silent --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=https')+' -A '+sq(UA)+
   ' --connect-timeout 3 --max-time 6 --output '+sq(TMP+'/'+id+'.body')+' --write-out '+sq(PW_FMT)+' ';
  return base+sq(PROXY_EXIT_URL)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; '+
   'if [ "$rc" != "0" ] || ! grep -q '+sq('"ip"')+' '+sq(TMP+'/'+id+'.body')+' 2>/dev/null; then '+
   base+sq(PROXY_EXIT_FALLBACK)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; '+
-  'printf " %s\\n" "$rc" >>'+sq(TMP+'/'+id+'.meta');
+  'if [ "$rc" != "0" ] || [ ! -s '+sq(TMP+'/'+id+'.body')+' ]; then '+
+  base+sq(PROXY_EXIT_FALLBACK2)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; '+
+  'if [ "$rc" != "0" ] || [ ! -s '+sq(TMP+'/'+id+'.body')+' ]; then '+
+  base+sq(PROXY_EXIT_FALLBACK3)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; rc=$?; fi; '+
+  'printf " %s
+" "$rc" >>'+sq(TMP+'/'+id+'.meta');
 }
 
-/* 实际分流抓取：每站再开一条经本机 mixed 入站的慢速连接（明文 HTTP、限速 1 字节/秒，不做 TLS、几乎不占 CPU）撑住几秒，
- * 期间读核心 Clash API /connections，看这条连接实际命中的规则和出站链——这就是局域网设备访问该站时真正走的分组 */
-function fg_hold_cmd(p,job){
- return 'curl -q --silent --proxy '+sq(p.mixed)+' --noproxy '+sq('')+' -A '+sq(UA)+
-  ' --connect-timeout 4 --max-time 4 --limit-rate 1 --output /dev/null '+sq('http://'+job.host+'/')+' >/dev/null 2>&1';
-}
-function conn_poll_cmd(h,authConf){
- let cfgArg=authConf?(' --config '+sq(authConf)):'';
- return 'i=0; while [ $i -lt 7 ]; do sleep 0.4 2>/dev/null || usleep 400000; i=$((i+1)); '+
-  'curl -q --silent --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=http')+cfgArg+
-  ' --connect-timeout 1 --max-time 2 --max-filesize 4194304 --output '+sq(TMP+'/conn.')+'$i.json '+sq(h.base+'/connections')+' >/dev/null 2>&1; done';
-}
-function capture_routes(jobs){
- let found={};
- for(let i=1;i<=7;i++){
-  let f=TMP+'/conn.'+i+'.json',raw=readfile(f);unlink(f);
-  if(!raw)continue;
-  let j=hp_json(raw);
-  for(let c in (type(j.connections)=='array'?j.connections:[])){
-   let md=(type(c)=='object'&&type(c.metadata)=='object')?c.metadata:{};
-   if(md.sourceIP!='127.0.0.1'&&md.sourceIP!='::1')continue;
-   if(type(c.chains)!='array'||!length(c.chains))continue;
-   let host=lc(''+(md.host||''));
-   for(let jb in jobs){
-    if(found[jb.id]||host!=jb.host)continue;
-    found[jb.id]={chains:c.chains,rule:''+(c.rule||''),payload:''+(c.rulePayload||'')};
-   }
-  }
- }
- return found;
-}
-function route_titles(cfg,finalTag){
- let t={},u=parse_hp_uci();
- t[finalTag]='主节点';t['main-out']='主节点';t['direct-out']='直连';t['block-out']='阻断';
- for(let r in u.rules){
-  let src=r.source||'';
-  let title=src=='custom'?(trim(r.custom_service_name||'')||'自定义组'):(BUILTIN_NAMES[src]||src||'分流组');
-  let label=src=='custom'?((trim(r.custom_service_name||'')||'custom')+'-'+r._name):src;
-  t['app-'+label+'-out']=title;
- }
- for(let id,l in u.nodeLabels)t['cfg-'+id+'-out']=l;
- return t;
-}
-
-function fg_real_cmd(p,job){
+function fg_real_cmd(job){
+ /* 海外三站：真测卡片自己的实际地址，经当前出站专用 SOCKS 入站
+  * (hp-netq-proxy，生成器强制 route.final)。每站只发 1 个 HEAD：
+  * 不重试、不换址、不回退直连，每轮最多扣 3 次 Worker 额度。
+  * 入站不存在时直接写失败 meta，不发任何请求。 */
  let id='fr_'+job.id;
- return 'curl -q --silent --head --proxy '+sq(p.mixed)+' --noproxy '+sq('')+' --proto '+sq('=https')+' -A '+sq(UA)+
-  ' --connect-timeout 4 --max-time 7 --output /dev/null'+
-  ' --write-out '+sq(PW_FMT)+' '+sq(job.url)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
+ let meta=sq(TMP+'/'+id+'.meta');
+ if(!job.proxy)
+  return 'printf "000 0 0 7\n" >'+meta;
+ let base='curl -q --http1.1 --silent --proxy '+sq(job.proxy)+' --noproxy '+sq('')+' --proto '+sq('=https')+' -A '+sq(UA)+
+  ' --connect-timeout 3 --max-time 5 --output /dev/null'+
+  ' --write-out '+sq(PW_FMT)+' ';
+ return base+sq(job.url)+' >'+meta+' 2>/dev/null; printf " %s\n" "$?" >>'+meta;
 }
-
-function clash_delay_cmd(h,job,authConf){
- let id='fg_'+job.id;
- let apiUrl=h.base+'/proxies/'+hp_encode(job.outbound)+'/delay?url='+hp_encode(job.url)+'&timeout=9000';
- let cfgArg=authConf?(' --config '+sq(authConf)):'';
- return 'curl -q --silent --proxy '+sq('')+' --noproxy '+sq('*')+' --proto '+sq('=http')+' --request GET'+cfgArg+
-  ' --connect-timeout 2 --max-time 11 --output '+sq(TMP+'/'+id+'.body')+
-  ' --write-out '+sq('%{http_code} %{time_total}')+' '+sq(apiUrl)+' >'+sq(TMP+'/'+id+'.meta')+' 2>/dev/null; printf " %s\\n" "$?" >>'+sq(TMP+'/'+id+'.meta');
-}
-
 function parse_cn_job(job){
  let r=pw_meta(job.id);
  return {
@@ -11431,6 +12963,7 @@ function parse_cn_exit(){
  }else{
   let im=match(body,/([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})/);
   if(im&&valid_ip(im[1]))ip=im[1];
+  if(!ip){let dm=match(body,/-([0-9]{1,3})-([0-9]{1,3})-([0-9]{1,3})-([0-9]{1,3})\.nstool\.netease\.com/);if(dm){let dip=dm[1]+'.'+dm[2]+'.'+dm[3]+'.'+dm[4];if(valid_ip(dip))ip=dip;}}
  }
  let pass=rc==0&&code>=200&&code<400&&!!ip;
  return {
@@ -11442,16 +12975,18 @@ function parse_cn_exit(){
  };
 }
 
-function parse_proxy_exit(){
+function parse_overseas_exit(measure){
  let id='exit-proxy';
  let body=readfile(TMP+'/'+id+'.body')||'';
  let t=pw_meta(id),code=t.code,rc=t.rc,ms=t.ms;
  let j=hp_json(body),ip=null,loc=null,colo=null,org=null,src='ipinfo';
  if(valid_ip(j.ip)){
   ip=j.ip;
-  loc=match(''+(j.country||''),/^[A-Z][A-Z]$/)?j.country:null;
+  loc=match(''+(j.country_code||j.country||''),/^[A-Z][A-Z]$/)?(j.country_code||j.country):null;
   colo=length(''+(j.city||''))?substr(''+j.city,0,40):null;
   org=length(''+(j.org||''))?substr(''+j.org,0,80):null;
+ }else if(valid_ip(trim(body))){
+  src='plain';ip=trim(body);
  }else{
   src='cloudflare';
   let ipm=match(body,/(^|\n)ip=([^\r\n]+)/);ip=ipm?trim(ipm[2]):null;
@@ -11462,77 +12997,53 @@ function parse_proxy_exit(){
  let pass=rc==0&&code==200&&!!okIp,dc=is_dc_org(org);
  let kind=dc===true?'机房/数据中心 IP（不是住宅）':dc===false?'非常见机房网段（ISP/住宅类，纯净度要另查）':'';
  return {
-  id:id,name:'当前节点出口',url:src=='ipinfo'?PROXY_EXIT_URL:PROXY_EXIT_FALLBACK,status:code,rc:rc,checked:time(),
+  id:id,name:'公共直连出口（回显不经出站，不扣10W）',url:src=='ipinfo'?PROXY_EXIT_URL:PROXY_EXIT_FALLBACK,status:code,rc:rc,checked:time(),
   ip:okIp,loc:okIp?loc:null,colo:okIp?colo:null,org:okIp?org:null,dc:okIp?dc:null,ms:pass?ms:null,
   state:pass?'pass':rc==28?'timeout':'failed',
   hs:pass?t.hs:null,
-  reason:pass?('主节点落地 IP '+okIp+(org?' · '+org:'')+(length(kind)?' · '+kind:'')+' · 请求往返 '+ms+' ms · 首次握手（含经节点建链）'+t.hs+' ms'+
-   (src=='cloudflare'?' · ipinfo 没取到，改用 Cloudflare trace（CF Workers 类节点这里显示的是 PROXYIP，不一定是普通网站看到的出口）':'')):('代理出口回显失败：'+pw_rc_text(rc))
+  reason:pass?('公共直连出口 IP（回显直连不经出站，不扣10W） '+okIp+(org?' · '+org:'')+(length(kind)?' · '+kind:'')+' · 请求往返 '+ms+' ms · 首次握手 '+t.hs+' ms'):('公共直连出口回显失败：'+pw_rc_text(rc)+' · 回显直连，不扣10W')
  };
 }
 
-function parse_fg_job(job,pxAfter,real){
- let id='fg_'+job.id;
- let m=match(trim(readfile(TMP+'/'+id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9]+)$/);
- let raw=readfile(TMP+'/'+id+'.body')||'';
- unlink(TMP+'/'+id+'.meta');unlink(TMP+'/'+id+'.body');
- let code=m?int(m[1]):0,rc=m?int(m[3]):-1;
- let body=hp_json(raw),delay=(type(body)=='object'&&+body.delay>0&&+body.delay<60000)?int(+body.delay):null;
- let errMsg=(type(body)=='object'&&type(body.message)=='string')?body.message:'';
- let pass=rc==0&&code==200&&delay!=null;
+function parse_fg_job(job,real){
  let via=job.active||'';
- if(!job.routed&&pxAfter&&pxAfter[job.outbound]&&type(pxAfter[job.outbound].now)=='string'&&length(pxAfter[job.outbound].now))
-  via=pxAfter[job.outbound].now;
  let viaNote=(via&&via!=job.outbound)?(' → '+via):'';
+ let quotaNote=' · Passwall同款实际站点经当前出站真测，本轮最多扣3次10W';
  let out={
   id:job.id,name:job.name,url:job.url,
-  status:pass?200:code,rc:rc,checked:time(),
-  ms:pass?delay:null,
-  group:job.badge,
-  outbound:job.outbound,
-  via:via,
-  state:pass?'pass':(code==504||rc==28||index(lc(errMsg),'timeout')>=0)?'timeout':'failed',
-  reason:pass?('专用组 ['+job.badge+']'+viaNote+' 真连接延迟 '+delay+' ms'):('专用组 ['+job.badge+']'+viaNote+' 失败'+(length(errMsg)?'：'+errMsg:''))
+  status:real.code,rc:real.rc,checked:time(),
+  ms:real.ok?real.ms:null,hs:real.ok?real.hs:null,
+  group:job.badge,outbound:job.outbound,via:via,
+  measure_mode:job.measure_mode,quota_per_run:job.quota_per_run,
+  state:real.ok?'pass':(real.rc==28)?'timeout':'failed',
+  reason:real.ok?('实际站点经当前出站可达 (HTTP '+real.code+') · 请求往返 '+real.ms+' ms · 首次握手 '+real.hs+' ms · ['+job.badge+']'+quotaNote)
+   :('实际站点经当前出站失败：'+pw_rc_text(real.rc)+' · ['+job.badge+']'+quotaNote+'（如实显示，不回退直连）')
  };
- out.routed=!!job.routed;
- out.rule=job.routed?substr(job.rule||'',0,140):null;
- if(!real)return out;
- let routeNote=job.routed?(' · 实际命中：'+(length(job.rule)?substr(job.rule,0,140):'默认出站')):' · 分组为按规则名推测（这次没抓到连接）';
- /* 以实际分流为准（经本机 mixed 入站，和局域网设备走同一套分流规则）；核心 Clash API 专用组延迟只在失败时补测、用来给出原因 */
- if(real.ok){
-  out.state='pass';out.ms=real.ms;out.hs=real.hs;out.status=real.code;out.rc=0;
-  out.reason='实际分流可达 (HTTP '+real.code+') · 请求往返 '+real.ms+' ms · 首次握手（含经节点建链）'+real.hs+' ms · 分组 ['+job.badge+']'+viaNote+routeNote;
- }else{
-  out.ms=null;out.status=real.code;out.rc=real.rc;
-  out.state=(real.rc==28)?'timeout':'failed';
-  out.reason='实际分流失败：'+pw_rc_text(real.rc)+' · 分组 ['+job.badge+']'+viaNote+routeNote+
-   (pass?(' · 核心延迟测试却通过 '+delay+' ms（节点本身通，但这个网站经它打不开：常见于 CF Workers 类节点访问 Cloudflare 托管的网站，需要节点配 PROXYIP）'):(' · 核心延迟也失败'+(length(errMsg)?'：'+errMsg:'')));
- }
  return out;
 }
 
-function hp_identity(ctx){return ctx.config_id+'|'+ctx.final_tag;}
-function status_identity(j,ctx){return j.node&&j.node.ok&&ctx.ok&&j.node_key==hp_identity(ctx);}
+function hp_identity(ctx,p){let m=measure_info(p,ctx);return ctx.config_id+'|'+ctx.final_tag+'|'+m.mode+'|'+m.tag;}
+function status_identity(j,ctx,p){return j.node&&j.node.ok&&ctx.ok&&j.node_key==hp_identity(ctx,p);}
 
 function read_status(){
  let j=hp_json(readfile(RESULT)),load=hp_load_context(),p=paths(load.h),ctx=load.ctx;
- let targets=ctx.ok?ctx.targets:null;
- if(!j.schema)j={schema:1,direct:empty_rows(CN,'等待直连实测',null),proxy:empty_rows(FG,'等待专用组真连接实测',targets),exits:[empty_exit('direct'),empty_exit('proxy')]};
- if(!status_identity(j,ctx)&&ctx.ok){
-  j.proxy=empty_rows(FG,'配置或主出站已更新，点击立即全量测速',targets);
-  if(j.exits)j.exits=map(j.exits,(r)=>r.id=='exit-proxy'?empty_exit('proxy'):r);
- }else if(ctx.ok&&j.proxy){
-  for(let r in j.proxy){
-   let t=targets[r.id];
-   if(t&&!r.routed){r.group=t.badge;r.outbound=t.tag;}
-  }
+ let measure=measure_info(p,ctx),targets=measure_targets(measure);
+ if(!j.schema)j={schema:1,direct:empty_rows(CN,'等待直连实测',null),proxy:empty_rows(FG,'等待海外实测（'+measure.label+'）',targets),exits:[empty_exit('direct'),empty_exit('proxy',measure)]};
+ if(length(j.direct||[])!=length(CN)||(j.direct&&j.direct[0]&&j.direct[0].id!='aliyun'))
+  j.direct=empty_rows(CN,'已切换 Passwall 同款4站，点击立即全量测速',null);
+ if(length(j.proxy||[])!=length(FG))
+  j.proxy=empty_rows(FG,'已切换 Passwall 同款4站，点击立即全量测速（'+measure.label+'）',targets);
+ if(!status_identity(j,ctx,p)&&ctx.ok){
+  j.proxy=empty_rows(FG,'配置或测速路径已更新，点击立即全量测速（'+measure.label+'）',targets);
+  if(j.exits)j.exits=map(j.exits,(r)=>r.id=='exit-proxy'?empty_exit('proxy',measure):r);
  }
+ j.measure=measure;
  j.node=hp_public(ctx);
  j.dash=(load.h&&load.h.dash)?load.h.dash:null;
  delete j.node_key;
  j.now=time();
- j.ready=p.ok&&ctx.ok;
- j.reason=!p.ok?p.reason:!ctx.ok?ctx.reason:'';
+ j.ready=p.ok;
+ j.reason=!p.ok?p.reason:'';
  let pid=trim(readfile(TMP+'/lock/pid')||''),lock=stat(TMP+'/lock');
  j.running=!!(match(pid,/^[0-9]+$/)&&stat('/proc/'+pid)&&lock&&time()-lock.mtime<50);
  j.summary=summary(j.proxy||[],ctx,p);
@@ -11554,13 +13065,8 @@ function run_batch(){
  mkdir(TMP,0700);
  let before=hp_load_context(),h=before.h,ctx=before.ctx,p=paths(h),prev=hp_json(readfile(RESULT));
  if(!p.ok){print(p.reason+'\n');return;}
- let reuse=status_identity(prev,ctx);
- let authConf=null;
- if(ctx.ok&&length(h.secret)){
-  authConf=TMP+'/clash_auth.'+(readlink('/proc/self')||'p')+'.conf';
-  let fp=open(authConf,'w',0600);
-  if(fp){fp.write('header = '+sprintf('%J','Authorization: Bearer '+h.secret)+'\n');fp.close();}
- }
+ let measure=measure_info(p,ctx);
+ let reuse=status_identity(prev,ctx,p);
  let script=[
   '#!/bin/sh','umask 077','PIDS=""',
   'cleanup() { trap - EXIT INT TERM; [ -z "$PIDS" ] || kill $PIDS 2>/dev/null || :; wait 2>/dev/null || :; }',
@@ -11577,73 +13083,35 @@ function run_batch(){
  push(script,'( '+cn_exit_cmd(p)+' ) & PIDS="$PIDS $!"');
 
  let fgJobs=[];
- if(ctx.ok){
+ {
+  /* 海外三站：每张卡真测自己的实际地址，经当前出站 SOCKS。
+   * 每站 1 个 HEAD，每轮最多扣 3 次 Worker 额度。 */
   for(let t in FG){
-   let tgt=ctx.targets[t[0]]||{tag:ctx.final_tag,badge:'主节点',active:ctx.active_tag};
    let hm=match(t[2],/^https:\/\/([^\/:]+)/);
-   let j={id:t[0],name:t[1],url:t[2],host:hm?lc(hm[1]):'',outbound:tgt.tag,badge:tgt.badge,active:tgt.active};
+   let j={id:t[0],name:t[1],url:t[2],urls:[t[2]],host:hm?lc(hm[1]):'',proxy:p.proxy,outbound:measure.tag,badge:measure.label,
+    active:ctx.ok?(ctx.active_tag||ctx.final_tag):'当前出站不可用',
+    measure_mode:measure.mode,quota_per_run:measure.quota_per_run};
    push(fgJobs,j);
-   unlink(TMP+'/fg_'+j.id+'.body');unlink(TMP+'/fg_'+j.id+'.meta');unlink(TMP+'/fr_'+j.id+'.meta');
-   if(p.mixed)push(script,'( '+fg_real_cmd(p,j)+' ) & PIDS="$PIDS $!"');
-   else push(script,'( '+clash_delay_cmd(h,j,authConf)+' ) & PIDS="$PIDS $!"');
-  }
-  if(p.mixed){
-   for(let j in fgJobs)if(length(j.host))push(script,'( '+fg_hold_cmd(p,j)+' ) & PIDS="$PIDS $!"');
-   for(let i=1;i<=7;i++)unlink(TMP+'/conn.'+i+'.json');
-   push(script,'( '+conn_poll_cmd(h,authConf)+' ) & PIDS="$PIDS $!"');
+   unlink(TMP+'/fr_'+j.id+'.meta');
+   push(script,'( '+fg_real_cmd(j)+' ) & PIDS="$PIDS $!"');
   }
   unlink(TMP+'/exit-proxy.body');unlink(TMP+'/exit-proxy.meta');
-  push(script,'( '+proxy_exit_cmd(p)+' ) & PIDS="$PIDS $!"');
+  push(script,'( '+overseas_exit_cmd()+' ) & PIDS="$PIDS $!"');
  }
  push(script,'wait; PIDS=""');
  writefile(TMP+'/batch.sh',join('\n',script)+'\n');
  system('sh '+sq(TMP+'/batch.sh'),16000);
  unlink(TMP+'/batch.sh');
- /* 用抓到的真实连接替换按规则名推测的分组 */
- if(ctx.ok&&p.mixed){
-  let routes=capture_routes(fgJobs),titles=route_titles(h.cfg,ctx.final_tag);
-  let pxNow=hp_api(h,'/proxies',2),pxm=(pxNow.rc==0&&pxNow.status==200&&type(pxNow.body.proxies)=='object')?pxNow.body.proxies:{};
-  for(let j in fgJobs){
-   let rt=routes[j.id];
-   if(!rt)continue;
-   let grp=''+rt.chains[length(rt.chains)-1],leaf=''+rt.chains[0];
-   let title=titles[grp]||grp,mode=mode_cn_label((pxm[grp]||{}).type);
-   j.outbound=grp;j.active=leaf;j.badge=title+(length(mode)?' · '+mode:'');j.routed=true;
-   j.rule=rt.rule+(length(rt.payload)?' ['+rt.payload+']':'');
-  }
- }
- /* 第二轮：实际分流失败的站点，再用核心 Clash API 对它的分组测一次拿到具体报错（成功的不重复测，省 CPU） */
- if(ctx.ok&&p.mixed){
-  let s2=['#!/bin/sh','umask 077'],n2=0;
-  for(let j in fgJobs){
-   let rm=match(trim(readfile(TMP+'/fr_'+j.id+'.meta')||''),/^([0-9]{3}) ([0-9.]+) ([0-9.]+) ([0-9]+)$/);
-   if(rm&&int(rm[4])==0&&int(rm[1])>=200&&int(rm[1])<600)continue;
-   push(s2,'( '+clash_delay_cmd(h,j,authConf)+' ) &');n2++;
-  }
-  if(n2){push(s2,'wait');writefile(TMP+'/batch2.sh',join('\n',s2)+'\n');system('sh '+sq(TMP+'/batch2.sh'),13000);unlink(TMP+'/batch2.sh');}
- }
- if(authConf)unlink(authConf);
-
- let pxAfter=null;
- if(ctx.ok){
-  let ansAfter=hp_api(h,'/proxies',2);
-  if(ansAfter.rc==0&&ansAfter.status==200&&type(ansAfter.body.proxies)=='object')
-   pxAfter=ansAfter.body.proxies;
- }
-
  let directRows=map(cnJobs,(j)=>with_history(parse_cn_job(j),prev.direct));
  let exDirect=with_history(parse_cn_exit(),prev.exits);
- let fgRows=ctx.ok
-  ? map(fgJobs,(j)=>with_history(parse_fg_job(j,pxAfter,p.mixed?pw_meta('fr_'+j.id):null),reuse?prev.proxy:[]))
-  : empty_rows(FG,ctx.reason,null);
- let exProxy=ctx.ok
-  ? with_history(parse_proxy_exit(),reuse?prev.exits:[])
-  : empty_exit('proxy');
+ let fgRows=map(fgJobs,(j)=>with_history(parse_fg_job(j,pw_meta('fr_'+j.id)),reuse?prev.proxy:[]));
+ let exProxy=with_history(parse_overseas_exit(measure),reuse?prev.exits:[]);
 
  let out={
   schema:1,ts:time(),now:time(),
   node:hp_public(ctx),
-  node_key:ctx.ok?hp_identity(ctx):null,
+  node_key:ctx.ok?hp_identity(ctx,p):null,
+  measure:measure,
   direct:directRows,
   proxy:fgRows,
   exits:[exDirect,exProxy]
@@ -11691,7 +13159,7 @@ case "${1:-status}" in
     if [ "$((now-last))" -lt 3 ]; then rmdir "$D/lock"; echo '刚刚已发起测速，正在读取结果…'; exit 0; fi
     date +%s > "$D/last-start"
     /etc/homeproxy/scripts/hp-netq-worker.sh >"$D/worker.log" 2>&1 &
-    echo '已启动实时测速：国内 4 站强制直连 + 海外 6 站按实际分流规则（同时抓取核心里这条连接真正走的分组）+ 两路出口 IP。'
+    echo '已启动实时测速：国内 1 站强制直连 + 海外 3 站Passwall同款实际站点经当前出站真测（每轮最多扣3次10W，失败如实显示）+ 两路出口 IP。'
     ;;
   *) echo '用法：hp-netq.sh [status|start]' >&2; exit 2 ;;
 esac
@@ -11712,18 +13180,24 @@ __HP_NETQ_WORKER_SH__
 'require fs';
 'require poll';
 
-/* Client page only. No global theme mutation, no form recreation, no external
- * request from the browser. Domestic checks strictly go direct; overseas checks
- * run in real time via Clash API against each site's dedicated HomeProxy group. */
+/* Client page only. Aliyun strictly direct; Google/GitHub/YouTube probe
+ * their real URLs through the current outbound SOCKS (one HEAD each, at
+ * most 3 Worker requests per manual round). Manual only like Passwall:
+ * page open does not auto-probe; status poll only reads cached results. */
 const SCRIPT='/etc/homeproxy/scripts/hp-netq.sh';
-const SITES=[['baidu','百度'],['qq','腾讯 QQ'],['taobao','淘宝'],['jd','京东'],['google','Google'],['youtube','YouTube'],['github','GitHub'],['chatgpt','ChatGPT'],['claude','Claude'],['cloudflare','Cloudflare']];
-const ICON={baidu:['#2932e1','du'],qq:['#12b7f5','Q'],taobao:['#ff5000','淘'],jd:['#e1251b','京'],google:['#4285f4','G'],youtube:['#ff0000','▶'],github:['#24292f','GH'],chatgpt:['#10a37f','AI'],claude:['#d97757','C'],cloudflare:['#f38020','CF']};
+const SITES=[['aliyun','阿里云'],['google','Google'],['github','GitHub'],['youtube','YouTube']];
+const ICON={
+ aliyun:['#f76e05','<svg viewBox="0 0 24 24" width="24" height="24"><path fill="#fff" d="M4 7l5-2v14l-5-2zm16 0l-5-2v14l5-2zM9 11h6v2H9z"/></svg>'],
+ google:['#fff','<svg viewBox="0 0 24 24" width="24" height="24"><path fill="#4285f4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4a4.6 4.6 0 0 1-2 3v2.6h3.2c1.9-1.8 3-4.4 3-7.5z"/><path fill="#34a853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.6c-.9.6-2 1-3.4 1a6 6 0 0 1-5.7-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#fbbc05" d="M6.3 13.9a6 6 0 0 1 0-3.8V7.5H3.1a10 10 0 0 0 0 9z"/><path fill="#ea4335" d="M12 6c1.5 0 2.9.5 3.9 1.5l2.9-2.9A10 10 0 0 0 3.1 7.5l3.2 2.6A6 6 0 0 1 12 6z"/></svg>'],
+ github:['#24292f','<svg viewBox="0 0 24 24" width="24" height="24"><path fill="#fff" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.2-3.4-1.2a2.7 2.7 0 0 0-1.1-1.5c-.9-.6.1-.6.1-.6a2.1 2.1 0 0 1 1.6 1 2.2 2.2 0 0 0 3 .9 2.2 2.2 0 0 1 .6-1.4c-2.2-.3-4.6-1.1-4.6-5a3.9 3.9 0 0 1 1-2.7 3.6 3.6 0 0 1 .1-2.6s.8-.3 2.8 1a9.4 9.4 0 0 1 5 0c2-1.3 2.8-1 2.8-1a3.6 3.6 0 0 1 .1 2.6 3.9 3.9 0 0 1 1 2.7c0 3.9-2.4 4.7-4.6 5a2.4 2.4 0 0 1 .7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></svg>'],
+ youtube:['#ff0000','<svg viewBox="0 0 24 24" width="24" height="24"><rect x="2" y="5" width="20" height="14" rx="4" fill="#fff" opacity=".22"/><path fill="#fff" d="M10 8.5v7l6-3.5z"/></svg>']
+};
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;}
 const CSS=`
 .hp-netq{margin:14px 0 20px;padding:16px;min-width:0;border:1px solid #88bde5;border-radius:22px;background:linear-gradient(145deg,#ffffffb8,#d8ebfc86);box-shadow:inset 0 1px 1px #fff,0 5px 0 #739fbb22,0 8px 18px #275e8420;color:#203951}
 .hp-netq *{box-sizing:border-box}.hp-netq-head{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px}.hp-netq-head h3{font-size:15px;margin:0 auto 0 0;color:#166aab}.hp-netq button,.hp-netq a.hp-netq-btn,.hp-netq-path{font:inherit;border:1px solid #409cdd;border-radius:999px;padding:7px 16px;background:linear-gradient(#f8fcff,#d5eafa);color:#176ca9;box-shadow:inset 0 1px 1px #fff,0 3px 5px #22639429;text-decoration:none}.hp-netq button,.hp-netq a.hp-netq-btn{cursor:pointer;font-size:12px;font-weight:600}.hp-netq button:focus-visible,.hp-netq a.hp-netq-btn:focus-visible{outline:2px solid #ed9a2b;outline-offset:3px}.hp-netq-head label{font-size:12px;display:flex;gap:5px;align-items:center}
 .hp-netq-path{display:block;font-size:12px;margin:10px 0;overflow-wrap:anywhere;line-height:1.7}.hp-netq-group{font-size:12px;color:#337cad;font-weight:600;margin:14px 4px 8px}.hp-netq-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.hp-netq .hp-netq-card{display:flex;min-width:0;min-height:72px;align-items:center;justify-content:space-between;gap:8px;border-radius:999px;padding:12px 18px;text-align:left;border:1px solid #81b4df;background:linear-gradient(145deg,#f9fcff,#cfe4f6);box-shadow:inset 0 1px 2px #fff,0 4px 0 #789fbb35,0 7px 12px #285b8020;color:inherit}.hp-netq .hp-netq-card.selected{border-color:#009d98;background:linear-gradient(140deg,#e8fff9,#9edfd4);box-shadow:inset 0 1px 2px #fff,0 4px 0 #008c7650,0 8px 14px #00847730}.hp-netq-card>span{min-width:0}.hp-netq-card strong{overflow-wrap:anywhere;font-size:13px}.hp-netq-card small{display:block;font-size:10px;color:#627b8b;margin-top:4px}.hp-netq-card b{font-size:19px;white-space:nowrap}.hp-netq-card i{font-style:normal;font-size:11px;margin-left:3px}.hp-netq-card .good{color:#009e7c}.hp-netq-card .warn{color:#c58117}.hp-netq-card .bad{color:#df4767}.hp-netq-card .muted{color:#71869a;font-size:12px}.hp-netq .hp-netq-exits{grid-template-columns:repeat(2,minmax(0,1fr))}.hp-netq-exits .hp-netq-card{flex-wrap:wrap}.hp-netq-ip{font-size:14px;font-weight:700;overflow-wrap:anywhere;flex:1 0 100%;font-family:monospace;color:#2571a6}.hp-netq-feedback,.hp-netq-summary{font-size:12px;line-height:1.7;margin:10px 4px;overflow-wrap:anywhere}.hp-netq details{margin-top:15px;border-top:1px solid #7aa6bd55;padding-top:10px;font-size:12px;line-height:1.8}.hp-netq summary{cursor:pointer;color:#237fb1}.hp-netq-detail{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit}.hp-netq .hp-netq-note{color:#5b7689}.hp-netq button:disabled{opacity:.6;cursor:wait}
-html[data-hp-mode="teal"] .hp-netq{background:linear-gradient(145deg,#073f43,#075e57);border-color:#6fcab3;color:#ecfff7}html[data-hp-mode="teal"] .hp-netq .hp-netq-card{background:linear-gradient(145deg,#0c595b,#087665);border-color:#6fcab3;color:#edfff8}html[data-hp-mode="teal"] .hp-netq .hp-netq-card.selected{background:linear-gradient(145deg,#168d78,#26a68c)}html[data-hp-mode="teal"] .hp-netq .hp-netq-path,html[data-hp-mode="teal"] .hp-netq a.hp-netq-btn,html[data-hp-mode="teal"] .hp-netq button{background:#07584d;color:#c7fff1;border-color:#6fcab3}html[data-hp-mode="teal"] .hp-netq h3,html[data-hp-mode="teal"] .hp-netq .hp-netq-group,html[data-hp-mode="teal"] .hp-netq summary,html[data-hp-mode="teal"] .hp-netq .hp-netq-ip{color:#c3f8ee}html[data-hp-mode="teal"] .hp-netq .good{color:#6dffc2}html[data-hp-mode="teal"] .hp-netq .warn{color:#ffd375}html[data-hp-mode="teal"] .hp-netq .bad{color:#ffa1b4}html[data-hp-mode="teal"] .hp-netq small,html[data-hp-mode="teal"] .hp-netq .hp-netq-note,html[data-hp-mode="teal"] .hp-netq .muted{color:#c1dbd4}
+html[data-hp-mode="teal"] .hp-netq{background:linear-gradient(145deg,#073f43,#075e57);border-color:#6fcab3;color:#ecfff7}html[data-hp-mode="teal"] .hp-netq .hp-netq-card{background:linear-gradient(145deg,#0c595b,#087665);border-color:#6fcab3;color:#edfff8}html[data-hp-mode="teal"] .hp-netq .hp-netq-card.selected{background:linear-gradient(145deg,#168d78,#26a68c)}html[data-hp-mode="teal"] .hp-netq .hp-netq-path,html[data-hp-mode="teal"] .hp-netq a.hp-netq-btn,html[data-hp-mode="teal"] .hp-netq button{background:#07584d;color:#c7fff1;border-color:#6fcab3}html[data-hp-mode="teal"] .hp-netq h3,html[data-hp-mode="teal"] .hp-netq .hp-netq-group,html[data-hp-mode="teal"] .hp-netq summary,html[data-hp-mode="teal"] .hp-netq .hp-netq-ip{color:#c3f8ee}html[data-hp-mode="teal"] .hp-netq .good{color:#6dffc2}html[data-hp-mode="teal"] .hp-netq .warn{color:#ffd375}html[data-hp-mode="teal"] .hp-netq .bad{color:#ff3b30}html[data-hp-mode="teal"] .hp-netq small,html[data-hp-mode="teal"] .hp-netq .hp-netq-note,html[data-hp-mode="teal"] .hp-netq .muted{color:#c1dbd4}
 @media(max-width:600px){.hp-netq{padding:12px}.hp-netq-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.hp-netq .hp-netq-exits{grid-template-columns:1fr}.hp-netq .hp-netq-card{padding:10px;gap:5px}.hp-netq-card b{font-size:17px}.hp-netq-head{align-items:flex-start}.hp-netq-head h3{flex-basis:100%}}
 `;
 const FLAG_SVG={
@@ -11762,125 +13236,182 @@ const CSS2=`
 .hp-flag{display:inline-flex;align-items:center;line-height:0}.hp-flag svg{border-radius:3px;box-shadow:0 0 0 1px #0003}
 .hp-flag.code{font:700 11px/1 ui-monospace,monospace;padding:3px 6px;border-radius:999px;background:#2d86d229;border:1px solid #2d86d266}
 .hp-netq-card.hp-site{display:flex;align-items:center;gap:10px;text-align:left}
-.hp-ico{flex:none;width:28px;height:28px;border-radius:8px;color:#fff;font:700 12px/28px system-ui,sans-serif;text-align:center;overflow:hidden}
+.hp-ico{flex:none;width:28px;height:28px;border-radius:8px;color:#fff;font:700 12px/28px system-ui,sans-serif;text-align:center;overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.hp-ico svg{display:block;width:24px;height:24px}
 .hp-mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}.hp-netq .hp-mid strong{font-size:14px;white-space:normal;overflow-wrap:anywhere;line-height:1.15}
-.hp-grp{font-size:10px;line-height:1.25;color:#2b6f9e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hp-grp{font-size:11px;line-height:1.3;color:#2b6f9e;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:normal}
 html[data-hp-mode="teal"] .hp-grp{color:#a8f0df}
 .hp-netq .hp-netq-grid{grid-template-columns:repeat(auto-fit,minmax(215px,1fr))}
 .hp-netq .hp-dots{display:flex;gap:3px}.hp-netq .hp-dots i{display:block;flex:none;width:8px;height:8px;min-width:8px;border-radius:50%;background:#d5dde6;font-size:0;padding:0;margin:0}.hp-netq .hp-dots i.g{background:#1f9d62}.hp-netq .hp-dots i.w{background:#e79a0c}.hp-netq .hp-dots i.b,.hp-netq .hp-dots i.f{background:#e5484d}
 .hp-netq .hp-val{flex:none;display:flex;align-items:baseline;gap:2px;font-variant-numeric:tabular-nums}.hp-netq .hp-val b{font-size:17px}.hp-netq .hp-val i{font-style:normal;font-size:11px;opacity:.75;width:auto;height:auto}
-.hp-val b.good{color:#1c8a3a}.hp-val b.warn{color:#c98a0a}.hp-val b.bad{color:#e0604a}.hp-val b.muted{color:#7a8794}
+.hp-val b.good{color:#0a9d58}.hp-val b.blue{color:#2d6cdf}.hp-val b.warn{color:#c98a0a}.hp-val b.bad{color:#e5484d}.hp-val b.muted{color:#7a8794}
+/* HP_LAYOUT_FIX: netq full width outside status_bar; toggle stays in status row; sidebar-proof */
+.hp-netq{width:100%;max-width:100%;flex:1 1 100%;clear:both;box-sizing:border-box}
+#status_bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%;box-sizing:border-box}
+#status_bar #service_status{flex:1 1 auto;min-width:0}
+#hp-mode-toggle.hp-instatus,#hp-mode-toggle.hp-fixed{position:static!important;float:none!important;transform:none!important;flex:none!important;margin:0 0 0 auto!important}
+.hp-netq .hp-netq-exits{grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}
+.hp-netq .hp-netq-grid{grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr))}
+.hp-netq{margin-bottom:16px}.hp-netq .hp-netq-note{padding-bottom:0;margin-bottom:0}
+html body #maincontent{padding-bottom:24px}
+/* HP_PASSWALL4: Passwall status 4 cards in one row (Aliyun/Google/GitHub/YouTube) */
+.hp-netq .hp-netq-pw{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.hp-netq .hp-netq-cn,.hp-netq .hp-netq-fg{display:contents}
+.hp-netq .hp-netq-exits{grid-template-columns:repeat(2,minmax(0,1fr))}
+.hp-netq .hp-netq-card{min-height:56px;padding:8px 12px}.hp-netq .hp-ico{width:28px;height:28px}
+@media(max-width:899px){.hp-netq .hp-netq-pw{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.hp-netq .hp-netq-pw,.hp-netq .hp-netq-exits{grid-template-columns:1fr}}
+.hp-netq .hp-netq-card{height:100%}
+/* 出口卡：自适应圆角边框（不再椭圆）、内容自动置中、字体醒目 */
+.hp-netq .hp-netq-exits .hp-netq-card{border-radius:22px;justify-content:center;align-items:center;text-align:center;padding:14px 18px;min-height:0;height:auto;width:100%}
+.hp-netq .hp-netq-exits .hp-netq-card>span:first-child{display:flex;flex-direction:column;align-items:center;text-align:center;min-width:0}
+.hp-netq .hp-netq-exits .hp-netq-card strong{font-size:17px;font-weight:900;line-height:1.3}
+.hp-netq .hp-netq-exits .hp-netq-card small{font-size:13px;font-weight:700;line-height:1.45}
+.hp-netq .hp-netq-exits .hp-netq-card .hp-exit-note{font-size:12px;font-weight:700;opacity:.85;line-height:1.4}
+.hp-netq .hp-netq-exits .hp-netq-card b{font-size:24px;font-weight:900}
+.hp-netq .hp-netq-exits .hp-netq-ip{justify-content:center;text-align:center;font-size:15px;font-weight:800}
+.hp-netq .hp-netq-exits .hp-netq-ip b{font-size:21px;font-weight:900;letter-spacing:.02em}
 `;
 function attach(root){
  if(!root||root.querySelector('.hp-netq'))return;
  if(!document.getElementById('hp-netq-css')){const style=el('style');style.id='hp-netq-css';style.textContent=CSS+CSS2;document.head.appendChild(style);}
  const box=el('section','hp-netq');box.setAttribute('aria-label','HomeProxy 实时网络质量检测');
- const head=el('div','hp-netq-head'),title=el('h3','','网络质量 · 国内直连 / 专用分流组实时真连接'),start=el('button','','立即全量测速'),dash=el('a','hp-netq-btn','分组面板 (:9096)'),label=el('label'),auto=el('input');
- auto.type='checkbox';start.type='button';dash.target='_blank';dash.rel='noopener noreferrer';
+ const head=el('div','hp-netq-head'),title=el('h3','','网络质量 · Passwall同款4站真延迟（海外经当前出站·每轮最多扣3次）'),start=el('button','','立即全量测速'),dash=el('a','hp-netq-btn','分组面板 (:9096)');
+ start.type='button';dash.target='_blank';dash.rel='noopener noreferrer';
  dash.href='http://'+(window.location.hostname||'10.0.0.1')+':9096/dashboard/#/groups';
- try{auto.checked=localStorage.getItem('hp_netq_auto_v2')==='1';}catch(e){}
- label.append(auto,document.createTextNode('30 秒实时自动刷新'));head.append(title,start,dash,label);
- const feedback=el('div','hp-netq-feedback','正在读取核心状态与专用分流组…');feedback.setAttribute('role','status');
- const path=el('div','hp-netq-path','正在读取主出站与专用分流组…'),summary=el('p','hp-netq-summary');
- const exits=el('div','hp-netq-grid hp-netq-exits'),cn=el('div','hp-netq-grid'),fg=el('div','hp-netq-grid');
- const details=el('details'),detailTitle=el('summary','','检测详情 / 专用分流组映射与口径'),detail=el('pre','hp-netq-detail');
- const note=el('p','hp-netq-note','国内 4 站与国内直连出口强制走大陆 DNS（china-dns / 223.5.5.5）+ WAN 直连，绝不经过代理核心解析；海外 6 站经路由器本机代理入口按实际分流规则访问（和局域网设备完全一样），同时从核心读取这条连接真正命中的规则和分组（负载均衡组 / 测速组 / 链式落地 / 主节点）；失败的站点再用核心 Clash API 测它的分组给出原因。延迟按 Passwall 的算法：只算一次请求往返，握手时间另列。');
+ head.append(title,start,dash); /* HP_UI_FIX: no 30s auto-refresh checkbox, manual only */
+ const feedback=el('div','hp-netq-feedback','正在读取核心状态与当前出站真测路径…');feedback.setAttribute('role','status');
+ const path=el('div','hp-netq-path','正在读取主出站与海外测速路径…'),summary=el('p','hp-netq-summary');
+ const exits=el('div','hp-netq-grid hp-netq-exits'),cn=el('div','hp-netq-cn'),fg=el('div','hp-netq-fg'),pw=el('div','hp-netq-pw');pw.append(cn,fg);
+ const details=el('details'),detailTitle=el('summary','','检测详情 / 海外测速路径与请求额度口径'),detail=el('pre','hp-netq-detail');
+ const note=el('p','hp-netq-note','Passwall 状态页同款 4 张卡：阿里云（国内直连）+ Google/GitHub/YouTube（海外经当前出站 SOCKS 真测），每张真测自己的实际地址，代表当前出口真通。海外每站只发 1 个 HEAD、不重试，每轮最多扣 3 次 10W 请求额度（当前节点不是 CF Worker 时不扣）。打开客户端页时约每 60 秒测一次；离开或关闭后不再发起新一轮，正在运行的一轮最长约 30 秒结束。延迟按 Passwall 算法：HEAD 请求，延迟=首字节时间-握手完成时间，握手另列。');
  details.append(detailTitle,detail,note);
- box.append(head,feedback,path,exits,summary,el('div','hp-netq-group','国内四站 · 强制大陆 DNS + WAN 直连'),cn,el('div','hp-netq-group','海外六站 · 和局域网设备走同一套分流规则实测（失败时再用核心 Clash API 测它的专用组找原因）'),fg,details);
- const anchor=root.querySelector('#service_status');if(anchor)anchor.after(box);else root.prepend(box);
- let data={},selected='',lastSig='',reading=false,pending=false,lastStart=0,autoBooted=false;
+ const fgTitle=el('div','hp-netq-group','Passwall同款连通检测 · 阿里云直连 / Google·GitHub·YouTube 经当前出站（每轮最多扣3次10W）');
+ box.append(head,feedback,path,exits,summary,fgTitle,pw,details);
+ const stEl=root.querySelector('#status_bar')||root.querySelector('#service_status');const anchor=(stEl&&stEl.closest&&stEl.closest('#hp-mainfront'))||stEl;if(anchor)anchor.after(box);else root.prepend(box); /* HP_LAYOUT_FIX: netq outside status_bar; status merged into mainfront panel, netq after panel */
+ let data={},selected='',lastSig='',reading=false,pending=false,lastStart=0,autoTried=false;
  function siteCard(r,isOverseas){
   const c=el('button','hp-netq-card hp-site'+(selected===r.id?' selected':''));c.type='button';c.dataset.site=r.id;c.setAttribute('aria-pressed',String(selected===r.id));
-  const ic=ICON[r.id]||['#657080',String(r.name||'?').slice(0,1)],badge=el('span','hp-ico',ic[1]);badge.style.background=ic[0];
+  const ic=ICON[r.id]||['#657080',String(r.name||'?').slice(0,1)],badge=el('span','hp-ico');if(String(ic[1]).startsWith('<svg'))badge.innerHTML=ic[1];else badge.textContent=ic[1];badge.style.background=ic[0];
   const stale=r.checked&&data.now-r.checked>540,valid=r.ms!=null&&Number.isFinite(Number(r.ms));
   const dots=el('span','hp-dots'),hist=(r.history||[]).slice(-8);
-  for(let k=0;k<8;k++){const h=hist[k],d=el('i',!h?'e':h.state!=='pass'?'f':Number(h.ms)<300?'g':Number(h.ms)<800?'w':'b');d.title=h?(h.state==='pass'?h.ms+' ms':'失败'):'未取得样本';dots.appendChild(d);}
+  for(let k=0;k<8;k++){const h=hist[k],d=el('i',!h?'e':h.state!=='pass'?'f':Number(h.ms)<=120?'g':Number(h.ms)<=400?'w':'b');d.title=h?(h.state==='pass'?h.ms+' ms':'失败'):'未取得样本';dots.appendChild(d);}
   const mid=el('span','hp-mid'),nm=el('strong','',r.name);
-  const grpText=isOverseas?(r.group||'主节点'):'强制直连';
+  const grpText=isOverseas?'':'强制直连'; /* HP_REBUILD_V2 PassWall style: overseas icon+latency+dots only */
   const grp=el('span','hp-grp',grpText+(r.via&&r.via!==r.outbound?' → '+r.via:''));
   mid.append(nm,grp,dots);
-  const level=stale?'muted':r.state==='pass'?(r.ms<300?'good':r.ms<800?'warn':'bad'):r.state==='unknown'?'muted':'bad';
-  const word={restricted:'受限',http:'HTTP '+r.status,timeout:'超时',failed:'失败',unknown:'--',invalid:'无效'}[r.state];
-  const val=el('span','hp-val');if(r.state==='pass'&&valid){val.append(el('b',level,String(r.ms)),el('i','','ms'));}else val.append(el('b',level,word||'--'));
+  const level=stale?'muted':r.state==='pass'?(r.ms<=120?'good':r.ms<=400?'warn':'bad'):r.state==='unknown'?'muted':'bad';
+  const word={restricted:'受限',http:'HTTP '+r.status,timeout:'超时',failed:'失败',unknown:'待测',invalid:'无效'}[r.state];
+  const val=el('span','hp-val');if(r.state==='pass'&&valid){val.append(el('b',level,String(r.ms)),el('i','','ms'));}else val.append(el('b',level,word||'待测'));
   if(r.state==='restricted'&&valid)val.append(el('i','',' '+r.ms+'ms'));
   c.append(badge,mid,val);
   c.title=(stale?'历史样本\n':'')+(r.group?'测速分组：'+r.group+(r.outbound?' ('+r.outbound+')':'')+'\n':'')+(r.reason||'等待检测')+'\n'+(r.url||'')+(r.checked?'\n'+new Date(r.checked*1000).toLocaleString():'');
   c.addEventListener('click',()=>{selected=r.id;box.querySelectorAll('[data-site]').forEach(n=>{n.classList.toggle('selected',n.dataset.site===selected);n.setAttribute('aria-pressed',String(n.dataset.site===selected));});});return c;
  }
+ const ZH_LOC={CN:'中国',HK:'中国香港',TW:'中国台湾',JP:'日本',SG:'新加坡',KR:'韩国',US:'美国',GB:'英国',DE:'德国',FR:'法国',NL:'荷兰',RU:'俄罗斯',CA:'加拿大',AU:'澳大利亚',IN:'印度',IT:'意大利',ES:'西班牙',VN:'越南',TH:'泰国',MY:'马来西亚',BR:'巴西',TR:'土耳其',FI:'芬兰',SE:'瑞典',CH:'瑞士',PL:'波兰',ID:'印度尼西亚',PH:'菲律宾',AE:'阿联酋',ZA:'南非',MX:'墨西哥',AR:'阿根廷',CL:'智利',NZ:'新西兰',IE:'爱尔兰',AT:'奥地利',BE:'比利时',DK:'丹麦',NO:'挪威',PT:'葡萄牙',CZ:'捷克',RO:'罗马尼亚',UA:'乌克兰',IL:'以色列',EG:'埃及',NG:'尼日利亚',KE:'肯尼亚',PK:'巴基斯坦',BD:'孟加拉国',LK:'斯里兰卡',MM:'缅甸',KH:'柬埔寨',LA:'老挝',MO:'中国澳门'};
+ const ZH_CITY={Singapore:'新加坡',Tokyo:'东京',Osaka:'大阪',Seoul:'首尔','Hong Kong':'中国香港',Taipei:'台北',Frankfurt:'法兰克福',London:'伦敦',Paris:'巴黎',Amsterdam:'阿姆斯特丹',Helsinki:'赫尔辛基',Sydney:'悉尼',Mumbai:'孟买',Bangkok:'曼谷','Kuala Lumpur':'吉隆坡',Jakarta:'雅加达',Manila:'马尼拉',Hanoi:'河内','Ho Chi Minh City':'胡志明市',Toronto:'多伦多',Vancouver:'温哥华',Chicago:'芝加哥',Dallas:'达拉斯',Seattle:'西雅图',Denver:'丹佛',Atlanta:'亚特兰大',Miami:'迈阿密',Phoenix:'凤凰城',Ashburn:'阿什本','Los Angeles':'洛杉矶','San Jose':'圣何塞','New York':'纽约',Zurich:'苏黎世',Stockholm:'斯德哥尔摩',Warsaw:'华沙',Milan:'米兰',Madrid:'马德里',Vienna:'维也纳',Brussels:'布鲁塞尔',Copenhagen:'哥本哈根',Oslo:'奥斯陆',Lisbon:'里斯本',Prague:'布拉格',Bucharest:'布加勒斯特',Kyiv:'基辅',Istanbul:'伊斯坦布尔',Dubai:'迪拜',Johannesburg:'约翰内斯堡','Sao Paulo':'圣保罗','São Paulo':'圣保罗',Santiago:'圣地亚哥',Auckland:'奥克兰',Dublin:'都柏林'};
+ function zhPlace(loc,colo){const c=ZH_LOC[String(loc||'').toUpperCase()]||'';let city=colo?String(colo).trim():'';if(city&&!/[一-鿿]/.test(city))city=ZH_CITY[city]||'';if(c&&city&&city!==c)return c+' · '+city;return c||city;}
+ function cleanOrg(o){return String(o||'').replace(/\bAS\d+\b/gi,'').replace(/^\s*[·\-–—]\s*/,'').replace(/\s*[·\-–—]\s*$/,'').replace(/\s{2,}/g,' ').trim();}
  function card(r,isExit){
   const c=el('button','hp-netq-card'+(selected===r.id?' selected':''));c.type='button';c.dataset.site=r.id;c.setAttribute('aria-pressed',String(selected===r.id));
-  const left=el('span'),status={pass:'实测可达'+(r.org?' · '+(r.dc===true?'机房 IP · ':r.dc===false?'非机房 · ':'')+r.org:(r.colo?' · '+r.colo:'')),restricted:'网站受限 · HTTP '+r.status,http:'HTTP '+r.status,timeout:'超时',failed:'连接失败',unknown:'待实测',invalid:'出口回显无效'}[r.state]||'待实测';
+  const left=el('span'),orgZh=cleanOrg(r.org),placeZh=zhPlace(r.loc,r.colo),status={pass:'实测可达'+(orgZh?' · '+(r.dc===true?'机房地址 · ':r.dc===false?'非机房 · ':'')+orgZh:(placeZh?' · '+placeZh:'')),restricted:'网站受限 · HTTP '+r.status,http:'HTTP '+r.status,timeout:'超时',failed:'连接失败',unknown:'待实测',invalid:'出口回显无效'}[r.state]||'待实测';
   const stale=r.checked&&data.now-r.checked>540;
-  left.append(el('strong','',r.name),el('small','',(stale?'历史 · ':'')+status));
-  const value=el('span'),valid=r.ms!=null&&Number.isFinite(Number(r.ms)),level=stale?'muted':r.state==='pass'?(r.ms<300?'good':r.ms<800?'warn':'bad'):r.state==='unknown'?'muted':'bad';
+  const nameParts=String(r.name||'').match(/^(.+?)\s*[（(]([^）)]+)[）)]\s*$/);
+  left.append(el('strong','',nameParts?nameParts[1]:r.name));
+  if(nameParts)left.append(el('small','hp-exit-note',nameParts[2]));
+  left.append(el('small','',(stale?'历史 · ':'')+status));
+  const value=el('span'),valid=r.ms!=null&&Number.isFinite(Number(r.ms)),level=stale?'muted':r.state==='pass'?(r.ms<=120?'good':r.ms<=400?'warn':'bad'):r.state==='unknown'?'muted':'bad';
   value.append(el('b',level,valid?String(r.ms):'—'),el('i','','ms'));c.append(left,value);
-  if(isExit){const ipb=el('span','hp-netq-ip');if(r.ip){if(r.loc)ipb.append(flag(r.loc),el('span','',r.loc+(r.colo?' · '+r.colo:'')));ipb.append(el('b','',r.ip));}else ipb.textContent=r.state==='unknown'?'出口 IP 待实测':'出口 IP 未取到：'+(r.reason||'检测失败');c.append(ipb);}
-  c.title=(r.reason||'等待检测')+'\n'+(r.url||'')+(r.checked?'\n'+new Date(r.checked*1000).toLocaleString():'');
+  if(isExit){const ipb=el('span','hp-netq-ip');if(r.ip){if(r.loc)ipb.append(flag(r.loc));if(placeZh)ipb.append(el('span','',placeZh));ipb.append(el('b','',r.ip));}else ipb.textContent=r.state==='unknown'?'出口 IP 待实测':'出口 IP 未取到：'+(r.reason||'检测失败');c.append(ipb);}
+  c.title=cleanOrg(r.reason||'等待检测')+'\n'+(r.url||'')+(r.checked?'\n'+new Date(r.checked*1000).toLocaleString():'');
   c.addEventListener('click',()=>{selected=r.id;box.querySelectorAll('[data-site]').forEach(n=>{n.classList.toggle('selected',n.dataset.site===selected);n.setAttribute('aria-pressed',String(n.dataset.site===selected));});});return c;
  }
  function draw(){
+  /* A round takes at most ~30s; never let the measuring state stick. */
+  if(pending&&lastStart&&Date.now()-lastStart>45000)pending=false;
+  if(!pending&&!data.running&&/^(正在实测|已启动|正在实时|刚刚已发起)/.test(feedback.textContent||''))feedback.textContent='';
   start.disabled=pending||!!data.running;
-  start.textContent=(pending||data.running)?'正在全量实测…':'立即全量测速';
+  const measure=data.measure||{};
+  start.textContent=(pending||data.running)?'正在全量实测…':'立即全量测速（海外经当前出站·每轮最多扣3次）';
+  fgTitle.textContent='Passwall同款连通检测 · 阿里云直连 / Google·GitHub·YouTube 经当前出站（每轮最多扣3次10W）';
   const node=data.node||{};
   /* 面板端口 = 核心 api 服务端口（默认 9096）。node.port 是只听本机的 Clash API（面板端口 +1），局域网打不开，不能当面板地址 */
   const dsh=data.dash||{},dport=dsh.port||9096;dash.href='http://'+(window.location.hostname||'10.0.0.1')+':'+dport+'/dashboard/#/groups';
   if(data.dash&&(!dsh.lan||!dsh.ui)){dash.textContent='分组面板未开放';dash.title='核心的面板服务现在只听本机：路由器上没有面板文件 /etc/homeproxy/dashboard/index.html。到「HomeProxy → 客户端设置 → 面板」下载/更新面板并重启 HomeProxy 后，用 :'+dport+' 打开（:'+(dport+1)+' 是只给本机用的 Clash API，局域网本来就打不开）';}
   else{dash.textContent='分组面板 (:'+dport+')';dash.title='新标签页打开核心自带的分组面板';}
-  const s=JSON.stringify([data.direct,data.proxy,data.exits,node,data.summary,data.ready,data.reason,data.running,pending,(data.direct||[]).concat(data.proxy||[],data.exits||[]).map(r=>!!r.checked&&data.now-r.checked>540)]);
+  const s=JSON.stringify([data.direct,data.proxy,data.exits,node,data.measure,data.summary,data.ready,data.reason,data.running,pending,(data.direct||[]).concat(data.proxy||[],data.exits||[]).map(r=>!!r.checked&&data.now-r.checked>540)]);
   if(s===lastSig)return;lastSig=s;
-  path.textContent=node.ok?'全局默认出站：'+node.tag+(node.server&&node.server!=='动态分组调度'?' · 服务器 '+node.server+(node.port_num?':'+node.port_num:''):'')+' · 协议 '+node.protocol:'代理核心状态：'+(node.reason||'等待读取');
-  summary.textContent=data.ready?(data.summary||'点击「立即全量测速」实时并发检测全部站点'):(data.reason||'检测路径尚未就绪');
-  const direct=data.direct||SITES.slice(0,4).map(t=>({id:t[0],name:t[1],state:'unknown'})),proxy=data.proxy||SITES.slice(4).map(t=>({id:t[0],name:t[1],state:'unknown'}));
+  path.textContent=node.ok?'全局默认出站：'+node.tag+(node.server&&node.server!=='动态分组调度'?' · 服务器 '+node.server+(node.port_num?':'+node.port_num:''):'')+' · 协议 '+node.protocol+' · 海外测速：'+(measure.label||'Passwall同款经当前出站真测（每轮最多扣3次10W）'):'代理核心状态：'+(node.reason||'等待读取');
+  summary.textContent=/未找到|公共隧道/.test(data.summary||data.reason||'')?'旧测速结果已作废，点「立即全量测速」经当前出站重测（每轮最多扣3次10W）':(data.ready?(data.summary||'打开页面自动检测，约每60秒一轮；也可手动检测'):(data.reason||'检测路径尚未就绪'));
+  const direct=data.direct||SITES.slice(0,1).map(t=>({id:t[0],name:t[1],state:'unknown'})),proxy=data.proxy||SITES.slice(1).map(t=>({id:t[0],name:t[1],state:'unknown'}));
   cn.replaceChildren(...direct.map(r=>siteCard(r,false)));fg.replaceChildren(...proxy.map(r=>siteCard(r,true)));
-  exits.replaceChildren(...(data.exits||[{id:'exit-direct',name:'国内直连出口',state:'unknown'},{id:'exit-proxy',name:'当前节点出口',state:'unknown'}]).map(r=>card(r,true)));
-  detail.textContent=direct.concat(proxy,data.exits||[]).map(r=>(r.name||r.id)+(r.group?' ['+r.group+']':'')+' · '+(r.checked?new Date(r.checked*1000).toLocaleString():'未测')+' · '+(r.ms==null?'—':r.ms)+' ms · '+(r.reason||'')+'\n'+(r.url||'')+'\n历史：'+(r.history||[]).map(h=>(h.state==='pass'?h.ms+' ms':h.state)+' @ '+new Date(h.checked*1000).toLocaleTimeString()).join(' / ')).join('\n\n');
+  exits.replaceChildren(...(data.exits||[{id:'exit-direct',name:'国内直连出口',state:'unknown'},{id:'exit-proxy',name:'公共直连出口（回显不经出站，不扣10W）',state:'unknown'}]).map(r=>card(r,true)));
+  detail.textContent=direct.concat(proxy,data.exits||[]).map(r=>{if(/未找到|公共隧道/.test((r.group||'')+(r.reason||''))){r=Object.assign({},r,{group:'Passwall同款经当前出站真测',reason:'旧结果已作废，重新测速'});}return (r.name||r.id)+(r.group?' ['+r.group+']':'')+' · '+(r.checked?new Date(r.checked*1000).toLocaleString():'未测')+' · '+(r.ms==null?'—':r.ms)+' ms · '+(r.reason||'')+'\n'+(r.url||'')+'\n历史：'+(r.history||[]).map(h=>(h.state==='pass'?h.ms+' ms':h.state)+' @ '+new Date(h.checked*1000).toLocaleTimeString()).join(' / ');}).join('\n\n');
  }
  function read(){
   if(reading)return Promise.resolve();reading=true;
-  return fs.exec(SCRIPT,['status']).then(r=>{if(r.code)throw Error('检测脚本退出码 '+r.code+(r.stderr?'：'+String(r.stderr).trim().slice(0,160):''));const next=JSON.parse(r.stdout||'{}');if(!next||next.schema!==1)throw Error('结果格式异常');data=next;if(!data.running)pending=false;draw();if(!autoBooted&&data.ready&&!data.running&&(!data.ts||data.now-data.ts>90)){autoBooted=true;return run();}}).catch((e)=>{const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent=(n==='PermissionError'||/permission|denied|access/i.test(m))?'读取状态失败：当前登录会话没有执行检测脚本的权限（会话是加入检测功能之前登录的）。请在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant 后刷新页面，或退出 LuCI 重新登录。':(n==='NotFoundError'||/not ?found|no such/i.test(m))?'读取状态失败：找不到检测脚本 /etc/homeproxy/scripts/hp-netq.sh，请重新运行一次 homeproxy-ui-layer.sh install。':(/timeout|timed out/i.test(m))?'读取状态超时：路由器忙（核心刚启动或订阅更新中），稍后会自动重试。':'读取状态失败：'+m;}).finally(()=>{reading=false;});
+  return fs.exec(SCRIPT,['status']).then(r=>{if(r.code)throw Error('检测脚本退出码 '+r.code+(r.stderr?'：'+String(r.stderr).trim().slice(0,160):''));const next=JSON.parse(r.stdout||'{}');if(!next||next.schema!==1)throw Error('结果格式异常');data=next;if(!data.running)pending=false;draw();/* 页面可见时自动检测；页面关闭后不再启动新一轮 */}).catch((e)=>{if(pending&&lastStart&&Date.now()-lastStart>45000){pending=false;draw();}const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent=(n==='PermissionError'||/permission|denied|access/i.test(m))?'读取状态失败：当前登录会话没有执行检测脚本的权限（会话是加入检测功能之前登录的）。请在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant 后刷新页面，或退出 LuCI 重新登录。':(n==='NotFoundError'||/not ?found|no such/i.test(m))?'读取状态失败：找不到检测脚本 /etc/homeproxy/scripts/hp-netq.sh，请重新运行一次 homeproxy-ui-layer.sh install。':(/timeout|timed out/i.test(m))?'读取状态超时：路由器忙（核心刚启动或订阅更新中），稍后会自动重试。':'读取状态失败：'+m;}).finally(()=>{reading=false;});
  }
  function run(){
   if(pending||data.running)return Promise.resolve();
   if(!data.ready){feedback.textContent=data.reason||'HomeProxy 核心尚未就绪，请先启动 HomeProxy。';return Promise.resolve();}
-  pending=true;lastStart=Date.now();draw();feedback.textContent='正在并发实测国内 4 站（直连）+ 海外 6 站（各自专用分组真连接）+ 两路出口 IP…';
+  pending=true;lastStart=Date.now();draw();feedback.textContent='正在实测阿里云（直连）+ 海外 3 站（经当前出站真测，本轮最多扣3次10W）+ 两路出口 IP…';
   return fs.exec(SCRIPT,['start']).then(r=>{feedback.textContent=(r.stdout||'已启动实时全量测速').trim();return read();}).catch((e)=>{pending=false;draw();const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent='请求测速失败（未改动节点和分流规则）：'+((n==='PermissionError'||/permission|denied|access/i.test(m))?'当前登录会话没有启动检测脚本的权限，请退出 LuCI 重新登录，或在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant':(/timeout|timed out/i.test(m))?'路由器响应超时，稍后再试':(n?n+'：':'')+m);});
  }
  start.addEventListener('click',run);
- auto.addEventListener('change',()=>{
-  try{localStorage.setItem('hp_netq_auto_v2',auto.checked?'1':'0');}catch(e){}
-  feedback.textContent=auto.checked?'已开启每 30 秒实时自动刷新测速。':'已关闭自动刷新；可随时手动点击「立即全量测速」。';
-  if(auto.checked)run();
- });
- draw();read();
- poll.add(()=>{if(!box.isConnected||document.hidden)return Promise.resolve();return read().then(()=>{if(auto.checked&&data.ready&&!data.running&&!pending&&Date.now()-lastStart>=30000&&(!data.ts||data.now-data.ts>=28))return run();});},3);
+ /* Visible client page only: start once ready, then at most once per minute.
+    The router enforces a shared lock across tabs. No new request after detach. */
+ function tick(){
+  if(!box.isConnected || document.hidden) return Promise.resolve();
+  return read().then(()=>{
+   if(box.isConnected && !document.hidden && data.ready && !data.running && !pending && Date.now()-lastStart>=60000) return run();
+  });
+ }
+ draw();tick();
+ poll.add(tick,3);
 }
 return baseclass.extend({attach:attach});
 __HP_NETQ_NETQ_JS__
   cat > "$WORK/hp-netq-generator.txt" <<'__HP_NETQ_GENERATOR_UC__'
-/* HP_NETQ_PATH_V1: loopback-only measurement inbounds, forced before all split rules.
- * Also forces hp-netq-direct DNS resolution onto china-dns / default-dns so domestic
- * checks never resolve overseas CDN IPs via proxy DNS. */
-if (config.route && config.route.final && config.route.final != 'direct-out') {
+/* HP_NETQ_PATH_V1: loopback-only measurement inbounds, forced before all
+ * split rules. hp-netq-direct -> direct-out (Aliyun, china-dns).
+ * hp-netq-proxy -> current proxy outbound (lee 2026-12-15: Google/GitHub/
+ * YouTube real-site via current outbound SOCKS, one request each, at most
+ * 3 Worker/KV requests per manual round). route.final may be direct-out
+ * in bypass mode while split rules still proxy overseas sites; then use
+ * main-out, otherwise the check inbound never exists and Google always
+ * fails although overseas sites open (lee 2026-12-16). */
+let hp_netq_out = null;
+if (config.route && config.route.final && config.route.final != 'direct-out' && config.route.final != 'block-out')
+ hp_netq_out = config.route.final;
+else
+ for (let o in config.outbounds || [])
+  if (o.tag == 'main-out' || o.tag == 'hp-score-out') { hp_netq_out = o.tag; if (o.tag == 'main-out') break; }
+if (hp_netq_out) {
  let used={},tags={};
  for (let i in config.inbounds || []) { used[i.listen_port]=true; tags[i.tag]=true; }
- if (!tags['hp-netq-direct'] && !tags['hp-netq-proxy']) {
+ config.inbounds=config.inbounds || [];
+ if (!tags['hp-netq-direct']) {
   let port=5341;
-  while (used[port] || used[port+1]) port+=2;
-  config.inbounds=config.inbounds || [];
+  while (used[port]) port++;
+  used[port]=true;
   push(config.inbounds,{type:'mixed',tag:'hp-netq-direct',listen:'127.0.0.1',listen_port:port});
-  push(config.inbounds,{type:'mixed',tag:'hp-netq-proxy',listen:'127.0.0.1',listen_port:port+1});
-  config.route.rules=[
-   {inbound:'hp-netq-direct',action:'route',outbound:'direct-out'},
-   {inbound:'hp-netq-proxy',action:'route',outbound:config.route.final},
-   ...(config.route.rules || [])
-  ];
+  config.route.rules=[{inbound:'hp-netq-direct',action:'route',outbound:'direct-out'},...(config.route.rules || [])];
   if (config.dns) {
    let has_cn=false;
-   for (let s in config.dns.servers || []) if (s.tag == 'china-dns') has_cn=true;
-   config.dns.rules=[
-    {inbound:'hp-netq-direct',action:'route',server:has_cn?'china-dns':'default-dns'},
-    ...(config.dns.rules || [])
-   ];
+   for (let srv in config.dns.servers || []) if (srv.tag == 'china-dns') has_cn=true;
+   config.dns.rules=[{inbound:'hp-netq-direct',action:'route',server:has_cn?'china-dns':'default-dns'},...(config.dns.rules || [])];
+  }
+ }
+ if (!tags['hp-netq-proxy']) {
+  let port=5342;
+  while (used[port]) port++;
+  used[port]=true;
+  push(config.inbounds,{type:'mixed',tag:'hp-netq-proxy',listen:'127.0.0.1',listen_port:port});
+  config.route.rules=[{inbound:'hp-netq-proxy',action:'route',outbound:hp_netq_out},...(config.route.rules || [])];
+  if (config.dns) {
+   let has_def=false;
+   for (let srv in config.dns.servers || []) if (srv.tag == 'default-dns') has_def=true;
+   if (has_def) config.dns.rules=[{inbound:'hp-netq-proxy',action:'route',server:'default-dns'},...(config.dns.rules || [])];
   }
  }
 }
@@ -11940,24 +13471,3120 @@ hp_netq_install() {
   cp "$WORK/hp-netq.sh" "$HP_SCRIPT/hp-netq.sh"
   cp "$WORK/hp-netq-worker.sh" "$HP_SCRIPT/hp-netq-worker.sh"
   chmod 0755 "$HP_SCRIPT/hp-netq.uc" "$HP_SCRIPT/hp-netq.sh" "$HP_SCRIPT/hp-netq-worker.sh"
+  rm -f /tmp/homeproxy-netq/result.json 2>/dev/null || true # 清旧隧道版测速缓存，防旧文案残留
   cp "$WORK/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js"
   ln -sf '../custom-layer/homeproxy-netq.js' "$RESOURCE/homeproxy-netq.js"
   mkdir -p "${HPL_ROOT:-}/usr/share/rpcd/acl.d"
   cp "$WORK/hp-netq-acl.json" "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json"
   [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
   hp_session_regrant
-  say 'HomeProxy 网络检测已安装：国内直连 / 海外当前主节点 / 两路实测出口 IP；默认不主动检测。'
-  say '请手动重启一次 HomeProxy 载入仅本机监听的检测入口；未自动重启核心，未修改 UCI 节点、订阅或用户分流规则。'
+  say 'HomeProxy 网络检测已安装：国内直连 / 海外Passwall同款实际站点经当前出站真测（每轮最多扣3次10W，失败如实显示）/ 两路实测出口 IP。'
+  say '请手动保存并应用一次 HomeProxy，旧的公共隧道检测入口/克隆端点随新生成配置消失；未自动重启核心。'
 }
 # HP_NETQ_EMBED_END
-case "${1:-install}" in
-  install) install ;;
+# HP_SCORE_V1：一期综合评分自动选优（参考 weicaixian86/luci-app-homeproxy score_nodes.uc 减法移植）
+# 基础分 0-90：延迟对数 0.3 + 丢包/失败率 0.3（2 小时半衰期，样本<3 不罚）+ 退化惩罚 0.4
+# （EMA 基线，超 1.5 倍/连续失败加罚，15 分钟半衰期衰减）。无速度分、无业务失败（二期）。
+# Selector 组 hp-score-out 承接自动切换（urltest 不能手动选），原 urltest 主组保留备选；
+# 默认关：hp_score_enabled=1 才自动切换，hp_score_route=1 才把主组流量改走评分组（可开关）。
+hp_score_payloads() {
+  cat > "$WORK/hp-score-generator.txt" <<'__HP_SCORE_GENERATOR__'
+/* HP_SCORE_V1: removed score selector; shared probe backend remains. */
+/* HP_SCORE_V1 end */
+__HP_SCORE_GENERATOR__
+  cat > "$WORK/hp-score.uc" <<'__HP_SCORE_UC__'
+'use strict';
+/* HP_SCORE_V1 评分后端：连续分批探测全部主组（每批 16 个、并发 8、单探 2.5s，适配 AC42U），状态 JSON 清理 1 小时旧条目 */
+import { readfile, writefile, unlink, popen } from 'fs';
+const STATE = '/tmp/hp-score.json'; /* RAM 状态：定时每30分钟全测一轮，写闪存伤 overlay，重启重测即可 */
+const RUNCFG = '/var/run/homeproxy/hiddify-core-c.json';
+const PUBLIC_PROBE_HOST = 'cp.cloudflare.com';
+const PROBE_LABEL = '零边缘脚本：优选域名源IP测公共generate_204 + 实际SNI TLS/trace校验（不发WS/代理请求，扣额度0）';
+const BATCH = 16, CONC = 8;
+function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+/* ucode 无 Math 对象：对数曲线查表插值（每翻倍 +0.188，等价 log(d/50)/log(40)），半衰期手写 */
+function lat_cost(d) {
+ if (d <= 50) return 0;
+ const pts = [ [50,0],[100,0.188],[200,0.376],[400,0.564],[800,0.752],[1600,0.94],[2000,1] ];
+ for (let i = 1; i < length(pts); i++) {
+  if (d <= pts[i][0]) {
+   const x0 = pts[i-1][0], y0 = pts[i-1][1], x1 = pts[i][0], y1 = pts[i][1];
+   return clamp(y0 + (y1 - y0) * (d - x0) / (x1 - x0), 0, 1);
+  }
+ }
+ return 1;
+}
+function half_decay(dt, half) { /* 0.5^(dt/half) */
+ if (dt <= 0) return 1;
+ let x = dt / half;
+ if (x >= 20) return 0;
+ const whole = int(x), frac = x - whole;
+ const tab = [1,0.917,0.841,0.771,0.707,0.648,0.595,0.545,0.5];
+ const idx = frac * 8, i0 = int(idx), i1 = i0 < 8 ? i0 + 1 : 8;
+ let v = tab[i0] + (tab[i1] - tab[i0]) * (idx - i0);
+ for (let i = 0; i < whole; i++) v *= 0.5;
+ return v;
+}
+function cost_of(n) {
+ if (!n || !n.delay) return 1;
+ const tot = (n.okw || 0) + (n.failw || 0);
+ const fr = tot >= 3 ? (n.failw || 0) / tot : 0;
+ return clamp(0.3 * lat_cost(n.delay) + 0.3 * fr + 0.4 * clamp(n.degrade || 0, 0, 1), 0, 1);
+}
+function score_of(n) { return n && n.delay ? int(90 * (1 - cost_of(n)) + 0.5) : null; }
+function upd(n, delay, now) {
+ const dt = n.last ? now - n.last : 0;
+ if (dt > 0) {
+  /* 定时改30分钟一轮后，半衰期按轮次等比放长（成功/失败2小时、退化1小时），免得历史一轮就忘光 */
+  const f = half_decay(dt, 7200), fd = half_decay(dt, 3600);
+  n.okw = (n.okw || 0) * f; n.failw = (n.failw || 0) * f; n.degrade = (n.degrade || 0) * fd;
+ }
+ n.last = now;
+ if (delay > 0) {
+  n.okw = (n.okw || 0) + 1; n.consec = 0; n.delay = delay;
+  n.ema = n.ema ? 0.7 * n.ema + 0.3 * delay : delay;
+  if (n.base && delay > 1.5 * n.base) n.degrade = clamp((n.degrade || 0) + 0.2, 0, 1);
+  n.base = n.base ? 0.95 * n.base + 0.05 * delay : delay;
+ } else {
+  n.failw = (n.failw || 0) + 1; n.consec = (n.consec || 0) + 1;
+  const pw = [1, 2, 4, 8];
+  n.degrade = clamp((n.degrade || 0) + 0.1 * pw[n.consec - 1 < 3 ? n.consec - 1 : 3], 0, 1);
+  n.delay = 0;
+ }
+ n.cost = cost_of(n); n.score = score_of(n);
+ const tot = (n.okw || 0) + (n.failw || 0);
+ n.avail = tot > 0 ? int(100 * (n.okw || 0) / tot + 0.5) : null;
+ return n;
+}
+function sq(s) { return "'" + replace('' + s, /'/g, "'\\''") + "'"; }
+function ue(s) { let o = ''; s = '' + s; for (let i = 0; i < length(s); i++) { const c = substr(s, i, 1); o += match(c, /^[A-Za-z0-9._~-]$/) ? c : sprintf('%%%02X', ord(c)); } return o; }
+function api_cfg() {
+ let cfg = null;
+ try { cfg = json(readfile(RUNCFG) || '{}'); } catch (e) { }
+ const a = (cfg && cfg.experimental && cfg.experimental.clash_api) || {};
+ if (!a.external_controller) return null;
+ return { host: '' + a.external_controller, secret: '' + (a.secret || '') };
+}
+function curl_json(h, method, path, data) {
+ let cmd = 'curl -s -m 4 --noproxy "*" -X ' + method;
+ if (length(h.secret)) cmd += ' -H ' + sq('Authorization: Bearer ' + h.secret);
+ if (data) cmd += ' -H ' + sq('Content-Type: application/json') + ' -d ' + sq(data);
+ cmd += ' ' + sq('http://' + h.host + path) + ' 2>/dev/null';
+ const fd = popen(cmd, 'r'); if (!fd) return null;
+ const out = fd.read('all'); fd.close();
+ try { return json(out || 'null'); } catch (e) { return null; }
+}
+function load_state() {
+ let s = null;
+ try { s = json(readfile(STATE) || '{}'); } catch (e) { }
+ if (type(s) != 'object') s = {};
+ s.nodes = type(s.nodes) == 'object' ? s.nodes : {};
+ return s;
+}
+function config_items() {
+ let cfg = null, items = {};
+ try { cfg = json(readfile(RUNCFG) || '{}'); } catch (e) { }
+ for (let o in (cfg && cfg.outbounds) || []) if (o && o.tag) items[o.tag] = o;
+ for (let o in (cfg && cfg.endpoints) || []) if (o && o.tag) items[o.tag] = o;
+ return items;
+}
+function ze_trim(s) { return replace('' + (s || ''), /^[ \t\r\n]+|[ \t\r\n]+$/g, ''); }
+function ze_lower(s) { return lc(ze_trim(s)); }
+function ze_is_domain(s) {
+ s = ze_lower(s);
+ return length(s) >= 4 && length(s) <= 253 && !!match(s, /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/);
+}
+function ze_valid_public_ip(ip) {
+ ip = ze_trim(ip);
+ if (index(ip, ':') >= 0) {
+  const l = lc(ip);
+  if (!match(l, /^[0-9a-f:]+$/) || (index(l, '::') < 0 && !match(l, /^([0-9a-f]{1,4}:){7}[0-9a-f]{1,4}$/))) return false;
+  return !(l == '::1' || substr(l, 0, 5) == 'fe80:' || substr(l, 0, 2) == 'fc' || substr(l, 0, 2) == 'fd');
+ }
+ let m = match(ip, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/);
+ if (!m) return false;
+ const a = int(m[1]), b = int(m[2]);
+ if (a < 1 || a > 223 || int(m[2]) > 255 || int(m[3]) > 255 || int(m[4]) > 255) return false;
+ if (a == 10 || a == 127 || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) ||
+     (a == 192 && b == 168) || (a == 198 && (b == 18 || b == 19)) || a == 0) return false;
+ return true;
+}
+function ze_median(vals) {
+ if (!length(vals)) return null;
+ let v = slice(vals); sort(v, function(a, b) { return a - b; });
+ const mid = int(length(v) / 2);
+ return length(v) % 2 ? v[mid] : int((v[mid - 1] + v[mid]) / 2 + 0.5);
+}
+function ze_parse_trace(body, host) {
+ /* 接入检测严格校验：必须是 Cloudflare trace 正文，h 与实际 Host 一致，
+    且有 colo/tls/ip。只请求保留路径 /cdn-cgi/trace，不带 WS Upgrade、
+    不带代理路径/自定义下载，Worker 业务不参与。 */
+ let f = {};
+ for (let line in split('' + (body || ''), '\n')) {
+  const eq = index(line, '=');
+  if (eq > 0) f[ze_trim(substr(line, 0, eq))] = ze_trim(substr(line, eq + 1));
+ }
+ return !!(f.fl && ze_lower(f.h || '') == ze_lower(host) && length(f.colo || '') >= 3 &&
+  ze_valid_public_ip(f.ip || '') && index(lc(f.tls || ''), 'tls') == 0);
+}
+function ze_first_string(v) {
+ if (type(v) == 'array') return length(v) ? '' + v[0] : '';
+ return v == null ? '' : '' + v;
+}
+function ze_node_info(items, name) {
+ /* 零边缘脚本模式只认优选域名节点：服务器是域名、带 TLS/SNI 或 WS 类
+    传输。隧道类、链式 detour、纯 IP 节点不逐个探，标未测，不发代理请求。 */
+ const it = items[name];
+ if (!it) return null;
+ const ty = '' + (it.type || '');
+ const tunnel = { warp:1, masque:1, 'masque-client':1, wireguard:1, awg:1, amneziawg:1,
+  'openvpn-client':1, 'openvpn-server':1, direct:1, block:1, reject:1, dns:1, selector:1,
+  urltest:1, fallback:1, balancer:1 };
+ if (tunnel[ty]) return null;
+ if (length(it.detour || '') && it.detour != 'direct-out') return null;
+ const domain = ze_lower(it.server || '');
+ if (!ze_is_domain(domain)) return null;
+ const tls = type(it.tls) == 'object' ? it.tls : {};
+ const tr = type(it.transport) == 'object' ? it.transport : {};
+ const headers = type(tr.headers) == 'object' ? tr.headers : {};
+ let host = ze_lower(ze_first_string(headers.Host || headers.host || tr.host || ''));
+ let sni = ze_lower(tls.server_name || '');
+ if (!length(sni)) sni = length(host) ? host : domain;
+ if (!length(host)) host = sni;
+ if (!ze_is_domain(sni) || !ze_is_domain(host)) return null;
+ const has_tls = tls.enabled == true || length(tls.server_name || '') > 0;
+ const tr_type = lc('' + (tr.type || ''));
+ if (!has_tls && index([ 'ws', 'websocket', 'httpupgrade', 'grpc', 'h2', 'http' ], tr_type) < 0) return null;
+ let port = int(it.server_port || 443);
+ if (port < 1 || port > 65535) port = 443;
+ return { domain: domain, sni: sni, host: host, port: port };
+}
+function ze_parse_nslookup(out, want6, set, list) {
+ let seen_name = false;
+ for (let line in split('' + (out || ''), '\n')) {
+  const t = ze_trim(line);
+  if (index(t, 'Name:') == 0) { seen_name = true; continue; }
+  if (!seen_name) continue;
+  let m = match(t, /^Address:[ \t]*([^ \t]+)/);
+  if (!m) continue;
+  const ip = ze_trim(m[1]);
+  if ((index(ip, ':') >= 0) != !!want6) continue;
+  if (ze_valid_public_ip(ip) && !set[ip]) { set[ip] = true; push(list, ip); }
+ }
+}
+function ze_resolve_domain(domain) {
+ /* 每个优选域名只解析一次 A/AAAA；多解析器合并去重，拿全 IPv4 24 +
+    IPv6 24。DNS 查询本身不经 Worker。 */
+ let set = {}, list = [];
+ const jobs = [
+  [ 'A', '1.1.1.1', false ], [ 'A', '223.5.5.5', false ],
+  [ 'AAAA', '2606:4700:4700::1111', true ], [ 'AAAA', '2400:3200::1', true ]
+ ];
+ for (let j in jobs) {
+  const cmd = 'nslookup -type=' + j[0] + ' ' + sq(domain) + ' ' + sq(j[1]) + ' 2>/dev/null';
+  const fd = popen(cmd, 'r');
+  if (!fd) continue;
+  const out = fd.read('all'); fd.close();
+  ze_parse_nslookup(out, j[2], set, list);
+  if (length(list) >= 64) break;
+ }
+ return slice(list, 0, 64);
+}
+function ze_resolve_arg(host, port, ip) {
+ const addr = index(ip, ':') >= 0 ? '[' + ip + ']' : ip;
+ return ' --resolve ' + sq(host + ':' + port + ':' + addr);
+}
+function ze_probe_public(sources) {
+ /* 48 个源 IP 去重后每个只测一次公共 generate_204：连接固定到源 IP，
+    但 SNI/Host 永远是公共 cp.cloudflare.com，绝不用 lee 的优选域名作
+    Host，因此不进入他的 WebSocket/代理/Worker。 */
+ let lines = [ '#!/bin/sh', 'umask 077' ], idx = 0;
+ for (let ip in sources) {
+  push(lines, 'curl -q -s --noproxy "*" --http1.1 --proto ' + sq('=https') +
+   ' --connect-timeout 2 --max-time 4' + ze_resolve_arg(PUBLIC_PROBE_HOST, 443, ip) +
+   ' -o /dev/null -w ' + sq('%{http_code} %{time_total}') + ' ' +
+   sq('https://' + PUBLIC_PROBE_HOST + '/generate_204') +
+   ' > /tmp/hp-ze-pub-' + idx + '.txt 2>/dev/null &');
+  idx++;
+  if (idx % CONC == 0) push(lines, 'wait');
+ }
+ push(lines, 'wait');
+ writefile('/tmp/hp-ze-batch.sh', join('\n', lines) + '\n');
+ system('sh /tmp/hp-ze-batch.sh', 30000);
+ unlink('/tmp/hp-ze-batch.sh');
+ let delays = {}; idx = 0;
+ for (let ip in sources) {
+  const out = ze_trim(readfile('/tmp/hp-ze-pub-' + idx + '.txt') || '');
+  unlink('/tmp/hp-ze-pub-' + idx + '.txt'); idx++;
+  let m = match(out, /^204[ \t]+([0-9.]+)$/);
+  delays[ip] = m ? (int((+m[1]) * 1000 + 0.5) < 1 ? 1 : int((+m[1]) * 1000 + 0.5)) : 0;
+ }
+ return delays;
+}
+function ze_probe_traces(traces) {
+ /* 每个域名/SNI/Host 组合只做一次实际 SNI TLS + /cdn-cgi/trace 严格
+    校验，连接固定到该域名解析出的一个源 IP。证书按实际 SNI 校验，
+    Host 用实际主机名；不发 WS Upgrade、不走代理业务路径。 */
+ let lines = [ '#!/bin/sh', 'umask 077' ], idx = 0;
+ for (let t in traces) {
+  const url = 'https://' + t.sni + (t.port == 443 ? '' : ':' + t.port) + '/cdn-cgi/trace';
+  push(lines, 'curl -q -s --noproxy "*" --http1.1 --proto ' + sq('=https') +
+   ' --connect-timeout 2 --max-time 4' + ze_resolve_arg(t.sni, t.port, t.ip) +
+   ' -H ' + sq('Host: ' + t.host) + ' -o /tmp/hp-ze-trace-' + idx + '.body' +
+   ' -w ' + sq('%{http_code}') + ' ' + sq(url) +
+   ' > /tmp/hp-ze-trace-' + idx + '.txt 2>/dev/null &');
+  idx++;
+  if (idx % CONC == 0) push(lines, 'wait');
+ }
+ push(lines, 'wait');
+ writefile('/tmp/hp-ze-batch.sh', join('\n', lines) + '\n');
+ system('sh /tmp/hp-ze-batch.sh', 30000);
+ unlink('/tmp/hp-ze-batch.sh');
+ let ok = {}; idx = 0;
+ for (let t in traces) {
+  const code = ze_trim(readfile('/tmp/hp-ze-trace-' + idx + '.txt') || '');
+  const body = readfile('/tmp/hp-ze-trace-' + idx + '.body') || '';
+  unlink('/tmp/hp-ze-trace-' + idx + '.txt');
+  unlink('/tmp/hp-ze-trace-' + idx + '.body'); idx++;
+  ok[t.key] = code == '200' && ze_parse_trace(body, t.host);
+ }
+ return ok;
+}
+function zero_edge_probe(items, names) {
+ let infos = {}, domains = {}, domain_names = [];
+ for (let name in names) {
+  const info = ze_node_info(items, name);
+  infos[name] = info;
+  if (!info) continue;
+  if (!domains[info.domain]) {
+   domains[info.domain] = { domain: info.domain, ips: [], traces: {} };
+   push(domain_names, info.domain);
+  }
+  const tkey = info.domain + '|' + info.sni + '|' + info.host + '|' + info.port;
+  domains[info.domain].traces[tkey] = { key: tkey, domain: info.domain,
+   sni: info.sni, host: info.host, port: info.port, ip: null };
+ }
+ sort(domain_names);
+ let source_set = {}, sources = [];
+ for (let d in domain_names) {
+  const ips = ze_resolve_domain(d);
+  domains[d].ips = ips;
+  for (let ip in ips) if (!source_set[ip]) { source_set[ip] = true; push(sources, ip); }
+ }
+ sort(sources);
+ const pub = length(sources) ? ze_probe_public(sources) : {};
+ let traces = [], domain_delay = {}, domain_stats = [];
+ for (let d in domain_names) {
+  let good = [], best_ip = null, best_ms = null;
+  for (let ip in domains[d].ips) {
+   const ms = pub[ip] || 0;
+   if (ms > 0) {
+    push(good, ms);
+    if (best_ms == null || ms < best_ms) { best_ms = ms; best_ip = ip; }
+   }
+  }
+  let delay = ze_median(good);
+  if (delay != null && length(domains[d].ips) && length(good) * 2 < length(domains[d].ips))
+   delay = int(delay * (2 - length(good) / length(domains[d].ips)) + 0.5);
+  domain_delay[d] = delay;
+  push(domain_stats, { domain: d, sources: length(domains[d].ips),
+   public_ok: length(good), delay: delay, best_source: best_ip });
+  for (let k in keys(domains[d].traces)) {
+   const t = domains[d].traces[k];
+   t.ip = best_ip || (length(domains[d].ips) ? domains[d].ips[0] : null);
+   if (t.ip) push(traces, t);
+  }
+ }
+ const trace_ok = length(traces) ? ze_probe_traces(traces) : {};
+ let delays = {}, mapped = 0, skipped = 0;
+ for (let name in names) {
+  const info = infos[name];
+  if (!info) { delays[name] = -1; skipped++; continue; }
+  mapped++;
+  const tkey = info.domain + '|' + info.sni + '|' + info.host + '|' + info.port;
+  delays[name] = (trace_ok[tkey] && domain_delay[info.domain] != null) ?
+   domain_delay[info.domain] : 0;
+ }
+ return { delays: delays, stats: {
+  domains: length(domain_names), domain_names: domain_names,
+  sources: length(sources), public_probes: length(sources),
+  trace_probes: length(traces), total_probes: length(sources) + length(traces),
+  quota_requests: 0, public_host: PUBLIC_PROBE_HOST,
+  mapped_nodes: mapped, skipped_nodes: skipped, domain_stats: domain_stats
+ } };
+}
+function shared_groups() {
+ /* 生成器把共用测速的大组改成 selector 并登记在 hp-shared-probe-groups；
+    这里读生成配置拿每组全部节点（额外节点不丢），从多到少排好 */
+ let cfg = null;
+ try { cfg = json(readfile(RUNCFG) || '{}'); } catch (e) { }
+ let tags = {}, marker = null;
+ for (let o in (cfg && cfg.outbounds) || []) { if (o && o.tag) { tags[o.tag] = o; if (o.tag == 'hp-shared-probe-groups') marker = o; } }
+ if (!marker || type(marker.outbounds) != 'array') return [];
+ let groups = [];
+ for (let name in marker.outbounds) {
+  const o = tags[name];
+  if (!o || type(o.outbounds) != 'array') continue;
+  let pool = [];
+  for (let m in o.outbounds)
+   if (m != 'direct-out' && m != 'block-out' && m != 'reject-out') push(pool, m);
+  if (length(pool)) push(groups, { tag: name, pool: pool, n: length(pool) });
+ }
+ sort(groups, function(a, b) { return b.n - a.n; });
+ let seen = {};
+ for (let g in groups) {
+  let nu = 0;
+  for (let m in g.pool) if (!seen[m]) { seen[m] = true; nu++; }
+  g.new_unique = nu;
+ }
+ return groups;
+}
+function run(mode) {
+ const h = api_cfg();
+ if (!h) { print('评分：核心 Clash API 未就绪，跳过\n'); return 1; }
+ const px = curl_json(h, 'GET', '/proxies', null);
+ const proxies = px && type(px.proxies) == 'object' ? px.proxies : null;
+ if (!proxies) { print('评分：读不到节点列表，跳过\n'); return 1; }
+ const group_types = { 'Selector': 1, 'URLTest': 1, 'Fallback': 1, 'LoadBalance': 1, 'Relay': 1 };
+ const enabled0 = system('uci -q get homeproxy.config.hp_score_enabled 2>/dev/null | grep -qx 1') == 0;
+ const shared = shared_groups();
+ if (mode == 'shared' && !length(shared) && !enabled0) { print('共用测速：没有共用组且评分未开，跳过\n'); return 0; }
+ let members = {}, score_members = [], main_members = {};
+ for (let name in proxies) {
+  const p = proxies[name];
+  if (!p || !group_types[p.type] || type(p.all) != 'array') continue;
+  if (name != 'hp-score-out' && name != 'main-out') continue;
+  for (let m in p.all) {
+   if (proxies[m] && !group_types[proxies[m].type]) main_members[m] = true;
+   if (name == 'hp-score-out') push(score_members, m);
+  }
+ }
+ /* 并集只测一遍：手动/评分开时含主组；定时共用轮只测共用组并集，
+    主组不在并集里就不重复测它（它自己的 urltest 或评分另算） */
+ if (mode != 'shared' || enabled0)
+  for (let m in keys(main_members)) members[m] = true;
+ for (let g in shared)
+  for (let m in g.pool)
+   if (proxies[m] && !group_types[proxies[m].type]) members[m] = true;
+ let names = keys(members); sort(names);
+ if (!length(names)) { print('评分：没有可测节点\n'); return 1; }
+ const now = time(), st = load_state();
+ for (let k in keys(st.nodes))
+  if (!members[k] && (st.nodes[k].last || 0) < now - 3600) delete st.nodes[k];
+ /* 连续分批测完全部主组：以前每轮只测 16 个靠 cron 轮转，自动切换关时 cron 不跑，
+    就停在 16/108 不动。现在一次运行内一批接一批测完（108 个约 7 批），
+    每批仍只并发 8 个，不压 AC42U。 */
+ let probed = 0, batches = 0, skipped = 0, url = PROBE_LABEL;
+ const items = config_items();
+ st.ts = now; st.probed = 0; st.total = length(names); st.url = url; st.running = true;
+ writefile(STATE + '.tmp', sprintf('%J', st));
+ system('mv ' + sq(STATE + '.tmp') + ' ' + sq(STATE));
+ /* 零边缘脚本全局模式：不逐节点测。先按优选域名/SNI 分组，域名解析出的
+    IPv4/IPv6 源 IP 全局去重（lee 现状 9 域名、48 源），每个源只测一次
+    公共 generate_204；每个域名/SNI 再做一次实际 SNI TLS + trace 校验。
+    节点分数由所属域名源延迟中位数映射，WS/自建探针/自定义下载全禁用。 */
+ const ze = zero_edge_probe(items, names);
+ const bnow = time();
+ for (let name in names) {
+  const d = ze.delays[name];
+  if (d < 0) {
+   skipped++;
+   if (!st.nodes[name]) st.nodes[name] = { delay: 0, score: null };
+   st.nodes[name].unmeasured = '非优选域名/隧道/链式节点未测（零边缘脚本不逐节点发代理请求，不扣额度）';
+  } else {
+   st.nodes[name] = upd(st.nodes[name] || {}, d, bnow);
+   delete st.nodes[name].unmeasured;
+  }
+ }
+ probed = length(names);
+ batches = int((ze.stats.total_probes + CONC - 1) / CONC);
+ st.zero_edge = ze.stats;
+ url = sprintf('零边缘脚本：%d个优选域名、%d个源IP公共generate_204 + %d次SNI TLS/trace，一轮探针%d次，扣额度0',
+  ze.stats.domains, ze.stats.sources, ze.stats.trace_probes, ze.stats.total_probes);
+ st.cursor = 0; st.running = false;
+ const now2 = time();
+ let ranking = [];
+ for (let name in keys(st.nodes)) {
+  const n = st.nodes[name];
+  if (main_members[name] && (n.last || 0) > now2 - 7200) push(ranking, { name: name, score: n.score, delay: n.delay || null, avail: n.avail, degrade: int((n.degrade || 0) * 100 + 0.5), cost: n.cost });
+ }
+ sort(ranking, function(a, b) { const d = (a.cost ?? 1) - (b.cost ?? 1); return d != 0 ? d : (a.name < b.name ? -1 : 1); });
+ st.ranking = slice(ranking, 0, 20);
+ st.ts = now2; st.probed = probed; st.total = length(names); st.url = url; st.batches = batches; st.skipped = skipped; st.probe_mode = 'zero-edge-public-generate204-trace'; st.quota_requests = 0;
+ const grp = proxies['hp-score-out'];
+ const main_grp = proxies['main-out'];
+ st.group_ready = !!grp;
+ /* 当前/最优兜底：评分组还没生成（没保存应用）时也不能全是 —，
+    当前先显示主组正在用的节点，最优先显示排行第一。 */
+ st.current = (grp && grp.now) ? grp.now : ((main_grp && main_grp.now) ? main_grp.now : null);
+ let best = null;
+ for (let r in ranking) if (index(score_members, r.name) >= 0 && r.score != null) { best = r; break; }
+ if (!best) for (let r in ranking) if (r.score != null) { best = r; break; }
+ st.best = best ? best.name : null;
+ const enabled = system('uci -q get homeproxy.config.hp_score_enabled 2>/dev/null | grep -qx 1') == 0;
+ const route_on = system('uci -q get homeproxy.config.hp_score_route 2>/dev/null | grep -qx 1') == 0;
+ st.enabled = enabled; st.route = route_on;
+ st.switched = null; st.switch_note = null;
+ if (!grp)
+  st.switch_note = '评分组还没生成：点一次「评分组接管」或保存并应用，核心重载后自动切换才生效。';
+ else if (!enabled)
+  st.switch_note = '自动切换关着：只出排行，不会自动换到最优节点。';
+ else if (!route_on)
+  st.switch_note = '评分组接管关着：自动切换只在后台换，主流量还走主节点自动测速。';
+ if (enabled && best && grp) {
+  if (best.name == grp.now) {
+   st.switch_note = '当前已经是最优节点，不用换。';
+  } else if (now2 - int(st.last_switch || 0) < 1800 && st.nodes[grp.now] && st.nodes[grp.now].delay) {
+   /* 冷却跟定时一轮对齐改30分钟防来回跳；当前节点已测不通时不冷却，立刻换 */
+   st.switch_note = '刚切换过不久，30 分钟冷却内先不换，防来回跳。';
+  } else {
+   const cur = st.nodes[grp.now];
+   if (!cur || !cur.delay || best.cost < cost_of(cur) * 0.9) {
+    curl_json(h, 'PUT', '/proxies/hp-score-out', sprintf('%J', { name: best.name }));
+    /* 回读确认真换过去了才算数，不再发完请求就当成功 */
+    const chk = curl_json(h, 'GET', '/proxies/hp-score-out', null);
+    if (chk && chk.now == best.name) {
+     st.last_switch = now2; st.current = best.name; st.switched = best.name;
+     st.switch_note = '已自动切换到最优节点。';
+     print('评分切换：' + grp.now + ' → ' + best.name + '（' + best.score + ' 分）\n');
+    } else {
+     st.switch_note = '自动切换没成功：核心没接受切换（当前仍是 ' + ((chk && chk.now) || grp.now || '未知') + '），保存并应用后再测一轮。';
+    }
+   } else {
+    st.switch_note = '最优只比当前好一点（不到 10%），先不换，防来回跳。';
+   }
+  }
+ }
+ /* 共用测速逐组选优：同一份并集结果，每组只在自己池里挑最优，
+    好 10% 以上或当前已测不通才切，防来回跳 */
+ st.shared = { groups: [], union: 0, switched: [] };
+ {
+  let seen_u = {};
+  for (let g in shared) {
+   for (let m in g.pool) if (members[m]) seen_u[m] = true;
+   let gbest = null;
+   for (let m in g.pool) {
+    const n = st.nodes[m];
+    if (n && n.delay && n.score != null && (!gbest || cost_of(n) < cost_of(st.nodes[gbest]))) gbest = m;
+   }
+   const gcur = proxies[g.tag] ? proxies[g.tag].now : null;
+   let gnote = null;
+   if (!gbest) gnote = '本轮池里没有测通的节点，保持当前';
+   else if (gbest == gcur) gnote = '当前已是本组最优';
+   else {
+    const cn = gcur ? st.nodes[gcur] : null;
+    if (!cn || !cn.delay || cost_of(st.nodes[gbest]) < cost_of(cn) * 0.9) {
+     curl_json(h, 'PUT', '/proxies/' + ue(g.tag), sprintf('%J', { name: gbest }));
+     const chk = curl_json(h, 'GET', '/proxies/' + ue(g.tag), null);
+     if (chk && chk.now == gbest) { gnote = '已切到本组最优 ' + gbest; push(st.shared.switched, g.tag); }
+     else gnote = '切换没成功，保持当前';
+    } else gnote = '最优只好一点（不到10%），先不换';
+   }
+   push(st.shared.groups, { tag: g.tag, n: g.n, new_unique: g.new_unique, current: gcur, best: gbest, note: gnote });
+  }
+  st.shared.union = length(keys(seen_u));
+ }
+ writefile(STATE + '.tmp', sprintf('%J', st));
+ system('mv ' + sq(STATE + '.tmp') + ' ' + sq(STATE));
+ print('评分完成：本轮测 ' + probed + '/' + length(names) + '（' + batches + ' 批），最优 ' + (st.best || '无') + '\n');
+ return 0;
+}
+function selftest() {
+ if (type(popen) != 'function' || type(readfile) != 'function' || type(writefile) != 'function' || type(unlink) != 'function') { print('selftest fail fs imports\\n'); return 1; }
+ let n = {}, now = 100000;
+ for (let i = 0; i < 5; i++) n = upd(n, 100, now + i * 1800);
+ if (!(n.score >= 80)) { print('selftest fail good score ' + n.score + '\n'); return 1; }
+ let bad = upd({}, 0, now); bad = upd(bad, 0, now + 1800); bad = upd(bad, 0, now + 3600);
+ if (!(bad.degrade > 0.5 && bad.score == null)) { print('selftest fail degrade\n'); return 1; }
+ if (!(lat_cost(150) < lat_cost(500) && lat_cost(500) < lat_cost(2000))) { print('selftest fail lat\n'); return 1; }
+ if (ze_median([300, 100, 200]) != 200 || ze_median([100, 300]) != 200) { print('selftest fail median\n'); return 1; }
+ if (!ze_parse_trace('fl=1\nh=example.com\nip=1.2.3.4\ncolo=SIN\ntls=TLSv1.3\n', 'example.com')) { print('selftest fail trace\n'); return 1; }
+ if (ze_parse_trace('fl=1\nh=other.example\nip=1.2.3.4\ncolo=SIN\ntls=TLSv1.3\n', 'example.com')) { print('selftest fail trace host\n'); return 1; }
+ if (!ze_valid_public_ip('104.16.1.1') || ze_valid_public_ip('198.18.0.1') || ze_valid_public_ip('192.168.1.1')) { print('selftest fail ip\n'); return 1; }
+ print('selftest ok score=' + n.score + ' zero-edge\n');
+ return 0;
+}
+const cmd = ARGV[0] || 'run';
+if (cmd == 'run') exit(run('run'));
+else if (cmd == 'shared') exit(run('shared'));
+else if (cmd == 'selftest') exit(selftest());
+else exit(2);
+__HP_SCORE_UC__
+  cat > "$WORK/hp-score.sh" <<'__HP_SCORE_SH__'
+#!/bin/sh
+# HP_SCORE_V1 入口：cron 每 30 分钟评分（一次连续分批测完全部主组，省请求额度）；手动立即评分不变；开关走 UCI（默认关）
+set -eu
+umask 077
+UC=/etc/homeproxy/scripts/hp-score.uc
+STATE=/tmp/hp-score.json
+case "${1:-status}" in
+  status)
+    en=$(uci -q get homeproxy.config.hp_score_enabled 2>/dev/null || echo 0)
+    rt=$(uci -q get homeproxy.config.hp_score_route 2>/dev/null || echo 0)
+    if [ -s "$STATE" ]; then
+      printf '{"enabled":%s,"route":%s,"state":' "$([ "$en" = 1 ] && echo true || echo false)" "$([ "$rt" = 1 ] && echo true || echo false)"
+      cat "$STATE"
+      printf '}\n'
+    else
+      printf '{"enabled":%s,"route":%s,"state":null}\n' "$([ "$en" = 1 ] && echo true || echo false)" "$([ "$rt" = 1 ] && echo true || echo false)"
+    fi
+    ;;
+  cron)
+    # 评分开、或有共用测速组时每30分钟跑一轮并集探测；都没有就跳过不耗额度
+    if [ "$(uci -q get homeproxy.config.hp_score_enabled 2>/dev/null || echo 0)" = 1 ] || grep -q 'hp-shared-probe-groups' /var/run/homeproxy/hiddify-core-c.json 2>/dev/null; then
+      exec "$0" shared
+    fi
+    exit 0 ;;
+  shared)
+    mkdir /tmp/hp-score.lock 2>/dev/null || { echo '评分正在运行，跳过'; exit 0; }
+    trap 'rmdir /tmp/hp-score.lock 2>/dev/null || :' EXIT
+    timeout 1200 ucode "$UC" shared
+    ;;
+  run)
+    mkdir /tmp/hp-score.lock 2>/dev/null || { echo '评分正在运行，跳过'; exit 0; }
+    trap 'rmdir /tmp/hp-score.lock 2>/dev/null || :' EXIT
+    timeout 1200 ucode "$UC" run
+    ;;
+  enable) uci set homeproxy.config.hp_score_enabled=1; uci commit homeproxy; timeout 60 /etc/init.d/homeproxy reload >/dev/null 2>&1 || true; echo '评分自动切换已开并已应用（核心已重载生成评分组）；两个开关都开才真正接管上网' ;;
+  disable) uci set homeproxy.config.hp_score_enabled=0; uci commit homeproxy; echo '评分自动切换已关' ;;
+  route-on) uci set homeproxy.config.hp_score_route=1; uci commit homeproxy; timeout 60 /etc/init.d/homeproxy reload >/dev/null 2>&1 || true; echo '评分组接管已开并已应用（核心已重载，主流量改走评分组）' ;;
+  route-off) uci set homeproxy.config.hp_score_route=0; uci commit homeproxy; timeout 60 /etc/init.d/homeproxy reload >/dev/null 2>&1 || true; echo '评分组接管已关并已应用（主流量回到主节点自动测速）' ;;
+  *) echo '用法：hp-score.sh [status|run|shared|enable|disable|route-on|route-off]' >&2; exit 2 ;;
+esac
+__HP_SCORE_SH__
+  cat > "$WORK/homeproxy-score.js" <<'__HP_SCORE_JS__'
+'use strict';
+'require baseclass';
+/* Kept as a compatibility module because existing client.js imports it. */
+return baseclass.extend({ attach: function() {} });
+__HP_SCORE_JS__
+  cat > "$WORK/hp-score-acl.json" <<'__HP_SCORE_ACL__'
+{
+  "luci-app-homeproxy": {
+    "description": "HomeProxy composite score ranking",
+    "read": { "file": { "/etc/homeproxy/scripts/hp-score.sh status": ["exec"] } },
+    "write": { "file": {
+      "/etc/homeproxy/scripts/hp-score.sh run": ["exec"],
+      "/etc/homeproxy/scripts/hp-score.sh enable": ["exec"],
+      "/etc/homeproxy/scripts/hp-score.sh disable": ["exec"],
+      "/etc/homeproxy/scripts/hp-score.sh route-on": ["exec"],
+      "/etc/homeproxy/scripts/hp-score.sh route-off": ["exec"]
+    } }
+  }
+}
+__HP_SCORE_ACL__
+}
+hp_score_stage() {
+  if ! grep -Fq "'require homeproxy-score as hpScore';" "$WORK/client.js"; then
+    replace_once "$WORK/client.js" "'require homeproxy as hp';" "'require homeproxy as hp';'require homeproxy-score as hpScore';" || fail '评分模块依赖插入失败'
+  fi
+  if ! grep -Fq 'hpScore.attach(node);' "$WORK/client.js"; then
+    insert_after_regex "$WORK/client.js" "return m\.render\(\)\.then\([^{}]*=>[[:space:]]*\{" ' hpScore.attach(node);' || fail '评分排行卡插入失败'
+  fi
+  if ! grep -Fq 'HP_SCORE_V1' "$WORK/generate_client.uc"; then
+    insert_before_file "$WORK/generate_client.uc" "system('mkdir -p ' + RUN_DIR);" "$WORK/hp-score-generator.txt" || fail '评分生成器锚点不匹配'
+  else
+    hp_sync_block "$WORK/generate_client.uc" 'HP_SCORE_V1' 'HP_SCORE_V1 end' "$WORK/hp-score-generator.txt" || fail '评分生成器旧块升级失败'
+  fi
+  [ "$(grep -cF 'HP_SCORE_V1 end' "$WORK/generate_client.uc")" = 1 ] || fail '评分生成器代码块重复/残缺'
+  if ! grep -Fq "'hp-score-out'" "$WORK/homeproxy.uc"; then
+    if grep -Fq "'hp-ovpn-auto-3']" "$WORK/homeproxy.uc"; then
+      replace_once "$WORK/homeproxy.uc" "'hp-ovpn-auto-3']" "'hp-ovpn-auto-3', 'hp-score-out']" || fail '评分组白名单注入失败'
+    else
+      say '警告：homeproxy.uc 分流白名单锚点未找到，评分组可能被节点清理改回主节点'
+    fi
+  fi
+  sh -n "$WORK/hp-score.sh" || fail '评分入口脚本预检失败'
+  if command -v ucode >/dev/null 2>&1; then
+    ucode -c -o "$WORK/hp-score.ucb" "$WORK/hp-score.uc" || fail '评分 ucode 预检失败'
+    rm -f "$WORK/hp-score.ucb"
+    ucode "$WORK/hp-score.uc" selftest || fail '评分逻辑自测失败'
+  fi
+}
+hp_score_install() {
+  cp "$WORK/hp-score.uc" "$HP_SCRIPT/hp-score.uc"
+  cp "$WORK/hp-score.sh" "$HP_SCRIPT/hp-score.sh"
+  chmod 0755 "$HP_SCRIPT/hp-score.uc" "$HP_SCRIPT/hp-score.sh"
+  cp "$WORK/homeproxy-score.js" "$CUSTOM/homeproxy-score.js"
+  ln -sf '../custom-layer/homeproxy-score.js' "$RESOURCE/homeproxy-score.js"
+  mkdir -p "${HPL_ROOT:-}/usr/share/rpcd/acl.d"
+  cp "$WORK/hp-score-acl.json" "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-score.json"
+  if [ -z "${HPL_ROOT:-}" ]; then
+    [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+    hp_session_regrant
+  fi
+  if [ -z "${HPL_ROOT:-}" ]; then
+    mkdir -p /etc/crontabs
+    touch "$HP_CRONTAB"
+    sed -i '/#hp-score/d' "$HP_CRONTAB"
+    echo '*/30 * * * * /etc/homeproxy/scripts/hp-score.sh cron #hp-score' >> "$HP_CRONTAB"
+    [ ! -x /etc/init.d/cron ] || /etc/init.d/cron restart >/dev/null 2>&1 || true
+  fi
+  say '综合评分已安装：每 30 分钟连续分批测完全部主组（手动立即评分不变），默认关自动切换/接管，客户端页排行卡开关。'
+}
+
+
+# HP_CARDS_V1：客户端页卡片自定义排版（lee 2026-12-14：像 Vantage 示例一样自己拖动排列）
+# 主要开关/网络质量测速/综合评分/表单分区等现有卡片收进一个网格板：
+# 「自定义排版」后拖动手柄排序（也可上下移）、调宽（1-4 格）、隐藏/显示，
+# 「完成并保存」把布局存路由器 /etc/homeproxy/cards-layout.txt（所有浏览器一致），
+# 路由器保存失败才退回浏览器 localStorage 并在工具栏标明。复位清掉布局回默认顺序。
+# 搬的是原卡片节点本身（表单行/控件/事件全保留），只改顺序和显隐，不碰保存逻辑；
+# 标签页内部的分区不搬，避免把标签内容拽出标签页。
+hp_cards_payloads() {
+  cat > "$WORK/hp-cards.sh" <<'__HP_CARDS_SH__'
+#!/bin/sh
+# HP_CARDS_V1 布局存取：o=id,id;h=id;w=id=2 这种安全字符格式，不存标题、不存任意文本
+set -eu
+F=/etc/homeproxy/cards-layout.txt
+case "${1:-get}" in
+  get) [ -s "$F" ] && cat "$F" || true ;;
+  set)
+    v="${2:-}"
+    [ "${#v}" -le 4096 ] || exit 2
+    case "$v" in *[!A-Za-z0-9_,\;=:-]*) exit 2 ;; esac
+    mkdir -p /etc/homeproxy
+    printf '%s' "$v" > "$F.tmp" && mv "$F.tmp" "$F"
+    chmod 0644 "$F" 2>/dev/null || true
+    echo '布局已保存到路由器'
+    ;;
+  reset) rm -f "$F"; echo '布局已复位' ;;
+  *) echo '用法：hp-cards.sh [get|set 布局|reset]' >&2; exit 2 ;;
+esac
+__HP_CARDS_SH__
+  cat > "$WORK/homeproxy-cards.js" <<'__HP_CARDS_JS__'
+'use strict';
+'require baseclass';
+'require fs';
+/* HP_CARDS_V1 客户端页卡片自定义排版：拖动排序/调宽/隐藏，布局存路由器 */
+const SCRIPT = '/etc/homeproxy/scripts/hp-cards.sh';
+const LSKEY = 'hp-cards-layout-v22'; /* HP_REBUILD_V22 OpenVPN/VPN own independent card, ignore v21 layout */
+const CSS = `
+#hp-cards-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px;padding:8px;border:1px solid var(--hp-line);border-radius:10px;background:var(--hp-card);color:var(--hp-ink)}
+#hp-cards-toolbar .hp-cards-title{font-weight:700}
+#hp-cards-toolbar .hp-cards-status{font-size:13px;color:var(--hp-muted)}
+#hp-cardboard{display:block;position:relative;width:100%;min-width:0;box-sizing:border-box;margin-bottom:12px}
+#hp-cardboard .hp-cardwrap{position:absolute;box-sizing:border-box;min-width:0;padding:12px;border:1px solid var(--hp-line);border-radius:12px;background:var(--hp-card);color:var(--hp-ink);overflow:visible}
+#hp-cardboard .hp-cardwrap>*:not(.hp-cardbar){max-width:100%;box-sizing:border-box}
+#hp-cardboard .hp-cardbar{display:none}
+#hp-cardboard.editing .hp-cardbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px;padding:6px;border-bottom:1px solid var(--hp-line)}
+#hp-cardboard.editing .hp-cardwrap{outline:2px dashed var(--hp-line);outline-offset:2px}
+#hp-cardboard .hp-cardbar .hp-cardname{font-weight:700}
+#hp-cardboard .hp-cardbar .hp-drag{cursor:grab;touch-action:none;user-select:none}
+#hp-cardboard .hp-cardwrap.hp-card-hidden{display:none}
+#hp-cardboard.editing .hp-cardwrap.hp-card-hidden{display:block;opacity:.8}
+#hp-cardboard.editing .hp-cardwrap.hp-card-hidden>*:not(.hp-cardbar){display:none}
+#hp-cardboard .hp-ghost,#hp-cardboard .hp-card-ph{position:absolute;pointer-events:none;border:2px dashed var(--hp-focus);border-radius:12px;box-sizing:border-box}
+#hp-cardboard .hp-cardwrap.hp-dragging{z-index:30;box-shadow:0 8px 24px #0005}
+#hp-cardboard :is(.hp-grp-card,.hp-ovpn-card){min-width:0;max-width:100%}
+#hp-cardboard :is(.hp-grp-card,.hp-ovpn-card)>h4{margin:0 0 8px}
+#hp-cardboard :is(.hp-grp-card,.hp-ovpn-card) .cbi-value{min-width:0}
+#view .cbi-value.hp-collapsed>.cbi-value-field,#view .cbi-value.hp-collapsed>.cbi-value-description{display:none}
+.hp-collapse-btn{margin-left:8px}
+.hp-score-rows{max-height:430px;overflow:auto}
+`;
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; if (tag === 'button') n.type = 'button'; return n; }
+function sid(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'card'; }
+function attach(root) {
+  if (!root || root.querySelector('#hp-cardboard')) return;
+  if (!document.getElementById('hp-cards-css')) {
+    const st = el('style'); st.id = 'hp-cards-css'; st.textContent = CSS;
+    (document.head || document.documentElement).appendChild(st);
+  }
+  const toolbar = el('div'); toolbar.id = 'hp-cards-toolbar';
+  const title = el('span', 'hp-cards-title', '卡片排版');
+  const btnEdit = el('button', null, '自定义排版');
+  const btnDone = el('button', 'hp-cards-done', '完成并保存');
+  const btnCancel = el('button', null, '取消');
+  const btnReset = el('button', null, '复位');
+  const status = el('span', 'hp-cards-status', '点「自定义排版」每个功能组独立卡片全可拖可缩放自动接合，说明跟随对应组');
+  btnDone.style.display = 'none'; btnCancel.style.display = 'none'; btnReset.style.display = 'none';
+  toolbar.append(title, btnEdit, btnDone, btnCancel, btnReset, status);
+  const board = el('div'); board.id = 'hp-cardboard';
+  /* 片头只出现一次且在最前：把 map 的 h2+说明搬到 view 顶部一行，重复的藏掉 */
+  (function headline() {
+    const heads = Array.prototype.slice.call(root.querySelectorAll('.cbi-map > h2, .cbi-map > .cbi-map-descr, #view > h2'));
+    if (!heads.length) return;
+    let bar = root.querySelector('#hp-headline');
+    if (!bar) { bar = el('div'); bar.id = 'hp-headline'; }
+    const seen = {};
+    heads.forEach(h => {
+      const key = h.tagName + ':' + (h.textContent || '').trim();
+      if (seen[key]) { h.classList.add('hp-dup-head'); return; }
+      seen[key] = 1; bar.appendChild(h);
+    });
+    if (root.firstElementChild !== bar) root.insertBefore(bar, root.firstChild);
+  })();
+  const map = root.querySelector('.cbi-map');
+  if (map) {
+    /* 标题片头（h2+说明）永远在最前：工具栏/卡片板插到片头之后、第一个分区之前 */
+    const anchor = map.querySelector(':scope > .cbi-section, :scope > .cbi-page-actions');
+    if (anchor) { map.insertBefore(toolbar, anchor); map.insertBefore(board, anchor); }
+    else { map.appendChild(toolbar); map.appendChild(board); }
+    const hl = root.querySelector('#hp-headline');
+    if (hl && hl.nextSibling !== toolbar && toolbar.parentElement === map) { /* board stays in map, headline already first */ }
+  } else { root.insertBefore(board, root.firstChild); root.insertBefore(toolbar, board); }
+
+  let state = { order: [], hidden: {}, span: {}, col: {}, pos: {} }; /* HP_REBUILD_V9 free pos */
+  let defaults = [];
+  let editing = false, snapshot = null, subSnapshot = null, applying = false, saveWhere = '路由器';
+  let layoutTimer = null;
+  const sizeObserver = window.ResizeObserver ? new ResizeObserver(() => { if (!dragId && !layoutTimer) layoutTimer = setTimeout(() => { layoutTimer = null; applyLayout(); }, 80); }) : null;
+  let tabSel = root.__hpActiveTab || null, tabMenuEl = null; /* keep selection across redraw */
+  const TABKEY = 'hp-client-tab:' + location.pathname;
+  try { if(!tabSel)tabSel=sessionStorage.getItem(TABKEY)||null; } catch(e) {}
+  const wraps = () => Array.prototype.slice.call(board.querySelectorAll(':scope > .hp-cardwrap'));
+  const clone = (s) => JSON.parse(JSON.stringify(s));
+  function serialize() {
+    const o = wraps().map(w => w.dataset.cardId);
+    const h = o.filter(id => state.hidden[id]);
+    const w = o.filter(id => state.span[id]).map(id => id + '=' + state.span[id]);
+    const c = o.filter(id => state.col[id]).map(id => id + '=' + state.col[id]);
+    const pp = o.filter(id => state.pos && state.pos[id]).map(id => id + '=' + Math.round(state.pos[id].x*1000) + '_' + Math.round(state.pos[id].y));
+    return 'v22;o:' + o.join(',') + ';h:' + h.join(',') + ';w:' + w.join(',') + ';c:' + c.join(',') + ';p:' + pp.join(',');
+  }
+  function parse(s) {
+    const out = { order: [], hidden: {}, span: {}, col: {}, pos: {} };
+    if (!/^v22;/.test(String(s || ''))) return out; /* V22 ignore old layout where VPN rows were split */
+    String(s || '').slice(4).split(';').forEach(part => {
+      const i = part.indexOf(':'); if (i < 0) return;
+      const k = part.slice(0, i), v = part.slice(i + 1);
+      if (!v) return;
+      if (k === 'o') out.order = v.split(',').filter(Boolean);
+      if (k === 'h') v.split(',').filter(Boolean).forEach(id => { out.hidden[id] = 1; });
+      if (k === 'w') v.split(',').forEach(p => { const a = p.split('='); const n = parseInt(a[1], 10); if (a[0] && n >= 1 && n <= 4) out.span[a[0]] = n; });
+      if (k === 'p') v.split(',').forEach(p2 => { const a = p2.split('='); const b = (a[1]||'').split('_'); if (a[0] && b.length===2) out.pos[a[0]] = { x: parseInt(b[0],10)/1000, y: parseInt(b[1],10) }; });
+      if (k === 'c') v.split(',').forEach(p => { const a = p.split('='); const n = parseInt(a[1], 10); if (a[0] && n >= 0 && n <= 3) out.col[a[0]] = n; });
+    });
+    return out;
+  }
+  function refreshBars() {
+    wraps().forEach((w, i) => {
+      w.dataset.locked = '';
+      w.dataset.span = String(state.span[w.dataset.cardId] || 4);
+      w.classList.toggle('hp-card-hidden', !!state.hidden[w.dataset.cardId]);
+      const hb = w.querySelector('.hp-hidebtn');
+      if (hb) hb.textContent = state.hidden[w.dataset.cardId] ? '显示' : '隐藏';
+      const wb = w.querySelector('.hp-widthval');
+      if (wb) wb.textContent = '宽 ' + (state.span[w.dataset.cardId] || 4) + '/4 · 列 ' + (((lastRects[w.dataset.cardId]||{}).c!=null?lastRects[w.dataset.cardId].c:(state.col[w.dataset.cardId]||0))+1);
+    });
+  }
+  function colsNow(){ const bw=board.clientWidth||root.clientWidth||1200; return bw>1100?4:bw>700?2:1; }
+  function pack(items,cols,gap){ /* Vantage layout.pack: column bottoms, stretch short column */
+    const bottoms=Array(cols).fill(0),rects={};
+    items.forEach(it=>{ const w=Math.max(1,Math.min(cols,it.w|0));
+      /* HP_REBUILD_V31: no explicit column -> best-fit column (shortest bottom),
+         half cards pair up two-column instead of all stacking left, right blank */
+      let at=it.c;
+      if(at==null||at<0){ at=0; let best=Infinity;
+        for(let c0=0;c0<=cols-w;c0++){ let t=0; for(let i=c0;i<c0+w;i++)t=Math.max(t,bottoms[i]);
+          if(t<best){best=t;at=c0;} } }
+      else at=Math.max(0,Math.min(cols-w,at|0));
+      let top=0;
+      for(let i=at;i<at+w;i++) top=Math.max(top,bottoms[i]);
+      rects[it.id]={c:at,w:w,top:top,h:Math.max(0,it.h||0),oh:Math.max(0,it.h||0)};
+      for(let i=at;i<at+w;i++){bottoms[i]=top+rects[it.id].h+gap;} });
+    return {rects:rects,height:Math.max(0,Math.max.apply(null,bottoms.concat([0]))-gap)};
+  }
+  let lastRects={}, dragId=null;
+  const observedPools = new WeakSet();
+  function applyLayout(){
+    const list=wraps(), rank=w=>{const oi=state.order.indexOf(w.dataset.cardId); if(oi>=0)return oi;
+      if(w.dataset.cardId==='headline')return -1; const di=defaults.indexOf(w.dataset.cardId); return 1000+(di>=0?di:999);};
+    const sorted=list.slice().sort((a,b)=>rank(a)-rank(b));
+    if(sorted.some((w,i)=>w!==list[i])){applying=true;sorted.forEach(w=>board.appendChild(w));applying=false;}
+    const cols=colsNow(),gap=12,bw=board.clientWidth||root.clientWidth||1200,step=(bw+gap)/cols;
+    /* HP_REBUILD_V31: tab click filters cards to that tab (rows were extracted
+       from tab panels into the board, so native panel toggling looked dead).
+       Untagged cards (headline/mainfront/netq/score) always show; if no tagged
+       card matches the selected key (attribute mismatch) fail open, show all. */
+    const tabOk=w=>{ if(!tabSel)return true;
+      if(w.dataset.hpTab==='__form__'){ const c=tabMenuEl&&tabMenuEl._hpContainer;
+        const pn=c?Array.prototype.slice.call(c.querySelectorAll('[data-tab]')).find(x=>x.dataset.tab===tabSel||x.dataset.tabTitle===tabSel):null;
+        return !!(pn&&pn.querySelector('table,.cbi-section-table,button,input,select,textarea')); }
+      if(!w.dataset.hpTab&&!w.dataset.hpTabTitle)return true;
+      return w.dataset.hpTab===tabSel||w.dataset.hpTabTitle===tabSel; };
+    const anyTabMatch=!!(tabSel && tabMenuEl && tabMenuEl._hpContainer && Array.from(tabMenuEl._hpContainer.querySelectorAll('[data-tab]')).some(p=>!(p.parentElement && p.parentElement.closest('[data-tab]')) && (p.dataset.tab===tabSel||p.dataset.tabTitle===tabSel))) || sorted.some(w=>w.dataset.hpTab&&w.dataset.hpTab!=='__form__'&&tabOk(w));
+    const inactive = w => {
+      /* The URLTest picker intentionally hides its original LuCI row and
+         inserts the usable selector beside it. Do not hide the whole card. */
+      const pool = w.querySelector(':scope > .hp-urltest-selector');
+      if (pool) {
+        if (sizeObserver && !observedPools.has(pool)) { sizeObserver.observe(pool); observedPools.add(pool); }
+        return pool.style.display === 'none';
+      }
+      const row = w.querySelector(':scope > .cbi-value');
+      if (row && (row.classList.contains('hidden') || row.style.display === 'none')) return true;
+      const group = w.querySelector(':scope > .hp-grp-card');
+      if (group) {
+        const rows = Array.from(group.querySelectorAll('.cbi-value'));
+        if (rows.length && rows.every(r => r.classList.contains('hidden') || r.style.display === 'none')) return true;
+      }
+      const section = w.querySelector(':scope > .cbi-section');
+      return !!(section && !section.querySelector('input:not([type=hidden]),select,textarea,button,table,.cbi-section-table,.cbi-section-create'));
+    };
+    const shown=sorted.filter(w=>!inactive(w)&&(editing||!state.hidden[w.dataset.cardId])&&(!tabSel||!anyTabMatch||tabOk(w)));
+    shown.forEach(w=>{const id=w.dataset.cardId,span=Math.min(cols,state.span[id]||4);
+      w.style.width=(span*step-gap)+'px'; w.style.height='auto'; w.style.display='';});
+    sorted.filter(w=>!shown.includes(w)).forEach(w=>{w.style.display='none';});
+    const items=shown.map(w=>({id:w.dataset.cardId,c:state.col[w.dataset.cardId]==null?-1:Math.min(cols-Math.min(cols,state.span[w.dataset.cardId]||4),Math.round(state.col[w.dataset.cardId]*cols/4)),w:Math.min(cols,state.span[w.dataset.cardId]||4),h:w.offsetHeight})); /* V31 auto column unless dragged */
+    const p=pack(items,cols,gap); lastRects=p.rects; board.style.height=p.height+'px';
+    /* HP_REBUILD_V11 pack auto-join no holes; drag target sets order/col */
+    shown.forEach(w=>{const r=p.rects[w.dataset.cardId]; if(!r||w.dataset.cardId===dragId)return;
+      w.style.left=(r.c*step)+'px'; w.style.top=r.top+'px'; w.style.height=r.h+'px'; w.style.width=(r.w*step-gap)+'px'; /* V13/V31 stretch fill width+height, no hole/right blank */});
+    refreshBars();
+  }
+  function syncOrder() { state.order = wraps().map(w => w.dataset.cardId); }
+  function move(w, dir) {
+    const list = wraps(), i = list.indexOf(w), j = i + dir;
+    if (j < 0 || j >= list.length) return;
+    if (dir < 0) board.insertBefore(w, list[j]); else board.insertBefore(list[j], w);
+    syncOrder(); applyLayout();
+  }
+  function startDrag(ev,w){ /* Vantage dragMove: pointer -> column + target, live repack, ghost */
+    if(!editing||(ev.button!=null&&ev.button!==0))return; ev.preventDefault();
+    const id=w.dataset.cardId,rect=w.getBoundingClientRect(),br0=board.getBoundingClientRect();
+    const gx=ev.clientX-rect.left,gy=ev.clientY-rect.top; dragId=id;
+    const ghost=el('div','hp-ghost'); board.appendChild(ghost);
+    w.classList.add('hp-dragging'); w.style.width=rect.width+'px'; w.style.left=(rect.left-board.getBoundingClientRect().left)+'px'; w.style.top=(rect.top-board.getBoundingClientRect().top)+'px';
+    const onMove=e=>{ const br=board.getBoundingClientRect(),cols=colsNow(),gap=12,step=(br.width+gap)/cols;
+      const span=Math.min(cols,state.span[id]||4);
+      const maxX=Math.max(0,br.width-(span*step-gap));
+      const x=Math.max(0,Math.min(maxX,e.clientX-br.left-gx)),y=Math.max(0,e.clientY-br.top-gy);
+      w.style.left=x+'px'; w.style.top=y+'px';
+      if (cols > 1) state.col[id]=Math.max(0,Math.min(4-(state.span[id]||4),Math.round(x/step)*(4/cols))); /* V16 right drop column saved, no snap left */
+      state.pos=state.pos||{}; state.pos[id]={x:Math.max(0,Math.min(1,x/br.width)),y:Math.max(0,y)}; /* V9 no track snap */
+      const px=e.clientX-br.left,py=e.clientY-br.top; let target=null,after=false;
+      wraps().forEach(c=>{ if(c===w||state.hidden[c.dataset.cardId])return; const r=lastRects[c.dataset.cardId]; if(!r)return;
+        const rx=r.c*step,rw=r.w*step-gap;
+        if(px>=rx&&px<=rx+rw&&py>=r.top&&py<=r.top+r.h){target=c;after=py>r.top+r.h/2;} });
+      if(target){ const list=wraps(),from=list.indexOf(w); board.removeChild(w);
+        const ref=after?target.nextSibling:target; board.insertBefore(w,ref); syncOrder(); }
+      applyLayout(); const r=lastRects[id];
+      if(r){ghost.style.left=(r.c*step)+'px';ghost.style.top=r.top+'px';ghost.style.width=(r.w*step-gap)+'px';ghost.style.height=r.h+'px';}
+      if(e.clientY<64)window.scrollBy(0,-8); else if(e.clientY>window.innerHeight-64)window.scrollBy(0,8);
+    };
+    const onUp=()=>{ document.removeEventListener('pointermove',onMove);document.removeEventListener('pointerup',onUp);document.removeEventListener('pointercancel',onUp);
+      ghost.remove(); dragId=null; w.classList.remove('hp-dragging'); syncOrder(); applyLayout(); };
+    document.addEventListener('pointermove',onMove);document.addEventListener('pointerup',onUp);document.addEventListener('pointercancel',onUp);
+  }
+
+  function subId(n){ if(n.dataset.hpSubId)return n.dataset.hpSubId;
+    const base=n.dataset.name||n.id||((n.querySelector('.cbi-value-title')||n).textContent||'').trim().slice(0,40);
+    let h=0; for(let i=0;i<base.length;i++)h=(h*31+base.charCodeAt(i))>>>0;
+    n.dataset.hpSubId='s'+h.toString(36); return n.dataset.hpSubId; }
+  function subParentKey(n, legacy){
+    const w=n.closest('.hp-cardwrap'), parent=n.parentElement, base=(w?w.dataset.cardId:'root')+'/'+(parent?parent.className:'');
+    if(legacy || !parent)return base;
+    const parts=[];let p=parent;
+    while(p && p!==w && p!==root){
+      const siblings=p.parentElement?Array.from(p.parentElement.children).filter(x=>x.tagName===p.tagName):[];
+      parts.push(p.tagName.toLowerCase()+':'+(p.id||p.dataset.tab||p.dataset.sectionId||siblings.indexOf(p)));
+      p=p.parentElement;
+    }
+    return base+'/'+parts.reverse().join('/');
+  }
+  function subGroups(){
+    const groups=new Map();root.querySelectorAll('.hp-subdrag').forEach(n=>{if(!groups.has(n.parentElement))groups.set(n.parentElement,[]);groups.get(n.parentElement).push(n);});return groups;
+  }
+  function saveSub(){try{
+    const map={};subGroups().forEach(nodes=>{if(nodes.length)map[subParentKey(nodes[0])]=nodes.map(subId);});
+    localStorage.setItem('hp-sub-order-v5',JSON.stringify(map));
+  }catch(e){}}
+  function restoreSub(){try{
+    const map=JSON.parse(localStorage.getItem('hp-sub-order-v5')||'{}'), groups=subGroups(), counts={};
+    groups.forEach(nodes=>{if(nodes.length){const k=subParentKey(nodes[0],true);counts[k]=(counts[k]||0)+1;}});
+    groups.forEach((nodes,parent)=>{if(nodes.length<2)return;
+      const key=subParentKey(nodes[0]),old=subParentKey(nodes[0],true),order=map[key] || (counts[old]===1?map[old]:null);
+      if(!Array.isArray(order))return;
+      const arranged=[];order.forEach(id=>{const n=nodes.find(x=>subId(x)===id && !arranged.includes(x));if(n)arranged.push(n);});
+      nodes.forEach(n=>{if(!arranged.includes(n))arranged.push(n);});
+      if(arranged.every((n,i)=>n===nodes[i]))return;
+      const markers=nodes.map(()=>document.createComment('hp-order'));
+      nodes.forEach((n,i)=>parent.replaceChild(markers[i],n));
+      markers.forEach((m,i)=>parent.replaceChild(arranged[i],m));
+    });
+  }catch(e){}}
+  function subDrag(node){ /* small cards/capsules: drag within flex group, placeholder auto-splices */
+    if(node.dataset.hpSub)return; node.dataset.hpSub='1'; node.classList.add('hp-subdrag');
+    node.addEventListener('pointerdown',ev=>{ if(!editing||(ev.button!=null&&ev.button!==0))return;
+      const control=ev.target.closest('input,select,textarea,a,button,.cbi-dropdown,[role=button],[role=combobox]');
+      if(control && control!==node)return;
+      ev.preventDefault(); ev.stopPropagation(); const originalParent=node.parentElement, originalNext=node.nextSibling;
+      const originalNodes=Array.from(originalParent.children).filter(n=>n.classList.contains('hp-subdrag'));
+      const markers=originalNodes.map(n=>{const m=document.createComment('hp-order-slot'); originalParent.insertBefore(m,n); return m;});
+      const r=node.getBoundingClientRect(),ph=el('div','hp-sub-ph');
+      ph.style.width=r.width+'px';ph.style.height=r.height+'px'; node.parentElement.insertBefore(ph,node);
+      const dx=ev.clientX-r.left,dy=ev.clientY-r.top;
+      Object.assign(node.style,{position:'fixed',left:r.left+'px',top:r.top+'px',width:r.width+'px',zIndex:10001,pointerEvents:'none'});
+      const mv=e=>{node.style.left=(e.clientX-dx)+'px';node.style.top=(e.clientY-dy)+'px';
+        const under=document.elementFromPoint(e.clientX,e.clientY);
+        const t=under&&under.closest?under.closest('.hp-subdrag'):null;
+        if(t&&t!==node&&t.parentElement===ph.parentElement){const tr=t.getBoundingClientRect();
+          const after=e.clientX>tr.left+tr.width/2||e.clientY>tr.top+tr.height/2;
+          t.parentElement.insertBefore(ph,after?t.nextSibling:t);} };
+      const up=(e)=>{document.removeEventListener('pointermove',mv);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);
+        if(e.type==='pointercancel' && originalParent.isConnected) originalParent.insertBefore(node,originalNext && originalNext.parentNode===originalParent?originalNext:null); else ph.parentElement.insertBefore(node,ph);ph.remove();
+        const ordered=e.type==='pointercancel' ? originalNodes : Array.from(originalParent.children).filter(n=>originalNodes.includes(n));
+        ordered.forEach(n=>n.remove()); markers.forEach((m,i)=>{if(ordered[i])m.replaceWith(ordered[i]);else m.remove();});
+        ['position','left','top','width','zIndex','pointerEvents'].forEach(k=>node.style[k]=''); applyLayout();};
+      document.addEventListener('pointermove',mv);document.addEventListener('pointerup',up);document.addEventListener('pointercancel',up); });
+  }
+  function tabKeysOf(node){ /* outermost [data-tab] panel = the main tab this row came from */
+    let pn=node&&node.closest?node.closest('[data-tab]'):null,last=null;
+    while(pn){ last=pn; pn=pn.parentElement?pn.parentElement.closest('[data-tab]'):null; }
+    return last?[last.dataset.tab||'',last.dataset.tabTitle||'']:['','']; }
+  function tabLiKey(li,menu){ const a=li.querySelector(':scope > a');
+    const k=(a&&a.dataset&&(a.dataset.tab||a.dataset.tabTitle))||li.dataset.tab||li.dataset.tabTitle||'';
+    if(k)return k;
+    const c=menu._hpContainer; if(!c)return '';
+    const panels=Array.prototype.slice.call(c.querySelectorAll('[data-tab]')).filter(x=>!(x.parentElement&&x.parentElement.closest('[data-tab]')));
+    const lis=Array.prototype.slice.call(menu.querySelectorAll(':scope > li'));
+    const pn=panels[lis.indexOf(li)]; return pn?(pn.dataset.tab||pn.dataset.tabTitle||''):''; }
+  function selectTab(menu,key,apply){ tabSel=key; root.__hpActiveTab=key; try { sessionStorage.setItem(TABKEY,key); } catch(e) {}
+    Array.prototype.slice.call(menu.querySelectorAll(':scope > li')).forEach(li=>{
+      const on=tabLiKey(li,menu)===key;
+      li.classList.toggle('cbi-tab',on); li.classList.toggle('active',on); li.classList.toggle('cbi-tab-disabled',!on); });
+    const c=menu._hpContainer;
+    if(c)Array.prototype.slice.call(c.querySelectorAll('[data-tab]')).forEach(pn=>{
+      if(pn.parentElement&&pn.parentElement.closest('[data-tab]'))return;
+      const on=pn.dataset.tab===key||pn.dataset.tabTitle===key;
+      const was=pn.getAttribute('data-tab-active')==='true';
+      pn.setAttribute('data-tab-active',on?'true':'false'); pn.style.display=on?'':'none';
+      if(on&&!was)pn.dispatchEvent(new CustomEvent('cbi-tab-active',{detail:{tab:pn.dataset.tab}})); });
+    if(apply!==false)applyLayout(); }
+  function bindTabMenu(){ /* V31: tab bar lives outside the board, board never covers/intercepts it */
+    const menu=root.querySelector('.cbi-section-node-tabbed ul.cbi-tabmenu, .cbi-section ul.cbi-tabmenu, ul.cbi-tabmenu');
+    if(!menu)return; tabMenuEl=menu;
+    if(!menu._hpContainer)menu._hpContainer=menu.closest('.cbi-section-node-tabbed,.cbi-section')||menu.parentElement;
+    if(board.parentElement&&menu.nextSibling!==board)board.parentElement.insertBefore(menu,board);
+    menu.classList.add('hp-tabbar');
+    if(!menu.dataset.hpTabBound){ menu.dataset.hpTabBound='1';
+      menu.addEventListener('click',ev=>{ const li=ev.target.closest?ev.target.closest('li'):null;
+        if(!li||!menu.contains(li))return; const key=tabLiKey(li,menu); if(!key)return;
+        ev.preventDefault(); selectTab(menu,key); }); }
+    const lis=Array.prototype.slice.call(menu.querySelectorAll(':scope > li'));
+    const wanted=tabSel&&lis.find(li=>tabLiKey(li,menu)===tabSel);
+    const cur=wanted||lis.find(li=>li.classList.contains('cbi-tab')||li.classList.contains('active'))||lis[0];
+    if(cur)selectTab(menu,tabLiKey(cur,menu),false); }
+  function nestedKey(menu){
+    const group=menu.nextElementSibling;
+    if(!group||!group.querySelector('[data-tab]'))return '';
+    const sec=group.getAttribute('data-section-id')||group.id||'';
+    return sec+'|'+Array.from(menu.querySelectorAll(':scope > li[data-tab]')).map(li=>li.dataset.tab).join(',');
+  }
+  const NESTKEY='hp-client-subtabs:'+location.pathname;
+  if(!root.__hpNestedTabs){try{root.__hpNestedTabs=JSON.parse(sessionStorage.getItem(NESTKEY)||'{}')}catch(e){root.__hpNestedTabs={}}}
+  if(!root.__hpNestedTabCapture){root.__hpNestedTabCapture=true;root.addEventListener('click',ev=>{
+    const li=ev.target.closest&&ev.target.closest('.cbi-tabmenu:not(.hp-tabbar)>li[data-tab]');
+    if(!li||!root.contains(li))return;
+    const k=nestedKey(li.parentElement);if(!k)return;root.__hpNestedTabs[k]=li.dataset.tab;
+    try{sessionStorage.setItem(NESTKEY,JSON.stringify(root.__hpNestedTabs))}catch(e){}
+  },true)}
+  function restoreNested(){root.querySelectorAll('.cbi-tabmenu:not(.hp-tabbar)').forEach(menu=>{
+    const k=nestedKey(menu),want=k&&root.__hpNestedTabs[k];if(!want)return;
+    const li=Array.from(menu.querySelectorAll(':scope > li[data-tab]')).find(n=>n.dataset.tab===want);
+    if(li&&!li.classList.contains('cbi-tab')){const link=li.querySelector(':scope > a');if(link)link.click()}
+  })}
+  function wrapCard(node, id, name, tab, tabTitle) {
+    const w = el('div', 'hp-cardwrap'); w.dataset.cardId = id; w.dataset.hpTab = tab || ''; w.dataset.hpTabTitle = tabTitle || ''; /* V31 */
+    const section = node.closest('[data-section-id]'); if (section) w.dataset.sectionId = section.dataset.sectionId;
+    const bar = el('div', 'hp-cardbar');
+    const handle = el('button', 'hp-drag', '⠿ 拖动');
+    handle.title = '按住拖动排序';
+    handle.addEventListener('pointerdown', ev => startDrag(ev, w));
+    const up = el('button', null, '↑'); up.title = '上移';
+    const down = el('button', null, '↓'); down.title = '下移';
+    const narrower = el('button', null, '宽−');
+    const wider = el('button', null, '宽＋');
+    const widthVal = el('span', 'hp-widthval', '宽 4/4');
+    const hide = el('button', 'hp-hidebtn', '隐藏');
+    up.addEventListener('click', ev => { ev.preventDefault(); move(w, -1); });
+    down.addEventListener('click', ev => { ev.preventDefault(); move(w, 1); });
+    narrower.addEventListener('click', ev => { ev.preventDefault(); state.span[id] = Math.max(1, (state.span[id] || 4) - 1); applyLayout(); });
+    wider.addEventListener('click', ev => { ev.preventDefault(); state.span[id] = Math.min(4, (state.span[id] || 4) + 1); applyLayout(); });
+    hide.addEventListener('click', ev => { ev.preventDefault(); if (state.hidden[id]) delete state.hidden[id]; else state.hidden[id] = 1; applyLayout(); });
+    bar.append(handle, el('span', 'hp-cardname', name), up, down, narrower, widthVal, wider, hide);
+    w.appendChild(bar);
+    board.appendChild(w);
+    w.appendChild(node);
+    if (sizeObserver) sizeObserver.observe(node);
+    return w;
+  }
+  function pageFixes() {
+    /* DNS 行左对齐 + 海外 DNS 为空提示 */
+    root.querySelectorAll('.cbi-value[data-name]').forEach(row => {
+      const name = row.dataset.name || '';
+      if (name !== 'dns_server' && name !== 'china_dns_server') return;
+      row.classList.add('hp-dns-row');
+      const field = row.querySelector('.cbi-value-field');
+      if (!field || field.querySelector('.hp-dns-warn')) return;
+      const items = field.querySelectorAll('.cbi-dynlist > .item, input[type="hidden"][value]');
+      const has = Array.prototype.some.call(items, n => (n.value || n.textContent || '').trim());
+      if (!has) field.appendChild(el('span', 'hp-dns-warn', (name === 'dns_server' ? '海外 DNS 为空' : '国内 DNS 为空') + '：保存前请选一个，或重装层脚本自动补默认'));
+    });
+
+  }
+  function collapseDefaultOff() {
+    pageFixes();
+    /* OpenVPN 测速组 1/2/3 关着时，整组行收起只留开关行+展开箭头 */
+    [1, 2, 3].forEach(i => {
+      const onRow = root.querySelector('.cbi-value[data-name="hp_ovpn_g' + i + '_on"]');
+      if (!onRow) return;
+      const cb = onRow.querySelector('input[type="checkbox"]');
+      const rows = Array.prototype.slice.call(root.querySelectorAll('.cbi-value[data-name^="hp_ovpn_g' + i + '_"]')).filter(r => r !== onRow);
+      const apply = () => { const off = cb && !cb.checked; rows.forEach(r => { r.style.display = off && !onRow.dataset.hpExpanded ? 'none' : ''; }); };
+      if (!onRow.dataset.hpCollapse) {
+        onRow.dataset.hpCollapse = '1';
+        const titleEl = onRow.querySelector('.cbi-value-field') || onRow.querySelector('.cbi-value-title') || onRow;
+        const btn = el('button', 'hp-collapse-btn', '▸ 展开');
+        btn.addEventListener('click', ev => { ev.preventDefault(); onRow.dataset.hpExpanded = onRow.dataset.hpExpanded ? '' : '1'; btn.textContent = onRow.dataset.hpExpanded ? '▾ 收起' : '▸ 展开'; apply(); });
+        titleEl.appendChild(btn);
+        if (cb) cb.addEventListener('change', apply);
+      }
+      apply();
+    });
+    root.querySelectorAll('.cbi-value[data-name]').forEach(row => {
+      if (row.dataset.hpCollapse) return;
+      const name = row.dataset.name || '';
+      const cb = row.querySelector('input[type="checkbox"]');
+      if (!cb || cb.checked) return;
+      const text = row.textContent || '';
+      if (name !== 'hp_ovpn_refill' && name !== 'hp_ovpn_groups' && text.indexOf('默认关') < 0) return;
+      row.dataset.hpCollapse = '1';
+      row.classList.add('hp-collapsed');
+      const titleEl = row.querySelector('.cbi-value-field') || row.querySelector('.cbi-value-title') || row;
+      const btn = el('button', 'hp-collapse-btn', '▸ 展开');
+      btn.addEventListener('click', ev => {
+        ev.preventDefault();
+        const on = row.classList.toggle('hp-collapsed');
+        btn.textContent = on ? '▸ 展开' : '▾ 收起';
+      });
+      titleEl.appendChild(btn);
+      cb.addEventListener('change', () => {
+        if (cb.checked) { row.classList.remove('hp-collapsed'); btn.textContent = '▾ 收起'; }
+      });
+    });
+  }
+  function collect() {
+    if (!root.contains(board)) return;
+    root.querySelectorAll('*').forEach(e=>{if(e.children.length===0&&/vundefined/.test(e.textContent||''))e.textContent=e.textContent.replace(/vundefined/g,'未安装/未检测');});
+    /* HP_REBUILD_V13 collect mainfront/headline even in editing */
+    collapseDefaultOff();
+    /* HP_REBUILD_V2: status + theme toggle move into headline card (movable, first) */
+    const hl0 = root.querySelector('#hp-headline');
+    if (hl0) ['#status_bar', '#hp-mode-toggle'].forEach(sel => {
+      const n = root.querySelector(sel);
+      if (n && !hl0.contains(n)) hl0.appendChild(n);
+    });
+    /* HP_REBUILD_V2: OpenVPN four rows = independent sub-card inside its tab */
+    if (!root.querySelector('.hp-ovpn-card')) {
+      const names = ['hp_ovpn_auto_interval', 'hp_ovpn_auto_tolerance', 'hp_ovpn_relay', 'hp_ovpn_front_exclude'];
+      const rows = names.map(n => root.querySelector('.cbi-value[data-name="' + n + '"]')).filter(Boolean);
+      if (rows.length && rows[0].parentElement) {
+        const card = el('div', 'hp-ovpn-card');
+        card.appendChild(el('h4', null, 'OpenVPN · VPN 独立组'));
+        rows[0].parentElement.insertBefore(card, rows[0]);
+        const section = rows[0].closest('[data-section-id]'); const tab = tabKeysOf(rows[0])[0];
+        rows.forEach(r => { const rs = r.closest('[data-section-id]');
+          if ((rs ? rs.dataset.sectionId : '') === (section ? section.dataset.sectionId : '') && tabKeysOf(r)[0] === tab) card.appendChild(r); });
+      }
+    }
+    /* HP_REBUILD_V22: OpenVPN/VPN = ONE independent group card, fully separate from
+       main node and routing groups. Sweep EVERY VPN row: hp_ovpn_* (auto/refill/groups
+       1-3 on/name/sub/kw/bak), tunnel rows hp_front_ and hp_tunnel_ (front interval,
+       tunnel fail count, cap) and any row titled OpenVPN/隧道/测速组 N. Runs even after
+       the card entered the board so late-rendered rows still join the same card. */
+    (function ovpnGroup() {
+      const card = root.querySelector('.hp-ovpn-card');
+      if (!card) return;
+      const cardSection = card.closest('[data-section-id]') || card.closest('.hp-cardwrap[data-section-id]');
+      const cardSectionId = cardSection && cardSection.dataset.sectionId;
+      const cardTab = card.closest('.hp-cardwrap') ? card.closest('.hp-cardwrap').dataset.hpTab : tabKeysOf(card)[0];
+      const h = card.querySelector(':scope > h4');
+      if (h) h.textContent = 'OpenVPN · VPN 独立组';
+      const isVpn = row => {
+        const nm = row.dataset.name || '';
+        if (/^(hp_ovpn_|hp_front_|hp_tunnel_|_hp_ovpn_)/.test(nm)) return true;
+        const t = row.querySelector('.cbi-value-title');
+        const title = ((t ? t.textContent : '') || '').replace(/▸ 展开|▾ 收起/g, '').trim();
+        return /OpenVPN|隧道节点|隧道前置/.test(title) || /^测速组 [1-3][：:]/.test(title) || /^多个 OpenVPN/.test(title);
+      };
+      root.querySelectorAll('.cbi-section .cbi-value').forEach(row => {
+        if (row.closest('.modal,.hp-ovpn-card,.hp-us,table') || row.querySelector('.cbi-section,table,[data-tab]') || (row.parentElement && row.parentElement.closest('.cbi-value'))) return;
+        if (!isVpn(row)) return;
+        const section = row.closest('[data-section-id]'); const tab = row.closest('.hp-cardwrap') ? row.closest('.hp-cardwrap').dataset.hpTab : tabKeysOf(row)[0];
+        if ((section && section.dataset.sectionId || '') !== (cardSectionId || '') || (tab || '') !== (cardTab || '')) return;
+        const wrap = row.closest('#hp-cardboard .hp-cardwrap');
+        card.appendChild(row);
+        if (wrap && !wrap.querySelector('.cbi-value')) wrap.remove(); /* late row had own fn card: drop empty shell */
+      });
+    })();
+    /* HP_REBUILD_V21: routing functional groups = own cards. Tabbed form rows live inside
+       .cbi-section-node, which V19 excluded, so the whole routing group never split. */
+    (function groupify() {
+      const GROUPS = [
+        { id: 'grp-route', name: '路由方式组', re: /^(routing_port|proxy_mode|bypass_china|reject_quic|ipv6_support|ipv6|clash_panel.*|hp_clash.*)$/, tre: /^(路由端口|代理模式|绕过中国流量|拒绝非大陆 QUIC|IPv6 支持|Clash 面板.*)$/ },
+        { id: 'grp-test', name: '自动测速组', re: /(^|_)urltest_(interval|tolerance|idle_timeout)$/, tre: /^(测试间隔|测试容差)$/ },
+        { id: 'grp-failover', name: '故障转移组', re: /(^|_)(urltest_failover|fallback_nodes|blacklist_timeout)$/, tre: /^(Failover 模式|故障转移节点|黑名单超时)$/ },
+        { id: 'grp-balance', name: '负载均衡组', re: /(^|_)balancer_(nodes|strategy)$/, tre: /^(负载均衡节点|策略)$/ }
+      ];
+      const rows = Array.prototype.slice.call(root.querySelectorAll('.cbi-section .cbi-value')).filter(row =>
+        !row.closest('#hp-cardboard,.modal,#hp-mainfront,.hp-ovpn-card,.hp-grp-card,.hp-netq,.hp-score,.hp-us,table') && !row.querySelector('.cbi-section,table,[data-tab]') && !(row.parentElement && row.parentElement.closest('.cbi-value')));
+      const bucket = {}; let lastGrp = null, lastScope = null;
+      rows.forEach(row => {
+        const t = row.querySelector('.cbi-value-title');
+        const title = ((t ? t.textContent : '') || '').replace(/▸ 展开|▾ 收起/g, '').trim();
+        const nm = row.dataset.name || '';
+        const sec = row.closest('[data-section-id]'); const tab = tabKeysOf(row)[0];
+        const scope = (sec ? sec.dataset.sectionId : '') + '|' + tab;
+        let g = GROUPS.find(x => x.re.test(nm) || x.tre.test(title));
+        if (!g && (/interrupt/.test(nm) || title === '中断现有连接') && lastGrp && scope === lastScope) g = lastGrp;
+        if (!g) return;
+        lastGrp = g; lastScope = scope;
+        const key = g.id + '|' + scope;
+        (bucket[key] = bucket[key] || { g, rows: [], scope }).rows.push(row);
+      });
+      Object.keys(bucket).forEach(key => {
+        const b = bucket[key], id = b.g.id;
+        let card = Array.from(root.querySelectorAll('.hp-grp-card[data-grp]')).find(c => c.dataset.grp === id && c.dataset.hpScope === b.scope);
+        if (card && card.closest('#hp-cardboard')) return;
+        if (!card) {
+          card = el('div', 'hp-grp-card'); card.dataset.grp = id; card.dataset.hpScope = b.scope;
+          card.appendChild(el('h4', null, b.g.name));
+          if (b.rows[0].parentElement) b.rows[0].parentElement.insertBefore(card, b.rows[0]);
+        }
+        b.rows.forEach(r => card.appendChild(r));
+      });
+    })();
+    const actions = root.querySelector('.cbi-page-actions');
+    if (actions && root.lastElementChild !== actions) root.appendChild(actions);
+    if (applying) return;
+    const found = [];
+    const add = (node, id, name, rank, tabOverride) => { if (!node) return;
+      const owner = node.closest('#hp-cardboard .hp-cardwrap');
+      if (owner && (!(id === 'netq' || id === 'score') || owner.dataset.cardId === id)) return;
+      const tk=tabOverride?[tabOverride,'']:tabKeysOf(node);
+      found.push({ node, id, name, rank, tab: tk[0], tabTitle: tk[1] }); };
+    add(root.querySelector('#hp-headline'), 'headline', '片头 · 状态与主题', -1);
+    add(root.querySelector('#hp-mainfront'), 'mainfront', '主要开关', 0);
+    add(root.querySelector('.hp-netq'), 'netq', '网络质量测速', 1);
+    add(root.querySelector('.hp-score'), 'score', '综合评分排行', 2);
+    [['grp-route','路由方式组',5],['grp-test','自动测速组',6],['grp-failover','故障转移组',7],['grp-balance','负载均衡组',8]].forEach(a => {
+      root.querySelectorAll('.hp-grp-card[data-grp="' + a[0] + '"]').forEach((card, i) => add(card, i ? a[0] + '-' + sid(card.dataset.hpScope) : a[0], a[1], a[2]));
+      if (!state.span[a[0]]) state.span[a[0]] = 2; /* V21 group half width, pack auto-join */
+    });
+    add(root.querySelector('.hp-ovpn-card'), 'ovpn', 'OpenVPN · VPN 独立组', 9); if(!state.span.ovpn)state.span.ovpn=2; /* V22 VPN whole group full width default, resizable */
+    if (!state.span.headline) state.span.headline=4; if (!state.span.mainfront) state.span.mainfront=4;
+    if (!state.span.score) state.span.score = 2; /* V13 default half, pack fills beside headline */
+    if (!state.span.netq) state.span.netq = 2; /* V13 netq+score side by side, no hole */
+    /* HP_REBUILD_V21: remaining function rows = own cards; tabbed rows are inside
+       .cbi-section-node so it must NOT be excluded (that kept routing whole in V19/V20) */
+    let fnN = 0;
+    root.querySelectorAll('.cbi-section .cbi-value').forEach(row => {
+      if (row.closest('#hp-cardboard,.modal,#hp-mainfront,.hp-ovpn-card,.hp-grp-card,.hp-netq,.hp-score,.hp-us,table')) return;
+      if (row.querySelector('.cbi-section,table,[data-tab]') || (row.parentElement && row.parentElement.closest('.cbi-value'))) return;
+      /* VPN rows from another section/tab remain separate rather than being silently dropped. */
+      const t = row.querySelector('.cbi-value-title');
+      const nm = ((t ? t.textContent : '') || row.dataset.name || '功能').replace(/▸ 展开|▾ 收起/g, '').trim().slice(0, 28) || '功能';
+      const fid = 'fn-' + sid(row.dataset.name || nm);
+      fnN++;
+      add(row, fid, nm, 20 + fnN);
+      if (!state.span[fid]) state.span[fid] = (row.dataset.name === 'main_urltest_nodes' || row.querySelector('textarea')) ? 4 : 2;
+    });
+    let secN = 0;
+    root.querySelectorAll('.cbi-section').forEach(sec => {
+      if (sec.closest('#hp-cardboard,#hp-headline,#hp-mainfront,.modal')) return;
+      if (sec.closest('[data-tab]') && !sec.querySelector(':scope > ul.cbi-tabmenu')) return;
+      if (sec.parentElement && sec.parentElement.closest('.cbi-section')) return;
+      if (!sec.querySelector('.cbi-section-node, table')) {
+        if (sec.textContent.trim() || sec.querySelector('input,select,textarea,button')) add(sec, 'sec-' + sid(sec.id || 'content'), '状态或设置', 10);
+        return;
+      }
+      if (sec.querySelector(':scope > ul.cbi-tabmenu') || sec.classList.contains('cbi-section-node-tabbed')) {
+        add(sec, 'form', '规则表格', 10, '__form__'); if (!state.span.form) state.span.form = 4; return; /* V31 form card shows only on tabs with leftover table/controls */
+      }
+      const h = sec.querySelector(':scope > h3, :scope > legend');
+      const name = h ? (h.textContent || '').trim().slice(0, 24) : '';
+      secN++;
+      let nm = name;
+      if (!nm) { const t = sec.querySelector('.cbi-tabmenu > li > a, .cbi-value-title'); nm = t ? (t.textContent || '').trim().slice(0, 24) : ''; }
+      const sidv='sec-' + sid(sec.id || nm || ('s' + secN)); add(sec, sidv, nm || ('设置分区 ' + secN), 10 + secN); if(!state.span[sidv])state.span[sidv]=4; if(state.col[sidv]==null)state.col[sidv]=0; /* V17 section full width no left blank */
+    });
+    found.sort((a, b) => a.rank - b.rank);
+    let changed = false;
+    const used = {};
+    wraps().forEach(w => { used[w.dataset.cardId] = 1; });
+    found.forEach(f => {
+      let id = f.id, n = 2;
+      while (used[id]) id = f.id + '-' + (n++);
+      used[id] = 1;
+      wrapCard(f.node, id, f.name, f.tab, f.tabTitle);
+      if (defaults.indexOf(id) < 0) defaults.push(id);
+      changed = true;
+    });
+    /* HP_REBUILD_V5 subdivide: tab panels + OpenVPN as own cards; capsules sub-drag */
+    bindTabMenu(); /* HP_REBUILD_V31 tab bar out of board + click switching */
+    root.querySelectorAll('#hp-mainfront .hp-front-row, #hp-mainfront .hp-main-card, .hp-ovpn-card .cbi-value, .hp-grp-card .cbi-value, .cbi-dynlist > .item, .hp-netq-card, .hp-score-row, .hp-main-card, .cbi-section > h3, .cbi-section-node').forEach(subDrag); if (!editing) restoreSub(); /* Restore only outside editing */
+    if (true) { /* HP_REBUILD_V5 always repack */
+      const rankOf = (id) => id === 'headline' ? -5 : id === 'mainfront' ? -4 : id === 'fn-enabled' ? -3 : id === 'fn-main-node' ? -2 : id === 'fn-routing-mode' ? -1 : id === 'netq' ? 1 : id === 'score' ? 2 : 10 + defaults.indexOf(id);
+      defaults.sort((a, b) => rankOf(a) - rankOf(b));
+      applyLayout();
+    }
+  }
+  function setEditing(on) {
+    editing = on;
+    board.classList.toggle('editing', on);
+    btnEdit.style.display = on ? 'none' : '';
+    btnDone.style.display = on ? '' : 'none';
+    btnCancel.style.display = on ? '' : 'none';
+    btnReset.style.display = on ? '' : 'none';
+    refreshBars(); applyLayout();
+  }
+  btnEdit.addEventListener('click', ev => {
+    ev.preventDefault(); collect(); snapshot = clone(state); syncOrder(); snapshot.order = state.order.slice();
+    subSnapshot = subGroups();
+    setEditing(true);
+    status.textContent = '每个功能组独立卡片全可拖，宽−/宽＋缩放，自动接合，点「完成并保存」存到' + saveWhere;
+  });
+  btnCancel.addEventListener('click', ev => {
+    ev.preventDefault();
+    if (snapshot) { state = clone(snapshot); }
+    if (subSnapshot) subSnapshot.forEach((nodes, parent) => {
+      const wanted = nodes.filter(n => n.parentElement === parent);
+      const current = Array.from(parent.children).filter(n => wanted.includes(n));
+      const positions = current.map(n => { const m = document.createComment('hp-order'); parent.replaceChild(m, n); return m; });
+      positions.forEach((m, i) => parent.replaceChild(wanted[i], m));
+    });
+    setEditing(false); applyLayout(); status.textContent = '已取消，未保存改动';
+  });
+  btnReset.addEventListener('click', ev => {
+    ev.preventDefault();
+    state = { order: defaults.slice(), hidden: {}, span: {}, col: {}, pos: {} };
+    snapshot = clone(state); applyLayout();
+    fs.exec(SCRIPT, ['reset']).then(r => { if (!r || r.code !== 0) throw new Error('reset failed');
+      try { localStorage.removeItem(LSKEY); } catch (e) {}
+      saveWhere = '路由器'; status.textContent = '已复位为默认排版（布局存路由器）'; })
+      .catch(() => { let stored = false; try { localStorage.setItem(LSKEY, serialize()); stored = true; } catch (e) {}
+        saveWhere = '浏览器'; status.textContent = stored ? '路由器复位失败，默认排版已存当前浏览器' : '复位未能保存，路由器和浏览器均不可用'; });
+  });
+  btnDone.addEventListener('click', ev => {
+    ev.preventDefault(); syncOrder(); saveSub();
+    const data = serialize();
+    fs.exec(SCRIPT, ['set', data]).then(r => { if (!r || r.code !== 0) throw new Error('save failed');
+      saveWhere = '路由器';
+      try { localStorage.removeItem(LSKEY); } catch (e) {}
+      setEditing(false); status.textContent = '布局已保存到路由器，刷新和换浏览器都保持';
+    }).catch(() => {
+      saveWhere = '浏览器';
+      let stored = false; try { localStorage.setItem(LSKEY, data); stored = true; } catch (e) {}
+      setEditing(false); status.textContent = stored ? '路由器保存失败，布局已存当前浏览器' : '布局保存失败，路由器和浏览器均不可用';
+    });
+  });
+  collect();
+  restoreNested();
+  fs.exec(SCRIPT, ['get']).then(r => {
+    if (!r || r.code !== 0) throw new Error('load failed');
+    const data = String(r.stdout || '').trim();
+    let ls = ''; try { ls = localStorage.getItem(LSKEY) || ''; } catch (e) {}
+    if (!editing && ls) { state = parse(ls); saveWhere = '浏览器'; }
+    else if (!editing && data) { state = parse(data); saveWhere = '路由器'; }
+    collect(); applyLayout();
+  }).catch(() => {
+    try { const ls = localStorage.getItem(LSKEY); if (!editing && ls) { state = parse(ls); saveWhere = '浏览器'; } } catch (e) {}
+    collect(); applyLayout();
+  });
+  let collectQ = false;
+  const collectSoon = () => {
+    if (collectQ) return; collectQ = true;
+    setTimeout(() => { collectQ = false; try { collect(); } catch (e) {} }, 150);
+  };
+  let rootObserver = null, depObserver = null;
+  const onResize = () => { if (!editing && root.contains(board)) applyLayout(); };
+  if (window.MutationObserver) {
+    rootObserver = new MutationObserver(records => {
+      if (!root.contains(board)) {
+        rootObserver.disconnect(); if (depObserver) depObserver.disconnect();
+        if (sizeObserver) sizeObserver.disconnect(); window.removeEventListener('resize', onResize);
+        const extras = [board.querySelector('.hp-netq'), board.querySelector('.hp-score')].filter(Boolean);
+        for (const r of records) for (const n of r.removedNodes || []) {
+          if (n.nodeType === 1 && n.tagName === 'STYLE' && /\.hp-score/.test(n.textContent || '')) root.appendChild(n);
+        }
+        extras.forEach(n => root.appendChild(n));
+        attach(root); return;
+      }
+      if (applying) return; /* V13 late mainfront collect */
+      for (const r of records) {
+        if (r.target && r.target.closest && r.target.closest('#hp-cardboard,#hp-cards-toolbar')) continue;
+        for (const n of r.addedNodes || []) {
+          if (n.nodeType === 1 && n.id !== 'hp-cardboard' && !(n.closest && n.closest('#hp-cardboard')) &&
+              ((n.matches && n.matches('#hp-mainfront,.hp-netq,.hp-score,.cbi-section,.cbi-value')) ||
+               (n.querySelector && n.querySelector('#hp-mainfront,.hp-netq,.hp-score,.cbi-section,.cbi-value')))) { collectSoon(); return; }
+        }
+      }
+    });
+    rootObserver.observe(root, { childList: true, subtree: true });
+  }
+  [100,400,1200,3000,6000].forEach(t => setTimeout(collectSoon, t)); /* HP_REBUILD_V15 late mainfront force collect */
+  if (window.MutationObserver) {
+    let depTimer = null;
+    depObserver = new MutationObserver(records => { if (!records.some(r => r.target.matches && r.target.matches('.cbi-value,.hp-urltest-selector'))) return;
+      if (!depTimer) depTimer = setTimeout(() => { depTimer = null; applyLayout(); }, 50);
+    }); depObserver.observe(board, {subtree:true,attributes:true,attributeFilter:['class','style']});
+  }
+  window.addEventListener('resize', onResize);
+}
+return baseclass.extend({ attach: attach });
+__HP_CARDS_JS__
+  cat > "$WORK/hp-cards-acl.json" <<'__HP_CARDS_ACL__'
+{
+  "luci-app-homeproxy": {
+    "description": "HomeProxy client card layout",
+    "read": { "file": { "/etc/homeproxy/scripts/hp-cards.sh get": ["exec"] } },
+    "write": { "file": {
+      "/etc/homeproxy/scripts/hp-cards.sh set *": ["exec"],
+      "/etc/homeproxy/scripts/hp-cards.sh reset": ["exec"]
+    } }
+  }
+}
+__HP_CARDS_ACL__
+}
+hp_cards_stage() {
+  if ! grep -Fq "'require homeproxy-cards as hpCards';" "$WORK/client.js"; then
+    replace_once "$WORK/client.js" "'require homeproxy as hp';" "'require homeproxy as hp';'require homeproxy-cards as hpCards';" || fail '卡片排版模块依赖插入失败'
+  fi
+  if ! grep -Fq 'hpCards.attach(node);' "$WORK/client.js"; then
+    insert_after_regex "$WORK/client.js" "return m\.render\(\)\.then\([^{}]*=>[[:space:]]*\{" ' hpCards.attach(node);' || fail '卡片排版插入失败'
+  fi
+  sh -n "$WORK/hp-cards.sh" || fail '卡片排版入口脚本预检失败'
+}
+hp_cards_install() {
+  cp "$WORK/hp-cards.sh" "$HP_SCRIPT/hp-cards.sh"
+  chmod 0755 "$HP_SCRIPT/hp-cards.sh"
+  cp "$WORK/homeproxy-cards.js" "$CUSTOM/homeproxy-cards.js"
+  ln -sf '../custom-layer/homeproxy-cards.js' "$RESOURCE/homeproxy-cards.js"
+  mkdir -p "${HPL_ROOT:-}/usr/share/rpcd/acl.d"
+  cp "$WORK/hp-cards-acl.json" "${HPL_ROOT:-}/usr/share/rpcd/acl.d/luci-app-homeproxy-cards.json"
+  if [ -z "${HPL_ROOT:-}" ]; then
+    [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+    hp_session_regrant
+  fi
+  say '客户端卡片自定义排版已安装：主要开关/测速/评分/表单分区可拖动排序、调宽、隐藏，布局存路由器。'
+}
+
+# HP_URLTEST_INTERVAL_30M：原自动测速也统一 30 分钟（lee 2026-12-14，省 10W 请求额度）。
+# 审计到的组：上游生成的主组 main-out / UDP 主组 / 分流组 / 自定义测速组（UCI 默认 180 秒、
+# 空闲 1800 秒，旧 UCI 还可能存着更短的），层内隧道前置组、OpenVPN 自动/分组/备用/主备组、
+# Clash YAML dialer-proxy 占位组、本地双跳订阅的 CF 前置组（原 3 分钟）/VG 落地组（原 5 分钟）。
+# 层内自建组已逐个写死 30m/60m；上游组靠生成器末尾最后一道覆盖：config.outbounds 里
+# 所有 type=urltest 一律 interval=30m、idle_timeout=60m（空闲必须 ≥ 间隔，60 分钟没流量停测），
+# 旧 UCI 短间隔、面板默认值都压不过这一道。评分是另一套探测（已 30 分钟一轮），不在此列。
+hp_urltest_interval_stage() {
+  cat > "$WORK/hp-urltest-interval.txt" <<'__HP_URLTEST_INTERVAL__'
+/* HP_URLTEST_INTERVAL_30M: every generated urltest group probes every 30m, idle 60m.
+ * Covers main-out / UDP main / app-rule / custom groups from upstream (UCI default 180s)
+ * plus layer-built front/OpenVPN/placeholder groups; old short UCI values cannot win. */
+if (config.outbounds) {
+ for (let hp_uti_o in config.outbounds) {
+  if (hp_uti_o && hp_uti_o.type == 'urltest') {
+   hp_uti_o.interval = '30m';
+   hp_uti_o.idle_timeout = '60m';
+  }
+ }
+}
+/* HP_URLTEST_INTERVAL_30M end */
+__HP_URLTEST_INTERVAL__
+  # 注意：HP_URLTEST_INTERVAL_30M 这个名字还会出现在隧道前置/OpenVPN 块的注释里，
+  # 只认代码块起始行 /* HP_URLTEST_INTERVAL_30M: ，否则首次安装会误判旧块已存在、
+  # 找不到结束标记而升级失败（lee 真机 2026-12-14）。
+  if ! grep -Fq '/* HP_URLTEST_INTERVAL_30M:' "$WORK/generate_client.uc"; then
+    insert_before_file "$WORK/generate_client.uc" "system('mkdir -p ' + RUN_DIR);" "$WORK/hp-urltest-interval.txt" || fail '自动测速 30 分钟：生成器锚点不匹配'
+  else
+    hp_sync_block "$WORK/generate_client.uc" '/* HP_URLTEST_INTERVAL_30M:' 'HP_URLTEST_INTERVAL_30M end' "$WORK/hp-urltest-interval.txt" || fail '自动测速 30 分钟：旧版代码块升级失败'
+  fi
+  [ "$(grep -cF 'HP_URLTEST_INTERVAL_30M end' "$WORK/generate_client.uc")" = 1 ] || fail '自动测速 30 分钟：生成器代码块重复/残缺'
+  say '自动测速已统一：所有测速组 30 分钟测一次、60 分钟没流量停测（主组/分流组/前置/OpenVPN 全含，旧短间隔不再生效）。'
+}
+# 安装时把旧 UCI 里的短间隔抬到 30 分钟，让面板显示和实际生成一致（生成器覆盖是最后一道保险）。
+# 只抬短的、不动已经 ≥30 分钟的；字段不存在不新建（面板默认值已同步 1800/30）。
+hp_urltest_interval_uci() {
+  [ -z "${HPL_ROOT:-}" ] || return 0
+  command -v uci >/dev/null 2>&1 || return 0
+  uci -q get homeproxy.config >/dev/null 2>&1 || return 0
+  _hp_uti_changed=0
+  # 主组/UDP 主组/OpenVPN 组：秒
+  for _hp_uti_opt in main_urltest_interval main_udp_urltest_interval hp_ovpn_auto_interval; do
+    _hp_uti_v=$(uci -q get "homeproxy.config.$_hp_uti_opt" 2>/dev/null || true)
+    case "$_hp_uti_v" in ''|*[!0-9]*)
+      if [ "$_hp_uti_opt" = hp_ovpn_auto_interval ]; then uci -q set "homeproxy.config.$_hp_uti_opt=1800" && _hp_uti_changed=1; fi
+      continue ;;
+    esac
+    if [ "$_hp_uti_v" -lt 1800 ]; then uci -q set "homeproxy.config.$_hp_uti_opt=1800" && _hp_uti_changed=1; fi
+  done
+  # 主组空闲（若有此字段）：秒，抬到 3600
+  for _hp_uti_opt in main_urltest_idle_timeout main_udp_urltest_idle_timeout; do
+    _hp_uti_v=$(uci -q get "homeproxy.config.$_hp_uti_opt" 2>/dev/null || true)
+    case "$_hp_uti_v" in ''|*[!0-9]*) continue ;; esac
+    if [ "$_hp_uti_v" -lt 3600 ]; then uci -q set "homeproxy.config.$_hp_uti_opt=3600" && _hp_uti_changed=1; fi
+  done
+  # 隧道前置：分钟
+  _hp_uti_v=$(uci -q get homeproxy.config.hp_front_test_interval 2>/dev/null || true)
+  case "$_hp_uti_v" in ''|*[!0-9]*) ;; *) if [ "$_hp_uti_v" -lt 30 ]; then uci -q set homeproxy.config.hp_front_test_interval=30 && _hp_uti_changed=1; fi ;; esac
+  # 分流/自定义测速组各节的 urltest_interval（秒）/urltest_idle_timeout（秒）
+  for _hp_uti_line in $(uci -q show homeproxy 2>/dev/null | sed -n "s/^homeproxy\.\([^.=]*\)\.urltest_interval='\{0,1\}\([0-9]*\)'\{0,1\}$/\1=\2/p"); do
+    _hp_uti_sec=${_hp_uti_line%%=*}; _hp_uti_v=${_hp_uti_line##*=}
+    case "$_hp_uti_v" in ''|*[!0-9]*) continue ;; esac
+    if [ "$_hp_uti_v" -lt 1800 ]; then uci -q set "homeproxy.$_hp_uti_sec.urltest_interval=1800" && _hp_uti_changed=1; fi
+  done
+  for _hp_uti_line in $(uci -q show homeproxy 2>/dev/null | sed -n "s/^homeproxy\.\([^.=]*\)\.urltest_idle_timeout='\{0,1\}\([0-9]*\)'\{0,1\}$/\1=\2/p"); do
+    _hp_uti_sec=${_hp_uti_line%%=*}; _hp_uti_v=${_hp_uti_line##*=}
+    case "$_hp_uti_v" in ''|*[!0-9]*) continue ;; esac
+    if [ "$_hp_uti_v" -lt 3600 ]; then uci -q set "homeproxy.$_hp_uti_sec.urltest_idle_timeout=3600" && _hp_uti_changed=1; fi
+  done
+  # 节点型测速组（type=urltest 的 node 节）interval/idle_timeout 是时长字符串如 10m/30m：短于 30m/60m 的抬齐
+  # 只认 type=urltest 的节，不碰订阅更新等其它 interval 字段。
+  for _hp_uti_sec in $(uci -q show homeproxy 2>/dev/null | sed -n "s/^homeproxy\.\([^.=]*\)\.type='\{0,1\}urltest'\{0,1\}$/\1/p"); do
+    for _hp_uti_pair in interval:1800:30m idle_timeout:3600:60m; do
+      _hp_uti_opt=${_hp_uti_pair%%:*}; _hp_uti_rest=${_hp_uti_pair#*:}
+      _hp_uti_min=${_hp_uti_rest%%:*}; _hp_uti_want=${_hp_uti_rest##*:}
+      _hp_uti_v=$(uci -q get "homeproxy.$_hp_uti_sec.$_hp_uti_opt" 2>/dev/null || true)
+      case "$_hp_uti_v" in [0-9]*s|[0-9]*m|[0-9]*h) ;; *) continue ;; esac
+      _hp_uti_n=${_hp_uti_v%[smh]}; _hp_uti_u=${_hp_uti_v##*[0-9]}
+      case "$_hp_uti_n" in ''|*[!0-9]*) continue ;; esac
+      case "$_hp_uti_u" in s) _hp_uti_sec_v=$_hp_uti_n ;; m) _hp_uti_sec_v=$((_hp_uti_n * 60)) ;; h) _hp_uti_sec_v=$((_hp_uti_n * 3600)) ;; *) continue ;; esac
+      if [ "$_hp_uti_sec_v" -lt "$_hp_uti_min" ]; then uci -q set "homeproxy.$_hp_uti_sec.$_hp_uti_opt=$_hp_uti_want" && _hp_uti_changed=1; fi
+    done
+  done
+  if [ "$_hp_uti_changed" = 1 ]; then
+    uci -q commit homeproxy || true
+    say '旧 UCI 里的短测速间隔已抬到 30 分钟（空闲 60 分钟），面板显示与实际一致。'
+  fi
+}
+
+# HP_SHARED_PROBE_V1：分流共用测速、向下兼容（lee 2026-12-14 选3）。
+# 大白话一句：各组节点从多到少排，相同节点跳过不重复，消除重复后一轮只测
+# 并集那几个；每组全部节点都保留（额外节点不丢），按同一份测速结果在自己
+# 池里选最优。核心的 urltest 组各测各的、结果不共享，所以大组（≥24 个且
+# 与别的大组有重叠）改成 selector，由评分后端每 30 分钟把并集每个节点只探
+# 一次，再逐组把 selector 切到自己池里最优的节点。没有重叠的大组保留原
+# urltest（能闲置停测）；少量专用池（<24 个，如 AI 组 10 个）、OpenVPN 组、
+# 隧道前置组、UDP 主组保留单独测。规则指向、顺序、直连/阻断全不动。
+hp_shared_probe_stage() {
+  cat > "$WORK/hp-shared-probe.txt" <<'__HP_SHARED_PROBE__'
+/* HP_SHARED_PROBE_V1: downward-compatible shared probing. Groups keep ALL
+ * their nodes (extra nodes are not dropped); identical nodes are probed once.
+ * Core urltest groups cannot share results, so big groups (>=24 leaves) that
+ * overlap another big group become selectors listed in the marker selector
+ * hp-shared-probe-groups. The score backend probes the union once per 30min
+ * round and switches each selector to the best node inside its own pool.
+ * HP_NO_QUOTA_PROBE: core urltest sends HTTP through the node, which spends
+ * lee's Worker quota. Every urltest/fallback/balancer group that is not
+ * provably tunnel-only (MASQUE/WARP/WireGuard/OpenVPN chain with no ordinary
+ * proxy detour) becomes a selector; the backend ranks leaves by direct TCP
+ * zero-edge public generate_204 + actual-SNI trace (no WS/proxy request, quota 0). Tunnel-only
+ * groups keep urltest because probing through them cannot invoke a Worker.
+ * Rule references/order and direct/block/reject are untouched. */
+if (config.outbounds && config.route) {
+ let hp_sp_tags = {};
+ for (let hp_sp_o in config.outbounds) if (hp_sp_o && hp_sp_o.tag) hp_sp_tags[hp_sp_o.tag] = hp_sp_o;
+ for (let hp_sp_e in config.endpoints || []) if (hp_sp_e && hp_sp_e.tag) hp_sp_tags[hp_sp_e.tag] = hp_sp_e;
+ let hp_sp_flat_list; hp_sp_flat_list = function(tag, out, set, depth, seen) {
+  let o = hp_sp_tags[tag];
+  if (o && depth < 5 && type(o.outbounds) == 'array' &&
+      index([ 'urltest', 'fallback', 'balancer', 'selector' ], o.type) >= 0) {
+   if (seen[tag]) return;
+   seen[tag] = true;
+   for (let m in o.outbounds) hp_sp_flat_list(m, out, set, depth + 1, seen);
+   delete seen[tag];
+   return;
+  }
+  if (!set[tag]) { set[tag] = true; push(out, tag); }
+ };
+ let hp_sp_tunnel = { warp:true, masque:true, 'masque-client':true, wireguard:true, awg:true,
+  amneziawg:true, 'openvpn-client':true, 'openvpn-server':true };
+ let hp_sp_safe; hp_sp_safe = function(tag, seen) {
+  if (!tag || seen[tag]) return false;
+  let o = hp_sp_tags[tag]; if (!o) return false;
+  seen[tag] = true;
+  let ok = false;
+  if (!length(o.detour || '') || hp_sp_safe(o.detour, seen)) {
+   if (hp_sp_tunnel[o.type]) ok = true;
+   else if (type(o.outbounds) == 'array' && length(o.outbounds) &&
+            index([ 'urltest', 'fallback', 'balancer', 'selector' ], o.type) >= 0) {
+    ok = true;
+    for (let m in o.outbounds) if (!hp_sp_safe(m, seen)) { ok = false; break; }
+   }
+  }
+  delete seen[tag];
+  return ok;
+ };
+ let hp_sp_cands = [];
+ for (let hp_sp_o in config.outbounds) {
+  if (!hp_sp_o || index([ 'urltest', 'fallback', 'balancer' ], hp_sp_o.type) < 0 ||
+      type(hp_sp_o.outbounds) != 'array' || !length(hp_sp_o.outbounds))
+   continue;
+  let t = hp_sp_o.tag;
+  if (t == 'hp-score-out' || t == 'hp-shared-probe-groups') continue;
+  /* HP_MAIN_MANUAL: 自动(默认)=main-out 保留核心原生 urltest 测速选优;
+     手动(hp_main_manual=1)=main-out 改 selector 且不进共用测速名单,
+     分组面板点选的节点不被后台自动切换。其余组仍零额度 selector。 */
+  let hp_main_manual = false;
+  try { hp_main_manual = (uci.get(uciconfig, ucimain, 'hp_main_manual') == '1'); } catch (e) { }
+  if (t == 'main-out' && !hp_main_manual) continue;
+  if (hp_sp_safe(t, {})) continue; /* 纯隧道组：经它测速不进 Worker，保留原测速 */
+  let leaves = [], set = {};
+  hp_sp_flat_list(t, leaves, set, 0, {});
+  let real = filter(leaves, function(m) { return m != 'direct-out' && m != 'block-out' && m != 'reject-out'; });
+  if (length(real))
+   push(hp_sp_cands, { tag: t, obj: hp_sp_o, leaves: leaves, set: set, n: length(real) });
+ }
+ /* 从多到少排：大组先测，它测过的节点后面各组跳过不重复 */
+ sort(hp_sp_cands, function(a, b) { return b.n - a.n; });
+ let hp_sp_part = hp_sp_cands;
+ if (length(hp_sp_part)) {
+  let hp_sp_seen = {}, hp_sp_union = 0, hp_sp_desc = [];
+  for (let hp_sp_c in hp_sp_part) {
+   let hp_sp_new = 0;
+   for (let m in hp_sp_c.leaves)
+    if (m != 'direct-out' && m != 'block-out' && m != 'reject-out' && !hp_sp_seen[m]) {
+     hp_sp_seen[m] = true; hp_sp_new++; hp_sp_union++;
+    }
+   push(hp_sp_desc, hp_sp_c.tag + ' ' + hp_sp_c.n + '个(新测' + hp_sp_new + ')');
+   /* 改 selector：成员=自己全部节点（展开嵌套组，保证最优节点能被选中），
+      默认保留原默认（还在池里时），否则第一个节点 */
+   let hp_sp_def = hp_sp_c.obj.default;
+   if (!hp_sp_def || !hp_sp_c.set[hp_sp_def]) hp_sp_def = hp_sp_c.leaves[0];
+   hp_sp_c.obj.type = 'selector';
+   hp_sp_c.obj.outbounds = hp_sp_c.leaves;
+   hp_sp_c.obj.default = hp_sp_def;
+   hp_sp_c.obj.interrupt_exist_connections = false;
+   delete hp_sp_c.obj.url;
+   delete hp_sp_c.obj.interval;
+   delete hp_sp_c.obj.idle_timeout;
+   delete hp_sp_c.obj.tolerance;
+  }
+  if (!hp_sp_tags['hp-shared-probe-groups']) {
+   let hp_sp_names = [];
+   for (let hp_sp_c in hp_sp_part) if (hp_sp_c.tag != 'main-out') push(hp_sp_names, hp_sp_c.tag);
+   if (length(hp_sp_names))
+    push(config.outbounds, { type: 'selector', tag: 'hp-shared-probe-groups',
+     outbounds: hp_sp_names, default: hp_sp_names[0], interrupt_exist_connections: false });
+  }
+  try {
+   hp_ep_cap_log(sprintf('零额度测速：各组从多到少去重（%s），节点按优选域名/SNI 分组、源 IP 去重，只测公共 generate_204 + 实际 SNI TLS/trace（不发 WS/代理请求、扣额度 0）；每组节点全保留、按共享结果在自己池里选最优，纯隧道组保留原测速（不进 Worker）。',
+    join('、', hp_sp_desc), hp_sp_union));
+  } catch (e) { }
+ }
+}
+/* HP_SHARED_PROBE_V1 end */
+__HP_SHARED_PROBE__
+  if ! grep -Fq 'HP_SHARED_PROBE_V1' "$WORK/generate_client.uc"; then
+    insert_before_file "$WORK/generate_client.uc" "system('mkdir -p ' + RUN_DIR);" "$WORK/hp-shared-probe.txt" || fail '分流共用测速：生成器锚点不匹配'
+  else
+    hp_sync_block "$WORK/generate_client.uc" 'HP_SHARED_PROBE_V1' 'HP_SHARED_PROBE_V1 end' "$WORK/hp-shared-probe.txt" || fail '分流共用测速：旧版代码块升级失败'
+  fi
+  [ "$(grep -cF 'HP_SHARED_PROBE_V1 end' "$WORK/generate_client.uc")" = 1 ] || fail '分流共用测速：生成器代码块重复/残缺'
+  say '零边缘脚本已接入：含普通节点的测速组全改选择器，评分只按优选域名/SNI 分组、源IP去重测公共generate_204 + 实际SNI TLS/trace（不发WS/代理请求、扣额度0），纯隧道组保留原测速，节点全保留各自选最优。'
+}
+
+# HP_ECH_V1：ECH 上传后端补齐（参考 szwjp/luci-app-homeproxy-pro）
+# 前端按名分 tmp、后端 client_ech_conf 标签 + isValidECHConfig() PEM 校验、ACL 显式 4 个 tmp 路径。
+hp_ech_stage() {
+  # homeproxy.uc：validatePEM + isValidECHConfig 导出
+  if ! grep -Fq 'isValidECHConfig' "$WORK/homeproxy.uc"; then
+    cat > "$WORK/hp-ech-helper.txt" <<'__HP_ECH_HELPER__'
+/* HP_ECH_V1 PEM validation: ECH config list has its own markers, isValidPEM would reject it */
+function hp_validate_pem(content, beg, end) {
+	if (isEmpty(content))
+		return false;
+	const lines = split(trim(content), /\r?\n/);
+	let start = false, i;
+	for (i = 0; i < length(lines); i++) {
+		if (match(lines[i], beg))
+			start = true;
+		else if (start && !b64dec(lines[i]) && length(lines[i]) !== 64)
+			break;
+	}
+	if (!start || i < length(lines) - 1 || !match(lines[i], end))
+		return false;
+	return true;
+};
+export function isValidECHConfig(content) {
+	return hp_validate_pem(content,
+		/^-----BEGIN ECH CONFIGS-----$/,
+		/^-----END ECH CONFIGS-----$/);
+};
+/* HP_ECH_V1 end */
+__HP_ECH_HELPER__
+    if grep -Fq '/* PEM validation end */' "$WORK/homeproxy.uc"; then
+      insert_before_file "$WORK/homeproxy.uc" '/* PEM validation end */' "$WORK/hp-ech-helper.txt" || fail 'ECH 校验函数插入失败'
+    elif grep -Fq '/* Utilities end */' "$WORK/homeproxy.uc"; then
+      insert_before_file "$WORK/homeproxy.uc" '/* Utilities end */' "$WORK/hp-ech-helper.txt" || fail 'ECH 校验函数插入失败'
+    else
+      cat "$WORK/hp-ech-helper.txt" >> "$WORK/homeproxy.uc"
+    fi
+  fi
+  grep -Fq 'export function isValidECHConfig' "$WORK/homeproxy.uc" || fail 'ECH 校验函数未进入 homeproxy.uc'
+  # 前端：按名分 tmp 路径
+  if grep -Fq "ui.uploadFile('/tmp/homeproxy_certificate.tmp'" "$WORK/homeproxy.js"; then
+    replace_once "$WORK/homeproxy.js" "ui.uploadFile('/tmp/homeproxy_certificate.tmp'" "ui.uploadFile('/tmp/homeproxy_cert_' + filename + '.tmp'" || fail 'ECH 前端 tmp 路径替换失败'
+  fi
+  # 后端 RPC：import + kind 分流 + client_ech_conf 标签
+  if ! grep -Fq 'client_ech_conf' "$WORK/luci.homeproxy"; then
+    if ! grep -Fq 'isValidECHConfig' "$WORK/luci.homeproxy"; then
+      replace_once "$WORK/luci.homeproxy" "import { cursor } from 'uci';" "import { cursor } from 'uci';
+import { isValidECHConfig } from '/etc/homeproxy/scripts/homeproxy.uc'; /* HP_ECH_V1 */" || fail 'ECH RPC import 插入失败'
+    fi
+    if grep -Fq 'const writeCertificate = (filename, priv) => {' "$WORK/luci.homeproxy"; then
+      replace_once "$WORK/luci.homeproxy" 'const writeCertificate = (filename, priv) => {' 'const writeCertificate = (filename, kind) => { /* HP_ECH_V1 */' || fail 'ECH writeCertificate 签名替换失败'
+      replace_once "$WORK/luci.homeproxy" "const tmpcert = '/tmp/homeproxy_certificate.tmp';" 'const tmpcert = `/tmp/homeproxy_cert_${filename}.tmp`;' || fail 'ECH tmpcert 路径替换失败'
+      replace_once "$WORK/luci.homeproxy" '/* Kanged from luci-proto-openconnect */' "if (kind === 'ech' && !isValidECHConfig(filecontent)) { system(\`rm -f \${tmpcert}\`); return { result: false, error: 'this does not look like a correct ECH config' }; } else if (kind !== 'ech') { /* Kanged from luci-proto-openconnect */" || fail 'ECH 校验分支插入失败'
+      replace_once "$WORK/luci.homeproxy" 'const beg = priv ?' "const beg = kind === 'key' ?" || fail 'ECH beg 替换失败'
+      replace_once "$WORK/luci.homeproxy" 'end = priv ?' "end = kind === 'key' ?" || fail 'ECH end 替换失败'
+      replace_once "$WORK/luci.homeproxy" '/* Sanitize certificate */' '} /* Sanitize certificate */' || fail 'ECH 校验分支闭合失败'
+      replace_once "$WORK/luci.homeproxy" 'return writeCertificate(filename, false);' "return writeCertificate(filename, 'cert');" || fail 'ECH cert 标签替换失败'
+      replace_once "$WORK/luci.homeproxy" 'return writeCertificate(filename, true);' "return writeCertificate(filename, 'key');" || fail 'ECH key 标签替换失败'
+      awk '/const writeCertificate/ { incert=1 } incert && !done && /^[ \t]*default:/ { print "\t\t\tcase '\''client_ech_conf'\'':"; print "\t\t\t\treturn writeCertificate(filename, '\''ech'\'');"; print "\t\t\t\tbreak;"; done=1 } { print } END { if (!done) exit 53 }' "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.ech" || fail 'ECH client_ech_conf 标签插入失败'
+      cat "$WORK/luci.homeproxy.ech" > "$WORK/luci.homeproxy"
+      rm -f "$WORK/luci.homeproxy.ech" "$WORK/luci.homeproxy.ech2"
+      if grep -Fq 'writefile(`${HP_DIR}/certs/${filename}.pem`, filecontent);' "$WORK/luci.homeproxy"; then
+        replace_once "$WORK/luci.homeproxy" 'writefile(`${HP_DIR}/certs/${filename}.pem`, filecontent);' 'writefile(`${HP_DIR}/certs/${filename}.pem`, filecontent);
+				system(`chmod 600 ${HP_DIR}/certs/${filename}.pem`);' || fail 'ECH certs 权限收紧失败'
+      fi
+    else
+      say '警告：luci.homeproxy certificate_write 形态未识别，ECH 后端未补（请核对版本）'
+    fi
+  fi
+  if grep -Fq 'client_ech_conf' "$WORK/luci.homeproxy"; then
+    say 'ECH 上传后端已补齐：client_ech_conf 标签 + isValidECHConfig PEM 校验'
+  fi
+}
+hp_ech_acl() {
+  [ -z "${HPL_ROOT:-}" ] || return 0
+  ACLF=''
+  for f in /usr/share/rpcd/acl.d/luci-app-homeproxy.json /usr/share/rpcd/acl.d/*.json; do
+    [ -f "$f" ] || continue
+    if grep -Fq 'homeproxy_cert' "$f" || grep -Fq 'luci.homeproxy' "$f"; then ACLF="$f"; break; fi
+  done
+  [ -n "$ACLF" ] || { say '警告：没找到 HomeProxy ACL 文件，ECH 上传 tmp 路径未补'; return 0; }
+  if grep -Fq '/tmp/homeproxy_cert_client_ech_conf.tmp' "$ACLF"; then return 0; fi
+  mkdir -p "$BACKUP"
+  [ -f "$BACKUP/$(basename "$ACLF").before-ech-acl" ] || cp -p "$ACLF" "$BACKUP/$(basename "$ACLF").before-ech-acl"
+  ACL_NEW="$WORK/acl-ech.new"
+  if grep -Fq '/tmp/homeproxy_certificate.tmp' "$ACLF"; then
+    awk '{
+      if (!done && match($0, /"\/tmp\/homeproxy_certificate\.tmp"[ \t]*:[ \t]*\[[^]]*\]/)) {
+        s = RSTART; l = RLENGTH
+        print substr($0, 1, s - 1) "\"/tmp/homeproxy_cert_server_publickey.tmp\": [ \"write\" ], \"/tmp/homeproxy_cert_server_privatekey.tmp\": [ \"write\" ], \"/tmp/homeproxy_cert_client_ca.tmp\": [ \"write\" ], \"/tmp/homeproxy_cert_client_ech_conf.tmp\": [ \"write\" ]" substr($0, s + l)
+        done = 1; next
+      }
+      print
+    } END { if (!done) exit 54 }' "$ACLF" > "$ACL_NEW" || { say '警告：ACL tmp 条目替换失败，ECH 上传可能被拒'; return 0; }
+  else
+    say '警告：ACL 里没找到旧 tmp 条目，ECH 四路径未补'
+    return 0
+  fi
+  if command -v jsonfilter >/dev/null 2>&1 && ! jsonfilter -q -i "$ACL_NEW" -e '@' >/dev/null 2>&1; then
+    say '警告：修改后的 ACL 不是有效 JSON，已放弃'
+    return 0
+  fi
+  cat "$ACL_NEW" > "$ACLF"
+  [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+  say 'rpcd ACL 已显式列出 4 个证书 tmp 路径（含 client_ech_conf）'
+}
+
+# HP_RESFIX_V2 资源管理更新（直连重试，不经隧道/Worker）+ HP_GOOGLE_CORE_V30 连接检查
+# lee 2026-12-15：连接检查是救命的真实状态，不能冒充。百度直连（国内通不通）；
+# 谷歌必须经代理核心当前出站真测（hp-netq-proxy 专用入口 -> route.final，
+# 只测 www.google.com/generate_204 一次）。旧版公共 204 四地址直连轮换是假通过：
+# cp.cloudflare 直连能通就报谷歌通过，核心没装也显示通过。核心未装/未运行/
+# 没节点（无专用入口）/不通，一律如实失败并返回原因，绝不直连冒充。
+hp_resfix_stage() {
+  cat > "$WORK/hp-resfix-fetch.txt" <<'__HP_RESFIX_FETCH__'
+# HP_RESFIX_V2 HP_DIRECT204: direct only, no tunnel / Worker proxy.
+hp_fetch() {
+	_hp_url="$1"; _hp_out="$2"; _hp_hdr="${3:--q}"; _hp_tmo="${4:-8}"
+	_hp_try=1
+	while [ "$_hp_try" -le "${HP_FETCH_TRIES:-3}" ]; do
+		rm -f "$_hp_out"
+		env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+			wget --timeout="$_hp_tmo" --tries=1 -q "$_hp_hdr" -O "$_hp_out" "$_hp_url" 2>/dev/null
+		[ -s "$_hp_out" ] && return 0
+		_hp_try=$((_hp_try + 1))
+		[ "$_hp_try" -gt "${HP_FETCH_TRIES:-3}" ] || sleep 1
+	done
+	rm -f "$_hp_out"
+	return 1
+}
+__HP_RESFIX_FETCH__
+  cat > "$WORK/hp-resfix-helper.txt" <<'__HP_RESFIX_HELPER__'
+# HP_RESFIX_V2 HP_DIRECT204: direct only, no tunnel / Worker proxy.
+hp_fetch() {
+	_hp_url="$1"; _hp_out="$2"; _hp_hdr="${3:--q}"; _hp_tmo="${4:-8}"
+	_hp_try=1
+	while [ "$_hp_try" -le "${HP_FETCH_TRIES:-3}" ]; do
+		rm -f "$_hp_out"
+		env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+			wget --timeout="$_hp_tmo" --tries=1 -q "$_hp_hdr" -O "$_hp_out" "$_hp_url" 2>/dev/null
+		[ -s "$_hp_out" ] && return 0
+		_hp_try=$((_hp_try + 1))
+		[ "$_hp_try" -gt "${HP_FETCH_TRIES:-3}" ] || sleep 1
+	done
+	rm -f "$_hp_out"
+	return 1
+}
+hp_fetch_stdout() {
+	_hp_tmp="$RUN_DIR/.hp-fetch.$$"
+	if hp_fetch "$1" "$_hp_tmp" "${2:--q}"; then
+		cat "$_hp_tmp"; rm -f "$_hp_tmp"; return 0
+	fi
+	rm -f "$_hp_tmp"; return 1
+}
+__HP_RESFIX_HELPER__
+  if grep -Fq 'hp_fetch()' "$WORK/update_resources.sh"; then
+    if grep -Fq 'hp-netq-public' "$WORK/update_resources.sh" || grep -Fq 'for _hp_mode in' "$WORK/update_resources.sh" || grep -Fq 'HP_FETCH_MODES' "$WORK/update_resources.sh"; then
+      # 旧版资源下载经公共隧道/主组：hp_fetch 整段换直连版，调用处去掉代理模式
+      awk -v snippet="$WORK/hp-resfix-fetch.txt" '
+        /^hp_fetch\(\) \{/ { while ((getline line < snippet) > 0) print line; close(snippet); skip=1; found=1; next }
+        skip && /^\}/ { skip=0; next }
+        skip { next }
+        { gsub(/HP_FETCH_MODES="[^"]*" /, "HP_FETCH_TRIES=1 "); print }
+        END { if (!found || skip) exit 63 }
+      ' "$WORK/update_resources.sh" > "$WORK/update_resources.direct" || fail '资源下载去隧道升级失败'
+      cat "$WORK/update_resources.direct" > "$WORK/update_resources.sh"
+      rm -f "$WORK/update_resources.direct"
+      say '资源下载已取消隧道依赖：直连重试 + 镜像轮换，不经 Worker'
+    fi
+  else
+    insert_before_file "$WORK/update_resources.sh" 'check_list_update() {' "$WORK/hp-resfix-helper.txt" || fail '资源下载助手插入失败'
+    replace_once "$WORK/update_resources.sh" \
+      'local list_info="$($wget "${github_token:--q}" -O- "https://api.github.com/repos/$listrepo/commits?sha=$listref&path=$listname&per_page=1")"' \
+      'local list_info="$(hp_fetch_stdout "https://api.github.com/repos/$listrepo/commits?sha=$listref&path=$listname&per_page=1" "${github_token:--q}")"' \
+      || fail '资源版本查询改直连重试失败'
+    replace_once "$WORK/update_resources.sh" \
+      'local commit_info="$($wget "${github_token:--q}" -O- "https://api.github.com/repos/$repo/commits?sha=$branch&per_page=1")"' \
+      'local commit_info="$(hp_fetch_stdout "https://api.github.com/repos/$repo/commits?sha=$branch&per_page=1" "${github_token:--q}")"' \
+      || fail '仪表盘版本查询改直连重试失败'
+    replace_once "$WORK/update_resources.sh" \
+      'if ! $wget "https://fastly.jsdelivr.net/gh/$listrepo@$list_sha/$listname" -O "$RUN_DIR/$listname" || [ ! -s "$RUN_DIR/$listname" ]; then' \
+      'hp_ok=0; for hp_url in "https://gcore.jsdelivr.net/gh/$listrepo@$list_sha/$listname" "https://fastly.jsdelivr.net/gh/$listrepo@$list_sha/$listname" "https://cdn.jsdelivr.net/gh/$listrepo@$list_sha/$listname" "https://raw.githubusercontent.com/$listrepo/$list_sha/$listname"; do if HP_FETCH_TRIES=1 hp_fetch "$hp_url" "$RUN_DIR/$listname" "-q" && grep -Eq "^[0-9a-fA-F:.]+/[0-9]+[[:space:]]*$" "$RUN_DIR/$listname"; then hp_ok=1; break; fi; done; if [ "$hp_ok" != 1 ]; then' \
+      || fail 'IP 库下载镜像轮换替换失败'
+    replace_once "$WORK/update_resources.sh" \
+      'if ! $wget "${github_token:--q}" -O "$tmp_zip" "https://codeload.github.com/$repo/zip/$commit_sha" || [ ! -s "$tmp_zip" ]; then' \
+      'if ! hp_fetch "https://codeload.github.com/$repo/zip/$commit_sha" "$tmp_zip" "${github_token:--q}" 30; then' \
+      || fail '仪表盘下载改直连重试失败'
+  fi
+  grep -Fq 'hp_fetch_stdout "https://api.github.com' "$WORK/update_resources.sh" || fail '资源下载补丁校验失败'
+  ! grep -Fq 'hp-netq-public' "$WORK/update_resources.sh" || fail '资源下载仍残留公共隧道依赖'
+  sh -n "$WORK/update_resources.sh" || fail 'update_resources.sh 语法预检失败'
+  # 连接检查（HP_GOOGLE_CORE_V30）：百度直连；谷歌经代理核心当前出站真测。
+  # 退出码：0 通过 / 10 核心未装 / 11 核心未运行 / 12 没节点或无专用入口 /
+  # 13 经核心测不通 / 14 缺 curl。原因随 RPC reason 返回，状态页显示。
+  cat > "$WORK/hp-cc-new.txt" <<'__HP_CC_NEW__'
+const hp_site = req.args?.site; const hp_cmd = (hp_site === 'google') ? '[ -x /usr/bin/hiddify-core ] || exit 10; pidof hiddify-core >/dev/null 2>&1 || exit 11; p=""; for cfg in /var/run/homeproxy/hiddify-core-c.json /var/run/homeproxy/hiddify-c.json /var/run/homeproxy/sing-box-c.json; do [ -s "$cfg" ] || continue; p=$(tr -d \'\\n\' < "$cfg" 2>/dev/null | grep -o \'"hp-netq-proxy"[^}]*"listen_port": *[0-9][0-9]*\' | head -n 1 | sed "s/.*: *//"); [ -n "$p" ] || p=$(tr -d \'\\n\' < "$cfg" 2>/dev/null | grep -o \'"listen_port": *[0-9][0-9]*[^}]*"hp-netq-proxy"\' | head -n 1 | sed \'s/.*listen_port": *//;s/[^0-9].*//\'); [ -n "$p" ] && break; done; [ -n "$p" ] || exit 12; command -v curl >/dev/null 2>&1 || exit 14; code=$(curl -q --http1.1 --silent --proxy "socks5h://127.0.0.1:$p" --noproxy "" --proto "=https" -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36" --connect-timeout 5 --max-time 10 --output /dev/null --write-out "%{http_code}" https://www.google.com/generate_204 2>/dev/null); rc=$?; case "$code" in [2-5][0-9][0-9]) exit 0;; esac; case "$rc" in 28) exit 15;; 7|97) exit 16;; 6|35|60) exit 17;; esac; exit 13' : 'for i in 1 2; do env -u http_proxy -u https_proxy /usr/bin/wget --spider -qT4 https://www.baidu.com 2>/dev/null && exit 0; done; exit 1'; const hp_rc = system(hp_cmd, 20000); /* HP_GOOGLE_CORE_V30 */ return { result: hp_rc === 0, reason: hp_site !== 'google' ? (hp_rc === 0 ? '百度直连通过' : '百度直连未通（国内网络异常）') : hp_rc === 0 ? '谷歌经代理核心当前出站真测通过（1 次请求）' : hp_rc === 10 ? '谷歌未通：核心未安装（hiddify-core 不存在），装核心后再测；绝不直连冒充' : hp_rc === 11 ? '谷歌未通：核心未运行，启动 HomeProxy 后再测；绝不直连冒充' : hp_rc === 12 ? '谷歌未通：专用检测入口未生成，保存并应用一次后再测；绝不直连冒充' : hp_rc === 14 ? '谷歌未通：路由器缺 curl，无法经核心真测' : hp_rc === 15 ? '谷歌未通：经当前出站连接谷歌超时（当前节点慢或不可用）；绝不直连冒充' : hp_rc === 16 ? '谷歌未通：专用检测入口连不上（核心刚重启或入口未监听），保存并应用后重试；绝不直连冒充' : hp_rc === 17 ? '谷歌未通：经当前出站域名解析或 TLS 握手失败（当前节点不可用）；绝不直连冒充' : '谷歌未通：经代理核心当前出站测失败（当前节点不可用）；绝不直连冒充' };
+__HP_CC_NEW__
+  if grep -Fq 'const hp_cmd =' "$WORK/luci.homeproxy" || grep -Fq 'const hp_site =' "$WORK/luci.homeproxy"; then
+    if ! grep -Fq 'HP_GOOGLE_CORE_V30' "$WORK/luci.homeproxy"; then # V26/V27 old lines replaced too, not skipped
+      awk -v snippet="$WORK/hp-cc-new.txt" '
+        /const hp_(cmd|site) =/ { if (!done) { while ((getline line < snippet) > 0) print line; close(snippet); done=1 } next }
+        { print }
+        END { if (!done) exit 64 }
+      ' "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.direct" || fail '谷歌检查改经核心真测升级失败'
+      cat "$WORK/luci.homeproxy.direct" > "$WORK/luci.homeproxy"
+      rm -f "$WORK/luci.homeproxy.direct"
+      say '谷歌检查已改经代理核心当前出站真测（旧公共204直连假通过已去掉）'
+    fi
+  else
+    HP_CC_OLD='return { result: (system(`/usr/bin/wget --spider -qT3 ${url} 2>"/dev/null"`, 3100) === 0) };'
+    HP_CC_NEW=$(cat "$WORK/hp-cc-new.txt")
+    if grep -Fq -- "$HP_CC_OLD" "$WORK/luci.homeproxy"; then
+      replace_once "$WORK/luci.homeproxy" "$HP_CC_OLD" "$HP_CC_NEW" || fail '谷歌检查改经核心真测失败'
+    else
+      fail 'luci.homeproxy 里没找到 connection_check 旧代码，谷歌检查 V30 无法落盘，已停止（未改动）'
+    fi
+  fi
+  if grep -Fq 'HP_GOOGLE_CORE_V30' "$WORK/luci.homeproxy" && command -v ucode >/dev/null 2>&1 && ! ucode -c -o "$WORK/luci.homeproxy.resfix.ucb" "$WORK/luci.homeproxy" >"$WORK/rpc-resfix.log" 2>&1; then
+    cat "$WORK/rpc-resfix.log" >&2; fail 'luci.homeproxy 谷歌检查补丁语法检查失败，未改动'
+  fi
+  rm -f "$WORK/luci.homeproxy.resfix.ucb" "$WORK/rpc-resfix.log"
+  ! grep -Fq 'hp-netq-public' "$WORK/luci.homeproxy" || fail '谷歌检查仍残留公共隧道依赖'
+  ! grep -Fq 'HP_DIRECT204' "$WORK/luci.homeproxy" || fail '谷歌检查仍残留公共204直连假通过'
+  grep -Fq 'HP_GOOGLE_CORE_V30' "$WORK/luci.homeproxy" || fail '谷歌检查 V30 未写入 RPC 暂存，已停止（未改动）'
+  say '连接检查：百度直连、谷歌经代理核心当前出站真测（核心未装/未运行/没节点/不通如实显示原因，绝不直连冒充）'
+}
+
+
+# HP_CUSTOMSITE_V1：用户直连规则（customsite）。
+# 权威清单是 custom/customsite.json（构建时由 build.sh 转成 line 格式）；
+# 生成器读 /etc/homeproxy/resources/customsite.txt，每行 "<type>=<value>"，
+# 类型：domain / domain_suffix / domain_keyword / domain_regex / ip_cidr。
+# 域名类规则合并成一个 inline rule-set 走 direct-out；ip_cidr 单独成一条 ip 规则。
+# 文件缺失或为空时完全不改动现有路由。
+hp_customsite_payloads() {
+  cat > "$WORK/customsite-generator.txt" <<'__HP_CUSTOMSITE_GENERATOR_UC__'
+/* HP_CUSTOMSITE_V1: user direct rules from /etc/homeproxy/resources/customsite.txt.
+ * One entry per line: "<type>=<value>" with type one of domain, domain_suffix,
+ * domain_keyword, domain_regex, ip_cidr. A bare line (no "=") is treated as an
+ * exact domain. Domain entries are merged into one inline rule-set routed to
+ * direct-out; ip_cidr entries become one inline ip rule. The file is optional:
+ * missing or empty leaves routing untouched. */
+if (!config.route.rule_set) config.route.rule_set = [];
+if (!config.route.rules) config.route.rules = [];
+let cs_set = { domain: [], domain_suffix: [], domain_keyword: [], domain_regex: [], ip_cidr: [] };
+try {
+	for (let cs_line in split(readfile(HP_DIR + '/resources/customsite.txt') || '', '\n')) {
+		cs_line = trim(cs_line);
+		if (isEmpty(cs_line) || index(cs_line, '#') == 0)
+			continue;
+		const cs_eq = index(cs_line, '=');
+		if (cs_eq <= 0) {
+			if (cs_set.domain.length < 1000) push(cs_set.domain, cs_line);
+			continue;
+		}
+		const cs_type = lc(trim(substr(cs_line, 0, cs_eq)));
+		const cs_value = trim(substr(cs_line, cs_eq + 1));
+		if (cs_value && cs_set[cs_type]) push(cs_set[cs_type], cs_value);
+	}
+} catch (e) { cs_set = { domain: [], domain_suffix: [], domain_keyword: [], domain_regex: [], ip_cidr: [] }; }
+if (length(cs_set.domain) || length(cs_set.domain_suffix) || length(cs_set.domain_keyword) || length(cs_set.domain_regex)) {
+	let cs_rules = [];
+	if (length(cs_set.domain)) push(cs_rules, { domain: cs_set.domain });
+	if (length(cs_set.domain_suffix)) push(cs_rules, { domain_suffix: cs_set.domain_suffix });
+	if (length(cs_set.domain_keyword)) push(cs_rules, { domain_keyword: cs_set.domain_keyword });
+	if (length(cs_set.domain_regex)) push(cs_rules, { domain_regex: cs_set.domain_regex });
+	if (!rule_set_defined('customsite-direct')) {
+		push(config.route.rule_set, { type: 'inline', tag: 'customsite-direct', rules: cs_rules });
+		push(config.route.rules, { rule_set: 'customsite-direct', action: 'route', outbound: 'direct-out' });
+	}
+}
+if (length(cs_set.ip_cidr))
+	push(config.route.rules, { ip_cidr: cs_set.ip_cidr, action: 'route', outbound: 'direct-out' });
+/* HP_CUSTOMSITE_V1 end */
+__HP_CUSTOMSITE_GENERATOR_UC__
+}
+# HP_FIVE_LISTS_V1: only create missing files, never overwrite existing files (even empty).
+hp_customsite_seed() {
+  local res="$HP_SCRIPT/../resources"
+  mkdir -p "$res" || fail '规则目录创建失败'
+  if [ -e "$res/customsite.txt" ] || [ -L "$res/customsite.txt" ]; then
+    say '保留已有 customsite.txt'
+  else
+    ( set -C; umask 022; cat > "$res/customsite.txt" <<'__HP_RULE_BUNDLE_0_END__'
+domain=zzzb1253.app
+domain=www.zzzb1253.app
+domain=mslqic.com
+domain=msstgr.com
+domain=www.mslqic.com
+domain=tb.netassist.ua
+domain=jigys.com
+domain=bb41d095.jigys.com.cname.scname.com
+domain=sportsteam368.com
+domain=yoozb.live
+domain=zszb5.com
+domain=serpclix.com
+domain=speedtest.net
+domain=ookla.com
+domain=openspeedtest.com
+domain=outingman.com
+domain=wxapp.tc.qq.com
+domain=weixinsxy.com
+domain=m88myr.com
+domain=m882u.com
+domain=818520128.com
+domain=hellociqryx6e.com
+domain=hbottv.com
+domain=sciencedirect.com
+domain=elsevier.com
+domain=clarivate.cn
+domain=youku.com
+domain=cnki.net
+domain=webofknowledge.com
+domain=163.com
+domain=263.com
+domain=yanyue.cn
+domain=steamcontent.com
+domain=epicgames-download1-1251447533.file.myqcloud.com
+domain=bungie.com
+domain=modigiti.com
+domain=carrasmedia.com
+domain=www.bungie.net
+domain=bungie.net
+domain=www.dushe02.com
+domain=www.dushe03.com
+domain=www.dushe04.com
+domain=location.services.mozilla.com
+domain=amobile.music.tc.qq.com
+domain=api-jooxtt.sanook.com
+domain=api.joox.com
+domain=aqqmusic.tc.qq.com
+domain=dl.stream.qqmusic.qq.com
+domain=ff.dorado.sdo.com
+domain=heartbeat.belkin.com
+domain=isure.stream.qqmusic.qq.com
+domain=joox.com
+domain=lens.l.google.com
+domain=localhost.ptlogin2.qq.com
+domain=localhost.sec.qq.com
+domain=mesu.apple.com
+domain=mobileoc.music.tc.qq.com
+domain=music.taihe.com
+domain=musicapi.taihe.com
+domain=na.b.g-tun.com
+domain=proxy.golang.org
+domain=ps.res.netease.com
+domain=shark007.net
+domain=songsearch.kugou.com
+domain=static.adtidy.org
+domain=streamoc.music.tc.qq.com
+domain=swcdn.apple.com
+domain=swdist.apple.com
+domain=swdownload.apple.com
+domain=swquery.apple.com
+domain=swscan.apple.com
+domain=turn.cloudflare.com
+domain=trackercdn.kugou.com
+domain=xnotify.xboxlive.com
+domain_suffix=zzzb1253.app
+domain_suffix=fast.com
+domain_suffix=speedtest.net
+domain_suffix=ookla.com
+domain_suffix=openspeedtest.com
+domain_suffix=test-ipv6.com
+domain_suffix=weixinsxy.com
+domain_suffix=wxapp.tc.qq.com
+domain_suffix=sciencedirect.com
+domain_suffix=elsevier.com
+domain_suffix=clarivate.cn
+domain_suffix=youku.com
+domain_suffix=cnki.net
+domain_suffix=sportsteam368.com
+domain_suffix=webofknowledge.com
+domain_suffix=hbottv.com
+domain_suffix=outingman.com
+domain_suffix=serpclix.com
+domain_suffix=zo8nax.bdpuq.cc
+domain_suffix=tb.netassist.ua
+domain_suffix=m88myr.com
+domain_suffix=m882u.com
+domain_suffix=818520128.com
+domain_suffix=hellociqryx6e.com
+domain_suffix=163.com
+domain_suffix=263.com
+domain_suffix=yanyue.cn
+domain_suffix=steamcontent.com
+domain_suffix=epicgames-download1-1251447533.file.myqcloud.com
+domain_suffix=bungie.com
+domain_suffix=modigiti.com
+domain_suffix=carrasmedia.com
+domain_suffix=www.bungie.net
+domain_suffix=bungie.net
+domain_suffix=dushe02.com
+domain_suffix=dushe03.com
+domain_suffix=dushe04.com
+domain_suffix=location.services.mozilla.com
+domain_suffix=126.net
+domain_suffix=3gppnetwork.org
+domain_suffix=battle.net
+domain_suffix=battlenet.com.cn
+domain_suffix=cdn.nintendo.net
+domain_suffix=cmbchina.com
+domain_suffix=cmbimg.com
+domain_suffix=ff14.sdo.com
+domain_suffix=ffxiv.com
+domain_suffix=finalfantasyxiv.com
+domain_suffix=gcloudcs.com
+domain_suffix=home.arpa
+domain_suffix=invalid
+domain_suffix=kuwo.cn
+domain_suffix=lan
+domain_suffix=linksys.com
+domain_suffix=linksyssmartwifi.com
+domain_suffix=local
+domain_suffix=localdomain
+domain_suffix=localhost
+domain_suffix=market.xiaomi.com
+domain_suffix=mcdn.bilivideo.cn
+domain_suffix=media.dssott.com
+domain_suffix=msftconnecttest.com
+domain_suffix=msftncsi.com
+domain_suffix=music.163.com
+domain_suffix=music.migu.cn
+domain_suffix=n0808.com
+domain_suffix=nflxvideo.net
+domain_suffix=oray.com
+domain_suffix=orayimg.com
+domain_suffix=router.asus.com
+domain_suffix=sandai.net
+domain_suffix=square-enix.com
+domain_suffix=srv.nintendo.net
+domain_suffix=uu.163.com
+domain_suffix=wargaming.net
+domain_suffix=wggames.cn
+domain_suffix=wotgame.cn
+domain_suffix=wowsgame.cn
+domain_suffix=xiami.com
+domain_suffix=y.qq.com
+domain_suffix=alidns.com
+domain_suffix=doh.pub
+domain_suffix=dot.pub
+domain_suffix=360.cn
+domain_suffix=onedns.net
+domain_suffix=.sciencedirect.com
+domain_suffix=.elsevier.com
+domain_suffix=.clarivate.cn
+domain_suffix=.youku.com
+domain_suffix=.cnki.net
+domain_suffix=.webofknowledge.com
+domain_suffix=live.com
+domain_suffix=msn.com
+domain_suffix=ntp.org
+domain_suffix=office.com
+domain_suffix=qlogo.cn
+domain_suffix=qq.com
+domain_suffix=redhat.com
+domain_suffix=apple.com
+domain_suffix=microsoft.com
+domain_suffix=dyndns.com
+domain_suffix=douyucdn.cn
+domain_suffix=douyucdn2.cn
+domain_suffix=gh.cooluc.com
+domain_suffix=dl.steam.clngaa.com
+domain_suffix=dl.steam.ksyna.com
+domain_suffix=st.dl.bscstorage.net
+domain_suffix=st.dl.eccdnx.com
+domain_suffix=st.dl.pinyuncloud.com
+domain_suffix=cdn.mileweb.cs.steampowered.com.8686c.com
+domain_suffix=cdn-ws.content.steamchina.com
+domain_suffix=cdn-qc.content.steamchina.com
+domain_suffix=cdn-ali.content.steamchina.com
+domain_suffix=epicgames.com
+domain_suffix=www.epicgames.com
+domain_suffix=launcher.store.epicgames.com
+domain_suffix=account-public-service-prod03.ol.epicgames.com
+domain_suffix=catalog-public-service-prod06.ol.epicgames.com
+domain_suffix=entitlement-public-service-prod08.ol.epicgames.com
+domain_suffix=priceengine-public-service-ecomprod01.ol.epicgames.com
+domain_suffix=lightswitch-public-service-prod06.ol.epicgames.com
+domain_suffix=eulatracking-public-service-prod06.ol.epicgames.com
+domain_suffix=friends-public-service-prod06.ol.epicgames.com
+domain_suffix=ue-launcher-website-prod.ol.epicgames.com
+domain_suffix=account.synology.com
+domain_suffix=checkip.dyndns.org
+domain_suffix=checkip.synology.com
+domain_suffix=checkipv6.dyndns.org
+domain_suffix=checkipv6.synology.com
+domain_suffix=checkport.synology.com
+domain_suffix=ddns.synology.com
+domain_suffix=dns.alidns.com
+domain_suffix=accounts.livechatinc.com
+domain_suffix=mozhatu.com
+domain_suffix=4ltv.com
+domain_suffix=www.m88myr.com
+domain_suffix=m88help.com
+domain_suffix=xiphematchuoc.com
+domain_suffix=msb88va.com
+domain_suffix=thsports.net
+domain_suffix=www.speedtest.net
+domain_suffix=ooklaserver.net
+domain_suffix=52bdys.com
+domain_suffix=www.m88ord.com
+domain_suffix=m88ord.com
+domain_suffix=m88tbv.com
+domain_suffix=www.m88tbv.com
+domain_suffix=www.m88help.com
+domain_suffix=www.qq.com
+domain_suffix=www.baidu.com
+domain_suffix=baidu.com
+domain_suffix=cokemv.me
+domain_suffix=nstool.netease.com
+domain_suffix=www.818520128.com
+domain_suffix=www.mscnvb.com
+domain_suffix=mscnvb.com
+domain_suffix=ip.flares.cloud
+domain_suffix=www.taobao.com
+domain_suffix=taobao.com
+domain_suffix=doh.360.cn
+domain_suffix=dot.360.cn
+domain_suffix=1080zyk6.com
+domain_suffix=www.m882u.com
+domain_suffix=myip.ipip.net
+domain_suffix=ip.3322.net
+domain_suffix=6.ipw.cn
+domain_suffix=4.ipw.cn
+domain_suffix=v4.yinghualuo.cn
+domain_suffix=v6.yinghualuo.cn
+domain_suffix=v6.ident.me
+domain_suffix=v4.ident.me
+domain_suffix=ipv6.wtfismyip.com
+domain_suffix=ipv6.tc.edu.tw
+domain_suffix=ipv4.wtfismyip.com
+domain_suffix=xxo0oxx.duckdns.org
+domain_suffix=oo0oo.duckdns.org
+domain_suffix=lootup.me
+domain_suffix=pixelpoint.tv
+domain_suffix=douyin.com
+domain_suffix=hideout.net
+domain_suffix=cherrytv.net
+domain_suffix=cherr.net
+domain_suffix=gitee.com
+domain_suffix=api.gitee.com
+domain_suffix=assets.gitee.com
+domain_suffix=tunnelbroker.net
+domain_suffix=le.liee.ccwu.cc
+domain_suffix=dash.hidencloud.com
+domain_suffix=www.ms0543.com
+domain_suffix=ms0543.com
+domain_suffix=v1.mk
+domain_suffix=sub.timogroup.xyz
+domain_suffix=pasted.live
+domain_suffix=worker.521521.xyz
+domain_suffix=pastebin.com
+domain_suffix=paste.ubuntu.com
+domain_suffix=gitee.io
+domain_suffix=www.yoozb.live
+domain_suffix=miguvideo.com
+domain_suffix=www.4kcz.com
+domain_suffix=www.cz4k.com
+domain_suffix=zqjy.info
+domain_suffix=cn
+domain_suffix=gh-proxy.com
+domain_suffix=gh-proxy.org
+domain_keyword=zzzb1253
+domain_keyword=fast
+domain_keyword=serpclix
+domain_keyword=speedtest
+domain_keyword=ookla
+domain_keyword=openspeedtest
+domain_keyword=netassist
+domain_keyword=lootup
+domain_keyword=pixelpoint
+domain_keyword=hideout
+domain_keyword=cherrytv
+domain_keyword=epicgames
+domain_keyword=bungie
+domain_keyword=ntp
+domain_keyword=stun
+domain_keyword=time
+domain_keyword=cherr
+domain_keyword=gitee
+domain_keyword=douyin
+domain_regex=^[^.]+$
+domain_regex=^[^.]+\.[^.]+\.xboxlive\.com$
+domain_regex=^localhost\.[^.]+\.weixin\.qq\.com$
+domain_regex=^mijia\scloud$
+domain_regex=^xbox\.[^.]+\.microsoft\.com$
+domain_regex=^xbox\.[^.]+\.[^.]+\.microsoft\.com$
+ip_cidr=129.226.3.47/32
+ip_cidr=162.62.163.63/32
+ip_cidr=172.97.56.0/22
+ip_cidr=172.97.57.0/24
+ip_cidr=172.97.59.0/24
+ip_cidr=199.166.207.0/24
+ip_cidr=199.38.212.0/22
+ip_cidr=205.209.16.0/21
+ip_cidr=205.209.16.0/24
+ip_cidr=205.209.19.0/24
+ip_cidr=205.209.20.0/24
+ip_cidr=205.209.21.0/24
+ip_cidr=205.209.22.0/24
+ip_cidr=205.209.23.0/24
+ip_cidr=199.38.213.97/32
+ip_cidr=154.86.26.50/32
+ip_cidr=154.86.26.54/32
+ip_cidr=154.86.26.146/32
+ip_cidr=213.176.50.98/32
+ip_cidr=95.82.62.28/32
+ip_cidr=213.176.50.66/32
+ip_cidr=223.5.5.5/32
+ip_cidr=223.6.6.6/32
+ip_cidr=2400:3200::1/128
+ip_cidr=2400:3200:baba::1/128
+ip_cidr=119.29.29.29/32
+ip_cidr=1.12.12.12/32
+ip_cidr=120.53.53.53/32
+ip_cidr=2402:4e00::/128
+ip_cidr=2402:4e00:1::/128
+ip_cidr=180.76.76.76/32
+ip_cidr=2400:da00::6666/128
+ip_cidr=114.114.114.114/32
+ip_cidr=114.114.115.115/32
+ip_cidr=114.114.114.119/32
+ip_cidr=114.114.115.119/32
+ip_cidr=114.114.114.110/32
+ip_cidr=114.114.115.110/32
+ip_cidr=180.184.1.1/32
+ip_cidr=180.184.2.2/32
+ip_cidr=101.226.4.6/32
+ip_cidr=218.30.118.6/32
+ip_cidr=123.125.81.6/32
+ip_cidr=140.207.198.6/32
+ip_cidr=1.2.4.8/32
+ip_cidr=210.2.4.8/32
+ip_cidr=52.80.66.66/32
+ip_cidr=117.50.22.22/32
+ip_cidr=2400:7fc0:849e:200::4/128
+ip_cidr=2404:c2c0:85d8:901::4/128
+ip_cidr=117.50.10.10/32
+ip_cidr=52.80.52.52/32
+ip_cidr=2400:7fc0:849e:200::8/128
+ip_cidr=2404:c2c0:85d8:901::8/128
+ip_cidr=117.50.60.30/32
+ip_cidr=52.80.60.30/32
+ip_cidr=154.86.26.179/32
+ip_cidr=154.86.26.160/32
+ip_cidr=154.86.26.62/32
+ip_cidr=212.64.62.174/32
+ip_cidr=180.76.198.77/32
+ip_cidr=34.149.0.0/16
+ip_cidr=134.195.211.0/24
+ip_cidr=202.103.225.68/32
+ip_cidr=202.103.224.68/32
+ip_cidr=119.28.28.28/32
+ip_cidr=104.21.49.143/32
+ip_cidr=222.217.94.178/32
+ip_cidr=203.119.144.26/32
+ip_cidr=40.74.82.149/32
+ip_cidr=106.11.226.158/32
+ip_cidr=107.154.196.20/32
+ip_cidr=172.67.149.32/32
+ip_cidr=45.60.200.64/32
+ip_cidr=104.18.13.99/32
+ip_cidr=104.18.12.99/32
+ip_cidr=107.154.193.20/32
+ip_cidr=45.60.196.64/32
+ip_cidr=138.113.99.53/32
+ip_cidr=104.18.36.120/32
+ip_cidr=172.64.151.136/32
+ip_cidr=104.18.41.97/32
+ip_cidr=172.64.146.159/32
+__HP_RULE_BUNDLE_0_END__
+    ) || fail '创建 customsite.txt 失败；不会覆盖已有文件'
+    say '已初始化 customsite.txt'
+  fi
+  if [ -e "$res/direct_ipv4_domain_list.txt" ] || [ -L "$res/direct_ipv4_domain_list.txt" ]; then
+    say '保留已有 direct_ipv4_domain_list.txt'
+  else
+    ( set -C; umask 022; cat > "$res/direct_ipv4_domain_list.txt" <<'__HP_RULE_BUNDLE_1_END__'
+sportsteam368.com
+jrkan.com
+yoozb.live
+4k.dmservce.org
+4kvm.site
+4kvm.staticimgjs.org
+4ltv.com
+52bdys.com
+818520128.com
+857zbw29.vip
+aapi20.xbncs.com
+account-public-service-prod03.ol.epicgames.com
+account.synology.com
+accounts.livechatinc.com
+agentscope.cn
+agentscope.io
+alibaba.com
+apc.fs1xbf88dbfhiogd.com
+api-jooxtt.sanook.com
+api.ipapi.is
+api.joox.com
+api.livechatinc.com
+api.olelive.com
+api.userscript.zone
+axa.cn
+battle.net
+battlenet.com.cn
+bb41d095.jigys.com.cname.scname.com
+bbs.mxfast.com
+c.amazon-adsystem.com
+catalog-public-service-prod06.ol.epicgames.com
+cdn-ali.content.steamchina.com
+cdn-qc.content.steamchina.com
+cdn-ws.content.steamchina.com
+cdn.livechatinc.com
+cdns.doon.eu.org
+cf3.danfeng.eu.org
+cf9.danfeng.eu.org
+cfip.1323123.xyz
+checkip.dyndns.org
+checkip.synology.com
+checkport.synology.com
+chinalife.com.cn
+chinanet.net
+cmbimg.com
+cnamefuckxxs.yuchen.icu
+cpic.com.cn
+ct.721660.xyz
+dckaihei.com
+ddns.synology.com
+demo.songzenet.com
+dingzhiyou.org
+djlink.djge.com
+dnew.cc
+dns.tech
+downloadcenter.intel.com
+dushe02.com
+dushe03.com
+dushe04.com
+dyndns.com
+elsevier.com
+entitlement-public-service-prod08.ol.epicgames.com
+epicgames-download1-1251447533.file.myqcloud.com
+epicgames.com
+eulatracking-public-service-prod06.ol.epicgames.com
+ff.dorado.sdo.com
+ff14.sdo.com
+ffxiv.com
+finalfantasyxiv.com
+fn.130519.xyz
+fqzb7.com
+friends-public-service-prod06.ol.epicgames.com
+gh-proxy.com
+gh-proxy.org
+gh.cooluc.com
+hdl10.qiuximing.com
+heartbeat.belkin.com
+hellociqryx6e.com
+http2.mlstatic.com
+hw2pullflv.123kq.live
+i2.wp.com
+icmanprsa01.blob.core.windows.net
+infana.net
+ip.3322.net
+jigys.com
+jk.jqjkox.cc
+joox.com
+kqt8.gsx15.com
+launcher.store.epicgames.com
+lightswitch-public-service-prod06.ol.epicgames.com
+linksyssmartwifi.com
+localhost.ptlogin2.qq.com
+localhost.sec.qq.com
+login.live.com
+login1.maxthon.com
+look.gxnnxsqy.top
+lootup.me
+m1.openfpcdn.io
+m88.com
+m882u.com
+m88help.com
+m88myr.com
+market.xiaomi.com
+match.adsrvr.org
+media.jxf881.net
+modelscope.cn
+modigiti.com
+ms0543.com
+msarttoy.com
+msjmwl.com
+mslqic.com
+msn.com
+msstgr.com
+music.taihe.com
+nstool.netease.com
+obs.3688baihuo.com
+ookla.com
+openim-php-api.q2n1w3g2y5v0w4l1.cc
+oray.com
+orayimg.com
+oss.douyinbit.com
+outingman.com
+paste.ubuntu.com
+pic3.yzzyimg.online
+ping.pe
+pixelpoint.tv
+play.jgdhds.com
+play.sportsteam368.com
+play.sportsteam7777.com
+pp-assets.ms0105.com
+priceengine-public-service-ecomprod01.ol.epicgames.com
+proxy.incolumitas.com
+psbc.com
+pub.mxfast.net
+qcloudge1.exitvpn.shop
+qwen.ai
+qwenlm.ai
+qzb7.com
+rawchat.biz
+s.w.org
+sciencedirect.com
+secure.livechatinc.com
+shark007.net
+snowshot.top
+sta-prod-score01-new-prod511.blcbwwe.com
+static.adtidy.org
+static.anonymised.io
+staticfile.org
+streamoc.music.tc.qq.com
+stun.voiparound.com
+taikang.com.cn
+tapi20.xbncs.com
+tb.netassist.ua
+test-ipv6.com
+tongyi.aliyun.com
+tyyswimg.com
+ue-launcher-website-prod.ol.epicgames.com
+uu.163.com
+v4.yinghualuo.cn
+vip.yzzy-player.vip
+vps789.com
+w.userscript.zone
+wanji.app
+wargaming.net
+webofknowledge.com
+wotgame.cn
+wowsgame.cn
+ws.n8u4z2s4j8m6d9g7.xyz
+wtmdjxkq.com
+www.4adh.com
+www.4kcz.com
+www.4kvm.me
+www.818520128.com
+www.cz4k.com
+www.djge.com
+www.dushe02.com
+www.dushe03.com
+www.dushe04.com
+www.epicgames.com
+www.fqzb162.com
+www.freecloud.ltd
+www.fszb672.com
+www.hamiyoca.net
+www.jq5oe.vip
+www.jrs16.com
+www.jrs80.com
+www.jushenpu.com
+www.m882u.com
+www.m88help.com
+www.m88myr.com
+www.mdzypic.com
+www.ms0543.com
+www.mslqic.com
+www.mst1739.com
+www.naver.com
+www.ningmengzhibo.tv
+www.rymdh.com
+www.sony.jp
+www.tampermonkey.net
+www.userscript.zone
+www.wetest.vip
+www.xiangchang.com
+www.yoozb.live
+xiami.com
+xiaomi.com
+xnotify.xboxlive.com
+yanyue.cn
+ynztctv.com
+zo8nax.bdpuq.cc
+zqjy.info
+__HP_RULE_BUNDLE_1_END__
+    ) || fail '创建 direct_ipv4_domain_list.txt 失败；不会覆盖已有文件'
+    say '已初始化 direct_ipv4_domain_list.txt'
+  fi
+  if [ -e "$res/direct_list.txt" ] || [ -L "$res/direct_list.txt" ]; then
+    say '保留已有 direct_list.txt'
+  else
+    ( set -C; umask 022; cat > "$res/direct_list.txt" <<'__HP_RULE_BUNDLE_2_END__'
+__HP_RULE_BUNDLE_2_END__
+    ) || fail '创建 direct_list.txt 失败；不会覆盖已有文件'
+    say '已初始化 direct_list.txt'
+  fi
+  if [ -e "$res/proxy_ipv4_domain_list.txt" ] || [ -L "$res/proxy_ipv4_domain_list.txt" ]; then
+    say '保留已有 proxy_ipv4_domain_list.txt'
+  else
+    ( set -C; umask 022; cat > "$res/proxy_ipv4_domain_list.txt" <<'__HP_RULE_BUNDLE_3_END__'
+arena.ai
+huaren.live
+muse.ai
+huavod.com
+2github.com
+alvin9999.com
+apinebula.ai
+apkpure.com
+appwrite.io
+axieinfinity.com
+axieworld.com
+back4app.com
+base64decode.org
+bigshare.io
+bungie.net
+chatgpt.com
+checkadblock.ru
+clawdi.ai
+cloudflare.com
+cmliussss.com
+cmliussss.net
+crypto.com
+cryptomator.org
+daeuniverse.org
+dalao.ru
+destinyitemmanager.com
+digitalplat.org
+dnschecker.org
+downforeveryoneorjustme.com
+driverpack.io
+ethermine.org
+ezyzip.com
+falixnodes.net
+floorp.app
+forvo.com
+fosshub.com
+freedns.my
+freesocks.org
+freewebtools.com
+gitbook.io
+gitlab.com
+gqc.app
+gratisvps.net
+grok.com
+higgsfield.ai
+icanhazip.com
+immortalwrt.org
+ip.gs
+ip.sb
+ipcheck.ing
+ippure.com
+iyf.tv
+jhb.ovh
+jiao.se
+jokin.uk
+jsonlint.com
+katabump.com
+linux.do
+lmstudio.ai
+lostrelics.io
+luckypatchers.com
+madshi.net
+miningpoolstats.stream
+missav.ws
+musicca.com
+nonfungible.com
+nslookup.io
+ocbase.com
+onecompiler.com
+openrouter.ai
+pages.dev
+perplexity.ai
+replit.com
+rg-adguard.net
+simplebits.io
+sleazyfork.org
+sms24.me
+smsnator.online
+socket.dev
+steamdb.info
+streamruby.com
+stripchat.com
+subtitlecat.com
+suno.com
+symbolab.com
+testufo.com
+tonkiang.us
+ublockorigin.com
+uupdump.net
+vivaldi.com
+w3.org
+whatismyip.com
+whatsmydns.net
+whattomine.com
+workers.dev
+wormhole.app
+x1337x.cc
+xhamster.com
+xhzb.tw
+yougetsignal.com
+zen-browser.app
+2925.com
+algolia.net
+api.ipify.org
+api.statsig.com
+atscaleconference.com
+augmentcode.com
+bfl.ai
+browserleaks.com
+chatgpt.livekit.cloud
+clipdrop.co
+codeium.com
+cohere.ai
+cohere.com
+continue.dev
+copilot-proxy.githubusercontent.com
+copilot-telemetry.githubusercontent.com
+copilot-workspace.githubnext.com
+copilotprodattachments.blob.core.windows.net
+crewai.com
+cursor.com
+cursor.sh
+deepinfra.com
+descript.com
+devin.ai
+docker.com
+duck.ai
+elevenlabs.com
+elevenlabs.io
+events.statsigapi.net
+factory.ai
+featuregates.org
+firefly.adobe.io
+fireworks.ai
+github-cloud.s3.amazonaws.com
+github.com
+github.io
+githubcopilot.com
+grammarly.com
+grazie.ai
+grok.x.com
+groq.com
+h2o.ai
+hcaptcha.com
+hf.co
+hf.space
+inflection.ai
+instagram-engineering.com
+intercom.io
+intercomcdn.com
+ip-api.com
+ipdata.co
+ipv4.fxxk.dedyn.io
+ipv4.wtfismyip.com
+jasper.ai
+jetbrains.ai
+kilo.ai
+kilo.codes
+kiro.dev
+langchain.com
+launchdarkly.com
+leonardo.ai
+lovart.ai
+lumalabs.ai
+manus.im
+modelcontextprotocol.io
+modelcontextprotocol.net
+modelcontextprotocol.org
+new.olevod.com
+nousresearch.com
+novita.ai
+ocul.us
+oculus3d.com
+olevod.com
+ollama.com
+openaiassets.blob.core.windows.net
+openaicomproductionae4b.blob.core.windows.net
+openclaw.ai
+otter.ai
+periscope.tv
+pika.art
+poe.com
+pplx.ai
+pscp.tv
+qoder.com
+raw.githubusercontent.com
+reactjs.org
+recraft.ai
+repl.co
+replit.app
+replit.dev
+runway.com
+runwayml.com
+segment.io
+sentry.io
+servd-anthropic-website.b-cdn.net
+sourcegraph.com
+spotify.com
+stability.ai
+staticdelivery.nexusmods.com
+store.ubi.com
+stripe.com
+synthesia.io
+t.co
+tabnine.com
+tellapart.com
+together.ai
+together.xyz
+trae-api-sg.mchost.guru
+tronscan.org
+turn.livekit.cloud
+tweetdeck.com
+twimg.com
+twitpic.com
+twitter.com
+twitter.jp
+twitterflightschool.com
+twitterinc.com
+twitteroauth.com
+twttr.com
+udio.com
+v0.app
+v0.dev
+vine.co
+whatsapp.info
+whoer.net
+windsurf.build
+windsurf.com
+www.olevod.com
+x.com
+__HP_RULE_BUNDLE_3_END__
+    ) || fail '创建 proxy_ipv4_domain_list.txt 失败；不会覆盖已有文件'
+    say '已初始化 proxy_ipv4_domain_list.txt'
+  fi
+  if [ -e "$res/proxy_list.txt" ] || [ -L "$res/proxy_list.txt" ]; then
+    say '保留已有 proxy_list.txt'
+  else
+    ( set -C; umask 022; cat > "$res/proxy_list.txt" <<'__HP_RULE_BUNDLE_4_END__'
+__HP_RULE_BUNDLE_4_END__
+    ) || fail '创建 proxy_list.txt 失败；不会覆盖已有文件'
+    say '已初始化 proxy_list.txt'
+  fi
+}
+
+hp_ai_video_payloads() {
+  # lee 2026-12-16：删除内置 AI/视频克隆组（它克隆主节点池，arena 被主节点出口拦）。
+  # arena.ai 走 AI 服务组（ai_noncn 规则自己的出口）；huaren.live / huavod.com 走
+  # 「国外视频」规则自己的出口。都仅 IPv4；对应规则没开/找不到/出口直连或拒绝时
+  # 不生成那一条，绝不改走另一组或主节点冒充。
+  cat > "$WORK/ai-video-generator.txt" <<'__HP_AI_DOMAINS_GENERATOR_UC__'
+/* HP_AI_DOMAINS_V3: arena.ai via the AI service group; huaren.live / huavod.com via the foreign-video rule; no clone group. */
+let hp_ai_domains_out = null;
+let hp_video_domains_out = null;
+uci.foreach(uciconfig, uciapprule, (cfg) => {
+	if (!hp_ai_domains_out && cfg.enabled === '1' && cfg.source === 'ai_noncn')
+		hp_ai_domains_out = app_rule_outbound(cfg);
+	if (!hp_video_domains_out && cfg.enabled === '1' && type(cfg.custom_service_name) === 'string' && index(cfg.custom_service_name, '国外视频') >= 0)
+		hp_video_domains_out = app_rule_outbound(cfg);
+});
+let hp_domains_new = [];
+if (hp_ai_domains_out && hp_ai_domains_out !== 'direct-out' && hp_ai_domains_out !== 'block-out' && outbound_tag_defined(hp_ai_domains_out)) {
+	if (!config.route.rule_set) config.route.rule_set = [];
+	if (!rule_set_defined('ai-domains-proxy'))
+		push(config.route.rule_set, { type: 'inline', tag: 'ai-domains-proxy', rules: [ { domain: [ 'arena.ai' ] } ] });
+	push(hp_domains_new, { rule_set: 'ai-domains-proxy', ip_version: 4, action: 'route', outbound: hp_ai_domains_out });
+}
+if (hp_video_domains_out && hp_video_domains_out !== 'direct-out' && hp_video_domains_out !== 'block-out' && outbound_tag_defined(hp_video_domains_out)) {
+	if (!config.route.rule_set) config.route.rule_set = [];
+	if (!rule_set_defined('video-domains-proxy'))
+		push(config.route.rule_set, { type: 'inline', tag: 'video-domains-proxy', rules: [ { domain: [ 'huaren.live', 'huavod.com' ] } ] });
+	push(hp_domains_new, { rule_set: 'video-domains-proxy', ip_version: 4, action: 'route', outbound: hp_video_domains_out });
+}
+if (length(hp_domains_new)) {
+	/* 插在 CF 直连 / 代理仅IPv4名单之前：不被 CF 直连抢走，也不被主节点名单拉走 */
+	let hp_ai_at = length(config.route.rules);
+	for (let hp_ai_i = 0; hp_ai_i < length(config.route.rules); hp_ai_i++) {
+		let hp_ai_rs = config.route.rules[hp_ai_i].rule_set;
+		if (type(hp_ai_rs) === 'string') hp_ai_rs = [ hp_ai_rs ];
+		let hp_ai_hit = false;
+		if (type(hp_ai_rs) === 'array')
+			for (let hp_ai_t in hp_ai_rs)
+				if (hp_ai_t === 'proxy-ipv4-domain' || index(hp_ai_t, 'app-rule-cloudflare') === 0)
+					hp_ai_hit = true;
+		if (hp_ai_hit) { hp_ai_at = hp_ai_i; break; }
+	}
+	let hp_ai_rules = [];
+	for (let hp_ai_i = 0; hp_ai_i < length(config.route.rules); hp_ai_i++) {
+		if (hp_ai_i === hp_ai_at)
+			for (let hp_domains_r in hp_domains_new) push(hp_ai_rules, hp_domains_r);
+		push(hp_ai_rules, config.route.rules[hp_ai_i]);
+	}
+	if (hp_ai_at >= length(config.route.rules))
+		for (let hp_domains_r in hp_domains_new) push(hp_ai_rules, hp_domains_r);
+	config.route.rules = hp_ai_rules;
+}
+/* HP_AI_DOMAINS_V3 end */
+__HP_AI_DOMAINS_GENERATOR_UC__
+}
+
+hp_ai_video_stage() {
+  [ -s "$WORK/generate_client.uc" ] || return 0
+  # 先删旧克隆组块和本块的任何旧位置残留（错位也删），再插到分流规则生成完之后
+  # 的语句级锚点 /* Routing rules end */ 前：此时 AI 服务组出口已生成、可查。
+  for _hp_mark in '/* HP_AI_VIDEO_V1:' '/* HP_AI_DOMAINS_V2:' '/* HP_AI_DOMAINS_V3:'; do
+    _hp_end=$(printf '%s' "$_hp_mark" | sed 's|/\* ||; s|:| end|')
+    if grep -Fq "$_hp_mark" "$WORK/generate_client.uc"; then
+      awk -v s="$_hp_mark" -v e="$_hp_end" '
+        index($0, s) { drop = 1; next }
+        drop && index($0, e) { drop = 0; next }
+        !drop { print }
+        END { if (drop) exit 53 }
+      ' "$WORK/generate_client.uc" > "$WORK/ai-domains-strip.$$" || fail '旧 AI/视频代码块残缺，停止修改'
+      cat "$WORK/ai-domains-strip.$$" > "$WORK/generate_client.uc"
+      rm -f "$WORK/ai-domains-strip.$$"
+    fi
+  done
+  insert_before_file "$WORK/generate_client.uc" '/* Routing rules end */' "$WORK/ai-video-generator.txt" || fail 'AI 域名规则插入锚点不匹配'
+  [ "$(grep -cF 'HP_AI_DOMAINS_V3 end' "$WORK/generate_client.uc")" = 1 ] || fail 'AI/视频域名规则重复或残缺'
+  if grep -Fq 'ai-video-out' "$WORK/generate_client.uc"; then fail '生成器仍残留内置 AI/视频克隆组'; fi
+  say '已删除内置 AI/视频克隆组：arena.ai 走 AI 服务组，huaren.live / huavod.com 走国外视频规则'
+}
+
+hp_ranked_domains_stage() {
+  cat > "$WORK/ranked-domains.uc" <<'__HP_RANKED_UC_END__'
+/* HP_RANKED_DOMAINS_V1: longer matching literals first; ties proxy, then IPv4-only.
+ * The original customsite regex/IP rules stay at their previous location. */
+if (!isEmpty(main_node)) {
+  let hp_ranked = [];
+  function hp_rank_add(list, kind, proxy, only4) {
+    if (type(list) != 'array') return;
+    for (let val in list) {
+      if (type(val) != 'string') continue;
+      val = lc(trim(val));
+      if (length(val)) push(hp_ranked, {value: val, kind: kind, proxy: proxy, only4: only4});
+    }
+  }
+  hp_rank_add(proxy_ipv4_domain_list, 'domain_keyword', true, true);
+  hp_rank_add(direct_ipv4_domain_list, 'domain_keyword', false, true);
+  hp_rank_add(proxy_domain_list, 'domain_keyword', true, false);
+  hp_rank_add(direct_domain_list, 'domain_keyword', false, false);
+  hp_rank_add(cs_set.domain, 'domain', false, false);
+  hp_rank_add(cs_set.domain_suffix, 'domain_suffix', false, false);
+  hp_rank_add(cs_set.domain_keyword, 'domain_keyword', false, false);
+  sort(hp_ranked, (a,b) => (length(b.value)-length(a.value)) || ((b.proxy ? 1 : 0)-(a.proxy ? 1 : 0)) || ((b.only4 ? 1 : 0)-(a.only4 ? 1 : 0)) || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0));
+  let hp_groups = [];
+  for (let e in hp_ranked) {
+    let g = length(hp_groups) ? hp_groups[length(hp_groups)-1] : null;
+    if (!g || g.n != length(e.value) || g.kind != e.kind || g.proxy != e.proxy || g.only4 != e.only4) {
+      g = {n: length(e.value), kind: e.kind, proxy: e.proxy, only4: e.only4, values: []};
+      push(hp_groups, g);
+    }
+    push(g.values, e.value);
+  }
+  let hp_route_ranked = [], hp_dns_ranked = [];
+  for (let g in hp_groups) {
+    let rr = {action: 'route', outbound: g.proxy ? main_out_tag : 'direct-out'};
+    rr[g.kind] = g.values;
+    push(hp_route_ranked, rr);
+    if (g.only4 || g.proxy) {
+      let reject = {query_type: g.only4 ? [28, 64, 65] : [64, 65], action: 'reject'};
+      reject[g.kind] = g.values;
+      push(hp_dns_ranked, reject);
+    }
+    let dr = {action: 'route', server: g.proxy ? 'main-dns' : ((routing_mode === 'bypass_mainland_china') ? 'china-dns' : 'default-dns')};
+    dr[g.kind] = g.values;
+    push(hp_dns_ranked, dr);
+  }
+  let hp_old_tags = ['proxy-ipv4-domain', 'direct-ipv4-domain', 'proxy-domain', 'direct-domain'];
+  function hp_old_list_rule(r) {
+    if (type(r.rule_set) == 'string') return index(hp_old_tags, r.rule_set) >= 0;
+    // Never remove a compound rule containing unrelated rule sets.
+    if (type(r.rule_set) == 'array' && length(r.rule_set) == 1)
+      return index(hp_old_tags, r.rule_set[0]) >= 0;
+    return false;
+  }
+  if (config.route && type(config.route.rules) == 'array') {
+    let old = config.route.rules, updated = [], inserted = false;
+    for (let r in old) {
+      if (hp_old_list_rule(r)) {
+        if (!inserted) { for (let x in hp_route_ranked) push(updated, x); inserted = true; }
+        continue;
+      }
+      if (!inserted && r.rule_set == 'customsite-direct') {
+        for (let x in hp_route_ranked) push(updated, x);
+        inserted = true;
+      }
+      push(updated, r);
+    }
+    config.route.rules = updated;
+  }
+  if (config.dns && type(config.dns.rules) == 'array') {
+    let old = config.dns.rules, updated = [], inserted = false;
+    for (let r in old) {
+      if (hp_old_list_rule(r)) {
+        if (!inserted) { for (let x in hp_dns_ranked) push(updated, x); inserted = true; }
+        continue;
+      }
+      push(updated, r);
+    }
+    config.dns.rules = updated;
+  }
+}
+/* HP_RANKED_DOMAINS_V1_END */
+__HP_RANKED_UC_END__
+  if grep -Fq 'HP_RANKED_DOMAINS_V1:' "$WORK/generate_client.uc"; then
+    awk '
+      index($0, "/* HP_RANKED_DOMAINS_V1:") { drop=1; next }
+      drop && index($0, "HP_RANKED_DOMAINS_V1_END") { drop=0; next }
+      !drop { print }
+      END { if (drop) exit 53 }
+    ' "$WORK/generate_client.uc" > "$WORK/ranked-strip.$$" || fail '域名优先级旧代码不完整，停止修改。'
+    cat "$WORK/ranked-strip.$$" > "$WORK/generate_client.uc"
+    rm -f "$WORK/ranked-strip.$$"
+  fi
+  insert_before_file "$WORK/generate_client.uc" '/* Routing rules end */' "$WORK/ranked-domains.uc" || fail '域名优先级插入锚点不匹配。'
+  [ "$(grep -cF 'HP_RANKED_DOMAINS_V1_END' "$WORK/generate_client.uc")" = 1 ] || fail '域名优先级代码重复或缺失。'
+  if command -v ucode >/dev/null 2>&1; then
+    ucode -L "$HP_SCRIPT" -c -o "$WORK/ranked-check.ucb" "$WORK/generate_client.uc" > "$WORK/ranked-check.log" 2>&1 || { cat "$WORK/ranked-check.log" >&2; fail '域名优先级语法预检失败，未写入。'; }
+  fi
+}
+
+hp_customsite_stage() {
+  [ -s "$WORK/generate_client.uc" ] || return 0
+  # V10 root-cause fix: the old anchor "rule_set: [ 'geosite-cn', 'geoip-cn' ],"
+  # sits INSIDE a push(config.route.rules, { ... }) object literal, so inserting
+  # statements before it broke ucode syntax (cs_set unexpected token) on any
+  # generator that did not already carry the block. Always remove any existing
+  # block first (wherever an old version put it, including the broken spot),
+  # then insert at a statement-level anchor before the routing-rules end mark.
+  if grep -Fq 'HP_CUSTOMSITE_V1' "$WORK/generate_client.uc"; then
+    awk '
+      index($0, "/* HP_CUSTOMSITE_V1:") { drop = 1; next }
+      drop && index($0, "HP_CUSTOMSITE_V1 end") { drop = 0; next }
+      !drop { print }
+      END { if (drop) exit 53 }
+    ' "$WORK/generate_client.uc" > "$WORK/customsite-strip.$$" || fail 'customsite 旧规则块残缺，停止修改'
+    cat "$WORK/customsite-strip.$$" > "$WORK/generate_client.uc"
+    rm -f "$WORK/customsite-strip.$$"
+  fi
+  insert_before_file "$WORK/generate_client.uc" '/* Routing rules end */' "$WORK/customsite-generator.txt" || fail 'customsite 规则块插入锚点不匹配'
+  [ "$(grep -cF 'HP_CUSTOMSITE_V1 end' "$WORK/generate_client.uc")" = 1 ] || fail 'customsite 规则块重复或残缺'
+}
+hp_customsite_rpc() {
+  local old="index(['direct_list', 'proxy_list', 'proxy_ipv4_domain_list', 'direct_ipv4_domain_list'], req.args?.type) === -1"
+  local new="index(['direct_list', 'proxy_list', 'proxy_ipv4_domain_list', 'direct_ipv4_domain_list', 'customsite'], req.args?.type) === -1"
+  local o n
+  o=$(grep -Fc "$old" "$WORK/luci.homeproxy" || true)
+  n=$(grep -Fc "$new" "$WORK/luci.homeproxy" || true)
+  if [ "$o" = 2 ] && [ "$n" = 0 ]; then
+    replace_literal_count "$WORK/luci.homeproxy" "$old" "$new" 2 || fail 'luci.homeproxy customsite 白名单替换失败'
+  elif [ "$o" != 0 ] || [ "$n" != 2 ]; then
+    fail 'luci.homeproxy 域名列表白名单状态不完整，停止修改'
+  fi
+}
+
+
+# Visual-only correction; does not touch rules, core configuration, probes or dashboard.
+compact_style_fix() {
+  [ -s "$CUSTOM/homeproxy-theme.js" ] || fail '缺少已安装主题；未修改。'
+  [ -s "$VIEW/client.js" ] || fail '缺少 HomeProxy 客户端页面；未修改。'
+  for hp_page in client node server status; do
+    [ -s "$VIEW/$hp_page.js" ] && grep -Fq "'require homeproxy-theme';" "$VIEW/$hp_page.js" || fail "$hp_page 页面未加载主题；未修改。"
+  done
+  mkdir -p "$WORK" "$BACKUP/compact-visual" "$(dirname "$PERSIST")" || fail '无法准备工作目录。'
+  write_embedded_theme "$WORK/homeproxy-theme.js" || fail '主题生成失败；未修改。'
+  [ -s "$WORK/homeproxy-theme.js" ] || fail '主题为空；未修改。'
+  [ -e "$BACKUP/compact-visual/homeproxy-theme.js" ] || cp -p "$CUSTOM/homeproxy-theme.js" "$BACKUP/compact-visual/homeproxy-theme.js" || fail '原主题备份失败；未修改。'
+  cp "$WORK/homeproxy-theme.js" "$CUSTOM/homeproxy-theme.js.tmp.$$" && mv -f "$CUSTOM/homeproxy-theme.js.tmp.$$" "$CUSTOM/homeproxy-theme.js" || fail '主题写入失败。'
+  ln -sf '../custom-layer/homeproxy-theme.js' "$RESOURCE/homeproxy-theme.js" || fail '主题链接更新失败。'
+  if ! cmp -s "$0" "$PERSIST"; then cp -p "$0" "$PERSIST.tmp.$$" && mv -f "$PERSIST.tmp.$$" "$PERSIST" || fail '持久化脚本更新失败。'; fi
+  chmod 0755 "$PERSIST"
+  rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || true
+  rm -rf /tmp/luci-modulecache 2>/dev/null || true
+  for hp_db in /lib/apk/db/installed /usr/lib/opkg/status; do [ -f "$hp_db" ] && touch -c "$hp_db" 2>/dev/null && break; done
+  grep -Fq "HP_LAYER_VERSION='$HP_LAYER_VERSION'" "$CUSTOM/homeproxy-theme.js" || fail '主题版本校验失败。'
+  rm -rf "$WORK"
+  say '紧凑自适应主题已更新；未改节点、分流、测速脚本或核心生成器。'
+  say '请重新进入页面，或强制刷新一次浏览器。'
+}
+
+# Detail UI update. It never modifies routing config or generator.
+hp_detail_ui_fix() {
+  for f in "$CUSTOM/homeproxy-theme.js" "$CUSTOM/homeproxy-fastdeps.js" "$CUSTOM/homeproxy-cards.js"; do [ -s "$f" ] || fail "缺少 $f；未修改。"; done
+  for hp_page in client node server status; do
+    [ -s "$VIEW/$hp_page.js" ] && grep -Fq "'require homeproxy-theme';" "$VIEW/$hp_page.js" || fail "$hp_page 页面未加载主题；未修改。"
+  done
+  grep -Fq "'require homeproxy-fastdeps';" "$VIEW/client.js" || fail '客户端未加载校验模块；未修改。'
+  grep -Fq 'hpCards.attach(node)' "$VIEW/client.js" || fail '客户端未加载卡片模块；未修改。'
+  mkdir -p "$WORK" "$BACKUP/detail-ui-20261216.12" "$(dirname "$PERSIST")" || fail '工作目录创建失败。'
+  write_payloads
+  hp_cards_payloads
+  write_embedded_theme "$WORK/homeproxy-theme.js"
+  for f in homeproxy-theme.js homeproxy-fastdeps.js homeproxy-cards.js; do
+    [ -s "$WORK/$f" ] || fail "$f 暂存失败；未修改。"
+    [ -e "$BACKUP/detail-ui-20261216.12/$f" ] || cp -p "$CUSTOM/$f" "$BACKUP/detail-ui-20261216.12/$f" || fail "$f 备份失败；未修改。"
+  done
+  for f in homeproxy-theme.js homeproxy-fastdeps.js homeproxy-cards.js; do
+    cp "$WORK/$f" "$CUSTOM/$f.tmp.$$" && mv -f "$CUSTOM/$f.tmp.$$" "$CUSTOM/$f" || fail "$f 写入失败；请使用备份恢复。"
+    ln -sf "../custom-layer/$f" "$RESOURCE/$f" || fail "$f 链接失败。"
+  done
+  if ! cmp -s "$0" "$PERSIST"; then cp -p "$0" "$PERSIST.tmp.$$" && mv -f "$PERSIST.tmp.$$" "$PERSIST" || fail '持久化脚本更新失败。'; fi
+  chmod 0755 "$PERSIST"
+  rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null || true
+  rm -rf /tmp/luci-modulecache 2>/dev/null || true
+  rm -rf "$WORK"
+  say '界面细节已更新；未修改规则、域名文件、生成器或网络服务。请重新进入页面。'
+}
+
+# Update only the marked route block; never restart or alter the configuration.
+hp_ipv4_priority_fix() {
+  mkdir -p "$WORK" || fail '临时工作目录创建失败'
+  [ -s "$HP_SCRIPT/generate_client.uc" ] || fail '找不到生成器；未修改。'
+  command -v ucode >/dev/null 2>&1 || fail '找不到 ucode，无法安全预检；未修改。'
+  write_payloads
+  cat > "$WORK/ipv4-route-old" <<'__HP_IPV4_ROUTE_OLD__'
+  /* HP_PROXY_IPV4_ROUTE_V3 四个域名列表：用户显式列入，优先于分流规则与 CF 直连。
+     直连_仅IPv4/代理_仅IPv4/代理域名列表在此统一出口；直连域名列表由上游紧随其后
+     （direct-domain → direct-out，同样在分流规则之前）。
+     上游 proxy-domain 路由原本在分流规则之后且仅 bypass_mainland_china&&!bypass_china_ip
+     时才生成，CF 直连会先抢走代理列表域名——迁移时删掉那块，这里提前生成。
+     全部守 main_node：rule_set 定义在 main_node 块内，无主节点时引用未定义集会报错，
+     且无主节点时 final 本就是 direct-out。 */
+  if (!isEmpty(main_node) && length(direct_ipv4_domain_list))
+    push(config.route.rules, {
+      rule_set: 'direct-ipv4-domain',
+      action: 'route',
+      outbound: 'direct-out'
+    });
+  if (!isEmpty(main_node) && length(proxy_ipv4_domain_list))
+    push(config.route.rules, {
+      rule_set: 'proxy-ipv4-domain',
+      action: 'route',
+      outbound: main_out_tag
+    });
+  if (!isEmpty(main_node) && length(proxy_domain_list))
+    push(config.route.rules, {
+      rule_set: 'proxy-domain',
+      action: 'route',
+      outbound: main_out_tag
+    });
+  /* HP_PROXY_IPV4_ROUTE_V3_END */
+__HP_IPV4_ROUTE_OLD__
+  awk '/HP_PROXY_IPV4_ROUTE_V3 / {n++; flag=1} flag {print} /HP_PROXY_IPV4_ROUTE_V3_END/ {flag=0} END {if(n!=1||flag)exit 1}' "$HP_SCRIPT/generate_client.uc" > "$WORK/ipv4-route-current" || fail '生成器路由标记异常；未修改。'
+  awk '/HP_PROXY_IPV4_DNS_V3 /{n++;flag=1} flag && /rule_set: .proxy-ipv4-domain./ && !p{p=NR} flag && /rule_set: .direct-ipv4-domain./ && !d{d=NR} /HP_PROXY_IPV4_DNS_V3_END/{flag=0} END{if(n!=1||flag||!p||!d||p>=d)exit 1}' "$HP_SCRIPT/generate_client.uc" || fail 'DNS 优先顺序与预期不符；未修改，请提供生成器文件。'
+  if cmp -s "$WORK/ipv4-route-current" "$WORK/ipv4-domain-route-insert.txt"; then
+    rm -rf "$WORK"; say '仅 IPv4 路由已是代理优先，无需修改。'; return 0
+  fi
+  cmp -s "$WORK/ipv4-route-current" "$WORK/ipv4-route-old" || fail '生成器路由块与预期不同；未修改，请提供生成器文件。'
+  if ! ucode -L "$HP_SCRIPT" -c -o "$WORK/old.ucb" "$HP_SCRIPT/generate_client.uc" >"$WORK/ucode-check.log" 2>&1; then
+    cat "$WORK/ucode-check.log" >&2; fail '原生成器语法预检失败；未修改，请提供生成器文件。'
+  fi
+  awk -v replacement="$WORK/ipv4-domain-route-insert.txt" '
+    /HP_PROXY_IPV4_ROUTE_V3 / { n++; skip=1; while ((getline l < replacement)>0) print l; close(replacement); next }
+    skip && /HP_PROXY_IPV4_ROUTE_V3_END/ {skip=0; next}
+    !skip {print}
+    END {if(n!=1||skip)exit 1}
+  ' "$HP_SCRIPT/generate_client.uc" > "$WORK/generate-client-new.uc" || fail '路由块替换失败；未修改。'
+  if ! ucode -L "$HP_SCRIPT" -c -o "$WORK/new.ucb" "$WORK/generate-client-new.uc" >"$WORK/ucode-check.log" 2>&1; then
+    cat "$WORK/ucode-check.log" >&2; fail '新生成器语法预检失败；未修改。'
+  fi
+  mkdir -p "$BACKUP/ipv4-priority-20261216.10" || fail '备份目录创建失败；未修改。'
+  [ -e "$BACKUP/ipv4-priority-20261216.10/generate_client.uc" ] || cp -p "$HP_SCRIPT/generate_client.uc" "$BACKUP/ipv4-priority-20261216.10/generate_client.uc" || fail '生成器备份失败；未修改。'
+  cp -p "$HP_SCRIPT/generate_client.uc" "$HP_SCRIPT/generate_client.uc.hp-new.$$" || fail '暂存失败；未修改。'
+  cat "$WORK/generate-client-new.uc" > "$HP_SCRIPT/generate_client.uc.hp-new.$$" && mv -f "$HP_SCRIPT/generate_client.uc.hp-new.$$" "$HP_SCRIPT/generate_client.uc" || fail '生成器写入失败，请检查备份。'
+  rm -rf "$WORK"
+  say '已调整仅 IPv4 列表的路由顺序为代理优先；DNS 原本即代理优先。未重启服务，需保存并应用后生效。'
+}
+
+# Public browser assets only; never touch UCI configuration or secret files.
+hp_web_asset_permissions() {
+  for _hp_asset in homeproxy-fastdeps.js homeproxy-theme.js homeproxy-cards.js homeproxy-score.js homeproxy-netq.js homeproxy-node-extras.js homeproxy-urltest-selector.js; do
+    _hp_path="$CUSTOM/$_hp_asset"
+    if [ -L "$_hp_path" ]; then
+      fail "公开界面文件是符号链接，拒绝修改权限：$_hp_path"
+    elif [ -f "$_hp_path" ]; then
+      chmod 0644 "$_hp_path" || fail "公开界面文件权限修复失败：$_hp_path"
+    fi
+  done
+}
+
+case "${1:-ui-fix}" in
+  install) install; hp_web_asset_permissions ;;
+  seed-rules) hp_seed_app_rules ;;
   regrant) hp_session_regrant ;;
   status|check) status ;;
   repair|fix) hp_clash_api_repair ;;
-  ui-fix|theme-fix) ui_fix ;;
+  ui-fix|theme-fix) ui_fix; hp_web_asset_permissions ;;
+  style-fix) compact_style_fix; hp_web_asset_permissions ;;
+  detail-ui) hp_detail_ui_fix; hp_web_asset_permissions ;;
+  ipv4-priority) fail '旧版 IPv4 代理优先命令不适用于新版域名细化优先级；未修改。' ;;
+  seed-lists) hp_customsite_seed ;;
+  fix-web-permissions) hp_web_asset_permissions ;;
   clean|cleanup) cleanup_old_backups; say '已清理旧的时间戳备份，只保留 feature-original 里的固定基线。' ;;
   off|uninstall) off ;;
-  *) echo '用法：sh /tmp/homeproxy-ui-layer.sh [install|status|repair|ui-fix|clean|off]' ; exit 2 ;;
+  *) echo '用法：sh /tmp/homeproxy-ui-layer.sh [ui-fix(默认)|install(完整安装)|status|repair|clean|off]' ; exit 2 ;;
 esac
 

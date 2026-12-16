@@ -1,0 +1,14 @@
+--- a/hiddify-sing-box/replace/tailscale/wgengine/magicsock/magicsock.go
++++ b/hiddify-sing-box/replace/tailscale/wgengine/magicsock/magicsock.go
+@@ -1955,10 +1955,11 @@
+ // It reads the whole 4-byte little-endian type field (type 1, three zero
+ // reserved bytes). Tailscale speaks plain WireGuard, so the type is the
+ // default one, not the wireguard-go fork's MessageInitiationType: that is a
+ // process-wide variable which AmneziaWG magic headers of another device may
+ // change.
++// HP upstream-v6.1: keep the default 32-bit WireGuard type independent of AWG.
+ func looksLikeInitiationMsg(b []byte) bool {
+ 	return (len(b) == device.MessageInitiationSize || len(b) == device.MessageHybridInitiationSize) &&
+ 		binary.LittleEndian.Uint32(b) == device.DefaultMessageInitiationType
+ }
+ 

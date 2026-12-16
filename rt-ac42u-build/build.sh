@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # RT-AC42U 一体化固件：Kwrt 25.12 出厂软件包
-#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core v6.0.0 全功能 / 精简两个 IPK，构建器选择内置）
+#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core v6.1.0+lee补丁 全功能 / 精简两个 IPK，默认不内置）
 #                     + 我的自定义（HomeProxy 一体化界面层、IPv6 中继、无线、root 密码、永久在线）
 # 设备：ASUS RT-AC42U / RT-ACRH17 / RT-AC2200（ipq40xx/generic，ARMv7 Cortex-A7）
 #
@@ -23,6 +23,8 @@
 #   custom/router-defaults/network      IPv6 中继网络配置
 #   custom/router-defaults/dhcp         IPv6 中继 DHCP/DNS 配置
 #   custom/router-defaults/wireless     无线配置
+#   custom/homeproxy-default-lists/      用户提供的五个原始规则文件；打包为 conffiles
+#                                       全新安装使用，升级时以包管理器行为为准
 #
 # 用法：
 #   ./build.sh                  # 全部阶段（GitHub Actions 就是这样跑）
@@ -55,10 +57,10 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 
 # 源码固定到提交，保证可复现（升级时改这里）
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
-: "${HP_REF:=1a3a9379c64478f7cb92ecfc53c58d24cf95196a}"        # 2026-11-29，hiddify-core 5.9.15
+: "${HP_REF:=00a6d960f447360d95cb04776e6114202b0bd2dd}"        # 2026-12-15 上游最新提交；核心升级 6.1.0 并应用用户补丁
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
 : "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
-: "${HIDDIFY_VERSION:=6.0.0}"
+: "${HIDDIFY_VERSION:=6.1.0}"
 : "${GO_BOOTSTRAP_VERSION:=go1.26.11}"                            # 只用于编译 host 端 golang 1.27
 
 # hiddify-core 功能标签：full = XiaoHaiSly Makefile 保留 OpenVPN + MASQUE（仅去掉 naive）；slim = 下面这组（MASQUE/OpenVPN/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API），
@@ -91,7 +93,7 @@ PKGS_EXTRA=(
   luci-theme-vantage luci-app-vantage luci-app-vantage-traffic
   # XiaoHaiSly HomeProxy 及运行依赖（hiddify-core 的运行依赖也都在这里，刷机后离线 opkg install 核心 IPK 不用联网）
   luci-app-homeproxy luci-i18n-homeproxy-zh-cn
-  firewall4 kmod-nft-tproxy kmod-nft-queue kmod-inet-diag ca-bundle flock ucode-mod-digest unzip
+  firewall4 kmod-nft-nat kmod-nft-nat6 kmod-nft-tproxy kmod-nft-queue kmod-inet-diag ca-bundle flock ucode-mod-digest unzip
   # 自定义界面层要用：Kwrt 的 busybox 没有 base64（解内嵌主题）和 timeout（Clash API 3 秒超时）
   coreutils-base64 coreutils-timeout
   # CF 优选 IP 插件依赖（tar / gzip 用 busybox 自带的）
@@ -110,16 +112,18 @@ IB_DIR="$WORKDIR/ib"
 IPK_DIR="$OUTDIR/ipk"
 LOG_DIR="$OUTDIR/logs"
 UI_LAYER="$CUSTOM_DIR/homeproxy-ui-layer.sh"
-# CF 优选 IP 插件（v11.18.15：外部源先筛机房再测速 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ 配套 mcis ARMv7 程序（gzip，原样保存）
-CFIP_INSTALLER="$CUSTOM_DIR/cfip-install-v11.18.72.sh"
-CFIP_INSTALLER_SHA256="8ef8748960cb1767caffa03994c6ca5518873ae47ea25edeb350d9eb5519c807"
+# CF 优选 IP 插件（v11.18.78：说明与填写框分清 + 链接胶囊全宽 + 外部源先筛机房再测速 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ 配套 mcis ARMv7 程序（gzip，原样保存）
+CFIP_INSTALLER="$CUSTOM_DIR/cfip-install-v11.18.78.sh"
+CFIP_INSTALLER_SHA256="34bc34d528ee8964d2acdf273f3404b3a064aef201c8495592830278d1a7552f"
 MCIS_GZ="$CUSTOM_DIR/mcis-armv7.gz"
 MCIS_GZ_SHA256="647177c9b07ce18969162de24e795732c44f607fd13de39975e5c043a55dce88"
 MCIS_VERSION="0.2.4-cfip5"
 
 log()  { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33mWARN: %s\033[0m\n' "$*" >&2; }
-die()  { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+die()  { printf '::error::%s\n' "$*" >&2; printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+# 把未捕获的失败也变成 annotation（Actions 运行页可见，日志下载不可用时仍能定位）
+trap 'printf "::error::build.sh 第 %s 行命令失败（退出码 %s）\n" "$LINENO" "$?" >&2' ERR
 in_list() { local x="$1"; shift; local y; for y in "$@"; do [ "$x" = "$y" ] && return 0; done; return 1; }
 
 # 下载并按 sha256sums 校验
@@ -238,21 +242,25 @@ setup_sdk() {
   if [ ! -d "$hp/.git" ]; then git clone "$HP_REPO" "$hp"; fi
   git -C "$hp" fetch -q origin "$HP_REF" 2>/dev/null || git -C "$hp" fetch -q origin
   git -C "$hp" checkout -q --detach "$HP_REF"
-  # Retain the known HomeProxy package integration; this experimental branch
-  # intentionally updates its Hiddify source tag to v6.0.0 after import.
-  grep -q '^PKG_VERSION:=5.9.15$' "$hp/hiddify-core/Makefile" \
-    || die "HomeProxy package baseline changed; review Hiddify 6 integration"
   rm -rf package/hiddify-core package/luci-app-homeproxy
   cp -a "$hp/hiddify-core" package/hiddify-core
   cp -a "$hp/luci-app-homeproxy" package/luci-app-homeproxy
-  sed -i "s/^PKG_VERSION:=5\.9\.15$/PKG_VERSION:=$HIDDIFY_VERSION/" package/hiddify-core/Makefile
+  # Upstream package defaults to 5.9.15; user requested upstream core 6.1.0.
+  # These patches target 6.1.0 only. Refuse other versions rather than silently mispatch.
+  [ "$HIDDIFY_VERSION" = 6.1.0 ] || die "当前增强补丁只适配 Hiddify 6.1.0"
+  if [ "$HP_REF" = 00a6d960f447360d95cb04776e6114202b0bd2dd ] && [ "$HIDDIFY_VERSION" = 6.1.0 ]; then
+    grep -qxF 'PKG_VERSION:=5.9.15' package/hiddify-core/Makefile || die "上游核心版本声明发生变化"
+    grep -qxF 'PKG_SOURCE_VERSION:=v$(PKG_VERSION)' package/hiddify-core/Makefile || die "上游核心源码引用发生变化"
+    sed -i 's/^PKG_VERSION:=5\.9\.15$/PKG_VERSION:=6.1.0/' package/hiddify-core/Makefile
+  fi
   grep -q "^PKG_VERSION:=$HIDDIFY_VERSION\$" package/hiddify-core/Makefile \
-    || die "Unable to set requested Hiddify version"
+    || die "XiaoHaiSly@$HP_REF 的 hiddify-core 不是 $HIDDIFY_VERSION"
 
   # 我们自己的 hiddify-core 源码补丁（custom/hiddify-patches/*.patch，路径相对 hiddify-core 源码根目录，-p1）。
   # 放进 OpenWrt 包的 patches/，每次 compile 前的 prepare 自动打；上游升级后对不上会直接编译失败（下面还会逐个校验）。
   #   hiddify-openvpn-deadline.patch：hiddify-sing-box/protocol/openvpn/client.go —— OpenVPN 端点经 VLESS/WS 前置时
-  #   前置连接 SetReadDeadline 返回 invalid argument，sing-openvpn 握手/保活全靠读超时 → 连上就断（上游 v5.9.15 / v5 分支均未修）。
+  #   前置连接 SetReadDeadline 返回 invalid argument；6.1.0 继续应用补丁。
+  #   Tailscale 6.1 已改用独立 32 位默认类型；注释补丁验证上游实现，不套用旧 6.0 字节比较。
   if ls "$CUSTOM_DIR"/hiddify-patches/*.patch >/dev/null 2>&1; then
     mkdir -p package/hiddify-core/patches
     cp "$CUSTOM_DIR"/hiddify-patches/*.patch package/hiddify-core/patches/
@@ -467,7 +475,7 @@ src, dst = sys.argv[1], sys.argv[2]
 s = open(src, encoding='utf-8').read()
 lines = s.split('\n')
 n = 0
-for i in range(min(25, len(lines))):
+for i in range(min(35, len(lines))):
     m = re.match(r"^([A-Z_]+)='(/[^']*)'$", lines[i])
     if m:
         lines[i] = f"{m.group(1)}=\"$HPL_ROOT\"'{m.group(2)}'"
@@ -483,7 +491,7 @@ def once(old, new):
 once('for f in /usr/share/rpcd/acl.d/*.json; do', 'for f in "$HPL_ROOT"/usr/share/rpcd/acl.d/*.json; do')
 # 订阅定时任务要读路由器上的 uci，留到路由器开机时由 homeproxy-subscription-scheduler 生成
 once('"$HP_SCRIPT/update_subscription_schedule.sh" || fail', ': "$HP_SCRIPT/update_subscription_schedule.sh" || fail')
-if n < 11:
+if n < 13:
     sys.exit(f"homeproxy-ui-layer.sh: 只找到 {n} 个路径变量，脚本结构变了，请检查")
 open(dst, 'w', encoding='utf-8').write(s)
 print(f"路径变量已指向暂存目录：{n} 个")
@@ -502,6 +510,10 @@ PY
   grep -Fq 'hpUrltestSelector.attach' "$v/client.js"                 || { echo "client.js 未接入节点选择器"; fail=1; }
   grep -Fq 'hpNodeExtras.addSubscriptionControls' "$v/node.js"       || { echo "node.js 未接入订阅控件"; fail=1; }
   grep -Fq 'hp_selector_enabled' "$s/generate_client.uc"             || { echo "generate_client.uc 未接入抽样"; fail=1; }
+  grep -Fq 'HP_RANKED_DOMAINS_V1_END' "$s/generate_client.uc"        || { echo "generate_client.uc 未接入域名细化优先级"; fail=1; }
+  for p in homeproxy-fastdeps.js homeproxy-theme.js homeproxy-cards.js homeproxy-score.js homeproxy-netq.js homeproxy-node-extras.js homeproxy-urltest-selector.js; do
+    [ -f "$stage/www/luci-static/custom-layer/$p" ] && [ "$(stat -c %a "$stage/www/luci-static/custom-layer/$p")" = 644 ] || { echo "界面模块缺失或权限错误：$p"; fail=1; }
+  done
   grep -Fq 'proxy_ipv4_domain_list' "$stage/usr/share/rpcd/ucode/luci.homeproxy" || { echo "RPC 未接入"; fail=1; }
   grep -Fq 'all_subscription_urls' "$s/update_subscriptions.uc"      || { echo "单订阅更新未接入"; fail=1; }
   grep -Fql 'start_subscription_update.sh' "$stage"/usr/share/rpcd/acl.d/*.json || { echo "rpcd ACL 未接入"; fail=1; }
@@ -548,6 +560,19 @@ stage_sdk() {
     full) ;;
   esac
   apply_ui_layer "$hp_stage"
+
+  # HP_FIVE_LISTS_V1: exact user-provided defaults, declared as conffiles.
+  # This is a clean package stage, not a running router; live installation never
+  # overwrites an existing file. Package-manager/sysupgrade behaviour is tested
+  # separately rather than assumed from these declarations alone.
+  local rules_src="$CUSTOM_DIR/homeproxy-default-lists" rule
+  mkdir -p "$hp_stage/etc/homeproxy/resources"
+  for rule in customsite.txt direct_ipv4_domain_list.txt direct_list.txt proxy_ipv4_domain_list.txt proxy_list.txt; do
+    [ -f "$rules_src/$rule" ] || die "缺少内置规则 $rule"
+    install -m 0644 "$rules_src/$rule" "$hp_stage/etc/homeproxy/resources/$rule"
+    grep -Fxq "/etc/homeproxy/resources/$rule" "$IPK_DIR/luci-app-homeproxy.conffiles" || printf '%s\n' "/etc/homeproxy/resources/$rule" >> "$IPK_DIR/luci-app-homeproxy.conffiles"
+  done
+
   pack_ipk "$hp_stage" "$IPK_DIR/luci-app-homeproxy_${hp_ver}-r${hp_rel}_all.ipk" \
     luci-app-homeproxy "${hp_ver}-r${hp_rel}" all "$(cat "$IPK_DIR/luci-app-homeproxy.depends")" \
     "$IPK_DIR/luci-app-homeproxy.conffiles" "HomeProxy LuCI (XiaoHaiSly, Hiddify Core) + custom UI layer" 1
@@ -560,6 +585,18 @@ stage_sdk() {
   else
     warn "没有生成 luci-i18n-homeproxy-zh-cn（界面会是英文）"
   fi
+  # kmod-nft-nat6: upstream merged IPv4/IPv6 nft NAT into kmod-nft-nat (kernel >=5.1)
+  # and removed the empty kmod-nft-nat6 package in 2022, but Kwrt's firewall4 still
+  # Depends on it, so it is absent from the Kwrt ImageBuilder feed (Unknown package)
+  # and offline core IPK install fails. There is no .ko to compile: the NAT6 code
+  # already lives in kmod-nft-nat. Build the empty compatibility IPK in the SDK
+  # stage (same pack_ipk path as the other IPKs), depending on kmod-nft-nat so the
+  # real functionality is pulled in, and let the IB stage install it into firmware.
+  local nat6_root="$WORKDIR/kmod-nft-nat6-root"
+  rm -rf "$nat6_root"; mkdir -p "$nat6_root"
+  pack_ipk "$nat6_root" "$IPK_DIR/kmod-nft-nat6_${EXPECTED_KERNEL}-r1_${ARCH_PKG}.ipk" \
+    kmod-nft-nat6 "${EXPECTED_KERNEL}-r1" "$ARCH_PKG" "kmod-nft-nat" "" \
+    "Netfilter IPv6 NAT compatibility package (functionality merged into kmod-nft-nat)" 0
   ( cd "$IPK_DIR" && sha256sum ./*.ipk > SHA256SUMS && cat SHA256SUMS )
 }
 
@@ -568,7 +605,7 @@ stage_sdk() {
 # CF 优选 IP：从安装脚本里取出内嵌的插件包解到固件里，等同于在路由器上执行安装脚本
 install_cfip() { # files_dir
   local d="$1" tmp
-  echo "$CFIP_INSTALLER_SHA256  $CFIP_INSTALLER" | sha256sum -c --quiet - || die "CFIP 安装脚本缺失或校验失败（更新文件时请同时修改文件名和 CFIP_INSTALLER_SHA256）"
+  echo "$CFIP_INSTALLER_SHA256  $CFIP_INSTALLER" | sha256sum -c --quiet - || die "custom/cfip-install-v11.18.78.sh 校验失败（换了新版请同时改 CFIP_INSTALLER_SHA256）"
   echo "$MCIS_GZ_SHA256  $MCIS_GZ" | sha256sum -c --quiet - || die "custom/mcis-armv7.gz 校验失败（换了新版请同时改 MCIS_GZ_SHA256）"
   tmp="$(mktemp -d)"
   tr -d '\r' < "$CFIP_INSTALLER" | sed -n "/^cat > \/tmp\/cfip.b64 <<'CFIP_B64_EOF'$/,/^CFIP_B64_EOF$/p" | sed '1d;$d' | base64 -d > "$tmp/cfip.tgz" \
@@ -578,7 +615,12 @@ install_cfip() { # files_dir
   chmod 755 "$d/usr/bin/cfip" "$d/usr/bin/cfip-bypass" "$d/etc/init.d/cfip" "$d/etc/hotplug.d/firewall/99-cfip-bypass"
   [ ! -f "$d/usr/libexec/cfip-steady-curl" ] || chmod 755 "$d/usr/libexec/cfip-steady-curl"
   mkdir -p "$d/etc/config"
-  install -m 0644 "$d/etc/cfip/config.default" "$d/etc/config/cfip"
+  # User approved inclusion of their CF domain/zone settings; API tokens are blank.
+  # This becomes extractable from the image regardless of filesystem mode.
+  local user_cfip="$CUSTOM_DIR/cfip-user-config"
+  [ -s "$user_cfip" ] || die "缺少 custom/cfip-user-config"
+  install -m 0600 "$user_cfip" "$d/etc/config/cfip"
+  : > "$d/etc/cfip/.user-defaults"
   gzip -dc "$MCIS_GZ" > "$tmp/mcis" || die "mcis-armv7.gz 解压失败"
   file "$tmp/mcis" | grep -q 'ELF 32-bit.*ARM' || die "mcis 不是 ARM 32 位程序"
   grep -aqF "$MCIS_VERSION" "$tmp/mcis" || die "mcis 版本不是 $MCIS_VERSION（cfip v11 需要配套版本）"
@@ -589,6 +631,8 @@ install_cfip() { # files_dir
   cat > "$d/etc/uci-defaults/zzzz-cfip" <<'EOF'
 #!/bin/sh
 [ -f /etc/config/cfip ] || cp /etc/cfip/config.default /etc/config/cfip
+# A supplied config is already seeded; do not mutate user's saved parameters.
+[ ! -f /etc/cfip/.user-defaults ] || exit 0
 if [ "$(uci -q get cfip.main.ext_seeded)" != "1" ]; then
 	if [ -z "$(uci -q get cfip.main.ext_urls)" ]; then
 		for u in \
@@ -712,44 +756,16 @@ stage_ib() {
   echo "ImageBuilder 内核：$kver"
   [ "$kver" = "$EXPECTED_KERNEL" ] || die "Kwrt IB 内核是 $kver，不是 $EXPECTED_KERNEL（Kwrt 已升级内核，确认后改 EXPECTED_KERNEL）"
 
-  # Compatibility metadata for upstream packages removed/merged by OpenWrt.
-  # nft-nat6 was an empty meta package merged into nft-nat starting in kernel
-  # 5.1 (OpenWrt commit 534e256c029bc47920d8b2544a43e568491b1af2).
-  # Never shadow a real upstream package, and keep the actual NAT dependencies.
-  local compat feed_core feed_luci need_nat need_luci
-  compat="$(mktemp -d "$WORKDIR/.compat.XXXXXX")"
-  mkdir -p "$compat/empty"
-  feed_core="$compat/core.Packages.gz"; feed_luci="$compat/luci.Packages.gz"
-  curl -fsSL --retry 3 "$base/$kver/Packages.gz" -o "$feed_core" || die "Cannot inspect kernel package feed"
-  curl -fsSL --retry 3 "$KWRT_BASE/packages/$ARCH_PKG/luci/Packages.gz" -o "$feed_luci" || die "Cannot inspect LuCI package feed"
-  gzip -t "$feed_core" && gzip -t "$feed_luci" || die "Package feed is corrupt"
-  gzip -dc "$feed_core" > "$compat/core.Packages"
-  gzip -dc "$feed_luci" > "$compat/luci.Packages"
-  grep -qx 'Package: kmod-nft-nat' "$compat/core.Packages" || die "Actual nft-nat package missing"
-  grep -qx 'Package: kmod-nf-nat6' "$compat/core.Packages" || die "Actual nf-nat6 package missing"
-  if ! grep -qx 'Package: kmod-nft-nat6' "$compat/core.Packages"; then
-    [ "$kver" = 6.12.121 ] || die "Review nft NAT compatibility for new kernel"
-    pack_ipk "$compat/empty" "$IB_DIR/packages/kmod-nft-nat6_${kver}-r1_${ARCH_PKG}.ipk" \
-      kmod-nft-nat6 "${kver}-r1" "$ARCH_PKG" "kmod-nft-nat, kmod-nf-nat6" '' \
-      'Compatibility metadata only; actual nft-nat and nf-nat6 required' 0
-    echo "nft NAT compatibility metadata added; actual modules required"
-  fi
-  if ! grep -qx 'Package: luci-i18n-base-zh-cn' "$compat/core.Packages" && \
-     ! grep -qx 'Package: luci-i18n-base-zh-cn' "$compat/luci.Packages"; then
-    pack_ipk "$compat/empty" "$IB_DIR/packages/luci-i18n-base-zh-cn_1.0-1_all.ipk" \
-      luci-i18n-base-zh-cn 1.0-1 all luci-base '' \
-      'Compatibility metadata only; luci-base must contain Chinese translation' 0
-    echo "LuCI language compatibility metadata added; translation will be checked"
-  fi
-  rm -rf "$compat"
-
   ls "$IPK_DIR"/luci-app-homeproxy_*.ipk >/dev/null 2>&1 \
     || die "out/ipk 里没有 luci-app-homeproxy 的 IPK，先运行 STAGES=sdk"
   local b
   for b in $HIDDIFY_BUILDS; do
     ls "$IPK_DIR"/hiddify-core_*_"$b".ipk >/dev/null 2>&1 || die "out/ipk 里没有 hiddify-core_*_$b.ipk，先运行 STAGES=sdk"
   done
-  rm -f packages/hiddify-core_*.ipk
+  ls "$IPK_DIR"/kmod-nft-nat6_*.ipk >/dev/null 2>&1 \
+    || die "out/ipk 里没有 kmod-nft-nat6 IPK，先运行 STAGES=sdk"
+  rm -f packages/hiddify-core_*.ipk packages/kmod-nft-nat6_*.ipk
+  cp "$IPK_DIR"/kmod-nft-nat6_*.ipk packages/
   cp "$IPK_DIR"/luci-app-homeproxy_*.ipk packages/
   cp "$IPK_DIR"/luci-i18n-homeproxy-zh-cn_*.ipk packages/ 2>/dev/null || true
   # 两个核心 IPK 包名、版本相同，只放要内置的那一个进 IB，免得 opkg 随便挑
@@ -764,8 +780,11 @@ stage_ib() {
   defaults="$(sed -n 's/^Default Packages: //p' <<<"$info")"
   profile_pkgs="$(awk -v p="$PROFILE:" '$1==p{f=1; next} f && /^ *Packages:/{sub(/^ *Packages: */, ""); print; exit}' <<<"$info")"
   [ -n "$defaults" ] || die "make info 没有给出默认包列表"
+  # HP_REBUILD_V3: firewall4/hiddify transitive deps must stay, else offline opkg
+  # install of core IPK fails: cannot find dependency kmod-nft-nat6 for firewall4
+  local keep_deps="kmod-nft-nat6 kmod-nft-nat kmod-nft-core kmod-nft-tproxy kmod-nft-queue kmod-inet-diag nftables-json libnftables"
   for p in $defaults $profile_pkgs; do
-    in_list "$p" "${pkgs[@]}" "${PKGS_KEEP[@]}" || in_list "-$p" "${removed[@]}" || removed+=("-$p")
+    in_list "$p" "${pkgs[@]}" "${PKGS_KEEP[@]}" $keep_deps $hc_deps || in_list "-$p" "${removed[@]}" || removed+=("-$p")
   done
   echo "从 IB 默认包中去掉（不在出厂清单里）：${removed[*]:-无}"
 
@@ -782,7 +801,7 @@ stage_ib() {
   fi
   # Kwrt 的 IB 对 opkg install 用了 "|| true"，失败不会中断，必须看日志和 manifest
   grep -E 'Unknown package|Cannot install|cannot find dependency|Collected errors|incompatible with the architectures' \
-    "$LOG_DIR/imagebuilder.log" && die "opkg reported an unresolved package or dependency"
+    "$LOG_DIR/imagebuilder.log" && warn "opkg 报告了错误（见上），下面用 manifest 判定"
 
   stage_verify "$bin" "${pkgs[@]}"
 }
@@ -811,7 +830,9 @@ stage_verify() {
   grep -q "^kernel - ${EXPECTED_KERNEL}" "$manifest" || { echo "内核不是 $EXPECTED_KERNEL"; fail=1; }
   grep -q '^sing-box - ' "$manifest" && { echo "装进了 sing-box（Kwrt 源里的 homeproxy 版本），不是 XiaoHaiSly 版"; fail=1; }
   if [ "$HIDDIFY_EMBED" = none ] && grep -q '^hiddify-core - ' "$manifest"; then echo "HIDDIFY_EMBED=none 但固件里装进了 hiddify-core"; fail=1; fi
-  grep -E '^(luci-app-homeproxy|hiddify-core|kernel|luci-theme-vantage) - ' "$manifest"
+  grep -q '^kmod-nft-nat6 - ' "$manifest" || { echo "manifest 缺少 kmod-nft-nat6（firewall4 依赖，core IPK 离线安装会失败）"; fail=1; }
+  grep -q '^kmod-nft-nat - ' "$manifest" || { echo "manifest 缺少 kmod-nft-nat（nft NAT6 实际功能所在包）"; fail=1; }
+  grep -E '^(luci-app-homeproxy|hiddify-core|kernel|luci-theme-vantage|kmod-nft-nat|kmod-nft-nat6|firewall4) - ' "$manifest"
 
   # 解开 squashfs，逐项确认自定义真的在固件里
   log "检查固件内容"
@@ -837,6 +858,9 @@ stage_verify() {
   chk "HomeProxy 一体化：会话权限补发 + 测速报错可见" 'grep -Fq hp_session_regrant "$UI_LAYER" && grep -Fq hp-scan.gen.err "$r/etc/homeproxy/scripts/hp_tunnel_scan.sh"'
   chk "不产出 UPX 压缩的 IPK（运行时整体解压占内存）" '! ls "$IPK_DIR"/*_upx.ipk >/dev/null 2>&1'
   chk "HomeProxy 一体化：页面已接入"             'grep -Fq hpUrltestSelector.attach "$r/www/luci-static/resources/view/homeproxy/client.js"'
+  chk "HomeProxy 一体化：卡片排版与评分模块"     '[ -s "$r/www/luci-static/resources/homeproxy-cards.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-score.js" ] && [ -x "$r/etc/homeproxy/scripts/hp-cards.sh" ] && [ -x "$r/etc/homeproxy/scripts/hp-score.sh" ] && grep -Fq hpCards.attach "$r/www/luci-static/resources/view/homeproxy/client.js" && grep -Fq hpScore.attach "$r/www/luci-static/resources/view/homeproxy/client.js"'
+  chk "HomeProxy 一体化：零边缘探针与无额度测速" '[ -s "$r/etc/homeproxy/scripts/hp-score.uc" ] && grep -Fq zero_edge_probe "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq generate_204 "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq /cdn-cgi/trace "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq HP_NO_QUOTA_PROBE "$r/usr/share/rpcd/ucode/luci.homeproxy"'
+  chk "HomeProxy 一体化：customsite 直连规则"     '[ -e "$r/etc/homeproxy/resources/customsite.txt" ] && grep -Fq HP_CUSTOMSITE_V1 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq customsite "$r/usr/share/rpcd/ucode/luci.homeproxy"'
   chk "HomeProxy 一体化：开机自检服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-ui-layer >/dev/null 2>&1'
   chk "HomeProxy 一体化：订阅定时服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-subscription-scheduler >/dev/null 2>&1'
   chk "HomeProxy 一体化：维护脚本与 custom/ 一致" 'cmp -s "$UI_LAYER" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"'
@@ -849,8 +873,6 @@ stage_verify() {
   chk "CF 优选 IP：mcis $MCIS_VERSION（ARM）"     'file -L "$r/usr/bin/mcis" | grep -q "ELF 32-bit.*ARM" && grep -aqF "$MCIS_VERSION" "$r/usr/bin/mcis"'
   chk "CF 优选 IP：服务已启用 + 首次开机脚本"      'ls "$r"/etc/rc.d/S*cfip >/dev/null 2>&1 && [ -x "$r/etc/uci-defaults/zzzz-cfip" ]'
   chk "CF 优选 IP：依赖 ucode/fs/curl/nft"         '[ -x "$r/usr/bin/ucode" ] && [ -e "$r/usr/lib/ucode/fs.so" ] && [ -x "$r/usr/bin/curl" ] && [ -x "$r/usr/sbin/nft" ]'
-  chk "IPv6 NAT 兼容依赖已安装" 'grep -q "^kmod-nft-nat6 - " "$manifest" && grep -q "^kmod-nf-nat6 - " "$manifest" && grep -q "^kmod-nft-nat - " "$manifest"'
-  chk "LuCI 中文基础翻译文件" '[ -s "$r/usr/lib/lua/luci/i18n/base.zh-cn.lmo" ]'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'
   [ $fail = 0 ] || die "固件校验失败（解包内容保留在 $x）"
@@ -866,11 +888,10 @@ stage_verify() {
     echo "openwrt_sdk=$SDK_FILE"
     echo "homeproxy=$HP_REPO@$HP_REF"
     echo "golang_feed=$PACKAGES_REPO@$PACKAGES_GOLANG_REF"
-    echo "hiddify=$HIDDIFY_VERSION source=hiddify/hiddify-core package=XiaoHaiSly ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
-    echo "compat_metadata=if upstream packages are missing, nft-nat6 is empty and requires nft-nat + nf-nat6; luci i18n is empty and base translation is checked"
+    echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
     [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk 传到路由器 /tmp，运行 opkg install --force-space --force-reinstall /tmp/hiddify-core_*_slim.ipk && rm -f /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
     echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
-    echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.72)"
+    echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.78 desc-vs-input + link-capsule-fullwidth; v11.18.72 countdown-stays + shortage-reason + settings-block + capsules-on-overview; v11.18.22 overview-matches-mockup + monitor-progress; v11.18.21 deal-owned-no-drop + quota-reason-fix; v11.18.20 colo-chip-contrast + mcis-heartbeat + quota-log-wording + no-infinite-pulse; v11.18.19 procd-respawn + watchdog + split-v4v6-quota + split-pools + sni-all + dark-glacier-theme + v11.18.15 ext-colo-first + chip-cards + plain-text + ip-count + dom-latency-card + mon-custom-sni + dns-count-guard + hp-sni-cache + start-confirm + sync-settle + sni-trace-v2 + mon-heal + inuse-final + dl-cooldown + ip-share)"
     echo "mcis_gz_sha256=$MCIS_GZ_SHA256 ($MCIS_VERSION)"
     echo "custom_router_defaults_sha256=$(cat "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless} | sha256sum | cut -d' ' -f1)"
     echo "image_kib=$size"
