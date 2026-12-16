@@ -97,7 +97,7 @@ PKGS_EXTRA=(
   # 自定义界面层要用：Kwrt 的 busybox 没有 base64（解内嵌主题）和 timeout（Clash API 3 秒超时）
   coreutils-base64 coreutils-timeout
   # CF 优选 IP 插件依赖（tar / gzip 用 busybox 自带的）
-  ucode ucode-mod-fs curl ca-bundle
+  ucode ucode-mod-fs ucode-mod-uci curl ca-bundle
 )
 # 永远不从默认包里去掉的
 PKGS_KEEP=(libc)
@@ -112,6 +112,8 @@ IB_DIR="$WORKDIR/ib"
 IPK_DIR="$OUTDIR/ipk"
 LOG_DIR="$OUTDIR/logs"
 UI_LAYER="$CUSTOM_DIR/homeproxy-ui-layer.sh"
+DASH_ZH_LAYER="$CUSTOM_DIR/homeproxy-dashboard-zh.sh"
+DASH_ZH_VERSION="1.0.0"
 # CF 优选 IP 插件（v11.18.78：说明与填写框分清 + 链接胶囊全宽 + 外部源先筛机房再测速 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ 配套 mcis ARMv7 程序（gzip，原样保存）
 CFIP_INSTALLER="$CUSTOM_DIR/cfip-install-v11.18.78.sh"
 CFIP_INSTALLER_SHA256="34bc34d528ee8964d2acdf273f3404b3a064aef201c8495592830278d1a7552f"
@@ -183,13 +185,14 @@ preflight() {
   case "$HIDDIFY_EMBED" in none) ;; *) in_list "$HIDDIFY_EMBED" $HIDDIFY_BUILDS || die "HIDDIFY_EMBED=$HIDDIFY_EMBED 不在 HIDDIFY_BUILDS（$HIDDIFY_BUILDS）里";; esac
   case "$HP_DASHBOARD" in full|slim|none) ;; *) die "HP_DASHBOARD 只能是 full|slim|none";; esac
   local f
-  for f in "$UI_LAYER" "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless}; do
+  for f in "$UI_LAYER" "$DASH_ZH_LAYER" "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless}; do
     [ -s "$f" ] || die "缺少自定义文件：$f"
   done
   if grep -q $'\r' "$UI_LAYER" "$CUSTOM_DIR"/router-defaults/*; then
     die "custom/ 里有 Windows 换行（CRLF），请转成 LF：sed -i 's/\\r\$//' custom/homeproxy-ui-layer.sh custom/router-defaults/*"
   fi
   busybox ash -n "$UI_LAYER" || die "custom/homeproxy-ui-layer.sh 语法错误"
+  busybox ash -n "$DASH_ZH_LAYER" || die "custom/homeproxy-dashboard-zh.sh 语法错误"
 }
 
 # ----------------------------- 阶段 1：SDK 编译 IPK -----------------------------
@@ -546,6 +549,36 @@ PY_RPC_EXACT
   echo "一体化界面层已打进 luci-app-homeproxy（$(du -sh "$stage" | cut -f1)）"
 }
 
+# 将内置 Dashboard 中文显示层打进 luci-app-homeproxy IPK。
+# START=99 服务在启动后读取设备实际 UCI 规则；只替换显示文本，不改内部 tag / 路由。
+install_dashboard_zh() { # package_stage_dir
+  local stage="$1" dash="$1/etc/homeproxy/dashboard"
+  [ -d "$dash" ] && [ -f "$dash/index.html" ] || die "HomeProxy 内置 Dashboard 不存在：$dash"
+  [ "$(grep -c '</body>' "$dash/index.html" || true)" = 1 ] || die "Dashboard index.html 的 </body> 锚点不是唯一值"
+  install -D -m 0755 "$DASH_ZH_LAYER" "$stage/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh"
+  mkdir -p "$stage/etc/init.d" "$stage/etc/rc.d"
+  cat > "$stage/etc/init.d/homeproxy-dashboard-zh" <<'EOF_DASH_ZH'
+#!/bin/sh /etc/rc.common
+START=99
+
+boot() {
+  start
+}
+
+start() {
+  local script=/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh
+  [ -x "$script" ] || return 0
+  "$script" --apply >>/var/log/homeproxy-dashboard-zh.log 2>&1
+}
+EOF_DASH_ZH
+  chmod 0755 "$stage/etc/init.d/homeproxy-dashboard-zh"
+  ln -sf ../init.d/homeproxy-dashboard-zh "$stage/etc/rc.d/S99homeproxy-dashboard-zh"
+  [ -s "$stage/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" ] || die "中文显示安装脚本缺失"
+  [ -x "$stage/etc/init.d/homeproxy-dashboard-zh" ] || die "中文显示启动服务不可执行"
+  [ -L "$stage/etc/rc.d/S99homeproxy-dashboard-zh" ] || die "中文显示启动服务未启用"
+  echo "HomeProxy Dashboard 中文显示层 $DASH_ZH_VERSION 已集成（开机按 UCI 规则动态生成映射）"
+}
+
 stage_sdk() {
   setup_go_bootstrap
   setup_sdk
@@ -575,6 +608,11 @@ stage_sdk() {
     full) ;;
   esac
   apply_ui_layer "$hp_stage"
+  if [ "$HP_DASHBOARD" != none ]; then
+    install_dashboard_zh "$hp_stage"
+  else
+    warn "HP_DASHBOARD=none：按设置不打包内置面板及中文显示层"
+  fi
 
   # Fresh-image configuration only: append the 15 approved rules with all node
   # IDs removed. Existing installed /etc/config/homeproxy is a conffile; backup
@@ -894,6 +932,10 @@ stage_verify() {
   else
     chk "hiddify-core 内置 $HIDDIFY_EMBED（ARM ELF）" 'file -L "$r/usr/bin/hiddify-core" | grep -q "ELF 32-bit.*ARM"'
   fi
+  if [ "$HP_DASHBOARD" != none ]; then
+    chk "HomeProxy Dashboard 中文显示脚本" '[ -x "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" ]'
+    chk "HomeProxy Dashboard 中文显示启动服务" '[ -x "$r/etc/init.d/homeproxy-dashboard-zh" ] && [ -L "$r/etc/rc.d/S99homeproxy-dashboard-zh" ]'
+  fi
   chk "HomeProxy 一体化：主题/选择器模块"        '[ -s "$r/www/luci-static/resources/homeproxy-theme.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-urltest-selector.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-node-extras.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-netq.js" ]'
   chk "HomeProxy 一体化：实时分组检测与叠加协议" '[ -x "$r/etc/homeproxy/scripts/hp-netq.uc" ] && grep -Fq HP_CHAIN_DETOUR_V1 "$r/etc/homeproxy/scripts/generate_client.uc"'
   chk "HomeProxy 一体化：生成脚本修复块完整（hp_chain_meta / NETQ_PATH）" 'g="$r/etc/homeproxy/scripts/generate_client.uc"; grep -Fq "HP_CHAIN_DETOUR end" "$g" && grep -Fq "HP_NETQ_PATH end" "$g" && grep -Fq "const hp_chain_meta" "$g"'
@@ -933,6 +975,7 @@ stage_verify() {
     echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
     [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk 传到路由器 /tmp，运行 opkg install --force-space --force-reinstall /tmp/hiddify-core_*_slim.ipk && rm -f /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
     echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
+    echo "homeproxy_dashboard_zh=$DASH_ZH_VERSION sha256=$(sha256sum "$DASH_ZH_LAYER" | cut -d' ' -f1) enabled=$([ "$HP_DASHBOARD" = none ] && echo no || echo yes)"
     echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.78 desc-vs-input + link-capsule-fullwidth; v11.18.72 countdown-stays + shortage-reason + settings-block + capsules-on-overview; v11.18.22 overview-matches-mockup + monitor-progress; v11.18.21 deal-owned-no-drop + quota-reason-fix; v11.18.20 colo-chip-contrast + mcis-heartbeat + quota-log-wording + no-infinite-pulse; v11.18.19 procd-respawn + watchdog + split-v4v6-quota + split-pools + sni-all + dark-glacier-theme + v11.18.15 ext-colo-first + chip-cards + plain-text + ip-count + dom-latency-card + mon-custom-sni + dns-count-guard + hp-sni-cache + start-confirm + sync-settle + sni-trace-v2 + mon-heal + inuse-final + dl-cooldown + ip-share)"
     echo "mcis_gz_sha256=$MCIS_GZ_SHA256 ($MCIS_VERSION)"
     echo "custom_router_defaults_sha256=$(cat "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless} | sha256sum | cut -d' ' -f1)"
