@@ -25,7 +25,7 @@ UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
 HP_INITD='/etc/init.d/homeproxy'
 HP_CRONTAB='/etc/crontabs/root'
-HP_LAYER_VERSION='lee-20261216.14'
+HP_LAYER_VERSION='lee-20261217.15'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
@@ -11667,7 +11667,7 @@ write_embedded_theme() {
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261216.14';
+const HP_LAYER_VERSION='lee-20261217.15';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12186,9 +12186,9 @@ function hpMarkInfo(root){
 			if(existing){
 				/* Icon nested inside the capsule: unit climbs to the capsule
 				   itself, so move the icon (not the capsule) out to the right. */
-				if(existing.contains(icon)&&icon!==existing)label.insertBefore(icon,existing.nextSibling);
-				else if(unit!==existing&&existing.contains(unit))label.insertBefore(unit,existing.nextSibling);
-				else if(unit.parentNode===label&&unit!==existing)label.insertBefore(unit,existing.nextSibling);
+				if(existing.contains(icon)&&icon!==existing&&(icon.parentNode!==label||icon!==existing.nextSibling))label.insertBefore(icon,existing.nextSibling);
+				else if(unit!==existing&&existing.contains(unit)&&(unit.parentNode!==label||unit!==existing.nextSibling))label.insertBefore(unit,existing.nextSibling);
+				else if(unit.parentNode===label&&unit!==existing&&unit!==existing.nextSibling)label.insertBefore(unit,existing.nextSibling);
 				return;
 			}
 			const nodes=Array.from(label.childNodes).filter((t)=>t!==unit&&!(t.nodeType===1&&t.contains&&t.contains(icon))&&((t.nodeType===3&&t.nodeValue.trim())||(t.nodeType===1&&!t.classList.contains('hp-compact-info')&&!/^(?:INPUT|SELECT|TEXTAREA|BUTTON)$/.test(t.tagName))));
@@ -12403,7 +12403,8 @@ function hpInstall(){
  if(!window.__hpRuleDisplayChange){window.__hpRuleDisplayChange=true;document.addEventListener('cbi-dropdown-change',ev=>{if(ev.target && ev.target.closest && ev.target.closest('.hp-rule-table'))requestAnimationFrame(()=>hpMarkNodeCapsules(document.getElementById('view')));});}
  document.documentElement.classList.add('hp-homeproxy-page');if(!document.getElementById('hp-theme-css')){const s=document.createElement('style');s.id='hp-theme-css';s.textContent=HP_THEME_CSS;document.head.appendChild(s)}let mode='teal';try{const saved=localStorage.getItem(HP_MODE_KEY);if(saved==='blue'||saved==='teal')mode=saved}catch(e){}document.documentElement.dataset.hpMode=mode;
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>hpRefresh(document.getElementById('view')||document.body),{once:true});else hpRefresh(document.getElementById('view')||document.body);
- if(!window.__hpCleanThemeObserver&&window.MutationObserver){let pending=false;window.__hpCleanThemeObserver=new MutationObserver(()=>{if(pending)return;pending=true;const run=()=>{pending=false;const v=document.getElementById('view');if(v)hpRefresh(v)};if(window.requestAnimationFrame)requestAnimationFrame(run);else setTimeout(run,0)});window.__hpCleanThemeObserver.observe(document.documentElement,{childList:true,subtree:true})}}
+ if(window.__hpCleanThemeObserver&&typeof window.__hpCleanThemeObserver.disconnect==='function')window.__hpCleanThemeObserver.disconnect();
+ if(!window.__hpCleanThemeObserverV2&&window.MutationObserver){let pending=false,hiddenPending=false,observed=null;const schedule=()=>{if(document.hidden){hiddenPending=true;return;}if(pending)return;pending=true;const run=()=>{pending=false;if(document.hidden){hiddenPending=true;return;}const v=document.getElementById('view');if(v)hpRefresh(v)};if(window.requestAnimationFrame)requestAnimationFrame(run);else setTimeout(run,0)};window.__hpCleanThemeObserverV2=new MutationObserver(schedule);const bind=()=>{const v=document.getElementById('view');if(!v||v===observed)return;window.__hpCleanThemeObserverV2.disconnect();observed=v;window.__hpCleanThemeObserverV2.observe(v,{childList:true,subtree:true});schedule()};document.addEventListener('visibilitychange',()=>{if(!document.hidden&&hiddenPending){hiddenPending=false;schedule()}});bind();setTimeout(bind,800)}}
 hpInstall();
 return baseclass.extend({apply:hpInstall,init:hpInstall,inject:hpInstall,install:hpInstall,render:hpInstall,refresh:hpRefresh,translate:hpTranslate});
 __HP_CLEAN_THEME__
@@ -13331,15 +13332,15 @@ function attach(root){
   if(!pending&&!data.running&&/^(正在实测|已启动|正在实时|刚刚已发起)/.test(feedback.textContent||''))feedback.textContent='';
   start.disabled=pending||!!data.running;
   const measure=data.measure||{};
+  const node=data.node||{};
+  const s=JSON.stringify([data.direct,data.proxy,data.exits,node,data.measure,data.summary,data.ready,data.reason,data.running,pending,(data.direct||[]).concat(data.proxy||[],data.exits||[]).map(r=>!!r.checked&&data.now-r.checked>540)]);
+  if(s===lastSig)return;lastSig=s;
   start.textContent=(pending||data.running)?'正在全量实测…':'立即全量测速（海外经当前出站·每轮最多扣3次）';
   fgTitle.textContent='Passwall同款连通检测 · 阿里云直连 / Google·GitHub·YouTube 经当前出站（每轮最多扣3次10W）';
-  const node=data.node||{};
   /* 面板端口 = 核心 api 服务端口（默认 9096）。node.port 是只听本机的 Clash API（面板端口 +1），局域网打不开，不能当面板地址 */
   const dsh=data.dash||{},dport=dsh.port||9096;dash.href='http://'+(window.location.hostname||'10.0.0.1')+':'+dport+'/dashboard/#/groups';
   if(data.dash&&(!dsh.lan||!dsh.ui)){dash.textContent='分组面板未开放';dash.title='核心的面板服务现在只听本机：路由器上没有面板文件 /etc/homeproxy/dashboard/index.html。到「HomeProxy → 客户端设置 → 面板」下载/更新面板并重启 HomeProxy 后，用 :'+dport+' 打开（:'+(dport+1)+' 是只给本机用的 Clash API，局域网本来就打不开）';}
   else{dash.textContent='分组面板 (:'+dport+')';dash.title='新标签页打开核心自带的分组面板';}
-  const s=JSON.stringify([data.direct,data.proxy,data.exits,node,data.measure,data.summary,data.ready,data.reason,data.running,pending,(data.direct||[]).concat(data.proxy||[],data.exits||[]).map(r=>!!r.checked&&data.now-r.checked>540)]);
-  if(s===lastSig)return;lastSig=s;
   path.textContent=node.ok?'全局默认出站：'+node.tag+(node.server&&node.server!=='动态分组调度'?' · 服务器 '+node.server+(node.port_num?':'+node.port_num:''):'')+' · 协议 '+node.protocol+' · 海外测速：'+(measure.label||'Passwall同款经当前出站真测（每轮最多扣3次10W）'):'代理核心状态：'+(node.reason||'等待读取');
   summary.textContent=/未找到|公共隧道/.test(data.summary||data.reason||'')?'旧测速结果已作废，点「立即全量测速」经当前出站重测（每轮最多扣3次10W）':(data.ready?(data.summary||'打开页面自动检测，约每60秒一轮；也可手动检测'):(data.reason||'检测路径尚未就绪'));
   const direct=data.direct||SITES.slice(0,1).map(t=>({id:t[0],name:t[1],state:'unknown'})),proxy=data.proxy||SITES.slice(1).map(t=>({id:t[0],name:t[1],state:'unknown'}));
@@ -14239,7 +14240,7 @@ function attach(root) {
     const o = wraps().map(w => w.dataset.cardId);
     const h = o.filter(id => state.hidden[id]);
     const w = o.filter(id => state.span[id]).map(id => id + '=' + state.span[id]);
-    const c = o.filter(id => state.col[id]).map(id => id + '=' + state.col[id]);
+    const c = o.filter(id => state.col[id] != null).map(id => id + '=' + state.col[id]);
     const pp = o.filter(id => state.pos && state.pos[id]).map(id => id + '=' + Math.round(state.pos[id].x*1000) + '_' + Math.round(state.pos[id].y));
     return 'v22;o:' + o.join(',') + ';h:' + h.join(',') + ';w:' + w.join(',') + ';c:' + c.join(',') + ';p:' + pp.join(',');
   }
@@ -14352,7 +14353,7 @@ function attach(root) {
       const maxX=Math.max(0,br.width-(span*step-gap));
       const x=Math.max(0,Math.min(maxX,e.clientX-br.left-gx)),y=Math.max(0,e.clientY-br.top-gy);
       w.style.left=x+'px'; w.style.top=y+'px';
-      if (cols > 1) state.col[id]=Math.max(0,Math.min(4-(state.span[id]||4),Math.round(x/step)*(4/cols))); /* V16 right drop column saved, no snap left */
+      if (cols > 1 && span < cols) state.col[id]=Math.max(0,Math.min(4-(state.span[id]||4),Math.round(x/step)*(4/cols))); /* HP_COL_FIX_V2: preserve desktop column when a medium/mobile card spans the whole visible grid */
       state.pos=state.pos||{}; state.pos[id]={x:Math.max(0,Math.min(1,x/br.width)),y:Math.max(0,y)}; /* V9 no track snap */
       const px=e.clientX-br.left,py=e.clientY-br.top; let target=null,after=false;
       wraps().forEach(c=>{ if(c===w||state.hidden[c.dataset.cardId])return; const r=lastRects[c.dataset.cardId]; if(!r)return;
