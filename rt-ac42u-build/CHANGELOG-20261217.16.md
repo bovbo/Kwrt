@@ -1,4 +1,4 @@
-# 2026.12.17.16-rc2 — HomeProxy Dashboard 中文显示整合
+# 2026.12.17.16-rc3 — Hiddify 6.1.0 验证脚本修复
 
 ## 本轮改动
 
@@ -24,3 +24,11 @@
 - 已加入 GitHub Actions 构建前测试：Bash / BusyBox ash 语法检查、模拟 UCI 生成器的 `--check` / `--apply` / 重复执行幂等测试，以及 Dashboard JavaScript 的 `node --check`。
 - 待完成：Actions 实际执行上述测试、真实 ucode/UCI 设备运行、完整 SDK + ImageBuilder 编译和固件解包校验。
 - **当前仍是候选版本，不是已验证可刷版本。** 只有 Actions 全流程成功并确认产物中的 Dashboard 中文文件、启动服务和原有 HomeProxy 修复均通过校验，才可标记构建通过。
+
+## 2026-12-17：GitHub Actions #66 失败定位与修复
+
+- #66 的 SDK 编译和 ImageBuilder 固件生成步骤均成功；Hiddify Core 产物为 `hiddify-core_6.1.0-r2_arm_cortex-a7_neon-vfpv4_slim.ipk`，`file` 确认为 32 位 ARM EABI5。
+- #66 的失败发生在独立核心 QEMU 验证步骤：工作流仍硬编码 `grep -q '6.0.0'`，而核心已升级为 6.1.0，`set -e` 因版本匹配失败退出；不是 Go 编译错误。
+- 工作流现从 `HIDDIFY_VERSION` 的 `build.sh` 固定配置读取预期版本，并同时核对 `hiddify-core` / `hiddify-sing-box` 版本；QEMU 测试成功提示也改为使用实际预期版本，不再显示过期的 6.0.0。
+- 防火墙检查现在只将 firewall4 / nftables 依赖错误判为防火墙阻断；Kwrt ImageBuilder 另有 `luci-i18n-base-zh-cn` 缺包警告，单独标为语言包警告，不再错误归类成防火墙故障。该基础 LuCI 翻译包是否需要单独补齐，仍需独立验证。
+- **修复已推送到 `25.12` 工作流分支和 `ac42u-hiddify-6` 构建源码分支；尚未重新运行 Actions。** 在新的完整运行通过 QEMU smoke test、防火墙依赖检查和产物校验之前，不能标记构建成功。
