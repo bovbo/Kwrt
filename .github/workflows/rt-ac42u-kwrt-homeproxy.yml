@@ -48,6 +48,7 @@ jobs:
           cat > "$tmp/dashboard/index.html" <<'EOF_HTML'
           <!doctype html>
           <html lang="en"><head><script>
+          var lang = "en";
           var stored = localStorage.getItem("sing-box-dashboard.language");
           </script></head><body><div id="root"></div></body></html>
           EOF_HTML
@@ -62,6 +63,7 @@ jobs:
           sh rt-ac42u-build/custom/homeproxy-dashboard-zh.sh --check
           test ! -e "$DASH/dashboard-display-zh.js"
           sh rt-ac42u-build/custom/homeproxy-dashboard-zh.sh --apply
+          grep -Fq 'var lang = "zh-Hans";' "$DASH/index.html"
           grep -Fq 'var stored = "zh-Hans";' "$DASH/index.html"
           grep -Fq 'localStorage.setItem("sing-box-dashboard.language","zh-Hans")' "$DASH/index.html"
           grep -Fq 'dashboard-display-zh.js?v=5' "$DASH/index.html"
