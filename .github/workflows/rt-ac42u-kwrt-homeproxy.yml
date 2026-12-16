@@ -37,6 +37,43 @@ jobs:
           df -h /
           free -g
 
+      - name: Validate HomeProxy Chinese dashboard layer
+        run: |
+          set -euo pipefail
+          bash -n rt-ac42u-build/build.sh
+          busybox ash -n rt-ac42u-build/custom/homeproxy-dashboard-zh.sh
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir -p "$tmp/dashboard" "$tmp/bin"
+          cat > "$tmp/dashboard/index.html" <<'EOF_HTML'
+          <!doctype html>
+          <html lang="en"><head><script>
+          var stored = localStorage.getItem("sing-box-dashboard.language");
+          </script></head><body><div id="root"></div></body></html>
+          EOF_HTML
+          cat > "$tmp/bin/ucode" <<'EOF_UCODE'
+          #!/bin/sh
+          [ "$1" = "-S" ] || exit 2
+          printf '{"main-out":"主节点","Proxies":"代理"}\n'
+          EOF_UCODE
+          chmod 0755 "$tmp/bin/ucode"
+          export PATH="$tmp/bin:$PATH"
+          export DASH="$tmp/dashboard"
+          sh rt-ac42u-build/custom/homeproxy-dashboard-zh.sh --check
+          test ! -e "$DASH/dashboard-display-zh.js"
+          sh rt-ac42u-build/custom/homeproxy-dashboard-zh.sh --apply
+          grep -Fq 'var stored = "zh-Hans";' "$DASH/index.html"
+          grep -Fq 'dashboard-display-zh.js?v=4' "$DASH/index.html"
+          test -s "$DASH/dashboard-display-zh-names.json"
+          before="$(find "$tmp" -maxdepth 1 -type d -name 'dashboard-zh-backup.*' | wc -l)"
+          sh rt-ac42u-build/custom/homeproxy-dashboard-zh.sh --apply
+          after="$(find "$tmp" -maxdepth 1 -type d -name 'dashboard-zh-backup.*' | wc -l)"
+          test "$before" = "$after"
+          sed -n '/^cat > .*dashboard-display-zh.js.*JAVASCRIPT$/,/^JAVASCRIPT$/p' \
+            rt-ac42u-build/custom/homeproxy-dashboard-zh.sh | sed '1d;$d' > "$tmp/dashboard-display-zh.js"
+          node --check "$tmp/dashboard-display-zh.js"
+          echo "Dashboard zh-Hans / apply / idempotence / JavaScript syntax checks passed"
+
       - name: Cache downloads and Go module cache
         uses: actions/cache@v4
         with:
