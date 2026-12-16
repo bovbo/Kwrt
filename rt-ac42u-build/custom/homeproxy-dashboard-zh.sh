@@ -35,10 +35,11 @@ const base = {
   'ai_noncn':'AI 服务',
   'github':'代码托管',
   'google':'谷歌服务',
-  'telegram':'Telegram',
-  'twitter':'Twitter / X',
-  'tiktok':'TikTok',
+  'telegram':'电报',
+  'twitter':'推特 / X',
+  'tiktok':'TikTok（抖音国际版）',
   'cloudflare':'奈飞与 CF 网络',
+  'custom':'自定义服务',
 
   'Proxies':'代理',
   'Proxy':'代理',
@@ -57,6 +58,42 @@ const base = {
   'URL Test':'自动测速',
   'Rules':'规则',
   'Rule':'规则',
+  'Outbound':'出站',
+  'Outbounds':'出站列表',
+  'Inbound':'入站',
+  'Inbounds':'入站列表',
+  'Routing':'路由',
+  'DNS':'域名解析',
+  'Proxy Mode':'代理模式',
+  'Global Mode':'全局模式',
+  'Rule Mode':'规则模式',
+  'Bypass':'绕过',
+  'Tun Mode':'TUN 模式',
+  'System Proxy':'系统代理',
+  'Transparent Proxy':'透明代理',
+  'Test':'测试',
+  'Test Delay':'测试延迟',
+  'Sort by Delay':'按延迟排序',
+  'Country':'国家/地区',
+  'Region':'地区',
+  'Server':'服务器',
+  'Port':'端口',
+  'Protocol':'协议',
+  'Encryption':'加密方式',
+  'Transport':'传输方式',
+  'TLS':'TLS 加密',
+  'Reality':'Reality',
+  'WebSocket':'WebSocket',
+  'Shadowsocks':'影梭',
+  'Trojan':'Trojan 协议',
+  'Hysteria':'Hysteria 协议',
+  'Hysteria2':'Hysteria2 协议',
+  'TUIC':'TUIC 协议',
+  'WireGuard':'WireGuard',
+  'OpenVPN':'OpenVPN',
+  'MASQUE':'MASQUE',
+  'Tailscale':'Tailscale',
+  'WARP':'WARP',
   'Connections':'连接',
   'Connection':'连接',
   'Dashboard':'仪表盘',
@@ -120,7 +157,8 @@ const defaults = {
   'telegram':'Telegram',
   'twitter':'Twitter / X',
   'tiktok':'TikTok',
-  'cloudflare':'奈飞与 CF 网络'
+  'cloudflare':'奈飞与 CF 网络',
+  'custom':'自定义服务'
 };
 
 let seen = {};
@@ -133,7 +171,7 @@ c.foreach('homeproxy', 'app_rule', function(r) {
   if (!label) label = defaults[source] || source;
   let tag = 'app-' + (source == 'custom' ? ((service || 'custom') + '-' + section) : source) + '-out';
   if (seen[tag] && base[tag] != label) {
-    base[tag] = null;
+    base[tag] = defaults[source] || base[tag] || '应用服务';
     return;
   }
   if (!seen[tag]) {
