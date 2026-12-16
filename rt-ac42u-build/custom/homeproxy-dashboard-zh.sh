@@ -10,6 +10,7 @@ case "$MODE" in --check|--apply) ;; *) echo '用法: sh homeproxy-dashboard-zh.s
 [ -d "$DASH" ] && [ ! -L "$DASH" ] && [ -f "$INDEX" ] && [ ! -L "$INDEX" ] || { echo '找不到正常的内置面板入口，未修改。' >&2; exit 1; }
 command -v ucode >/dev/null || { echo '找不到 ucode，未修改。' >&2; exit 1; }
 [ "$(grep -c '</body>' "$INDEX" || true)" = 1 ] || { echo '面板入口格式不匹配，未修改。' >&2; exit 1; }
+[ "$(grep -Fc 'var stored = localStorage.getItem("sing-box-dashboard.language");' "$INDEX" || true)" = 1 ] || { echo 'Dashboard 原生语言设置锚点不匹配，未修改。' >&2; exit 1; }
 for F in "$DASH/dashboard-display-zh.js" "$DASH/dashboard-display-zh-names.json"; do
   [ ! -L "$F" ] || { echo '目标文件是符号链接，未修改。' >&2; exit 1; }
 done
@@ -259,10 +260,10 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
 })();
 JAVASCRIPT
 
-sed 's@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=3"></script></body>@' "$T/original-index.html" > "$T/index.html"
+sed 's@var stored = localStorage.getItem("sing-box-dashboard.language");@var stored = "zh-Hans";@; s@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=4"></script></body>@' "$T/original-index.html" > "$T/index.html"
 [ "$(grep -c 'id="hp-dashboard-display-zh"' "$T/index.html" || true)" = 1 ] || { echo '面板入口生成异常，未修改。' >&2; exit 1; }
 
-echo '检查通过：中文映射、UCI 规则读取及面板入口生成均正常。'
+echo '检查通过：原生简体中文语言锁定、中文映射、UCI 规则读取及面板入口生成均正常。'
 [ "$MODE" = --apply ] || { echo '仅检查，未修改持久文件。'; exit 0; }
 
 cmp -s "$T/original-index.html" "$INDEX" || { echo '检查期间面板入口被修改，已停止。' >&2; exit 1; }
