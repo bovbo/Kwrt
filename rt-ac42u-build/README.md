@@ -56,7 +56,7 @@ rt-ac42u-build/
 | 你的要求 | 固件里的实现 |
 |---|---|
 | HomeProxy LuCI 界面美化与修复 | 构建时运行 `homeproxy-ui-layer.sh install`，修改后的 LuCI 文件直接打进 `luci-app-homeproxy` IPK；原脚本及自检服务一并安装。 |
-| 内置 Dashboard 中文显示 | `homeproxy-dashboard-zh.sh` 与 `dashboard-display-zh.js` 随 IPK 打包；`S99homeproxy-dashboard-zh` 在开机后读取 UCI `homeproxy.app_rule`，生成中文显示映射并注入 Dashboard。只替换页面文本，不修改代理 tag、API 请求、节点选择、路由或核心配置；脚本幂等，配置规则名称变化后下次开机自动刷新。 |
+| 内置 Dashboard 中文显示 | `homeproxy-dashboard-zh.sh` 与 `dashboard-display-zh.js` 随 IPK 打包；`S99homeproxy-dashboard-zh` 在开机后将上游 Dashboard 锁定为原生简体中文 `zh-Hans`，并读取 UCI `homeproxy.app_rule` 生成动态代理组名称映射。只改变显示，不修改代理 tag、API 请求、节点选择、路由或核心配置；脚本幂等，规则名称变化后下次开机自动刷新。 |
 | IPv6 中继 | `custom/router-defaults/network`、`dhcp` 首次开机写入 `/etc/config/` |
 | 内置无线 | `custom/router-defaults/wireless` 首次开机写入 |
 | 默认密码 root | 首次开机 `passwd root`（Kwrt 自己的默认设置也是 root） |
