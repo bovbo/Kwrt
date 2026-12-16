@@ -1,6 +1,6 @@
-> **候选版本 2026.12.16.12-rc1：** 请先阅读 [更新说明](CHANGELOG-20261216.12.md)，旧文档中的版本数字以更新说明及 build.sh 为准。
+> **候选版本 2026.12.17.16-rc2：** 本轮加入 HomeProxy 内置 Dashboard 中文显示层；构建验证以 [更新说明](CHANGELOG-20261217.16.md) 和 `build.sh` 为准。尚未通过 GitHub Actions 完整编译前，不要视为可刷正式版。
 
-# RT-AC42U 一体化固件：Kwrt 25.12 + XiaoHaiSly HomeProxy + Hiddify Core 6.0.0+lee补丁 + 我的自定义
+# RT-AC42U 一体化固件：Kwrt 25.12 + XiaoHaiSly HomeProxy + Hiddify Core 6.1.0+lee补丁 + 中文 Dashboard
 
 一次构建，一个固件，刷完即用。
 
@@ -11,8 +11,8 @@
 | 内核 | 6.12.121（Kwrt 官方 ImageBuilder 自带，构建时校验 kmod 版本） |
 | 包格式 | opkg IPK |
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout |
-| HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 固定提交 `bca5d944`（上游降级 5.9.15 前一提交，hiddify-core 6.0.0；lee 不跟降级） |
-| Hiddify Core | v6.0.0+lee补丁（不跟上游降级 5.9.15），**用 XiaoHaiSly 仓库里的 `hiddify-core/Makefile` 编译**（Go 1.27），出两个 IPK：`_full`（全功能标签）和 `_slim`（精简标签）。**默认不内置进固件**，刷机后装其中一个（见下面「刷机后安装核心」） |
+| HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy)，固定提交及补丁版本以 `build.sh` 为准；构建时集成界面层和 Dashboard 中文显示层 |
+| Hiddify Core | v6.1.0+lee补丁；使用 XiaoHaiSly 仓库的 `hiddify-core/Makefile` 编译，输出 `_full` / `_slim` 两个 IPK；默认不内置，刷机后按需安装 |
 | 自定义 | HomeProxy 界面重构 V7（CF 优选 IP v11.18.77 风格：大项小项全可拖自动接合、说明跟随对应项；Passwall 4 站手动点测，海外经当前出站真测每轮最多扣 3 次 10W）、IPv6 中继、无线、root 密码 root、永久在线 |
 | CF 优选 IP | v11.18.77 插件（LuCI：服务 → CF 优选 IP）+ mcis 0.2.4-cfip5（ARMv7），开机即用 |
 
@@ -22,7 +22,8 @@ rt-ac42u-build/
 ├── build.sh                         # 唯一的构建脚本（本地和 GitHub Actions 都用它）
 ├── rt-ac42u-kwrt-homeproxy.yml      # 放到 .github/workflows/
 └── custom/                          # 我的自定义，改这里就行
-    ├── homeproxy-ui-layer.sh        # 你的 HomeProxy 界面美化/优化/一体化脚本（内嵌主题已按理想图例改为 v25）
+    ├── homeproxy-ui-layer.sh        # HomeProxy LuCI 界面美化、性能与 RPC 修复
+    ├── homeproxy-dashboard-zh.sh    # 内置 Dashboard 中文显示层（只改显示文本，不改代理 tag）
     ├── cfip-install-v11.18.77.sh    # CF 优选 IP v11.18.77 一键安装脚本（原样，构建时从里面取插件包）
     ├── mcis-armv7.gz                # mcis 0.2.4-cfip5 ARMv7 程序（原样，sha256 固定在 build.sh）
     └── router-defaults/
@@ -36,8 +37,9 @@ rt-ac42u-build/
 阶段 1：OpenWrt 25.12.6 SDK
   XiaoHaiSly@bca5d944 ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_6.0.0-r2_arm_cortex-a7_neon-vfpv4_{full,slim}.ipk
                       └─ luci-app-homeproxy ──┐
-  custom/homeproxy-ui-layer.sh install ───────┴──▶ luci-app-homeproxy_*_all.ipk（界面层已打进去）+ zh-cn
-        （用 BusyBox ash 在暂存目录里跑你的脚本：锚点对不上就直接构建失败）
+  custom/homeproxy-ui-layer.sh install ───────┬──▶ HomeProxy LuCI 界面层
+  custom/homeproxy-dashboard-zh.sh ────────────┴──▶ Dashboard 中文脚本 + START=99 开机服务
+        （Dashboard 映射在路由器启动后读取 UCI app_rule 生成；不改内部 tag、API、节点或路由）
 
 阶段 2：Kwrt ImageBuilder（6.12.121）
   出厂软件包 + HomeProxy（不含 hiddify-core）+ Vantage + custom/router-defaults + 永久在线
@@ -52,7 +54,8 @@ rt-ac42u-build/
 ## 自定义是怎么进固件的
 | 你的要求 | 固件里的实现 |
 |---|---|
-| HomeProxy 界面美化、优化、一体化 | 构建时在 HomeProxy 安装目录上执行 `homeproxy-ui-layer.sh install`，修改后的文件直接打进 `luci-app-homeproxy` IPK。原版脚本也装到 `/usr/libexec/homeproxy-custom-layer/`；脚本自带的 `homeproxy-ui-layer` 和 `homeproxy-subscription-scheduler` 两个开机服务都会启用，行为和你现在手动安装的一样（开机自检；HomeProxy 升级后会自动补装）。 |
+| HomeProxy LuCI 界面美化与修复 | 构建时运行 `homeproxy-ui-layer.sh install`，修改后的 LuCI 文件直接打进 `luci-app-homeproxy` IPK；原脚本及自检服务一并安装。 |
+| 内置 Dashboard 中文显示 | `homeproxy-dashboard-zh.sh` 与 `dashboard-display-zh.js` 随 IPK 打包；`S99homeproxy-dashboard-zh` 在开机后读取 UCI `homeproxy.app_rule`，生成中文显示映射并注入 Dashboard。只替换页面文本，不修改代理 tag、API 请求、节点选择、路由或核心配置；脚本幂等，配置规则名称变化后下次开机自动刷新。 |
 | IPv6 中继 | `custom/router-defaults/network`、`dhcp` 首次开机写入 `/etc/config/` |
 | 内置无线 | `custom/router-defaults/wireless` 首次开机写入 |
 | 默认密码 root | 首次开机 `passwd root`（Kwrt 自己的默认设置也是 root） |
@@ -216,3 +219,14 @@ opkg install --force-reinstall /tmp/hiddify-core_*_full.ipk
 - 仓库如果是公开的，`custom/router-defaults/wireless` 里的 Wi-Fi 密码和 `network` 里的 DUID 别人也能看到。这是你要求内置的，这里只是提醒一下。
 - 界面层开机自检服务：界面层、加速模块、订阅队列 V3、MASQUE 都已就绪时直接跳过，**不再每次开机重装、重启 rpcd**；只有 HomeProxy 被升级覆盖时才自动补装。
 - Kwrt 源里也有一个 `luci-app-homeproxy`（sing-box 版，版本号 `27.x`）。opkg 认为 XiaoHaiSly 版的 `20261123` 更高，`opkg upgrade` 不会把它替换掉。
+
+
+## 2026-12-17：Dashboard 中文显示整合
+
+- 新增 `custom/homeproxy-dashboard-zh.sh`，随 `luci-app-homeproxy` IPK 一起打包，不再要求刷机后手工复制脚本。
+- 新增 `ucode-mod-uci` 运行依赖；设备启动时由 `/etc/init.d/homeproxy-dashboard-zh`（START=99）读取实际的 `homeproxy.app_rule`，生成 `dashboard-display-zh-names.json`。
+- 注入的前端脚本只处理 Dashboard 根节点内的可见文本节点；MutationObserver 只扫描新增或变更的节点，避免每次页面更新都全量遍历。
+- 覆盖常见代理组、协议/状态/操作文案，以及 YouTube、AI、GitHub、Google 等应用规则名称。自定义服务名优先使用 UCI 中配置的显示名。
+- **显示层与内部标识分离**：不改配置 section、出站 tag、API URL、节点名称原始值、选择状态、分流规则或路由。`HP_DASHBOARD=none` 时明确跳过该功能。
+- 启动脚本具备重复执行检查；只有面板入口或映射内容发生变化时才备份并写入，避免每次开机重复产生备份。
+- 本轮提交完成后仍需以 GitHub Actions 的完整 SDK + ImageBuilder 工作流结果为最终编译验证；Actions 未成功前保持候选状态。
