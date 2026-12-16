@@ -1,0 +1,257 @@
+#!/bin/sh
+# HomeProxy built-in dashboard Chinese display layer.
+# Display-only: never changes proxy tags, selections, routing, or core configuration.
+set -eu
+
+DASH=/etc/homeproxy/dashboard
+INDEX="$DASH/index.html"
+MODE=${1:---check}
+case "$MODE" in --check|--apply) ;; *) echo '用法: sh homeproxy-dashboard-zh.sh --check|--apply' >&2; exit 2 ;; esac
+[ -d "$DASH" ] && [ ! -L "$DASH" ] && [ -f "$INDEX" ] && [ ! -L "$INDEX" ] || { echo '找不到正常的内置面板入口，未修改。' >&2; exit 1; }
+command -v ucode >/dev/null || { echo '找不到 ucode，未修改。' >&2; exit 1; }
+[ "$(grep -c '</body>' "$INDEX" || true)" = 1 ] || { echo '面板入口格式不匹配，未修改。' >&2; exit 1; }
+for F in "$DASH/dashboard-display-zh.js" "$DASH/dashboard-display-zh-names.json"; do
+  [ ! -L "$F" ] || { echo '目标文件是符号链接，未修改。' >&2; exit 1; }
+done
+
+umask 077
+T=$(mktemp -d /tmp/hp-dashboard-zh.XXXXXX) || exit 1
+trap 'rm -rf "$T"' EXIT HUP INT TERM
+cp -p "$INDEX" "$T/original-index.html"
+
+cat > "$T/names.uc" <<'UCODE'
+'use strict';
+import { cursor } from 'uci';
+const c = cursor();
+
+/* Dashboard group/tag names: map visible labels only; internal IDs remain untouched. */
+const base = {
+  'main-out':'主节点',
+  'hp-shared-probe-groups':'共用测速组',
+  'hp-score-out':'综合评分组',
+  'direct-out':'直连',
+  'block-out':'拒绝',
+  'youtube':'油管视频',
+  'ai_noncn':'AI 服务',
+  'github':'代码托管',
+  'google':'谷歌服务',
+  'telegram':'Telegram',
+  'twitter':'Twitter / X',
+  'tiktok':'TikTok',
+  'cloudflare':'奈飞与 CF 网络',
+
+  'Proxies':'代理',
+  'Proxy':'代理',
+  'Proxy Group':'代理组',
+  'Select Group':'选择代理组',
+  'GLOBAL':'全局',
+  'Global':'全局',
+  'DIRECT':'直连',
+  'REJECT':'拒绝',
+  'Auto':'自动选择',
+  'Automatic':'自动选择',
+  'Fallback':'故障转移',
+  'Load Balance':'负载均衡',
+  'Load Balancing':'负载均衡',
+  'URLTest':'自动测速',
+  'URL Test':'自动测速',
+  'Rules':'规则',
+  'Rule':'规则',
+  'Connections':'连接',
+  'Connection':'连接',
+  'Dashboard':'仪表盘',
+  'Overview':'总览',
+  'Logs':'日志',
+  'Traffic':'流量',
+  'Settings':'设置',
+  'Close':'关闭',
+  'Delay':'延迟',
+  'Latency':'延迟',
+  'Refresh':'刷新',
+  'Upload':'上传',
+  'Download':'下载',
+  'Memory':'内存',
+  'Uptime':'运行时间',
+  'Version':'版本',
+  'Unknown':'未知',
+  'Unavailable':'不可用',
+  'No Data':'暂无数据',
+  'Health Check':'健康检查',
+  'Node':'节点',
+  'Nodes':'节点',
+  'Name':'名称',
+  'Type':'类型',
+  'Status':'状态',
+  'Connected':'已连接',
+  'Disconnected':'未连接',
+  'Testing':'测速中',
+  'Running':'运行中',
+  'Stopped':'已停止',
+  'Error':'错误',
+  'Enabled':'已启用',
+  'Disabled':'已禁用',
+  'Search':'搜索',
+  'Filter':'筛选',
+  'All':'全部',
+  'Sort':'排序',
+  'Ascending':'升序',
+  'Descending':'降序',
+  'Select':'选择',
+  'Cancel':'取消',
+  'Confirm':'确认',
+  'Save':'保存',
+  'Apply':'应用',
+  'Reset':'重置',
+  'Clear':'清空',
+  'Delete':'删除',
+  'Add':'添加',
+  'Remove':'移除',
+  'Pause':'暂停',
+  'Resume':'继续',
+  'Retry':'重试',
+  'Auto Refresh':'自动刷新'
+};
+
+const defaults = {
+  'youtube':'油管视频',
+  'ai_noncn':'AI 服务',
+  'github':'代码托管',
+  'google':'谷歌服务',
+  'telegram':'Telegram',
+  'twitter':'Twitter / X',
+  'tiktok':'TikTok',
+  'cloudflare':'奈飞与 CF 网络'
+};
+
+let seen = {};
+c.foreach('homeproxy', 'app_rule', function(r) {
+  let source = trim('' + (r.source || ''));
+  let section = trim('' + (r['.name'] || ''));
+  if (!source || !section) return;
+  let service = trim('' + (r.custom_service_name || ''));
+  let label = source == 'custom' ? service : trim('' + (r.label || ''));
+  if (!label) label = defaults[source] || source;
+  let tag = 'app-' + (source == 'custom' ? ((service || 'custom') + '-' + section) : source) + '-out';
+  if (seen[tag] && base[tag] != label) {
+    base[tag] = null;
+    return;
+  }
+  if (!seen[tag]) {
+    base[tag] = label;
+    seen[tag] = true;
+  }
+});
+print(sprintf('%J', base));
+UCODE
+
+ucode -S "$T/names.uc" > "$T/names.json" || { echo '无法读取规则名称，未修改。' >&2; exit 1; }
+[ -s "$T/names.json" ] || { echo '规则名称为空，未修改。' >&2; exit 1; }
+if command -v jsonfilter >/dev/null 2>&1; then
+  jsonfilter -i "$T/names.json" -e '@' >/dev/null || { echo '名称数据无效，未修改。' >&2; exit 1; }
+fi
+
+cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
+/* Chinese display labels only. Internal proxy IDs, API payloads and routing are untouched. */
+(function () {
+  'use strict';
+  var names = Object.create(null), root = null, observer = null;
+  var pending = false, queue = [];
+
+  function fixText(t) {
+    if (!t || t.nodeType !== 3 || !t.parentElement) return;
+    if (t.parentElement.closest('script,style,textarea,input,code,pre,[contenteditable="true"]')) return;
+    var m = /^(\s*)([\s\S]*?)(\s*)$/.exec(t.nodeValue || '');
+    if (!m || !Object.prototype.hasOwnProperty.call(names, m[2]) || typeof names[m[2]] !== 'string') return;
+    t.nodeValue = m[1] + names[m[2]] + m[3];
+  }
+
+  function scanNode(node) {
+    if (!node) return;
+    if (node.nodeType === 3) {
+      fixText(node);
+      return;
+    }
+    if (node.nodeType !== 1 && node.nodeType !== 9 && node.nodeType !== 11) return;
+    if (node.nodeType === 1 && node.matches('script,style,textarea,input,code,pre,[contenteditable="true"]')) return;
+    var walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) fixText(walker.currentNode);
+  }
+
+  function flush() {
+    pending = false;
+    var work = queue;
+    queue = [];
+    for (var i = 0; i < work.length; i++) scanNode(work[i]);
+  }
+
+  function schedule(records) {
+    if (records) {
+      for (var i = 0; i < records.length; i++) {
+        var r = records[i];
+        if (r.type === 'characterData') queue.push(r.target);
+        else for (var j = 0; j < r.addedNodes.length; j++) queue.push(r.addedNodes[j]);
+      }
+    } else if (root) {
+      queue.push(root);
+    }
+    if (pending || !queue.length) return;
+    pending = true;
+    (window.requestAnimationFrame || function (f) { return setTimeout(f, 16); })(flush);
+  }
+
+  function init() {
+    root = document.getElementById('root');
+    if (!root) return;
+    scanNode(root);
+    observer = new MutationObserver(schedule);
+    observer.observe(root, { childList:true, characterData:true, subtree:true });
+    fetch('./dashboard-display-zh-names.json', { cache:'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('names unavailable');
+      return r.json();
+    }).then(function (data) {
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        names = data;
+        schedule();
+      }
+    }).catch(function () { /* Keep original text if the optional name map is unavailable. */ });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, {once:true});
+  else init();
+})();
+JAVASCRIPT
+
+sed 's@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=3"></script></body>@' "$T/original-index.html" > "$T/index.html"
+[ "$(grep -c 'id="hp-dashboard-display-zh"' "$T/index.html" || true)" = 1 ] || { echo '面板入口生成异常，未修改。' >&2; exit 1; }
+
+echo '检查通过：中文映射、UCI 规则读取及面板入口生成均正常。'
+[ "$MODE" = --apply ] || { echo '仅检查，未修改持久文件。'; exit 0; }
+
+cmp -s "$T/original-index.html" "$INDEX" || { echo '检查期间面板入口被修改，已停止。' >&2; exit 1; }
+if cmp -s "$T/index.html" "$INDEX" &&
+   cmp -s "$T/dashboard-display-zh.js" "$DASH/dashboard-display-zh.js" 2>/dev/null &&
+   cmp -s "$T/names.json" "$DASH/dashboard-display-zh-names.json" 2>/dev/null; then
+  echo '中文显示层已是最新版本，无需重复写入。'
+  exit 0
+fi
+
+B=$(mktemp -d /etc/homeproxy/dashboard-zh-backup.XXXXXX) || { echo '无法创建备份，未修改。' >&2; exit 1; }
+cp -p "$INDEX" "$B/index.html"
+for F in dashboard-display-zh.js dashboard-display-zh-names.json; do
+  [ ! -f "$DASH/$F" ] || cp -p "$DASH/$F" "$B/$F"
+done
+
+for F in dashboard-display-zh.js dashboard-display-zh-names.json index.html; do
+  case "$F" in
+    dashboard-display-zh-names.json) SRC="$T/names.json" ;;
+    *) SRC="$T/$F" ;;
+  esac
+  N=$(mktemp "$DASH/.hp-zh.XXXXXX") || { echo "暂存失败，备份位于 $B" >&2; exit 1; }
+  cat "$SRC" > "$N"
+  chmod 0644 "$N"
+  mv -f "$N" "$DASH/$F"
+done
+
+echo "中文显示已安装，原文件备份：$B"
+echo '请强制刷新内置面板。未修改规则、节点、核心配置或后台服务。'
+echo '以后修改规则名称后，可再次执行本脚本 --apply 更新显示名称。'
