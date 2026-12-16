@@ -95,7 +95,7 @@ jobs:
             cat /tmp/hiddify-version.txt >&2
             exit 1
           fi
-          HP_SMOKE_ROOT=/tmp/hiddify-smoke/rootfs python3 rt-ac42u-build/tests/hiddify6-arm-smoke.py
+          HP_SMOKE_ROOT=/tmp/hiddify-smoke/rootfs HP_EXPECTED_HIDDIFY_VERSION="$EXPECTED_HIDDIFY_VERSION" python3 rt-ac42u-build/tests/hiddify6-arm-smoke.py
 
       - name: 防火墙依赖检查（不满足时禁止发布）
         run: |
