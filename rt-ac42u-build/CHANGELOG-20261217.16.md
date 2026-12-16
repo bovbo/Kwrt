@@ -1,0 +1,25 @@
+# 2026.12.17.16-rc2 — HomeProxy Dashboard 中文显示整合
+
+## 本轮改动
+
+- 保留并整合已确认有效的 HomeProxy LuCI 性能、DOM 刷新和卡片布局补丁（界面层版本 `lee-20261217.16`）。
+- 新增 `custom/homeproxy-dashboard-zh.sh`：构建时随 `luci-app-homeproxy` IPK 打包。
+- 新增 `ucode-mod-uci` 运行依赖；设备启动时由 `homeproxy-dashboard-zh` 服务读取 `homeproxy.app_rule`，生成当前设备实际使用的显示名称映射。
+- Dashboard 前端仅替换可见文本节点；观察器按变更节点增量扫描，不在每次 DOM 更新时全量遍历页面。
+- 覆盖常见代理组、控制项、状态文案及 YouTube、AI、GitHub、Google 等应用规则显示名；用户配置的自定义服务显示名优先。
+- 内部代理 tag、UCI section、API 请求、节点配置、选择状态、分流规则、路由和 Hiddify Core 配置均不修改。
+- `--apply` 支持幂等检查；内容未变化时不重复写入或创建备份。
+- `HP_DASHBOARD=none` 时不打包 Dashboard 中文层。
+
+## 构建集成
+
+- `build.sh` 在 HomeProxy 安装目录暂存阶段安装中文脚本和 `START=99` 启动服务。
+- 固件解包验证增加中文脚本、init 服务及启动链接检查。
+- `build-info.txt` 记录中文层版本和 SHA256。
+- `rt-ac42u-build/README.md` 已更新集成说明和目录结构。
+
+## 验证状态
+
+- 已完成：GitHub 源码锚点检查、文件集成路径检查、脚本内容与构建逻辑静态复核。
+- 待完成：目标 BusyBox ash / ucode 实际运行测试、HomeProxy Dashboard 浏览器 DOM 回归、GitHub Actions 完整 SDK + ImageBuilder 构建、固件解包校验。
+- **当前仍是候选版本，不是已验证可刷版本。** 只有 Actions 全流程成功并确认产物中的 Dashboard 中文文件、启动服务和原有 HomeProxy 修复均通过校验，才可标记构建通过。
