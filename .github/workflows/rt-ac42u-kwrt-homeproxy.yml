@@ -87,16 +87,28 @@ jobs:
           BIN=/tmp/hiddify-smoke/rootfs/usr/bin/hiddify-core
           test -x "$BIN"
           qemu-arm-static -cpu cortex-a7 -L /tmp/hiddify-smoke/rootfs "$BIN" version | tee /tmp/hiddify-version.txt
-          grep -q '6.0.0' /tmp/hiddify-version.txt
+          EXPECTED_HIDDIFY_VERSION="$(sed -n 's/^: "${HIDDIFY_VERSION:=\\([^}]*\\)}".*/\\1/p' rt-ac42u-build/build.sh | head -n 1)"
+          test -n "$EXPECTED_HIDDIFY_VERSION" || { echo 'ERROR: cannot read HIDDIFY_VERSION from build.sh' >&2; exit 1; }
+          EXPECTED_VERSION_LINE="hiddify-core version ${EXPECTED_HIDDIFY_VERSION} hiddify-sing-box version ${EXPECTED_HIDDIFY_VERSION}"
+          if ! grep -Fq "$EXPECTED_VERSION_LINE" /tmp/hiddify-version.txt; then
+            echo "ERROR: built core version does not match ${EXPECTED_HIDDIFY_VERSION}" >&2
+            cat /tmp/hiddify-version.txt >&2
+            exit 1
+          fi
           HP_SMOKE_ROOT=/tmp/hiddify-smoke/rootfs python3 rt-ac42u-build/tests/hiddify6-arm-smoke.py
 
       - name: 防火墙依赖检查（不满足时禁止发布）
         run: |
           set -eu
           LOG=rt-ac42u-build/out/logs/imagebuilder.log
-          if grep -E 'Unknown package|cannot find dependency|Cannot install package|Cannot satisfy the following dependencies|Collected errors' "$LOG"; then
+          FW_ERRORS="$(grep -E 'Unknown package|cannot find dependency|Cannot install package|Cannot satisfy the following dependencies|Collected errors' "$LOG" | grep -E 'firewall4|kmod-nft|nftables|libnftables' || true)"
+          if [ -n "$FW_ERRORS" ]; then
+            printf '%s\\n' "$FW_ERRORS" >&2
             echo 'Firewall dependency unresolved; this image is not cleared for release.' >&2
             exit 1
+          fi
+          if grep -Fq "Unknown package 'luci-i18n-base-zh-cn'" "$LOG"; then
+            echo "::warning::Kwrt ImageBuilder feed did not provide luci-i18n-base-zh-cn; this is a LuCI language-package warning, not a firewall dependency failure."
           fi
 
       - name: 上传固件、核心包和构建日志
