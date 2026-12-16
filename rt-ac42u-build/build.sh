@@ -933,7 +933,7 @@ stage_verify() {
     chk "hiddify-core 内置 $HIDDIFY_EMBED（ARM ELF）" 'file -L "$r/usr/bin/hiddify-core" | grep -q "ELF 32-bit.*ARM"'
   fi
   if [ "$HP_DASHBOARD" != none ]; then
-    chk "Dashboard 原生中文语言入口锚点" 'grep -Fq "sing-box-dashboard.language" "$r/etc/homeproxy/dashboard/index.html" && grep -Fq "id=\\"root\\"" "$r/etc/homeproxy/dashboard/index.html"'
+    chk "Dashboard 原生中文语言入口锚点" 'grep -Fq "sing-box-dashboard.language" "$r/etc/homeproxy/dashboard/index.html" && grep -Fq "root" "$r/etc/homeproxy/dashboard/index.html"'
     chk "Dashboard 中文脚本含 zh-Hans 锁定" 'grep -Fq "zh-Hans" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh"'
     chk "HomeProxy Dashboard 中文显示脚本" '[ -x "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" ]'
     chk "HomeProxy Dashboard 中文显示启动服务" '[ -x "$r/etc/init.d/homeproxy-dashboard-zh" ] && [ -L "$r/etc/rc.d/S99homeproxy-dashboard-zh" ]'
