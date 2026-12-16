@@ -262,7 +262,7 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
 })();
 JAVASCRIPT
 
-sed 's@var stored = localStorage.getItem("sing-box-dashboard.language");@var stored = "zh-Hans";@; s@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=4"></script></body>@' "$T/original-index.html" > "$T/index.html"
+sed 's@var stored = localStorage.getItem("sing-box-dashboard.language");@localStorage.setItem("sing-box-dashboard.language","zh-Hans"); var stored = "zh-Hans";@; s@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=5"></script></body>@' "$T/original-index.html" > "$T/index.html"
 [ "$(grep -c 'id="hp-dashboard-display-zh"' "$T/index.html" || true)" = 1 ] || { echo '面板入口生成异常，未修改。' >&2; exit 1; }
 
 echo '检查通过：原生简体中文语言锁定、中文映射、UCI 规则读取及面板入口生成均正常。'
