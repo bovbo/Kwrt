@@ -10,7 +10,7 @@
 | Target / 架构 | `ipq40xx/generic` / `arm_cortex-a7_neon-vfpv4`（GOARCH=arm GOARM=7） |
 | 内核 | 6.12.121（Kwrt 官方 ImageBuilder 自带，构建时校验 kmod 版本） |
 | 包格式 | opkg IPK |
-| 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout |
+| 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout + ucode-mod-uci |
 | HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy)，固定提交及补丁版本以 `build.sh` 为准；构建时集成界面层和 Dashboard 中文显示层 |
 | Hiddify Core | v6.1.0+lee补丁；使用 XiaoHaiSly 仓库的 `hiddify-core/Makefile` 编译，输出 `_full` / `_slim` 两个 IPK；默认不内置，刷机后按需安装 |
 | 自定义 | HomeProxy 界面重构 V7（CF 优选 IP v11.18.77 风格：大项小项全可拖自动接合、说明跟随对应项；Passwall 4 站手动点测，海外经当前出站真测每轮最多扣 3 次 10W）、IPv6 中继、无线、root 密码 root、永久在线 |
@@ -35,7 +35,7 @@ rt-ac42u-build/
 ## 流程
 ```
 阶段 1：OpenWrt 25.12.6 SDK
-  XiaoHaiSly@bca5d944 ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_6.0.0-r2_arm_cortex-a7_neon-vfpv4_{full,slim}.ipk
+  XiaoHaiSly@00a6d960 ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_6.1.0_arm_cortex-a7_neon-vfpv4_{full,slim}.ipk
                       └─ luci-app-homeproxy ──┐
   custom/homeproxy-ui-layer.sh install ───────┬──▶ HomeProxy LuCI 界面层
   custom/homeproxy-dashboard-zh.sh ────────────┴──▶ Dashboard 中文脚本 + START=99 开机服务
@@ -44,6 +44,7 @@ rt-ac42u-build/
 阶段 2：Kwrt ImageBuilder（6.12.121）
   出厂软件包 + HomeProxy（不含 hiddify-core）+ Vantage + custom/router-defaults + 永久在线
   + CF 优选 IP（从 cfip-install.sh 解出插件）+ /usr/bin/mcis
+  + HomeProxy Dashboard 中文显示层（START=99，开机按实际 UCI 规则生成映射）
   make image PROFILE=asus_rt-ac42u
 
 阶段 3：校验
