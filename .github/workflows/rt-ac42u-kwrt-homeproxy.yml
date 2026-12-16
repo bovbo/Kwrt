@@ -87,7 +87,7 @@ jobs:
           BIN=/tmp/hiddify-smoke/rootfs/usr/bin/hiddify-core
           test -x "$BIN"
           qemu-arm-static -cpu cortex-a7 -L /tmp/hiddify-smoke/rootfs "$BIN" version | tee /tmp/hiddify-version.txt
-          EXPECTED_HIDDIFY_VERSION="$(sed -n 's/^: "${HIDDIFY_VERSION:=\\([^}]*\\)}".*/\\1/p' rt-ac42u-build/build.sh | head -n 1)"
+          EXPECTED_HIDDIFY_VERSION="$(sed -n 's/^: "${HIDDIFY_VERSION:=\([^}]*\)}".*/\1/p' rt-ac42u-build/build.sh | head -n 1)"
           test -n "$EXPECTED_HIDDIFY_VERSION" || { echo 'ERROR: cannot read HIDDIFY_VERSION from build.sh' >&2; exit 1; }
           EXPECTED_VERSION_LINE="hiddify-core version ${EXPECTED_HIDDIFY_VERSION} hiddify-sing-box version ${EXPECTED_HIDDIFY_VERSION}"
           if ! grep -Fq "$EXPECTED_VERSION_LINE" /tmp/hiddify-version.txt; then
@@ -103,7 +103,7 @@ jobs:
           LOG=rt-ac42u-build/out/logs/imagebuilder.log
           FW_ERRORS="$(grep -E 'Unknown package|cannot find dependency|Cannot install package|Cannot satisfy the following dependencies|Collected errors' "$LOG" | grep -E 'firewall4|kmod-nft|nftables|libnftables' || true)"
           if [ -n "$FW_ERRORS" ]; then
-            printf '%s\\n' "$FW_ERRORS" >&2
+            printf '%s\n' "$FW_ERRORS" >&2
             echo 'Firewall dependency unresolved; this image is not cleared for release.' >&2
             exit 1
           fi
