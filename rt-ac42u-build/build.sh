@@ -933,7 +933,9 @@ stage_verify() {
     chk "hiddify-core 内置 $HIDDIFY_EMBED（ARM ELF）" 'file -L "$r/usr/bin/hiddify-core" | grep -q "ELF 32-bit.*ARM"'
   fi
   if [ "$HP_DASHBOARD" != none ]; then
-    chk "HomeProxy Dashboard 中文显示脚本" '[ -x "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" ]'
+    chk "Dashboard 原生中文语言入口锚点" 'grep -Fq 'var stored = localStorage.getItem("sing-box-dashboard.language");' "$r/etc/homeproxy/dashboard/index.html" && grep -Fq '<div id="root"></div>' "$r/etc/homeproxy/dashboard/index.html"'
+    chk "Dashboard 中文脚本含 zh-Hans 锁定" 'grep -Fq 'var stored = "zh-Hans";' "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh"'
+    chk "HomeProxy Dashboard 中文显示脚本" '[ -x "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" ]' '[ -x "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" ]'
     chk "HomeProxy Dashboard 中文显示启动服务" '[ -x "$r/etc/init.d/homeproxy-dashboard-zh" ] && [ -L "$r/etc/rc.d/S99homeproxy-dashboard-zh" ]'
   fi
   chk "HomeProxy 一体化：主题/选择器模块"        '[ -s "$r/www/luci-static/resources/homeproxy-theme.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-urltest-selector.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-node-extras.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-netq.js" ]'
