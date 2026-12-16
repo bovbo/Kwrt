@@ -6,7 +6,7 @@
 - 新增 `custom/homeproxy-dashboard-zh.sh`：构建时随 `luci-app-homeproxy` IPK 打包。
 - 新增 `ucode-mod-uci` 运行依赖；设备启动时由 `homeproxy-dashboard-zh` 服务读取 `homeproxy.app_rule`，生成当前设备实际使用的显示名称映射。
 - Dashboard 前端仅替换可见文本节点；观察器按变更节点增量扫描，不在每次 DOM 更新时全量遍历页面。
-- 覆盖常见代理组、控制项、状态文案及 YouTube、AI、GitHub、Google 等应用规则显示名；用户配置的自定义服务显示名优先。
+- 覆盖常见代理组、控制项、状态文案、路由/DNS/传输协议词汇，以及 YouTube、AI、GitHub、Google 等应用规则显示名；用户配置的自定义服务显示名优先。同一应用组出现冲突标签时回退到中文通用名。
 - 内部代理 tag、UCI section、API 请求、节点配置、选择状态、分流规则、路由和 Hiddify Core 配置均不修改。
 - `--apply` 支持幂等检查；内容未变化时不重复写入或创建备份。
 - `HP_DASHBOARD=none` 时不打包 Dashboard 中文层。
