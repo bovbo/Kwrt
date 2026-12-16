@@ -25,7 +25,7 @@ UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
 HP_INITD='/etc/init.d/homeproxy'
 HP_CRONTAB='/etc/crontabs/root'
-HP_LAYER_VERSION='lee-20261217.15'
+HP_LAYER_VERSION='lee-20261217.16'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
@@ -11667,7 +11667,7 @@ write_embedded_theme() {
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261217.15';
+const HP_LAYER_VERSION='lee-20261217.16';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12404,7 +12404,7 @@ function hpInstall(){
  document.documentElement.classList.add('hp-homeproxy-page');if(!document.getElementById('hp-theme-css')){const s=document.createElement('style');s.id='hp-theme-css';s.textContent=HP_THEME_CSS;document.head.appendChild(s)}let mode='teal';try{const saved=localStorage.getItem(HP_MODE_KEY);if(saved==='blue'||saved==='teal')mode=saved}catch(e){}document.documentElement.dataset.hpMode=mode;
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>hpRefresh(document.getElementById('view')||document.body),{once:true});else hpRefresh(document.getElementById('view')||document.body);
  if(window.__hpCleanThemeObserver&&typeof window.__hpCleanThemeObserver.disconnect==='function')window.__hpCleanThemeObserver.disconnect();
- if(!window.__hpCleanThemeObserverV2&&window.MutationObserver){let pending=false,hiddenPending=false,observed=null;const schedule=()=>{if(document.hidden){hiddenPending=true;return;}if(pending)return;pending=true;const run=()=>{pending=false;if(document.hidden){hiddenPending=true;return;}const v=document.getElementById('view');if(v)hpRefresh(v)};if(window.requestAnimationFrame)requestAnimationFrame(run);else setTimeout(run,0)};window.__hpCleanThemeObserverV2=new MutationObserver(schedule);const bind=()=>{const v=document.getElementById('view');if(!v||v===observed)return;window.__hpCleanThemeObserverV2.disconnect();observed=v;window.__hpCleanThemeObserverV2.observe(v,{childList:true,subtree:true});schedule()};document.addEventListener('visibilitychange',()=>{if(!document.hidden&&hiddenPending){hiddenPending=false;schedule()}});bind();setTimeout(bind,800)}}
+ if(!window.__hpCleanThemeObserverV2&&window.MutationObserver){let pending=false,hiddenPending=false;const schedule=()=>{if(document.hidden){hiddenPending=true;return;}if(pending)return;pending=true;const run=()=>{pending=false;if(document.hidden){hiddenPending=true;return;}const v=document.getElementById('view');if(v)hpRefresh(v)};if(window.requestAnimationFrame)requestAnimationFrame(run);else setTimeout(run,0)};window.__hpCleanThemeObserverV2=new MutationObserver(records=>{const v=document.getElementById('view');const relevant=records.some(r=>{const t=r.target;if(v&&(t===v||v.contains(t)))return true;if(t.nodeType===1&&t.closest&&t.closest('.modal,#modal_overlay'))return true;return Array.from(r.addedNodes).concat(Array.from(r.removedNodes)).some(n=>n.nodeType===1&&((v&&(n===v||n.contains(v)))||(n.matches&&n.matches('.modal,#modal_overlay'))||(n.querySelector&&n.querySelector('.modal,#modal_overlay'))))});if(relevant)schedule()});window.__hpCleanThemeObserverV2.observe(document.documentElement,{childList:true,subtree:true});document.addEventListener('visibilitychange',()=>{if(!document.hidden&&hiddenPending){hiddenPending=false;schedule()}})}}
 hpInstall();
 return baseclass.extend({apply:hpInstall,init:hpInstall,inject:hpInstall,install:hpInstall,render:hpInstall,refresh:hpRefresh,translate:hpTranslate});
 __HP_CLEAN_THEME__
