@@ -3,14 +3,16 @@
 # Display-only: never changes proxy tags, selections, routing, or core configuration.
 set -eu
 
-DASH=/etc/homeproxy/dashboard
+DASH=${DASH:-/etc/homeproxy/dashboard}
 INDEX="$DASH/index.html"
 MODE=${1:---check}
 case "$MODE" in --check|--apply) ;; *) echo '用法: sh homeproxy-dashboard-zh.sh --check|--apply' >&2; exit 2 ;; esac
 [ -d "$DASH" ] && [ ! -L "$DASH" ] && [ -f "$INDEX" ] && [ ! -L "$INDEX" ] || { echo '找不到正常的内置面板入口，未修改。' >&2; exit 1; }
 command -v ucode >/dev/null || { echo '找不到 ucode，未修改。' >&2; exit 1; }
 [ "$(grep -c '</body>' "$INDEX" || true)" = 1 ] || { echo '面板入口格式不匹配，未修改。' >&2; exit 1; }
-[ "$(grep -Fc 'var stored = localStorage.getItem("sing-box-dashboard.language");' "$INDEX" || true)" = 1 ] || { echo 'Dashboard 原生语言设置锚点不匹配，未修改。' >&2; exit 1; }
+LANG_ORIGINAL=$(grep -Fc 'var stored = localStorage.getItem("sing-box-dashboard.language");' "$INDEX" || true)
+LANG_ZH=$(grep -Fc 'var stored = "zh-Hans";' "$INDEX" || true)
+[ "$LANG_ORIGINAL" = 1 ] || [ "$LANG_ZH" = 1 ] || { echo 'Dashboard 原生语言设置锚点不匹配，未修改。' >&2; exit 1; }
 for F in "$DASH/dashboard-display-zh.js" "$DASH/dashboard-display-zh-names.json"; do
   [ ! -L "$F" ] || { echo '目标文件是符号链接，未修改。' >&2; exit 1; }
 done
@@ -274,7 +276,7 @@ if cmp -s "$T/index.html" "$INDEX" &&
   exit 0
 fi
 
-B=$(mktemp -d /etc/homeproxy/dashboard-zh-backup.XXXXXX) || { echo '无法创建备份，未修改。' >&2; exit 1; }
+B=$(mktemp -d "$(dirname "$DASH")/dashboard-zh-backup.XXXXXX") || { echo '无法创建备份，未修改。' >&2; exit 1; }
 cp -p "$INDEX" "$B/index.html"
 for F in dashboard-display-zh.js dashboard-display-zh-names.json; do
   [ ! -f "$DASH/$F" ] || cp -p "$DASH/$F" "$B/$F"
