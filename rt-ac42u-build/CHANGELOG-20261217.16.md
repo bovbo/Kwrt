@@ -20,6 +20,7 @@
 
 ## 验证状态
 
-- 已完成：GitHub 源码锚点检查、文件集成路径检查、脚本内容与构建逻辑静态复核。
-- 待完成：目标 BusyBox ash / ucode 实际运行测试、HomeProxy Dashboard 浏览器 DOM 回归、GitHub Actions 完整 SDK + ImageBuilder 构建、固件解包校验。
+- 已完成：对固定的 XiaoHaiSly HomeProxy 上游提交核对 Dashboard 入口（`zh-Hans` 语言初始化、`#root` 容器）；确认上游 JS bundle 内置简体中文词典；检查脚本、构建集成和固件校验路径。
+- 已加入 GitHub Actions 构建前测试：Bash / BusyBox ash 语法检查、模拟 UCI 生成器的 `--check` / `--apply` / 重复执行幂等测试，以及 Dashboard JavaScript 的 `node --check`。
+- 待完成：Actions 实际执行上述测试、真实 ucode/UCI 设备运行、完整 SDK + ImageBuilder 编译和固件解包校验。
 - **当前仍是候选版本，不是已验证可刷版本。** 只有 Actions 全流程成功并确认产物中的 Dashboard 中文文件、启动服务和原有 HomeProxy 修复均通过校验，才可标记构建通过。
