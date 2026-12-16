@@ -25,7 +25,7 @@ UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
 HP_INITD='/etc/init.d/homeproxy'
 HP_CRONTAB='/etc/crontabs/root'
-HP_LAYER_VERSION='lee-20261216.13'
+HP_LAYER_VERSION='lee-20261216.14'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
@@ -11667,7 +11667,7 @@ write_embedded_theme() {
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261216.13';
+const HP_LAYER_VERSION='lee-20261216.14';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -15283,26 +15283,24 @@ __HP_RESFIX_HELPER__
   cat > "$WORK/hp-cc-new.txt" <<'__HP_CC_NEW__'
 const hp_site = req.args?.site; const hp_cmd = (hp_site === 'google') ? '[ -x /usr/bin/hiddify-core ] || exit 10; pidof hiddify-core >/dev/null 2>&1 || exit 11; p=""; for cfg in /var/run/homeproxy/hiddify-core-c.json /var/run/homeproxy/hiddify-c.json /var/run/homeproxy/sing-box-c.json; do [ -s "$cfg" ] || continue; p=$(tr -d \'\\n\' < "$cfg" 2>/dev/null | grep -o \'"hp-netq-proxy"[^}]*"listen_port": *[0-9][0-9]*\' | head -n 1 | sed "s/.*: *//"); [ -n "$p" ] || p=$(tr -d \'\\n\' < "$cfg" 2>/dev/null | grep -o \'"listen_port": *[0-9][0-9]*[^}]*"hp-netq-proxy"\' | head -n 1 | sed \'s/.*listen_port": *//;s/[^0-9].*//\'); [ -n "$p" ] && break; done; [ -n "$p" ] || exit 12; command -v curl >/dev/null 2>&1 || exit 14; code=$(curl -q --http1.1 --silent --proxy "socks5h://127.0.0.1:$p" --noproxy "" --proto "=https" -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36" --connect-timeout 5 --max-time 10 --output /dev/null --write-out "%{http_code}" https://www.google.com/generate_204 2>/dev/null); rc=$?; case "$code" in [2-5][0-9][0-9]) exit 0;; esac; case "$rc" in 28) exit 15;; 7|97) exit 16;; 6|35|60) exit 17;; esac; exit 13' : 'for i in 1 2; do env -u http_proxy -u https_proxy /usr/bin/wget --spider -qT4 https://www.baidu.com 2>/dev/null && exit 0; done; exit 1'; const hp_rc = system(hp_cmd, 20000); /* HP_GOOGLE_CORE_V30 */ return { result: hp_rc === 0, reason: hp_site !== 'google' ? (hp_rc === 0 ? '百度直连通过' : '百度直连未通（国内网络异常）') : hp_rc === 0 ? '谷歌经代理核心当前出站真测通过（1 次请求）' : hp_rc === 10 ? '谷歌未通：核心未安装（hiddify-core 不存在），装核心后再测；绝不直连冒充' : hp_rc === 11 ? '谷歌未通：核心未运行，启动 HomeProxy 后再测；绝不直连冒充' : hp_rc === 12 ? '谷歌未通：专用检测入口未生成，保存并应用一次后再测；绝不直连冒充' : hp_rc === 14 ? '谷歌未通：路由器缺 curl，无法经核心真测' : hp_rc === 15 ? '谷歌未通：经当前出站连接谷歌超时（当前节点慢或不可用）；绝不直连冒充' : hp_rc === 16 ? '谷歌未通：专用检测入口连不上（核心刚重启或入口未监听），保存并应用后重试；绝不直连冒充' : hp_rc === 17 ? '谷歌未通：经当前出站域名解析或 TLS 握手失败（当前节点不可用）；绝不直连冒充' : '谷歌未通：经代理核心当前出站测失败（当前节点不可用）；绝不直连冒充' };
 __HP_CC_NEW__
+  # Always read the replacement from a file. BusyBox awk -v interprets backslash
+  # escapes, corrupting the ucode string even when the V30 marker is present.
   if grep -Fq 'const hp_cmd =' "$WORK/luci.homeproxy" || grep -Fq 'const hp_site =' "$WORK/luci.homeproxy"; then
-    if ! grep -Fq 'HP_GOOGLE_CORE_V30' "$WORK/luci.homeproxy"; then # V26/V27 old lines replaced too, not skipped
-      awk -v snippet="$WORK/hp-cc-new.txt" '
-        /const hp_(cmd|site) =/ { if (!done) { while ((getline line < snippet) > 0) print line; close(snippet); done=1 } next }
-        { print }
-        END { if (!done) exit 64 }
-      ' "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.direct" || fail '谷歌检查改经核心真测升级失败'
-      cat "$WORK/luci.homeproxy.direct" > "$WORK/luci.homeproxy"
-      rm -f "$WORK/luci.homeproxy.direct"
-      say '谷歌检查已改经代理核心当前出站真测（旧公共204直连假通过已去掉）'
-    fi
+    awk -v snippet="$WORK/hp-cc-new.txt" '
+      /const hp_(cmd|site) =/ { if (!done) { match($0, /^[[:space:]]*/); prefix=substr($0, 1, RLENGTH); while ((getline line < snippet) > 0) print prefix line; close(snippet); done=1 } next }
+      { print }
+      END { if (!done) exit 64 }
+    ' "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.direct" || fail '谷歌检查改经核心真测升级失败'
   else
     HP_CC_OLD='return { result: (system(`/usr/bin/wget --spider -qT3 ${url} 2>"/dev/null"`, 3100) === 0) };'
-    HP_CC_NEW=$(cat "$WORK/hp-cc-new.txt")
-    if grep -Fq -- "$HP_CC_OLD" "$WORK/luci.homeproxy"; then
-      replace_once "$WORK/luci.homeproxy" "$HP_CC_OLD" "$HP_CC_NEW" || fail '谷歌检查改经核心真测失败'
-    else
-      fail 'luci.homeproxy 里没找到 connection_check 旧代码，谷歌检查 V30 无法落盘，已停止（未改动）'
-    fi
+    awk -v old="$HP_CC_OLD" -v snippet="$WORK/hp-cc-new.txt" '
+      BEGIN { if ((getline new < snippet) != 1) exit 42; close(snippet) }
+      { p = index($0, old); if (p) { print substr($0, 1, p - 1) new substr($0, p + length(old)); count++ } else print }
+      END { if (count != 1) exit 41 }
+    ' "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.direct" || fail '谷歌检查改经核心真测失败'
   fi
+  cat "$WORK/luci.homeproxy.direct" > "$WORK/luci.homeproxy"
+  rm -f "$WORK/luci.homeproxy.direct"
   if grep -Fq 'HP_GOOGLE_CORE_V30' "$WORK/luci.homeproxy" && command -v ucode >/dev/null 2>&1 && ! ucode -c -o "$WORK/luci.homeproxy.resfix.ucb" "$WORK/luci.homeproxy" >"$WORK/rpc-resfix.log" 2>&1; then
     cat "$WORK/rpc-resfix.log" >&2; fail 'luci.homeproxy 谷歌检查补丁语法检查失败，未改动'
   fi

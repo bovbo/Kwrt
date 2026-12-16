@@ -515,6 +515,21 @@ PY
     [ -f "$stage/www/luci-static/custom-layer/$p" ] && [ "$(stat -c %a "$stage/www/luci-static/custom-layer/$p")" = 644 ] || { echo "界面模块缺失或权限错误：$p"; fail=1; }
   done
   grep -Fq 'proxy_ipv4_domain_list' "$stage/usr/share/rpcd/ucode/luci.homeproxy" || { echo "RPC 未接入"; fail=1; }
+  # BusyBox awk -v unescapes backslashes: fail the build if the RPC payload
+  # differs even by one byte from the approved literal in the installer.
+  python3 - "$UI_LAYER" "$stage/usr/share/rpcd/ucode/luci.homeproxy" <<'PY_RPC_EXACT' || fail=1
+import sys
+key = 'const hp_site = req.args?.site; const hp_cmd ='
+def find(path):
+    with open(path, encoding='utf-8') as f:
+        lines = [line.lstrip().rstrip('\n') for line in f if line.lstrip().startswith(key) and 'HP_GOOGLE_CORE_V30' in line]
+    if len(lines) != 1:
+        raise SystemExit(f'{path}: expected one RPC check block, got {len(lines)}')
+    return lines[0]
+if find(sys.argv[1]) != find(sys.argv[2]):
+    raise SystemExit('RPC check block changed during installation; refusing broken firmware')
+print('RPC Google-check literal matches installer byte-for-byte')
+PY_RPC_EXACT
   grep -Fq 'all_subscription_urls' "$s/update_subscriptions.uc"      || { echo "单订阅更新未接入"; fail=1; }
   grep -Fql 'start_subscription_update.sh' "$stage"/usr/share/rpcd/acl.d/*.json || { echo "rpcd ACL 未接入"; fail=1; }
   for p in "$stage"/usr/share/rpcd/acl.d/*.json; do
