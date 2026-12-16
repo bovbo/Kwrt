@@ -5,7 +5,7 @@
 - 保留并整合已确认有效的 HomeProxy LuCI 性能、DOM 刷新和卡片布局补丁（界面层版本 `lee-20261217.16`）。
 - 新增 `custom/homeproxy-dashboard-zh.sh`：构建时随 `luci-app-homeproxy` IPK 打包。
 - 新增 `ucode-mod-uci` 运行依赖；设备启动时由 `homeproxy-dashboard-zh` 服务读取 `homeproxy.app_rule`，生成当前设备实际使用的显示名称映射。
-- Dashboard 前端仅替换可见文本节点；观察器按变更节点增量扫描，不在每次 DOM 更新时全量遍历页面。
+- Dashboard 优先强制使用上游内置的简体中文 `zh-Hans` 词条（原生词典覆盖完整导航、设置和状态文案）；额外显示映射补齐动态代理组与应用规则名称。观察器按变更节点增量扫描，不在每次 DOM 更新时全量遍历页面。
 - 覆盖常见代理组、控制项、状态文案、路由/DNS/传输协议词汇，以及 YouTube、AI、GitHub、Google 等应用规则显示名；用户配置的自定义服务显示名优先。同一应用组出现冲突标签时回退到中文通用名。
 - 内部代理 tag、UCI section、API 请求、节点配置、选择状态、分流规则、路由和 Hiddify Core 配置均不修改。
 - `--apply` 支持幂等检查；内容未变化时不重复写入或创建备份。
