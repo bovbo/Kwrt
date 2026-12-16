@@ -561,6 +561,33 @@ stage_sdk() {
   esac
   apply_ui_layer "$hp_stage"
 
+  # Fresh-image configuration only: append the 15 approved rules with all node
+  # IDs removed. Existing installed /etc/config/homeproxy is a conffile; backup
+  # and sysupgrade preservation must still be tested on the actual device.
+  local app_rules="$CUSTOM_DIR/homeproxy-default-app-rules" base_cfg="$hp_stage/etc/config/homeproxy"
+  [ -f "$base_cfg" ] && [ -s "$app_rules" ] || die "默认规则模板或 HomeProxy 配置缺失"
+  echo 'd17819db6789ffcda03ad4683aef330061edc4baa9d664733177982797d07e08  '"$app_rules" | sha256sum -c --quiet - || die "默认规则模板校验失败"
+  cmp -s "$app_rules" "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" || die "内嵌规则模板与构建文件不一致"
+  python3 - "$base_cfg" "$app_rules" <<'PY_RULES'
+import re, shlex, sys
+base, rules = (open(p, encoding='utf-8').read() for p in sys.argv[1:])
+def sections(text):
+    found=[]
+    for line in text.splitlines():
+        if re.match(r'^\s*config\s+', line):
+            t=shlex.split(line,comments=True)
+            if len(t)>=3: found.append((t[1],t[2]))
+    return found
+a,b=sections(base),sections(rules)
+if any(t=='app_rule' for t,_ in a) or len(b)!=15 or any(t!='app_rule' for t,_ in b) or len({n for _,n in b})!=15 or {n for _,n in a}&{n for _,n in b}:
+    sys.exit('default app rules: existing sections, count or names unsafe')
+if re.search(r'^\s*(?:option|list)\s+urltest_nodes\s+',rules,re.M):
+    sys.exit('default app rules contain node references')
+with open(sys.argv[1], 'a', encoding='utf-8') as f:
+    f.write('\n'+rules)
+print('default app rules: 15 sections, node references removed')
+PY_RULES
+
   # HP_FIVE_LISTS_V1: exact user-provided defaults, declared as conffiles.
   # This is a clean package stage, not a running router; live installation never
   # overwrites an existing file. Package-manager/sysupgrade behaviour is tested

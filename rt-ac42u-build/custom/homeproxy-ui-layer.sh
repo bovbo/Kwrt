@@ -25,7 +25,7 @@ UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
 HP_INITD='/etc/init.d/homeproxy'
 HP_CRONTAB='/etc/crontabs/root'
-HP_LAYER_VERSION='lee-20261216.12'
+HP_LAYER_VERSION='lee-20261216.13'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
@@ -10081,7 +10081,7 @@ hp_default_rules_install() {
 # 补齐逻辑只补缺失、幂等，重跑不会重复建规则。
 [ -f /etc/config/homeproxy ] || exit 1
 [ -x /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ] || exit 1
-/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh seed-rules >/tmp/homeproxy-default-rules.log 2>&1 || exit 1
+/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh seed-default-rules >/tmp/homeproxy-default-rules.log 2>&1 || exit 1
 exit 0
 __HP_DEF_RULES__
   chmod 0755 "${HPL_ROOT:-}/etc/uci-defaults/99-homeproxy-default-rules"
@@ -10423,6 +10423,7 @@ install() {
 
   mkdir -p "$WORK" "$BASE" "$CUSTOM" "$HP_SCRIPT"
   hp_customsite_seed
+  hp_embedded_default_apps
   write_payloads
   hp_netq_payloads
   hp_ai_video_payloads
@@ -11331,8 +11332,7 @@ __HP_CORE_VERSION_CACHED__
   if command -v uci >/dev/null 2>&1 && ! uci -q get homeproxy.hp_chain >/dev/null 2>&1; then
     uci -q set homeproxy.hp_chain=hp_chain && uci -q commit homeproxy || true
   fi
-  hp_default_rules_install
-  hp_seed_app_rules
+  hp_seed_exported_apps || say '默认规则未自动导入；已有配置或稍后可重试。'
   hp_urltest_interval_uci
   patch_exec_acl
   hp_netq_install
@@ -11667,7 +11667,7 @@ write_embedded_theme() {
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261216.12';
+const HP_LAYER_VERSION='lee-20261216.13';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -16315,8 +16315,8 @@ hp_ai_video_stage() {
 
 hp_ranked_domains_stage() {
   cat > "$WORK/ranked-domains.uc" <<'__HP_RANKED_UC_END__'
-/* HP_RANKED_DOMAINS_V1: longer matching literals first; ties proxy, then IPv4-only.
- * The original customsite regex/IP rules stay at their previous location. */
+/* HP_RANKED_DOMAINS_V1: more-specific domain and suffix entries first; identical domains prefer proxy.
+ * customsite keyword, regex and IP stay in the original customsite rule. */
 if (!isEmpty(main_node)) {
   let hp_ranked = [];
   function hp_rank_add(list, kind, proxy, only4) {
@@ -16324,17 +16324,16 @@ if (!isEmpty(main_node)) {
     for (let val in list) {
       if (type(val) != 'string') continue;
       val = lc(trim(val));
-      if (length(val)) push(hp_ranked, {value: val, kind: kind, proxy: proxy, only4: only4});
+      if (length(val)) push(hp_ranked, {value: val, kind: kind, proxy: proxy, only4: only4, ordinal: length(hp_ranked)});
     }
   }
-  hp_rank_add(proxy_ipv4_domain_list, 'domain_keyword', true, true);
-  hp_rank_add(direct_ipv4_domain_list, 'domain_keyword', false, true);
-  hp_rank_add(proxy_domain_list, 'domain_keyword', true, false);
-  hp_rank_add(direct_domain_list, 'domain_keyword', false, false);
+  hp_rank_add(proxy_ipv4_domain_list, 'domain_suffix', true, true);
+  hp_rank_add(direct_ipv4_domain_list, 'domain_suffix', false, true);
+  hp_rank_add(proxy_domain_list, 'domain_suffix', true, false);
+  hp_rank_add(direct_domain_list, 'domain_suffix', false, false);
   hp_rank_add(cs_set.domain, 'domain', false, false);
   hp_rank_add(cs_set.domain_suffix, 'domain_suffix', false, false);
-  hp_rank_add(cs_set.domain_keyword, 'domain_keyword', false, false);
-  sort(hp_ranked, (a,b) => (length(b.value)-length(a.value)) || ((b.proxy ? 1 : 0)-(a.proxy ? 1 : 0)) || ((b.only4 ? 1 : 0)-(a.only4 ? 1 : 0)) || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0));
+  sort(hp_ranked, (a,b) => (length(b.value)-length(a.value)) || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0) || ((b.proxy ? 1 : 0)-(a.proxy ? 1 : 0)) || ((b.only4 ? 1 : 0)-(a.only4 ? 1 : 0)) || (a.ordinal-b.ordinal));
   let hp_groups = [];
   for (let e in hp_ranked) {
     let g = length(hp_groups) ? hp_groups[length(hp_groups)-1] : null;
@@ -16412,6 +16411,225 @@ __HP_RANKED_UC_END__
   fi
 }
 
+# Only seed absent default data; existing files, rules and pending UCI edits are never overwritten.
+hp_embedded_default_apps() {
+  local res="$HP_SCRIPT/../resources" dest="$HP_SCRIPT/../resources/default-app-rules.uci"
+  mkdir -p "$res" || fail '规则目录创建失败'
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    say '保留已有默认分流规则模板'
+  else
+    ( set -C; umask 022; cat > "$dest" <<'__HP_DEFAULT_APP_RULES_END__'
+config app_rule 'hp_rs_adrules'
+	option enabled '1'
+	option source 'custom'
+	option custom_service_name '广告规则集'
+	option custom_mode 'url_domain'
+	option custom_format 'binary'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/adrules.srs'
+	option label '广告规则集'
+	option node 'reject-out'
+
+config app_rule 'hp_ai_noncn'
+	option enabled '1'
+	option source 'ai_noncn'
+	option node 'urltest'
+	option label 'AI服务'
+	option urltest_tolerance '100'
+	list hp_rs_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/ai.srs'
+	option hp_rs_enabled '1'
+	option urltest_interval '1800'
+	option urltest_interrupt_exist_connections '0'
+
+config app_rule 'AI'
+	option enabled '1'
+	option source 'custom'
+	option custom_service_name 'AI_仅IPV4'
+	option custom_mode 'domains'
+	option custom_domains 'arena.ai'
+	option node 'urltest'
+	option label 'AI_仅IPV4'
+	option urltest_interval '1800'
+	option urltest_tolerance '80'
+	option urltest_interrupt_exist_connections '0'
+
+config app_rule 'hp_youtube'
+	option enabled '1'
+	option source 'youtube'
+	option node 'urltest'
+	option label '油管视频'
+	option urltest_tolerance '150'
+	option urltest_failover '1'
+	list hp_rs_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/youtube.srs'
+	option hp_rs_enabled '1'
+	option hp_own_pool '1'
+
+config app_rule 'hp_github'
+	option enabled '1'
+	option source 'github'
+	option node 'urltest'
+	option label '代码托管'
+	option urltest_tolerance '150'
+	option urltest_failover '1'
+	list hp_rs_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/gits.srs'
+	option hp_rs_enabled '1'
+	option hp_own_pool '1'
+
+config app_rule 'hp_telegram'
+	option enabled '1'
+	option source 'telegram'
+	option node 'urltest'
+	option label 'Telegram'
+	option urltest_tolerance '150'
+	option urltest_failover '1'
+	option hp_own_pool '1'
+
+config app_rule 'hp_twitter'
+	option enabled '1'
+	option source 'twitter'
+	option node 'urltest'
+	option label 'Twitter/X'
+	option urltest_tolerance '150'
+	option urltest_failover '1'
+	list hp_rs_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/socialmedia.srs'
+	option hp_rs_enabled '1'
+	option hp_own_pool '1'
+
+config app_rule 'hp_tiktok'
+	option enabled '1'
+	option source 'tiktok'
+	option node 'urltest'
+	option label 'TikTok'
+	option urltest_tolerance '150'
+	option urltest_failover '1'
+	list hp_rs_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/tiktok.srs'
+	option hp_rs_enabled '1'
+	option hp_own_pool '1'
+
+config app_rule 'hp_google'
+	option enabled '1'
+	option source 'google'
+	option node 'urltest'
+	option label '谷歌'
+	option urltest_tolerance '150'
+	option urltest_failover '1'
+	list hp_rs_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/google.srs'
+	list hp_rs_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/googlefcm.srs'
+	option hp_rs_enabled '1'
+	option hp_own_pool '1'
+
+config app_rule 'hp_rs_stream'
+	option enabled '1'
+	option source 'custom'
+	option custom_service_name '流媒体规则集'
+	option custom_mode 'url_domain'
+	option custom_format 'binary'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/netflix.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/disney.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/spotify.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/hbo.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/primevideo.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/hulu.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/twitch.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/abema.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/bahamut.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/dazn.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/dmm.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/niconico.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/mytvsuper.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/apple-tv.srs'
+	option label '流媒体规则集'
+	option node 'urltest'
+	option hp_own_pool '1'
+
+config app_rule 'hp_rs_social'
+	option source 'custom'
+	option custom_service_name '社交论坛规则集'
+	option custom_mode 'url_domain'
+	option custom_format 'binary'
+	option label '社交论坛规则集'
+	option node 'urltest'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/forum.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/talkatone.srs'
+	option enabled '1'
+	option hp_own_pool '1'
+
+config app_rule 'hp_rs_finance'
+	option source 'custom'
+	option custom_service_name '加密金融规则集'
+	option custom_mode 'url_domain'
+	option custom_format 'binary'
+	option label '加密金融规则集'
+	option node 'urltest'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/crypto.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/paypal.srs'
+	option enabled '1'
+	option hp_own_pool '1'
+
+config app_rule 'hp_rs_tech'
+	option source 'custom'
+	option custom_service_name '苹果代理规则集'
+	option custom_mode 'url_domain'
+	option custom_format 'binary'
+	option label '苹果代理规则集'
+	option node 'urltest'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/apple-proxy.srs'
+	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/onedrive.srs'
+	option enabled '1'
+	option hp_own_pool '1'
+
+config app_rule 'HW'
+	option enabled '1'
+	option source 'custom'
+	option custom_service_name '海外视频组'
+	option custom_mode 'domains'
+	option custom_domains 'huaren.live
+huavod.com'
+	option node 'urltest'
+	option label '海外视频组'
+	option hp_own_pool '1'
+
+config app_rule 'hp_cloudflare'
+	option enabled '1'
+	option source 'cloudflare'
+	option node 'direct-out'
+	option label '奈飞与CF网络'
+	option urltest_tolerance '150'
+	option urltest_failover '1'
+
+__HP_DEFAULT_APP_RULES_END__
+    ) || fail '创建默认规则模板失败；未覆盖已有文件'
+  fi
+}
+
+hp_seed_exported_apps() {
+  [ -z "${HPL_ROOT:-}" ] || return 0
+  command -v uci >/dev/null 2>&1 || { say 'UCI 不可用，未导入默认规则'; return 1; }
+  local source="$HP_SCRIPT/../resources/default-app-rules.uci" testdir="$WORK/uci-app-rules-check" sec count
+  [ -s "$source" ] && [ -f /etc/config/homeproxy ] || { say '规则模板或 HomeProxy 配置不存在'; return 1; }
+  [ ! -L "$source" ] || { say '默认规则模板是符号链接，停止自动导入'; return 1; }
+  [ "$(sha256sum "$source" | awk '{print $1}')" = d17819db6789ffcda03ad4683aef330061edc4baa9d664733177982797d07e08 ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
+  if uci -q show homeproxy | grep -Eq '^homeproxy\.[^.=]+=app_rule$'; then
+    say '已有分流规则，保留原配置，不导入默认规则'; return 0
+  fi
+  if [ -n "$(uci -q changes homeproxy 2>/dev/null || true)" ]; then
+    say 'HomeProxy 存在未提交的更改，未导入默认规则'; return 1
+  fi
+  for sec in $(awk '$1 == "config" && $2 == "app_rule" {gsub(/\047/, "", $3); print $3}' "$source"); do
+    case "$sec" in ''|*[!A-Za-z0-9_]*) say '默认规则节名不安全，停止导入'; return 1 ;; esac
+    if uci -q get "homeproxy.$sec" >/dev/null 2>&1; then say '默认规则节名与已有配置冲突，未导入'; return 1; fi
+  done
+  mkdir -p "$testdir/config" "$testdir/delta" || return 1
+  cp -p /etc/config/homeproxy "$testdir/config/homeproxy" || return 1
+  uci -c "$testdir/config" -t "$testdir/delta" -q -m import homeproxy < "$source" || { say '默认规则预检导入失败'; return 1; }
+  uci -c "$testdir/config" -t "$testdir/delta" -q commit homeproxy || { say '默认规则预检提交失败'; return 1; }
+  count=$(uci -c "$testdir/config" -t "$testdir/delta" -q show homeproxy | grep -Ec '^homeproxy\.[^.=]+=app_rule$' || true)
+  [ "$count" = 15 ] || { say '默认规则预检数量不是 15，未修改当前配置'; return 1; }
+  uci -q -m import homeproxy < "$source" || { say '默认规则导入失败，请检查 UCI 暂存'; return 1; }
+  uci -q commit homeproxy || { say '默认规则提交失败，请检查 UCI 暂存'; return 1; }
+  rm -rf "$testdir"
+  say '已导入 15 条默认规则；未包含节点 ID，空测速组暂时回退主节点。'
+}
+
 hp_customsite_stage() {
   [ -s "$WORK/generate_client.uc" ] || return 0
   # V10 root-cause fix: the old anchor "rule_set: [ 'geosite-cn', 'geoip-cn' ],"
@@ -16479,13 +16697,13 @@ hp_detail_ui_fix() {
   done
   grep -Fq "'require homeproxy-fastdeps';" "$VIEW/client.js" || fail '客户端未加载校验模块；未修改。'
   grep -Fq 'hpCards.attach(node)' "$VIEW/client.js" || fail '客户端未加载卡片模块；未修改。'
-  mkdir -p "$WORK" "$BACKUP/detail-ui-20261216.12" "$(dirname "$PERSIST")" || fail '工作目录创建失败。'
+  mkdir -p "$WORK" "$BACKUP/detail-ui-20261216.13" "$(dirname "$PERSIST")" || fail '工作目录创建失败。'
   write_payloads
   hp_cards_payloads
   write_embedded_theme "$WORK/homeproxy-theme.js"
   for f in homeproxy-theme.js homeproxy-fastdeps.js homeproxy-cards.js; do
     [ -s "$WORK/$f" ] || fail "$f 暂存失败；未修改。"
-    [ -e "$BACKUP/detail-ui-20261216.12/$f" ] || cp -p "$CUSTOM/$f" "$BACKUP/detail-ui-20261216.12/$f" || fail "$f 备份失败；未修改。"
+    [ -e "$BACKUP/detail-ui-20261216.13/$f" ] || cp -p "$CUSTOM/$f" "$BACKUP/detail-ui-20261216.13/$f" || fail "$f 备份失败；未修改。"
   done
   for f in homeproxy-theme.js homeproxy-fastdeps.js homeproxy-cards.js; do
     cp "$WORK/$f" "$CUSTOM/$f.tmp.$$" && mv -f "$CUSTOM/$f.tmp.$$" "$CUSTOM/$f" || fail "$f 写入失败；请使用备份恢复。"
@@ -16573,7 +16791,7 @@ hp_web_asset_permissions() {
 
 case "${1:-ui-fix}" in
   install) install; hp_web_asset_permissions ;;
-  seed-rules) hp_seed_app_rules ;;
+  seed-rules|seed-default-rules) mkdir -p "$WORK"; hp_embedded_default_apps; hp_seed_exported_apps; rm -rf "$WORK" ;;
   regrant) hp_session_regrant ;;
   status|check) status ;;
   repair|fix) hp_clash_api_repair ;;
