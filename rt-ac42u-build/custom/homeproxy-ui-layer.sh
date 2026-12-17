@@ -16741,20 +16741,22 @@ hp_cn_ip_resource_stage() {
 hp_cn_ip_core_stage() {
   cat > "$WORK/hp-cn-ip-route-set.txt" <<'__HP_CN_IP_ROUTE_SET__'
   /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
-  push(config.route.rule_set, {
-    type: 'remote',
-    tag: 'fzxb-cn4',
-    format: 'binary',
-    url: 'https://raw.githubusercontent.com/fzxb/geo-rules/rule-set/ip/cn4.srs',
-    update_interval: '1d'
-  });
-  push(config.route.rule_set, {
-    type: 'remote',
-    tag: 'fzxb-cn6',
-    format: 'binary',
-    url: 'https://raw.githubusercontent.com/fzxb/geo-rules/rule-set/ip/cn6.srs',
-    update_interval: '1d'
-  });
+  if (!rule_set_defined('fzxb-cn4'))
+    push(config.route.rule_set, {
+      type: 'remote',
+      tag: 'fzxb-cn4',
+      format: 'binary',
+      url: 'https://raw.githubusercontent.com/fzxb/geo-rules/rule-set/ip/cn4.srs',
+      update_interval: '1d'
+    });
+  if (!rule_set_defined('fzxb-cn6'))
+    push(config.route.rule_set, {
+      type: 'remote',
+      tag: 'fzxb-cn6',
+      format: 'binary',
+      url: 'https://raw.githubusercontent.com/fzxb/geo-rules/rule-set/ip/cn6.srs',
+      update_interval: '1d'
+    });
 
   const hp_cn_direct_rule_sets = [ 'geosite-cn', 'geoip-cn', 'fzxb-cn4', 'fzxb-cn6' ];
   let hp_cn_manual_text = '';
@@ -16767,11 +16769,12 @@ hp_cn_ip_core_stage() {
   });
   const hp_cn_manual_cidrs = valid_ip_list(hp_cn_manual_lines);
   if (length(hp_cn_manual_cidrs)) {
-    push(config.route.rule_set, {
-      type: 'inline',
-      tag: 'manual-cn-ip',
-      rules: [ { ip_cidr: hp_cn_manual_cidrs } ]
-    });
+    if (!rule_set_defined('manual-cn-ip'))
+      push(config.route.rule_set, {
+        type: 'inline',
+        tag: 'manual-cn-ip',
+        rules: [ { ip_cidr: hp_cn_manual_cidrs } ]
+      });
     push(hp_cn_direct_rule_sets, 'manual-cn-ip');
   }
 __HP_CN_IP_ROUTE_SET__
