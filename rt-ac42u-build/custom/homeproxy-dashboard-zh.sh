@@ -238,7 +238,7 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
       /* Only match an entire generated outbound tag. Dot, slash, @, ?, =, %, hyphen
          and underscore are NOT boundaries: URLs, domains, paths and node IDs stay intact. */
       var pattern = new RegExp(
-        '(^|[\\s\\[({<,:;])' + escapeRegExp(key) + '(?=$|[\\s\\])}>),;:!])',
+        '(^|\\s|\\[|\\(|\\{|<|,|:|;)' + escapeRegExp(key) + '(?=$|\\s|\\]|\\}|>|\\)|,|;|:|!)',
         'g'
       );
       translated = translated.replace(pattern, function (_, prefix) {
