@@ -225,7 +225,7 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
       '[data-node-name],[data-proxy-name],[data-testid*="node"],[data-testid*="proxy"],' +
       '.node-name,.proxy-name,.proxy-node-name,.node-label,.proxy-label,' +
       '[class*="node-name"],[class*="proxy-name"],[class*="node-item"],[class*="proxy-item"],' +
-      '[class*="node-card"],[class*="proxy-card"]'
+      '[class*="node-card"],[class*="proxy-card"],[class*="groupItem"],[class*="itemTag"],[class*="itemMenuTag"]'
     );
   }
 
@@ -255,6 +255,9 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
     if (!node || node.nodeType !== 3 || !node.parentElement || protectedNode(node.parentElement)) return;
     var original = node.nodeValue || '';
     if (!original.trim()) return;
+    /* Group cards expose the raw node tag in both the text and button title. */
+    var titleOwner = node.parentElement.closest('[title]');
+    if (titleOwner && (titleOwner.getAttribute('title') || '').trim() === original.trim()) return;
     var translated = translateToken(original);
     if (translated !== original) node.nodeValue = translated;
   }
