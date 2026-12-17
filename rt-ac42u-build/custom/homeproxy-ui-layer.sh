@@ -16798,7 +16798,7 @@ __HP_CN_IP_ROUTE_SET__
 hp_cn_ip_firewall_stage() {
   cat > "$WORK/hp-cn-ip-manual-v4.txt" <<'__HP_CN_MANUAL_V4__'
 		{# HP_CN_IP_MANUAL_V1: persistent manual IPv4 CIDRs; not auto-pruned. #}
-		{% for (let manual_ip in split(trim(readfile(resources_dir + '/china_ip_manual.txt')), /[\r\n]/)): %}
+		{% for (let manual_ip in split(readfile(resources_dir + '/china_ip_manual.txt') || '', /[\r\n]+/)): %}
 			{% let manual_subnet = fw4.parse_subnet(manual_ip); %}
 			{% if (manual_subnet && manual_subnet.family === 4 && manual_subnet.bits >= 0): %}
 				{{ manual_subnet.addr }}/{{ manual_subnet.bits }},
@@ -16807,7 +16807,7 @@ hp_cn_ip_firewall_stage() {
 __HP_CN_MANUAL_V4__
   cat > "$WORK/hp-cn-ip-manual-v6.txt" <<'__HP_CN_MANUAL_V6__'
 		{# HP_CN_IP_MANUAL_V1: persistent manual IPv6 CIDRs; not auto-pruned. #}
-		{% for (let manual_ip in split(trim(readfile(resources_dir + '/china_ip_manual.txt')), /[\r\n]/)): %}
+		{% for (let manual_ip in split(readfile(resources_dir + '/china_ip_manual.txt') || '', /[\r\n]+/)): %}
 			{% let manual_subnet = fw4.parse_subnet(manual_ip); %}
 			{% if (manual_subnet && manual_subnet.family === 6 && manual_subnet.bits >= 0): %}
 				{{ manual_subnet.addr }}/{{ manual_subnet.bits }},
