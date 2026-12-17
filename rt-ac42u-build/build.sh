@@ -612,7 +612,6 @@ stage_sdk() {
   [ -s "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" ] || die "缺少国内 IP 双源更新器"
   install -m 0644 "$CUSTOM_DIR/homeproxy-cn-ip-merge.awk" "$hp_stage/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk"
   install -m 0755 "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" "$hp_stage/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh"
-  install -m 0644 "$CUSTOM_DIR/homeproxy-cn-ip-merge.awk" "$hp_stage/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk"
   if [ "$HP_DASHBOARD" != none ]; then
     install_dashboard_zh "$hp_stage"
   else
@@ -943,6 +942,7 @@ stage_verify() {
     chk "HomeProxy Dashboard 中文显示脚本" '[ -x "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" ]'
      chk "Dashboard 精确翻译映射结构" 'grep -Fq "tokens: base, outbounds: outbounds" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" && grep -Fq "match(source" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" && grep -Fq "lc(source)" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh"'
     chk "HomeProxy Dashboard 中文显示启动服务" '[ -x "$r/etc/init.d/homeproxy-dashboard-zh" ] && [ -L "$r/etc/rc.d/S99homeproxy-dashboard-zh" ]'
+     chk "Dashboard 名称映射自动刷新（非阻塞）" 'grep -Fq HP_DASH_REFRESH_START "$r/etc/init.d/homeproxy" && grep -Fq HP_DASH_REFRESH_RELOAD "$r/etc/init.d/homeproxy" && grep -Fq "homeproxy-dashboard-zh.sh --apply" "$r/etc/homeproxy/scripts/update_resources.sh"'
   fi
   chk "HomeProxy 一体化：主题/选择器模块"        '[ -s "$r/www/luci-static/resources/homeproxy-theme.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-urltest-selector.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-node-extras.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-netq.js" ]'
   chk "HomeProxy 一体化：实时分组检测与叠加协议" '[ -x "$r/etc/homeproxy/scripts/hp-netq.uc" ] && grep -Fq HP_CHAIN_DETOUR_V1 "$r/etc/homeproxy/scripts/generate_client.uc"'
