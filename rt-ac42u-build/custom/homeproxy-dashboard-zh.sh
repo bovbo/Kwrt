@@ -140,6 +140,9 @@ const base = {
   'Ascending':'升序',
   'Descending':'降序',
   'Select':'选择',
+  'Selector':'手动选择',
+  'selector':'手动选择',
+  'urltest':'自动测速',
   'Cancel':'取消',
   'Confirm':'确认',
   'Save':'保存',
@@ -201,12 +204,25 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
   var names = Object.create(null), root = null, observer = null;
   var pending = false, queue = [];
 
+  function escapeRegExp(value) {
+    return value.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&');
+  }
+
   function fixText(t) {
     if (!t || t.nodeType !== 3 || !t.parentElement) return;
     if (t.parentElement.closest('script,style,textarea,input,code,pre,[contenteditable="true"]')) return;
-    var m = /^(\s*)([\s\S]*?)(\s*)$/.exec(t.nodeValue || '');
-    if (!m || !Object.prototype.hasOwnProperty.call(names, m[2]) || typeof names[m[2]] !== 'string') return;
-    t.nodeValue = m[1] + names[m[2]] + m[3];
+    var original = t.nodeValue || '';
+    if (!original.trim()) return;
+    var translated = original;
+    /* Translate complete visible tokens inside combined labels, e.g.
+       "main-out URLTest 117" -> "主节点 自动测速 117".
+       Hyphens/underscores remain part of identifiers, preventing partial tag rewrites. */
+    Object.keys(names).sort(function (a, b) { return b.length - a.length; }).forEach(function (key) {
+      if (typeof names[key] !== 'string' || !key) return;
+      var pattern = new RegExp('(^|[^A-Za-z0-9_-])' + escapeRegExp(key) + '(?=$|[^A-Za-z0-9_-])', 'g');
+      translated = translated.replace(pattern, function (_, prefix) { return prefix + names[key]; });
+    });
+    if (translated !== original) t.nodeValue = translated;
   }
 
   function scanNode(node) {
@@ -265,7 +281,7 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
 })();
 JAVASCRIPT
 
-sed 's@var lang = "en";@var lang = "zh-Hans";@; s@var stored = localStorage.getItem("sing-box-dashboard.language");@localStorage.setItem("sing-box-dashboard.language","zh-Hans"); var stored = "zh-Hans";@; s@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=5"></script></body>@' "$T/original-index.html" > "$T/index.html"
+sed 's@var lang = "en";@var lang = "zh-Hans";@; s@var stored = localStorage.getItem("sing-box-dashboard.language");@localStorage.setItem("sing-box-dashboard.language","zh-Hans"); var stored = "zh-Hans";@; s@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=6"></script></body>@' "$T/original-index.html" > "$T/index.html"
 [ "$(grep -c 'id="hp-dashboard-display-zh"' "$T/index.html" || true)" = 1 ] || { echo '面板入口生成异常，未修改。' >&2; exit 1; }
 
 echo '检查通过：原生简体中文语言锁定、中文映射、UCI 规则读取及面板入口生成均正常。'
