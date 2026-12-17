@@ -619,7 +619,7 @@ stage_sdk() {
   # and sysupgrade preservation must still be tested on the actual device.
   local app_rules="$CUSTOM_DIR/homeproxy-default-app-rules" base_cfg="$hp_stage/etc/config/homeproxy"
   [ -f "$base_cfg" ] && [ -s "$app_rules" ] || die "默认规则模板或 HomeProxy 配置缺失"
-  echo '9f93bf6ec613b5f7d7bc55bcdf3bb9fe482fa8e9ff03cfc2e3c06da428125473  '"$app_rules" | sha256sum -c --quiet - || die "默认规则模板校验失败"
+  echo 'a1592c53fdf137bc37d949b486e3664e34d9da913a469706d5465a6f1219ea76  '"$app_rules" | sha256sum -c --quiet - || die "默认规则模板校验失败"
   cmp -s "$app_rules" "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" || die "内嵌规则模板与构建文件不一致"
   python3 - "$base_cfg" "$app_rules" <<'PY_RULES'
 import re, shlex, sys
