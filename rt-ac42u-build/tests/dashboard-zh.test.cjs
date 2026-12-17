@@ -42,6 +42,8 @@ async function createDashboard() {
       <p id="slash-boundary">app-google-out/path</p>
       <div class="node-name"><span id="node-name">google</span></div>
       <div class="proxy-name"><span id="proxy-name">app-google-out</span></div>
+      <button class="GroupsView_groupItem__a1b2c" title="Google"><span class="GroupsView_itemTag__a1b2c" id="real-node-name">Google</span></button>
+      <div class="GroupsView_itemMenuTag__a1b2c" id="menu-node-name">YouTube</div>
       <pre id="raw">google app-google-out</pre>
       <input id="input" value="google">
       <textarea id="textarea">youtube</textarea>
@@ -87,6 +89,8 @@ test('node labels, preformatted text, input values and textarea values are prese
   const d = dom.window.document;
   assert.equal(d.querySelector('#node-name').textContent, 'google');
   assert.equal(d.querySelector('#proxy-name').textContent, 'app-google-out');
+  assert.equal(d.querySelector('#real-node-name').textContent, 'Google');
+  assert.equal(d.querySelector('#menu-node-name').textContent, 'YouTube');
   assert.equal(d.querySelector('#raw').textContent, 'google app-google-out');
   assert.equal(d.querySelector('#input').value, 'google');
   assert.equal(d.querySelector('#textarea').value, 'youtube');
