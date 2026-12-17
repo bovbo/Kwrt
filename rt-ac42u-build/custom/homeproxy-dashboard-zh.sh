@@ -38,6 +38,8 @@ const base = {
   'direct-out':'直连',
   'block-out':'拒绝',
   'youtube':'油管视频',
+  'YouTube':'油管视频',
+  'Google':'谷歌服务',
   'ai_noncn':'AI 服务',
   'github':'代码托管',
   'google':'谷歌服务',
@@ -220,9 +222,10 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
     if (!el || !el.closest) return false;
     return !!el.closest(
       'script,style,textarea,input,code,pre,[contenteditable="true"],' +
-      'a[href^="http://"],a[href^="https://"],' +
-      '[data-node-name],[data-proxy-name],.node-name,.proxy-name,' +
-      '.proxy-node-name,.node-label,.proxy-label,[class*="node-name"],[class*="proxy-name"]'
+      '[data-node-name],[data-proxy-name],[data-testid*="node"],[data-testid*="proxy"],' +
+      '.node-name,.proxy-name,.proxy-node-name,.node-label,.proxy-label,' +
+      '[class*="node-name"],[class*="proxy-name"],[class*="node-item"],[class*="proxy-item"],' +
+      '[class*="node-card"],[class*="proxy-card"]'
     );
   }
 
