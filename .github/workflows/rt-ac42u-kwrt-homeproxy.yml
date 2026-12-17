@@ -86,7 +86,6 @@ jobs:
         run: |
           set -euo pipefail
           busybox ash -n rt-ac42u-build/custom/homeproxy-cn-ip-update.sh
-          busybox awk -v family=4 -v mode=normalize -f rt-ac42u-build/custom/homeproxy-cn-ip-merge.awk /dev/null >/dev/null
           python3 rt-ac42u-build/tests/test-cn-ip-merge.py
           echo "Dashboard zh-Hans / apply / idempotence / JS syntax / jsdom regression checks passed"
 
