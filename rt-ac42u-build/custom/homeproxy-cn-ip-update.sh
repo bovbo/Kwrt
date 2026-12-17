@@ -52,11 +52,11 @@ family=""
 case "$family" in
   4)
     old_name="ipv4.txt"; sukka_name="china_ip.conf"; sukka_kind="IP-CIDR"
-    min_base=3000; min_sukka=3000; min_merged=3000
+    min_base=3500; min_sukka=3000; min_merged=3000
     ;;
   6)
     old_name="ipv6.txt"; sukka_name="china_ip_ipv6.conf"; sukka_kind="IP-CIDR6"
-    min_base=800; min_sukka=1000; min_merged=700
+    min_base=950; min_sukka=1000; min_merged=700
     ;;
   *)
     echo "Usage: $0 4|6" >&2
@@ -67,11 +67,12 @@ esac
 [ -s "$MERGER" ] || { log_msg "CIDR merge helper missing: $MERGER"; exit 1; }
 mkdir -p "$RESOURCES_DIR" "$RUN_DIR" || exit 1
 
-exec 202>"$RUN_DIR/update_resources-china-ip$family.lock"
-if ! flock -n 202 >/dev/null 2>&1; then
+lockdir="$RUN_DIR/update_resources-china-ip$family.lock"
+if ! mkdir "$lockdir" 2>/dev/null; then
   log_msg "IPv$family merge task already running."
   exit 2
 fi
+trap 'rm -rf "$lockdir"' EXIT HUP INT TERM
 
 tmpdir="$(mktemp -d "$RUN_DIR/china-ip$family.XXXXXX")" || exit 1
 base_raw="$tmpdir/base.raw"; sukka_raw="$tmpdir/sukka.raw"
