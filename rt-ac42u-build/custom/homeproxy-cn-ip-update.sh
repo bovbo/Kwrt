@@ -52,11 +52,11 @@ family=""
 case "$family" in
   4)
     old_name="ipv4.txt"; sukka_name="china_ip.conf"; sukka_kind="IP-CIDR"
-    min_base=100; min_sukka=1000; min_merged=1000
+    min_base=3000; min_sukka=3000; min_merged=3000
     ;;
   6)
     old_name="ipv6.txt"; sukka_name="china_ip_ipv6.conf"; sukka_kind="IP-CIDR6"
-    min_base=80; min_sukka=500; min_merged=500
+    min_base=800; min_sukka=1000; min_merged=700
     ;;
   *)
     echo "Usage: $0 4|6" >&2
@@ -109,13 +109,18 @@ fi
 if ! awk -F, -v wanted="$sukka_kind" -v minimum="$min_sukka" '
   {
     sub(/\r$/, "", $0);
+    if ($0 ~ /^#[ \t]*Size:[ \t]*[0-9]+[ \t]*$/) {
+      header=$0; sub(/^#[ \t]*Size:[ \t]*/, "", header); sub(/[ \t]*$/, "", header);
+      if (advertised && advertised != header+0) bad=1;
+      advertised=header+0; next;
+    }
     field=$1; sub(/^[ \t]+/, "", field); sub(/[ \t]+$/, "", field);
     if (field != wanted) next;
     value=$2; sub(/^[ \t]+/, "", value); sub(/[ \t]+$/, "", value);
     if (value=="") { bad=1; next; }
     print value; count++;
   }
-  END { if (bad || count<minimum) exit 1; }
+  END { if (bad || !advertised || advertised<minimum || count!=advertised) exit 1; }
 ' "$sukka_raw" > "$sukka_cidr"; then
   fail "Sukka source format/count validation failed"
 fi
