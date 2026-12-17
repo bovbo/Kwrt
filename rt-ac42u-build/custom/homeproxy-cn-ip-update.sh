@@ -72,7 +72,10 @@ if ! mkdir "$lockdir" 2>/dev/null; then
   log_msg "IPv$family merge task already running."
   exit 2
 fi
-trap 'rm -rf "$lockdir"' EXIT HUP INT TERM
+trap 'rm -rf "$tmpdir"; rm -f "$stage" "$ver_stage"; rm -rf "$lockdir"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 tmpdir="$(mktemp -d "$RUN_DIR/china-ip$family.XXXXXX")" || exit 1
 base_raw="$tmpdir/base.raw"; sukka_raw="$tmpdir/sukka.raw"
