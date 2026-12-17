@@ -10441,6 +10441,7 @@ install() {
   backup_once "$HP_SCRIPT/update_subscriptions.uc" update_subscriptions.uc
   backup_once "$HP_SCRIPT/update_crond.sh" update_crond.sh
   backup_once "$HP_SCRIPT/update_resources.sh" update_resources.sh
+  backup_once "$HP_SCRIPT/firewall_post.ut" firewall_post.ut
   backup_once "$RPC" luci.homeproxy
   backup_once "$RESOURCE/homeproxy.js" homeproxy.js
 
@@ -10454,6 +10455,7 @@ install() {
   cp -p "$HP_SCRIPT/update_subscriptions.uc" "$WORK/update_subscriptions.uc"
   cp -p "$HP_SCRIPT/update_crond.sh" "$WORK/update_crond.sh"
   cp -p "$HP_SCRIPT/update_resources.sh" "$WORK/update_resources.sh"
+  cp -p "$HP_SCRIPT/firewall_post.ut" "$WORK/firewall_post.ut"
   cp -p "$RPC" "$WORK/luci.homeproxy"
 
   # Load the shared theme directly from each page; do not rely on indirect homeproxy.js imports.
@@ -11286,6 +11288,10 @@ __HP_CORE_VERSION_CACHED__
   hp_shared_probe_stage
   hp_ech_stage
   hp_resfix_stage
+  hp_cn_ip_resource_stage
+  hp_cn_ip_core_stage
+  hp_cn_ip_firewall_stage
+  hp_dashboard_refresh_stage
 
   # Commit patched sources only after preflight passed.
   cp -p "$WORK/client.js" "$VIEW/client.js"
@@ -11298,6 +11304,7 @@ __HP_CORE_VERSION_CACHED__
   chmod 0755 "$HP_SCRIPT/update_subscriptions.uc"
   cp -p "$WORK/update_crond.sh" "$HP_SCRIPT/update_crond.sh"
   cp -p "$WORK/update_resources.sh" "$HP_SCRIPT/update_resources.sh"
+  cp -p "$WORK/firewall_post.ut" "$HP_SCRIPT/firewall_post.ut"
   chmod 0755 "$HP_SCRIPT/update_resources.sh"
   cp -p "$WORK/luci.homeproxy" "$RPC"
   cp -p "$WORK/homeproxy.js" "$RESOURCE/homeproxy.js"
@@ -16707,6 +16714,133 @@ hp_seed_exported_apps() {
   uci -q commit homeproxy || { say '默认规则提交失败，请检查 UCI 暂存'; return 1; }
   rm -rf "$testdir"
   say '已导入 16 条默认规则；未包含节点 ID，空测速组暂时回退主节点。'
+}
+
+
+# HP_CN_IP_MERGE_V1: replace the old single-source cron handlers with the
+# independent two-source updater. The normal HomeProxy daily schedule is unchanged.
+hp_cn_ip_resource_stage() {
+  replace_once "$WORK/update_resources.sh" \
+    'check_list_update "$1" "1715173329/IPCIDR-CHINA" "master" "ipv4.txt"' \
+    '/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 4' || fail 'IPv4 国内 IP 双源更新入口替换失败'
+  replace_once "$WORK/update_resources.sh" \
+    'check_list_update "$1" "1715173329/IPCIDR-CHINA" "master" "ipv6.txt"' \
+    '/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 6' || fail 'IPv6 国内 IP 双源更新入口替换失败'
+  grep -Fq 'homeproxy-cn-ip-update.sh 4' "$WORK/update_resources.sh" || fail 'IPv4 国内 IP 双源更新入口缺失'
+  grep -Fq 'homeproxy-cn-ip-update.sh 6' "$WORK/update_resources.sh" || fail 'IPv6 国内 IP 双源更新入口缺失'
+  sh -n "$WORK/update_resources.sh" || fail '双栈国内 IP 更新脚本语法预检失败'
+}
+
+# HP_CN_IP_RULESET_V1: use fzxb geo-rules cn4/cn6 SRS when China IP firewall
+# bypass is disabled; application routing rules stay earlier and keep priority.
+hp_cn_ip_core_stage() {
+  cat > "$WORK/hp-cn-ip-route-set.txt" <<'__HP_CN_IP_ROUTE_SET__'
+  /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
+  push(config.route.rule_set, {
+    type: 'remote',
+    tag: 'fzxb-cn4',
+    format: 'binary',
+    url: 'https://raw.githubusercontent.com/fzxb/geo-rules/rule-set/ip/cn4.srs',
+    update_interval: '1d'
+  });
+  push(config.route.rule_set, {
+    type: 'remote',
+    tag: 'fzxb-cn6',
+    format: 'binary',
+    url: 'https://raw.githubusercontent.com/fzxb/geo-rules/rule-set/ip/cn6.srs',
+    update_interval: '1d'
+  });
+
+  const hp_cn_direct_rule_sets = [ 'geosite-cn', 'geoip-cn', 'fzxb-cn4', 'fzxb-cn6' ];
+  let hp_cn_manual_text = '';
+  try {
+    hp_cn_manual_text = readfile(HP_DIR + '/resources/china_ip_manual.txt') || '';
+  } catch (e) {}
+  const hp_cn_manual_lines = filter(split(hp_cn_manual_text, /[\r\n]+/), (v) => {
+    const value = trim(v);
+    return !isEmpty(value) && !match(value, /^#/);
+  });
+  const hp_cn_manual_cidrs = valid_ip_list(hp_cn_manual_lines);
+  if (length(hp_cn_manual_cidrs)) {
+    push(config.route.rule_set, {
+      type: 'inline',
+      tag: 'manual-cn-ip',
+      rules: [ { ip_cidr: hp_cn_manual_cidrs } ]
+    });
+    push(hp_cn_direct_rule_sets, 'manual-cn-ip');
+  }
+__HP_CN_IP_ROUTE_SET__
+  if ! grep -Fq 'HP_CN_IP_RULESET_V1' "$WORK/generate_client.uc"; then
+    insert_after_file "$WORK/generate_client.uc" 'if (!bypass_china_ip) {' "$WORK/hp-cn-ip-route-set.txt" || fail 'fzxb 国内 IP SRS 规则集插入失败'
+    replace_once "$WORK/generate_client.uc" \
+      "rule_set: [ 'geosite-cn', 'geoip-cn' ]" \
+      "rule_set: hp_cn_direct_rule_sets" || fail 'fzxb 国内 IP 直连规则替换失败'
+  fi
+  grep -Fq 'fzxb-cn4' "$WORK/generate_client.uc" || fail 'fzxb cn4 规则集缺失'
+  grep -Fq 'fzxb-cn6' "$WORK/generate_client.uc" || fail 'fzxb cn6 规则集缺失'
+  grep -Fq 'manual-cn-ip' "$WORK/generate_client.uc" || fail '手工国内 IP 路由规则缺失'
+  if command -v ucode >/dev/null 2>&1; then
+    ucode -c -o "$WORK/cn-ip-route.ucb" "$WORK/generate_client.uc" > "$WORK/cn-ip-route.log" 2>&1 ||
+      { cat "$WORK/cn-ip-route.log" >&2; fail '国内 IP 路由规则 Ucode 语法预检失败'; }
+    rm -f "$WORK/cn-ip-route.ucb" "$WORK/cn-ip-route.log"
+  fi
+}
+
+# HP_CN_IP_MANUAL_V1: user-maintained CIDRs are separate from daily generated files.
+hp_cn_ip_firewall_stage() {
+  cat > "$WORK/hp-cn-ip-manual-v4.txt" <<'__HP_CN_MANUAL_V4__'
+		{# HP_CN_IP_MANUAL_V1: persistent manual IPv4 CIDRs; not auto-pruned. #}
+		{% for (let manual_ip in split(trim(readfile(resources_dir + '/china_ip_manual.txt')), /[\r\n]/)): %}
+			{% let manual_subnet = fw4.parse_subnet(manual_ip); %}
+			{% if (manual_subnet && manual_subnet.family === 4 && manual_subnet.bits >= 0): %}
+				{{ manual_subnet.addr }}/{{ manual_subnet.bits }},
+			{% endif %}
+		{% endfor %}
+__HP_CN_MANUAL_V4__
+  cat > "$WORK/hp-cn-ip-manual-v6.txt" <<'__HP_CN_MANUAL_V6__'
+		{# HP_CN_IP_MANUAL_V1: persistent manual IPv6 CIDRs; not auto-pruned. #}
+		{% for (let manual_ip in split(trim(readfile(resources_dir + '/china_ip_manual.txt')), /[\r\n]/)): %}
+			{% let manual_subnet = fw4.parse_subnet(manual_ip); %}
+			{% if (manual_subnet && manual_subnet.family === 6 && manual_subnet.bits >= 0): %}
+				{{ manual_subnet.addr }}/{{ manual_subnet.bits }},
+			{% endif %}
+		{% endfor %}
+__HP_CN_MANUAL_V6__
+  if ! grep -Fq 'HP_CN_IP_MANUAL_V1' "$WORK/firewall_post.ut"; then
+    insert_after_file "$WORK/firewall_post.ut" '{{ cnip4 }},' "$WORK/hp-cn-ip-manual-v4.txt" || fail '手工 IPv4 CIDR 防火墙集合插入失败'
+    insert_after_file "$WORK/firewall_post.ut" '{{ cnip6 }},' "$WORK/hp-cn-ip-manual-v6.txt" || fail '手工 IPv6 CIDR 防火墙集合插入失败'
+  fi
+  grep -Fq 'china_ip_manual.txt' "$WORK/firewall_post.ut" || fail '手工国内 IP 列表没有接入防火墙'
+}
+
+# Best-effort map refresh: never block HomeProxy core start/reload.
+hp_dashboard_refresh_stage() {
+  cat > "$WORK/hp-dashboard-refresh-function.txt" <<'__HP_DASH_REFRESH_FN__'
+# HP_DASH_REFRESH_V1
+hp_dashboard_refresh() {
+	local _hp_dash_zh='/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh'
+	[ -x "$_hp_dash_zh" ] || return 0
+	(
+		sleep 2
+		"$_hp_dash_zh" --apply >>/var/log/homeproxy-dashboard-zh.log 2>&1 ||
+			logger -t homeproxy 'Dashboard name-map refresh failed (non-fatal)' 2>/dev/null || true
+	) &
+	return 0
+}
+__HP_DASH_REFRESH_FN__
+  if ! grep -Fq 'HP_DASH_REFRESH_V1' "$HP_INITD"; then
+    insert_before_file "$HP_INITD" 'start_service() {' "$WORK/hp-dashboard-refresh-function.txt" || fail 'HomeProxy Dashboard 映射刷新函数插入失败'
+    printf '\thp_dashboard_refresh # HP_DASH_REFRESH_V1\n' > "$WORK/hp-dashboard-refresh-call.txt"
+    insert_after_file "$HP_INITD" 'start_service() {' "$WORK/hp-dashboard-refresh-call.txt" || fail 'HomeProxy 启动映射刷新调用插入失败'
+    insert_after_file "$HP_INITD" 'reload_service() {' "$WORK/hp-dashboard-refresh-call.txt" || fail 'HomeProxy 重载映射刷新调用插入失败'
+  fi
+  grep -Fq 'HP_DASH_REFRESH_V1' "$HP_INITD" || fail 'HomeProxy Dashboard 映射刷新未安装'
+  if ! grep -Fq 'homeproxy-dashboard-zh.sh --apply' "$WORK/update_resources.sh"; then
+    replace_once "$WORK/update_resources.sh" \
+      'log "[DASHBOARD] Successfully updated."' \
+      'log "[DASHBOARD] Successfully updated."\n\tif [ -x /usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh ]; then ( /usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh --apply >>/var/log/homeproxy-dashboard-zh.log 2>&1 || logger -t homeproxy "Dashboard map refresh failed (non-fatal)" 2>/dev/null || true ) & fi' ||
+      fail 'Dashboard 下载更新后的名称映射刷新插入失败'
+  fi
 }
 
 hp_customsite_stage() {
