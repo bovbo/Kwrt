@@ -16437,7 +16437,7 @@ config app_rule 'hp_muse'
 	option custom_service_name 'Muse AI'
 	option custom_mode 'domains'
 	option custom_domains 'muse.ai'
-	option node 'main'
+	option node 'main-out'
 	option label 'Muse AI'
 	option urltest_interval '1800'
 	option urltest_tolerance '150'
@@ -16630,14 +16630,14 @@ hp_ensure_muse_rule() {
     uci -q set 'homeproxy.hp_muse.custom_service_name=Muse AI'
     uci -q set 'homeproxy.hp_muse.custom_mode=domains'
     uci -q set 'homeproxy.hp_muse.custom_domains=muse.ai'
-    uci -q set 'homeproxy.hp_muse.node=main'
+    uci -q set 'homeproxy.hp_muse.node=main-out'
     uci -q set 'homeproxy.hp_muse.label=Muse AI'
     uci -q set 'homeproxy.hp_muse.urltest_interval=1800'
     uci -q set 'homeproxy.hp_muse.urltest_tolerance=150'
     uci -q set 'homeproxy.hp_muse.urltest_failover=1'
 
     # If the main outbound is URLTest, clone its current members into a distinct Muse pool.
-    # Otherwise "main" remains a safe default and the LuCI rule editor can select any fixed node.
+    # Otherwise "main-out" remains a visible UI choice and the LuCI rule editor can select any fixed node.
     _hp_main_mode=$(uci -q get homeproxy.config.main_node || true)
     if [ "$_hp_main_mode" = urltest ]; then
       for _hp_id in $(uci -q get homeproxy.config.main_urltest_nodes || true); do
@@ -16679,7 +16679,7 @@ hp_seed_exported_apps() {
   local source="$HP_SCRIPT/../resources/default-app-rules.uci" testdir="$WORK/uci-app-rules-check" sec count
   [ -s "$source" ] && [ -f /etc/config/homeproxy ] || { say '规则模板或 HomeProxy 配置不存在'; return 1; }
   [ ! -L "$source" ] || { say '默认规则模板是符号链接，停止自动导入'; return 1; }
-  [ "$(sha256sum "$source" | awk '{print $1}')" = cf81c2c28cbf0343d8789c51b771ed41e7e03dac4da86ed8744f04538ad4d23e ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
+  [ "$(sha256sum "$source" | awk '{print $1}')" = 9f93bf6ec613b5f7d7bc55bcdf3bb9fe482fa8e9ff03cfc2e3c06da428125473 ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
   if uci -q show homeproxy | grep -Eq '^homeproxy\.[^.=]+=app_rule$'; then
     say '已有分流规则，保留原配置，不导入默认规则'; return 0
   fi
