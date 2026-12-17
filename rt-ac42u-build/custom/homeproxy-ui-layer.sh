@@ -25,7 +25,7 @@ UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
 HP_INITD='/etc/init.d/homeproxy'
 HP_CRONTAB='/etc/crontabs/root'
-HP_LAYER_VERSION='lee-20261217.16'
+HP_LAYER_VERSION='lee-20261217.17'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
@@ -39,6 +39,7 @@ hp_verify_installed() {
   grep -Fq 'HP_AI_DOMAINS_V3' "$HP_SCRIPT/generate_client.uc" 2>/dev/null || _hp_missing="$_hp_missing 分流生成器"
   grep -Fq 'ai-video-out' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && _hp_missing="$_hp_missing 克隆组残留"
   grep -Fq 'HP_MAIN_MANUAL' "$HP_SCRIPT/generate_client.uc" 2>/dev/null || _hp_missing="$_hp_missing 主节点自动/手动开关"
+  grep -Fq 'HP_MUSE_RULE_V1' "$PERSIST" 2>/dev/null || _hp_missing="$_hp_missing Muse独立分流规则"
   grep -Fq 'hpCards.attach(node)' "$VIEW/client.js" 2>/dev/null || _hp_missing="$_hp_missing 客户端卡片"
   cmp -s "$0" "$PERSIST" 2>/dev/null || _hp_missing="$_hp_missing 持久化脚本"
   [ -z "$_hp_missing" ] || fail "半装未生效：缺$_hp_missing。版本号 $HP_LAYER_VERSION 不算生效，请重装本文件后看页面版本号。"
@@ -10115,7 +10116,28 @@ hp_seed_app_rules() {
   # 默认全开只在第一次（装后直接上网）；之后尊重 lee 手动关掉的，不重装强行重开
   _hp_force_on=0
   if [ "$(uci -q get homeproxy.config.hp_seed_all_on_v3 || true)" != 1 ]; then _hp_force_on=1; uci -q set 'homeproxy.config.hp_seed_all_on_v3=1'; _hp_changed=1; fi
-  # 顺序即目标排序：AI 最前，CF 直连最后（避免 CF 域名/IP 集抢走 AI 等专用流量）
+  # HP_MUSE_RULE_V1：远程 ai.srs 已含 Muse，但它需要可单独指定出口；本规则必须先于通用 AI 规则命中。
+  # 首次创建时用 main 作为来源；hp_normalize_app_rules 会复制主 URLTest 列表，生成 Muse 自己的独立测速池。
+  # 面板中也可将 Node 改成任意单节点，适合需要固定国家/出口 IP 的 Muse 账号。
+  if [ -z "$(uci -q get homeproxy.hp_muse || true)" ]; then
+    uci -q set 'homeproxy.hp_muse=app_rule'
+    uci -q set 'homeproxy.hp_muse.enabled=1'
+    uci -q set 'homeproxy.hp_muse.source=custom'
+    uci -q set 'homeproxy.hp_muse.custom_service_name=Muse AI'
+    uci -q set 'homeproxy.hp_muse.custom_mode=domains'
+    uci -q set 'homeproxy.hp_muse.custom_domains=muse.ai
+meta.ai
+imagine.meta.com
+metaaivm.com
+metaaiusercontent.com'
+    uci -q set 'homeproxy.hp_muse.node=main'
+    uci -q set 'homeproxy.hp_muse.label=Muse AI'
+    uci -q set 'homeproxy.hp_muse.urltest_interval=1800'
+    uci -q set 'homeproxy.hp_muse.urltest_tolerance=150'
+    uci -q set 'homeproxy.hp_muse.urltest_failover=1'
+    _hp_changed=1; say 'Muse AI 独立分流已创建（默认继承主组节点池副本，可在规则面板改成固定节点）'
+  fi
+  # 顺序即目标排序：广告规则第一、Muse 专用规则先于通用 AI、CF 直连最后。
   for _hp_spec in \
     'ai_noncn main AI服务' 'youtube main 油管视频' 'github main 代码托管' \
     'telegram main Telegram' 'twitter main Twitter/X' 'tiktok main TikTok' \
@@ -10368,6 +10390,7 @@ hp_seed_app_rules() {
     function rank(src, custom, secname, label) {
       if (secname=="hp_rs_adrules") return -1
       if (src=="custom" && (custom ~ /广告/ || label ~ /广告/)) return -1
+      if (secname=="hp_muse") return -0.5
       if (src=="ai_noncn") return 0
       if (src=="custom" && (custom ~ /AI/ || label ~ /AI/)) return 1
       if (src=="youtube") return 3; if (src=="github") return 4
@@ -10404,7 +10427,7 @@ hp_seed_app_rules() {
     }')
   if [ -n "$_hp_reorder" ]; then
     for _hp_r in $_hp_reorder; do uci -q reorder "homeproxy.$_hp_r" || true; done
-    _hp_changed=1; say '分流排序已理顺：广告规则集（面板第一，四列表之后） -> AI/AI自定义 -> 油管 -> 代码托管 -> 电报 -> 推特 -> 抖音国际版 -> 谷歌 -> 流媒体/直播规则集 -> 社交论坛 -> 加密金融 -> 游戏/微软苹果 -> 其它自定义（含国外视频） -> CF直连'
+    _hp_changed=1; say '分流排序已理顺：广告规则集（面板第一，四列表之后） -> Muse AI 专用出口 -> 通用 AI/AI自定义 -> 油管 -> 代码托管 -> 电报 -> 推特 -> 抖音国际版 -> 谷歌 -> 流媒体/直播规则集 -> 社交论坛 -> 加密金融 -> 游戏/微软苹果 -> 其它自定义（含国外视频） -> CF直连'
   fi
   [ "$_hp_changed" = 0 ] || uci -q commit homeproxy || true
 }
@@ -11667,7 +11690,7 @@ write_embedded_theme() {
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261217.16';
+const HP_LAYER_VERSION='lee-20261217.17';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
