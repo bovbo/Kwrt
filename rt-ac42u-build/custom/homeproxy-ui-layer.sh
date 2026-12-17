@@ -16679,7 +16679,7 @@ hp_seed_exported_apps() {
   local source="$HP_SCRIPT/../resources/default-app-rules.uci" testdir="$WORK/uci-app-rules-check" sec count
   [ -s "$source" ] && [ -f /etc/config/homeproxy ] || { say '规则模板或 HomeProxy 配置不存在'; return 1; }
   [ ! -L "$source" ] || { say '默认规则模板是符号链接，停止自动导入'; return 1; }
-  [ "$(sha256sum "$source" | awk '{print $1}')" = fb0c33fc2c5d5e9c0b83ea9e05520bc9a2c0b6787ec442f8ee13f602bd6be179 ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
+  [ "$(sha256sum "$source" | awk '{print $1}')" = cf81c2c28cbf0343d8789c51b771ed41e7e03dac4da86ed8744f04538ad4d23e ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
   if uci -q show homeproxy | grep -Eq '^homeproxy\.[^.=]+=app_rule$'; then
     say '已有分流规则，保留原配置，不导入默认规则'; return 0
   fi
