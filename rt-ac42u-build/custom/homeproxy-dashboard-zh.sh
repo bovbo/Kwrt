@@ -161,6 +161,10 @@ const base = {
 const defaults = {
   'youtube':'油管视频',
   'ai_noncn':'AI 服务',
+  'ai_ipv4':'AI 仅 IPv4',
+  'ai_only_ipv4':'AI 仅 IPv4',
+  'noncn':'非中国大陆',
+  'non_cn':'非中国大陆',
   'github':'代码托管',
   'google':'谷歌服务',
   'telegram':'Telegram',
@@ -177,7 +181,10 @@ c.foreach('homeproxy', 'app_rule', function(r) {
   if (!source || !section) return;
   let service = trim('' + (r.custom_service_name || ''));
   let label = source == 'custom' ? service : trim('' + (r.label || ''));
-  if (!label) label = defaults[source] || source;
+  if (!label || label == source) {
+    if (/ai.*ipv4|ipv4.*ai/i.test(source)) label = 'AI 仅 IPv4';
+    else label = defaults[source.toLowerCase()] || source;
+  }
   let tag = 'app-' + (source == 'custom' ? ((service || 'custom') + '-' + section) : source) + '-out';
   if (seen[tag] && base[tag] != label) {
     base[tag] = defaults[source] || base[tag] || '应用服务';
