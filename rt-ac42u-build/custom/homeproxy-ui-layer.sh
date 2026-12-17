@@ -16635,9 +16635,15 @@ hp_ensure_muse_rule() {
     uci -q set 'homeproxy.hp_muse.urltest_interval=1800'
     uci -q set 'homeproxy.hp_muse.urltest_tolerance=150'
     uci -q set 'homeproxy.hp_muse.urltest_failover=1'
+    _hp_muse_changed=1
+  fi
 
-    # If the main outbound is URLTest, clone its current members into a distinct Muse pool.
-    # Otherwise "main-out" remains a visible UI choice and the LuCI rule editor can select any fixed node.
+  # A fresh template starts at main-out. Clone the current main URLTest list once,
+  # giving Muse its own selectable/testable group. A manually selected single node
+  # or an already configured Muse URLTest pool is left untouched.
+  _hp_rule_node=$(uci -q get homeproxy.hp_muse.node || true)
+  _hp_pool_seeded=$(uci -q get homeproxy.hp_muse.hp_muse_pool_seeded || true)
+  if [ "$_hp_rule_node" = main-out ] && [ "$_hp_pool_seeded" != 1 ]; then
     _hp_main_mode=$(uci -q get homeproxy.config.main_node || true)
     if [ "$_hp_main_mode" = urltest ]; then
       for _hp_id in $(uci -q get homeproxy.config.main_urltest_nodes || true); do
@@ -16648,10 +16654,11 @@ hp_ensure_muse_rule() {
       if [ "$_hp_count" -gt 0 ]; then
         uci -q set 'homeproxy.hp_muse.node=urltest'
         uci -q set 'homeproxy.hp_muse.hp_own_pool=1'
+        uci -q set 'homeproxy.hp_muse.hp_muse_pool_seeded=1'
+        _hp_muse_changed=1
+        say 'Muse AI 已复制主 URLTest 节点成员，建立独立测速组'
       fi
     fi
-    _hp_muse_changed=1
-    say 'Muse AI 独立分流已创建；若主节点为 URLTest，已复制为独立测速池'
   fi
 
   # Muse must be tested before ai_noncn, whose remote rule-set also contains muse.ai.
