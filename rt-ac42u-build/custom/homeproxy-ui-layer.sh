@@ -25,7 +25,7 @@ UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
 HP_INITD='/etc/init.d/homeproxy'
 HP_CRONTAB='/etc/crontabs/root'
-HP_LAYER_VERSION='lee-20261217.17'
+HP_LAYER_VERSION='lee-20261217.18'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
@@ -10116,28 +10116,7 @@ hp_seed_app_rules() {
   # 默认全开只在第一次（装后直接上网）；之后尊重 lee 手动关掉的，不重装强行重开
   _hp_force_on=0
   if [ "$(uci -q get homeproxy.config.hp_seed_all_on_v3 || true)" != 1 ]; then _hp_force_on=1; uci -q set 'homeproxy.config.hp_seed_all_on_v3=1'; _hp_changed=1; fi
-  # HP_MUSE_RULE_V1：远程 ai.srs 已含 Muse，但它需要可单独指定出口；本规则必须先于通用 AI 规则命中。
-  # 首次创建时用 main 作为来源；hp_normalize_app_rules 会复制主 URLTest 列表，生成 Muse 自己的独立测速池。
-  # 面板中也可将 Node 改成任意单节点，适合需要固定国家/出口 IP 的 Muse 账号。
-  if [ -z "$(uci -q get homeproxy.hp_muse || true)" ]; then
-    uci -q set 'homeproxy.hp_muse=app_rule'
-    uci -q set 'homeproxy.hp_muse.enabled=1'
-    uci -q set 'homeproxy.hp_muse.source=custom'
-    uci -q set 'homeproxy.hp_muse.custom_service_name=Muse AI'
-    uci -q set 'homeproxy.hp_muse.custom_mode=domains'
-    uci -q set 'homeproxy.hp_muse.custom_domains=muse.ai
-meta.ai
-imagine.meta.com
-metaaivm.com
-metaaiusercontent.com'
-    uci -q set 'homeproxy.hp_muse.node=main'
-    uci -q set 'homeproxy.hp_muse.label=Muse AI'
-    uci -q set 'homeproxy.hp_muse.urltest_interval=1800'
-    uci -q set 'homeproxy.hp_muse.urltest_tolerance=150'
-    uci -q set 'homeproxy.hp_muse.urltest_failover=1'
-    _hp_changed=1; say 'Muse AI 独立分流已创建（默认继承主组节点池副本，可在规则面板改成固定节点）'
-  fi
-  # 顺序即目标排序：广告规则第一、Muse 专用规则先于通用 AI、CF 直连最后。
+  # 顺序即目标排序：AI 最前，CF 直连最后（避免 CF 域名/IP 集抢走 AI 等专用流量）
   for _hp_spec in \
     'ai_noncn main AI服务' 'youtube main 油管视频' 'github main 代码托管' \
     'telegram main Telegram' 'twitter main Twitter/X' 'tiktok main TikTok' \
@@ -10390,7 +10369,6 @@ metaaiusercontent.com'
     function rank(src, custom, secname, label) {
       if (secname=="hp_rs_adrules") return -1
       if (src=="custom" && (custom ~ /广告/ || label ~ /广告/)) return -1
-      if (secname=="hp_muse") return -0.5
       if (src=="ai_noncn") return 0
       if (src=="custom" && (custom ~ /AI/ || label ~ /AI/)) return 1
       if (src=="youtube") return 3; if (src=="github") return 4
@@ -10427,7 +10405,7 @@ metaaiusercontent.com'
     }')
   if [ -n "$_hp_reorder" ]; then
     for _hp_r in $_hp_reorder; do uci -q reorder "homeproxy.$_hp_r" || true; done
-    _hp_changed=1; say '分流排序已理顺：广告规则集（面板第一，四列表之后） -> Muse AI 专用出口 -> 通用 AI/AI自定义 -> 油管 -> 代码托管 -> 电报 -> 推特 -> 抖音国际版 -> 谷歌 -> 流媒体/直播规则集 -> 社交论坛 -> 加密金融 -> 游戏/微软苹果 -> 其它自定义（含国外视频） -> CF直连'
+    _hp_changed=1; say '分流排序已理顺：广告规则集（面板第一，四列表之后） -> AI/AI自定义 -> 油管 -> 代码托管 -> 电报 -> 推特 -> 抖音国际版 -> 谷歌 -> 流媒体/直播规则集 -> 社交论坛 -> 加密金融 -> 游戏/微软苹果 -> 其它自定义（含国外视频） -> CF直连'
   fi
   [ "$_hp_changed" = 0 ] || uci -q commit homeproxy || true
 }
@@ -11356,6 +11334,7 @@ __HP_CORE_VERSION_CACHED__
     uci -q set homeproxy.hp_chain=hp_chain && uci -q commit homeproxy || true
   fi
   hp_seed_exported_apps || say '默认规则未自动导入；已有配置或稍后可重试。'
+  hp_ensure_muse_rule || say 'Muse AI 规则迁移失败；请检查 HomeProxy UCI 配置。'
   hp_urltest_interval_uci
   patch_exec_acl
   hp_netq_install
@@ -11690,7 +11669,7 @@ write_embedded_theme() {
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261217.17';
+const HP_LAYER_VERSION='lee-20261217.18';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -16451,6 +16430,19 @@ config app_rule 'hp_rs_adrules'
 	option label '广告规则集'
 	option node 'reject-out'
 
+# HP_MUSE_RULE_V1: dedicated egress; keep before the generic AI rule.
+config app_rule 'hp_muse'
+	option enabled '1'
+	option source 'custom'
+	option custom_service_name 'Muse AI'
+	option custom_mode 'domains'
+	option custom_domains 'muse.ai'
+	option node 'main'
+	option label 'Muse AI'
+	option urltest_interval '1800'
+	option urltest_tolerance '150'
+	option urltest_failover '1'
+
 config app_rule 'hp_ai_noncn'
 	option enabled '1'
 	option source 'ai_noncn'
@@ -16623,13 +16615,71 @@ __HP_DEFAULT_APP_RULES_END__
   fi
 }
 
+
+# HP_MUSE_RULE_V1：运行时升级迁移。只新增缺失规则，不覆盖用户已选的节点/测速池。
+hp_ensure_muse_rule() {
+  [ -z "${HPL_ROOT:-}" ] || return 0
+  command -v uci >/dev/null 2>&1 || return 0
+  uci -q get homeproxy.config >/dev/null 2>&1 || return 0
+  local _hp_muse_changed=0 _hp_main_mode _hp_id _hp_count=0 _hp_ai_sec _hp_ai_pos
+
+  if ! uci -q get homeproxy.hp_muse >/dev/null 2>&1; then
+    uci -q set 'homeproxy.hp_muse=app_rule' || return 1
+    uci -q set 'homeproxy.hp_muse.enabled=1'
+    uci -q set 'homeproxy.hp_muse.source=custom'
+    uci -q set 'homeproxy.hp_muse.custom_service_name=Muse AI'
+    uci -q set 'homeproxy.hp_muse.custom_mode=domains'
+    uci -q set 'homeproxy.hp_muse.custom_domains=muse.ai'
+    uci -q set 'homeproxy.hp_muse.node=main'
+    uci -q set 'homeproxy.hp_muse.label=Muse AI'
+    uci -q set 'homeproxy.hp_muse.urltest_interval=1800'
+    uci -q set 'homeproxy.hp_muse.urltest_tolerance=150'
+    uci -q set 'homeproxy.hp_muse.urltest_failover=1'
+
+    # If the main outbound is URLTest, clone its current members into a distinct Muse pool.
+    # Otherwise "main" remains a safe default and the LuCI rule editor can select any fixed node.
+    _hp_main_mode=$(uci -q get homeproxy.config.main_node || true)
+    if [ "$_hp_main_mode" = urltest ]; then
+      for _hp_id in $(uci -q get homeproxy.config.main_urltest_nodes || true); do
+        uci -q get "homeproxy.$_hp_id" >/dev/null 2>&1 || continue
+        uci -q add_list "homeproxy.hp_muse.urltest_nodes=$_hp_id"
+        _hp_count=$((_hp_count + 1))
+      done
+      if [ "$_hp_count" -gt 0 ]; then
+        uci -q set 'homeproxy.hp_muse.node=urltest'
+        uci -q set 'homeproxy.hp_muse.hp_own_pool=1'
+      fi
+    fi
+    _hp_muse_changed=1
+    say 'Muse AI 独立分流已创建；若主节点为 URLTest，已复制为独立测速池'
+  fi
+
+  # Muse must be tested before ai_noncn, whose remote rule-set also contains muse.ai.
+  _hp_ai_sec=$(uci -q show homeproxy 2>/dev/null | awk -F'[.=]' '
+    $3=="app_rule" { sec=$2 }
+    $3=="source" { v=$4; gsub(/\047/,"",v); if (v=="ai_noncn") { print sec; exit } }')
+  if [ -n "$_hp_ai_sec" ]; then
+    _hp_ai_pos=$(uci -q show homeproxy 2>/dev/null | awk -F'[.=]' -v target="$_hp_ai_sec" '
+      $1=="homeproxy" && NF==3 { if ($2==target) { print n; exit } n++ }')
+    if [ -n "$_hp_ai_pos" ]; then
+      uci -q reorder "homeproxy.hp_muse=$_hp_ai_pos" || return 1
+      _hp_muse_changed=1
+    fi
+  fi
+
+  if [ "$_hp_muse_changed" = 1 ]; then
+    uci -q commit homeproxy || return 1
+  fi
+  say 'Muse AI 独立规则已就绪（分流优先级高于通用 AI）；节点可在「规则」中单独指定'
+}
+
 hp_seed_exported_apps() {
   [ -z "${HPL_ROOT:-}" ] || return 0
   command -v uci >/dev/null 2>&1 || { say 'UCI 不可用，未导入默认规则'; return 1; }
   local source="$HP_SCRIPT/../resources/default-app-rules.uci" testdir="$WORK/uci-app-rules-check" sec count
   [ -s "$source" ] && [ -f /etc/config/homeproxy ] || { say '规则模板或 HomeProxy 配置不存在'; return 1; }
   [ ! -L "$source" ] || { say '默认规则模板是符号链接，停止自动导入'; return 1; }
-  [ "$(sha256sum "$source" | awk '{print $1}')" = d17819db6789ffcda03ad4683aef330061edc4baa9d664733177982797d07e08 ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
+  [ "$(sha256sum "$source" | awk '{print $1}')" = fb0c33fc2c5d5e9c0b83ea9e05520bc9a2c0b6787ec442f8ee13f602bd6be179 ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
   if uci -q show homeproxy | grep -Eq '^homeproxy\.[^.=]+=app_rule$'; then
     say '已有分流规则，保留原配置，不导入默认规则'; return 0
   fi
@@ -16645,11 +16695,11 @@ hp_seed_exported_apps() {
   uci -c "$testdir/config" -t "$testdir/delta" -q -m import homeproxy < "$source" || { say '默认规则预检导入失败'; return 1; }
   uci -c "$testdir/config" -t "$testdir/delta" -q commit homeproxy || { say '默认规则预检提交失败'; return 1; }
   count=$(uci -c "$testdir/config" -t "$testdir/delta" -q show homeproxy | grep -Ec '^homeproxy\.[^.=]+=app_rule$' || true)
-  [ "$count" = 15 ] || { say '默认规则预检数量不是 15，未修改当前配置'; return 1; }
+  [ "$count" = 16 ] || { say '默认规则预检数量不是 15，未修改当前配置'; return 1; }
   uci -q -m import homeproxy < "$source" || { say '默认规则导入失败，请检查 UCI 暂存'; return 1; }
   uci -q commit homeproxy || { say '默认规则提交失败，请检查 UCI 暂存'; return 1; }
   rm -rf "$testdir"
-  say '已导入 15 条默认规则；未包含节点 ID，空测速组暂时回退主节点。'
+  say '已导入 16 条默认规则；未包含节点 ID，空测速组暂时回退主节点。'
 }
 
 hp_customsite_stage() {
@@ -16813,7 +16863,7 @@ hp_web_asset_permissions() {
 
 case "${1:-ui-fix}" in
   install) install; hp_web_asset_permissions ;;
-  seed-rules|seed-default-rules) mkdir -p "$WORK"; hp_embedded_default_apps; hp_seed_exported_apps; rm -rf "$WORK" ;;
+  seed-rules|seed-default-rules) mkdir -p "$WORK"; hp_embedded_default_apps; hp_seed_exported_apps; hp_ensure_muse_rule; rm -rf "$WORK" ;;
   regrant) hp_session_regrant ;;
   status|check) status ;;
   repair|fix) hp_clash_api_repair ;;
