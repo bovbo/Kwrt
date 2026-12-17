@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
-const root = path.resolve(__dirname, '..', '..');
+const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'custom', 'homeproxy-dashboard-zh.sh'), 'utf8');
 const match = source.match(/cat > "\$T\/dashboard-display-zh\.js" <<'JAVASCRIPT'\n([\s\S]*?)\nJAVASCRIPT/);
 assert.ok(match, 'Dashboard translation JavaScript heredoc exists');
