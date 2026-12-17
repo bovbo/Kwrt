@@ -1,0 +1,10 @@
+{
+  "name": "kwrt-homeproxy-dashboard-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test dashboard-zh.test.cjs"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  }
+}
