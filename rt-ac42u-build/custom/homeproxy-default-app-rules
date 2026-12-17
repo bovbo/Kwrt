@@ -8,6 +8,23 @@ config app_rule 'hp_rs_adrules'
 	option label '广告规则集'
 	option node 'reject-out'
 
+# HP_MUSE_RULE_V1：独立出口；排序必须在 hp_ai_noncn 通用 AI 规则之前。
+config app_rule 'hp_muse'
+	option enabled '1'
+	option source 'custom'
+	option custom_service_name 'Muse AI'
+	option custom_mode 'domains'
+	option custom_domains 'muse.ai
+meta.ai
+imagine.meta.com
+metaaivm.com
+metaaiusercontent.com'
+	option node 'main'
+	option label 'Muse AI'
+	option urltest_interval '1800'
+	option urltest_tolerance '150'
+	option urltest_failover '1'
+
 config app_rule 'hp_ai_noncn'
 	option enabled '1'
 	option source 'ai_noncn'
