@@ -25,7 +25,7 @@ UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
 HP_INITD='/etc/init.d/homeproxy'
 HP_CRONTAB='/etc/crontabs/root'
-HP_LAYER_VERSION='lee-20261217.19'
+HP_LAYER_VERSION='lee-20261217.20'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
@@ -10367,8 +10367,9 @@ hp_seed_app_rules() {
   # 否则广告/追踪域名先命中 AI/流媒体/社交等组被代理放行，拦截失效。
   _hp_reorder=$(uci -q show homeproxy | awk -F'[.=]' '
     function rank(src, custom, secname, label) {
-      if (secname=="hp_rs_adrules") return -1
-      if (src=="custom" && (custom ~ /广告/ || label ~ /广告/)) return -1
+      if (secname=="hp_rs_adrules") return -2
+      if (src=="custom" && (custom ~ /广告/ || label ~ /广告/)) return -2
+      if (secname=="hp_muse" || (src=="custom" && (custom=="Muse AI" || label=="Muse AI"))) return -1
       if (src=="ai_noncn") return 0
       if (src=="custom" && (custom ~ /AI/ || label ~ /AI/)) return 1
       if (src=="youtube") return 3; if (src=="github") return 4
@@ -11278,6 +11279,7 @@ __HP_CORE_VERSION_CACHED__
   hp_ai_video_stage
   hp_customsite_stage
   hp_ranked_domains_stage
+  hp_app_dns_order_stage
   grep -Fq 'HP_AI_DOMAINS_V3' "$WORK/generate_client.uc" || fail '生成器 AI/视频域名规则校验失败'
   if grep -Fq 'ai-video-out' "$WORK/generate_client.uc"; then fail '生成器仍残留内置 AI/视频克隆组'; fi
   grep -Fq 'HP_CUSTOMSITE_V1' "$WORK/generate_client.uc" || fail '生成器 customsite 直连规则块校验失败'
@@ -11397,6 +11399,7 @@ start() {
      [ -e /www/luci-static/resources/homeproxy-fastdeps.js ] &&
      grep -Fql 'start_subscription_update.sh' /usr/share/rpcd/acl.d/*.json 2>/dev/null; then
     echo "界面层已就绪，跳过重装（不重启 rpcd）" >/tmp/homeproxy-ui-layer.boot.log
+    /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ensure-muse --boot-once >>/tmp/homeproxy-ui-layer.boot.log 2>&1 || true
     /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant >>/tmp/homeproxy-ui-layer.boot.log 2>&1 || true
     return 0
   fi
@@ -11614,6 +11617,8 @@ ui_fix() {
   rm -rf /tmp/luci-modulecache 2>/dev/null || true
   # HP_CACHE_BUST：LuCI 给界面 JS 加的 ?v= 缓存键取自软件包数据库的修改时间；热修复不改软件包，
   # 浏览器就会继续用旧 JS（看起来“什么都没变”）。碰一下数据库时间戳，让浏览器重新下载。
+  hp_ensure_muse_rule || say 'Muse AI 规则迁移失败；请检查 HomeProxy UCI 配置。'
+  [ ! -x /usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh ] || /usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh --apply >/dev/null 2>&1 || true
   for HP_DB in /lib/apk/db/installed /usr/lib/opkg/status; do [ -f "$HP_DB" ] && touch -c "$HP_DB" 2>/dev/null && break; done
   hp_verify_installed
   rm -rf "$WORK"
@@ -11676,7 +11681,7 @@ write_embedded_theme() {
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261217.19';
+const HP_LAYER_VERSION='lee-20261217.20';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -15214,12 +15219,15 @@ hp_resfix_stage() {
 # HP_RESFIX_V2 HP_DIRECT204: direct only, no tunnel / Worker proxy.
 hp_fetch() {
 	_hp_url="$1"; _hp_out="$2"; _hp_hdr="${3:--q}"; _hp_tmo="${4:-8}"
+	_hp_wget="${HP_FETCH_WGET:-/usr/libexec/wget-ssl}" # HP_FETCH_WGET_V1
+	[ -x "$_hp_wget" ] || { [ -z "${HP_FETCH_WGET:-}" ] || return 1; _hp_wget=/usr/bin/wget; }
+	[ -x "$_hp_wget" ] || return 1
 	_hp_try=1
 	while [ "$_hp_try" -le "${HP_FETCH_TRIES:-3}" ]; do
 		rm -f "$_hp_out"
 		env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
-			wget --timeout="$_hp_tmo" --tries=1 -q "$_hp_hdr" -O "$_hp_out" "$_hp_url" 2>/dev/null
-		[ -s "$_hp_out" ] && return 0
+			"$_hp_wget" --timeout="$_hp_tmo" --tries=1 -q "$_hp_hdr" -O "$_hp_out" "$_hp_url" 2>/dev/null &&
+			[ -s "$_hp_out" ] && return 0
 		_hp_try=$((_hp_try + 1))
 		[ "$_hp_try" -gt "${HP_FETCH_TRIES:-3}" ] || sleep 1
 	done
@@ -15231,12 +15239,15 @@ __HP_RESFIX_FETCH__
 # HP_RESFIX_V2 HP_DIRECT204: direct only, no tunnel / Worker proxy.
 hp_fetch() {
 	_hp_url="$1"; _hp_out="$2"; _hp_hdr="${3:--q}"; _hp_tmo="${4:-8}"
+	_hp_wget="${HP_FETCH_WGET:-/usr/libexec/wget-ssl}" # HP_FETCH_WGET_V1
+	[ -x "$_hp_wget" ] || { [ -z "${HP_FETCH_WGET:-}" ] || return 1; _hp_wget=/usr/bin/wget; }
+	[ -x "$_hp_wget" ] || return 1
 	_hp_try=1
 	while [ "$_hp_try" -le "${HP_FETCH_TRIES:-3}" ]; do
 		rm -f "$_hp_out"
 		env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
-			wget --timeout="$_hp_tmo" --tries=1 -q "$_hp_hdr" -O "$_hp_out" "$_hp_url" 2>/dev/null
-		[ -s "$_hp_out" ] && return 0
+			"$_hp_wget" --timeout="$_hp_tmo" --tries=1 -q "$_hp_hdr" -O "$_hp_out" "$_hp_url" 2>/dev/null &&
+			[ -s "$_hp_out" ] && return 0
 		_hp_try=$((_hp_try + 1))
 		[ "$_hp_try" -gt "${HP_FETCH_TRIES:-3}" ] || sleep 1
 	done
@@ -15284,6 +15295,47 @@ __HP_RESFIX_HELPER__
       'if ! hp_fetch "https://codeload.github.com/$repo/zip/$commit_sha" "$tmp_zip" "${github_token:--q}" 30; then' \
       || fail '仪表盘下载改直连重试失败'
   fi
+  # Upgrade an already-installed V2 helper as well as fresh installs.  Match the
+  # exact old two-line sequence within hp_fetch; unknown variants fail closed.
+  _hp_old_return=$(printf '\t\t[ -s "$_hp_out" ] && return 0')
+  if grep -Fqx "$_hp_old_return" "$WORK/update_resources.sh"; then
+    awk '
+      /^hp_fetch\(\) \{/ { inside=1; funcs++; print; next }
+      inside && index($0, "wget --timeout=\"$_hp_tmo\"") && $0 !~ /&&[[:space:]]*$/ {
+        old=$0;
+        if ((getline ret) <= 0 || ret != "\t\t[ -s \"$_hp_out\" ] && return 0") exit 64;
+        print old " &&"; print "\t" ret; fixed++; next
+      }
+      inside && /^\}/ { inside=0 }
+      { print }
+      END { if (inside || funcs != 1 || fixed != 1) exit 65 }
+    ' "$WORK/update_resources.sh" > "$WORK/update_resources.fetch-check" || fail '资源下载助手旧版不匹配，未写入。'
+    cat "$WORK/update_resources.fetch-check" > "$WORK/update_resources.sh"
+    rm -f "$WORK/update_resources.fetch-check"
+  fi
+  # BusyBox standalone may prefer its wget applet over PATH. That applet can
+  # lack GNU --tries; use the installed wget-ssl executable by absolute path.
+  if ! grep -Fq 'HP_FETCH_WGET_V1' "$WORK/update_resources.sh"; then
+    awk '
+      /^hp_fetch\(\) \{/ { inside=1; funcs++; print; next }
+      inside && index($0, "_hp_url=\"$1\"; _hp_out=\"$2\"") {
+        print;
+        print "\t_hp_wget=\"${HP_FETCH_WGET:-/usr/libexec/wget-ssl}\" # HP_FETCH_WGET_V1";
+        print "\t[ -x \"$_hp_wget\" ] || { [ -z \"${HP_FETCH_WGET:-}\" ] || return 1; _hp_wget=/usr/bin/wget; }";
+        print "\t[ -x \"$_hp_wget\" ] || return 1"; init++; next
+      }
+      inside && index($0, "wget --timeout=\"$_hp_tmo\"") {
+        sub(/wget --timeout=/, "\"$_hp_wget\" --timeout="); calls++
+      }
+      inside && /^\}/ { inside=0 }
+      { print }
+      END { if (inside || funcs != 1 || init != 1 || calls != 1) exit 66 }
+    ' "$WORK/update_resources.sh" > "$WORK/update_resources.wget-check" || fail '资源下载 wget 路径升级不匹配，未写入。'
+    cat "$WORK/update_resources.wget-check" > "$WORK/update_resources.sh"
+    rm -f "$WORK/update_resources.wget-check"
+  fi
+  [ "$(grep -Fc 'HP_FETCH_WGET_V1' "$WORK/update_resources.sh")" = 1 ] &&
+  [ "$(grep -Fc '"$_hp_wget" --timeout=' "$WORK/update_resources.sh")" = 1 ] || fail '资源下载 wget 路径校验失败。'
   grep -Fq 'hp_fetch_stdout "https://api.github.com' "$WORK/update_resources.sh" || fail '资源下载补丁校验失败'
   ! grep -Fq 'hp-netq-public' "$WORK/update_resources.sh" || fail '资源下载仍残留公共隧道依赖'
   sh -n "$WORK/update_resources.sh" || fail 'update_resources.sh 语法预检失败'
@@ -16249,16 +16301,52 @@ hp_ai_video_payloads() {
   # 「国外视频」规则自己的出口。都仅 IPv4；对应规则没开/找不到/出口直连或拒绝时
   # 不生成那一条，绝不改走另一组或主节点冒充。
   cat > "$WORK/ai-video-generator.txt" <<'__HP_AI_DOMAINS_GENERATOR_UC__'
-/* HP_AI_DOMAINS_V3: arena.ai via the AI service group; huaren.live / huavod.com via the foreign-video rule; no clone group. */
+/* HP_AI_DOMAINS_V3: muse.ai via hp_muse dedicated egress (dual-stack, before proxy-ipv4-domain & ai_noncn);
+   arena.ai via the AI service group; huaren.live / huavod.com via the foreign-video rule; no clone group. */
+let hp_muse_out = null, hp_muse_domains = [];
 let hp_ai_domains_out = null;
 let hp_video_domains_out = null;
 uci.foreach(uciconfig, uciapprule, (cfg) => {
+	if (!hp_muse_out && cfg.enabled === '1' && (cfg['.name'] === 'hp_muse' || (cfg.source === 'custom' && trim(cfg.custom_service_name || '') === 'Muse AI'))) {
+		hp_muse_out = app_rule_outbound(cfg);
+		if ((cfg.custom_mode || 'url_domain') === 'domains')
+			for (let d in split(trim(cfg.custom_domains || ''), /\r?\n/)) {
+				d = lc(trim(d));
+				if (!isEmpty(d) && index(hp_muse_domains, d) < 0)
+					push(hp_muse_domains, d);
+			}
+	}
 	if (!hp_ai_domains_out && cfg.enabled === '1' && cfg.source === 'ai_noncn')
 		hp_ai_domains_out = app_rule_outbound(cfg);
 	if (!hp_video_domains_out && cfg.enabled === '1' && type(cfg.custom_service_name) === 'string' && index(cfg.custom_service_name, '国外视频') >= 0)
 		hp_video_domains_out = app_rule_outbound(cfg);
 });
 let hp_domains_new = [];
+if (hp_muse_out && length(hp_muse_domains) && outbound_tag_defined(hp_muse_out)) {
+	if (!config.route.rule_set) config.route.rule_set = [];
+	if (!rule_set_defined('muse-domains-route'))
+		push(config.route.rule_set, { type: 'inline', tag: 'muse-domains-route', rules: [ { domain_suffix: hp_muse_domains } ] });
+	push(hp_domains_new, { rule_set: 'muse-domains-route', action: 'route', outbound: hp_muse_out });
+	if (config.dns && type(config.dns.rules) === 'array' && (hp_muse_out === 'direct-out' || hp_muse_out === 'block-out')) {
+		let hp_muse_dns_r = (hp_muse_out === 'block-out') ?
+			{ rule_set: 'muse-domains-route', action: 'reject' } :
+			{ rule_set: 'muse-domains-route', action: 'route', server: (routing_mode === 'bypass_mainland_china') ? 'china-dns' : 'default-dns' };
+		let hp_muse_dns_at = length(config.dns.rules);
+		for (let hp_di = 0; hp_di < length(config.dns.rules); hp_di++) {
+			let hp_drs = config.dns.rules[hp_di].rule_set;
+			if (hp_drs === 'proxy-ipv4-domain' || (type(hp_drs) === 'array' && index(hp_drs, 'proxy-ipv4-domain') >= 0)) {
+				hp_muse_dns_at = hp_di; break;
+			}
+		}
+		let hp_new_dns = [];
+		for (let hp_di = 0; hp_di < length(config.dns.rules); hp_di++) {
+			if (hp_di === hp_muse_dns_at) push(hp_new_dns, hp_muse_dns_r);
+			push(hp_new_dns, config.dns.rules[hp_di]);
+		}
+		if (hp_muse_dns_at >= length(config.dns.rules)) push(hp_new_dns, hp_muse_dns_r);
+		config.dns.rules = hp_new_dns;
+	}
+}
 if (hp_ai_domains_out && hp_ai_domains_out !== 'direct-out' && hp_ai_domains_out !== 'block-out' && outbound_tag_defined(hp_ai_domains_out)) {
 	if (!config.route.rule_set) config.route.rule_set = [];
 	if (!rule_set_defined('ai-domains-proxy'))
@@ -16272,7 +16360,7 @@ if (hp_video_domains_out && hp_video_domains_out !== 'direct-out' && hp_video_do
 	push(hp_domains_new, { rule_set: 'video-domains-proxy', ip_version: 4, action: 'route', outbound: hp_video_domains_out });
 }
 if (length(hp_domains_new)) {
-	/* 插在 CF 直连 / 代理仅IPv4名单之前：不被 CF 直连抢走，也不被主节点名单拉走 */
+	/* 插在代理仅IPv4名单 / 代理名单 / 通用AI / CF直连之前：不被主节点名单或通用AI抢走 */
 	let hp_ai_at = length(config.route.rules);
 	for (let hp_ai_i = 0; hp_ai_i < length(config.route.rules); hp_ai_i++) {
 		let hp_ai_rs = config.route.rules[hp_ai_i].rule_set;
@@ -16280,7 +16368,7 @@ if (length(hp_domains_new)) {
 		let hp_ai_hit = false;
 		if (type(hp_ai_rs) === 'array')
 			for (let hp_ai_t in hp_ai_rs)
-				if (hp_ai_t === 'proxy-ipv4-domain' || index(hp_ai_t, 'app-rule-cloudflare') === 0)
+				if (hp_ai_t === 'proxy-ipv4-domain' || hp_ai_t === 'proxy-domain' || index(hp_ai_t, 'app-rule-Muse AI-') === 0 || index(hp_ai_t, 'app-rule-ai_noncn') === 0 || index(hp_ai_t, 'app-rule-cloudflare') === 0)
 					hp_ai_hit = true;
 		if (hp_ai_hit) { hp_ai_at = hp_ai_i; break; }
 	}
@@ -16623,14 +16711,22 @@ __HP_DEFAULT_APP_RULES_END__
 }
 
 
-# HP_MUSE_RULE_V1：运行时升级迁移。只新增缺失规则，不覆盖用户已选的节点/测速池。
+# HP_MUSE_RULE_V1：运行时升级迁移与独立测速组复制。只新增缺失规则，不覆盖用户已选的节点或测速池。
 hp_ensure_muse_rule() {
   [ -z "${HPL_ROOT:-}" ] || return 0
   command -v uci >/dev/null 2>&1 || return 0
   uci -q get homeproxy.config >/dev/null 2>&1 || return 0
-  local _hp_muse_changed=0 _hp_main_mode _hp_id _hp_count=0 _hp_ai_sec _hp_ai_pos _hp_rule_node _hp_pool_seeded _hp_muse_pos
+  local _hp_mode="${1:-full}" _hp_muse_changed=0 _hp_main_mode _hp_id _hp_count=0
+  local _hp_ai_sec _hp_ai_pos _hp_rule_node _hp_pool_seeded _hp_muse_pos _hp_migrated _hp_candidates
 
+  _hp_migrated=$(uci -q get homeproxy.config.hp_muse_migrated_v1 || true)
   if ! uci -q get homeproxy.hp_muse >/dev/null 2>&1; then
+    if [ "$_hp_mode" = "--pool-only" ]; then
+      return 0
+    fi
+    if [ "$_hp_mode" = "--boot-once" ] && [ "$_hp_migrated" = 1 ]; then
+      return 0
+    fi
     uci -q set 'homeproxy.hp_muse=app_rule' || return 1
     uci -q set 'homeproxy.hp_muse.enabled=1'
     uci -q set 'homeproxy.hp_muse.source=custom'
@@ -16642,18 +16738,47 @@ hp_ensure_muse_rule() {
     uci -q set 'homeproxy.hp_muse.urltest_interval=1800'
     uci -q set 'homeproxy.hp_muse.urltest_tolerance=150'
     uci -q set 'homeproxy.hp_muse.urltest_failover=1'
+    uci -q set 'homeproxy.config.hp_muse_migrated_v1=1'
+    _hp_muse_changed=1
+  elif [ "$_hp_migrated" != 1 ] && [ "$_hp_mode" != "--pool-only" ]; then
+    uci -q set 'homeproxy.config.hp_muse_migrated_v1=1'
     _hp_muse_changed=1
   fi
 
   # A fresh template starts at main-out. Clone the current main URLTest list once,
   # giving Muse its own selectable/testable group. A manually selected single node
-  # or an already configured Muse URLTest pool is left untouched.
+  # or an already configured Muse URLTest/Fallback/Balancer pool is left untouched.
   _hp_rule_node=$(uci -q get homeproxy.hp_muse.node || true)
   _hp_pool_seeded=$(uci -q get homeproxy.hp_muse.hp_muse_pool_seeded || true)
-  if [ "$_hp_rule_node" = main-out ] && [ "$_hp_pool_seeded" != 1 ] && [ -z "$(uci -q get homeproxy.hp_muse.urltest_nodes || true)" ]; then
+  if [ "$_hp_rule_node" = main-out ] && [ "$_hp_pool_seeded" != 1 ] &&
+     [ -z "$(uci -q get homeproxy.hp_muse.urltest_nodes || true)" ] &&
+     [ -z "$(uci -q get homeproxy.hp_muse.fallback_nodes || true)" ] &&
+     [ -z "$(uci -q get homeproxy.hp_muse.balancer_nodes || true)" ]; then
     _hp_main_mode=$(uci -q get homeproxy.config.main_node || true)
     if [ "$_hp_main_mode" = urltest ]; then
-      for _hp_id in $(uci -q get homeproxy.config.main_urltest_nodes || true); do
+      _hp_candidates=$(uci -q get homeproxy.config.main_urltest_nodes || true)
+      if [ -z "$_hp_candidates" ] && [ "$(uci -q get homeproxy.config.hp_urltest_selector_enabled || true)" = 1 ]; then
+        _hp_candidates=$(uci -q show homeproxy 2>/dev/null | awk -F'[.=]' '
+          $1=="homeproxy" && $2=="config" && $3=="hp_urltest_groups" {
+            v=$0; sub(/^[^=]*=/,"",v); gsub(/\047/,"",v)
+            for (i=1;i<=split(v,a," ");i++) if (a[i]!="") grp[a[i]]=1
+          }
+          $1=="homeproxy" && $2=="config" && $3=="hp_urltest_manual_nodes" {
+            v=$0; sub(/^[^=]*=/,"",v); gsub(/\047/,"",v)
+            for (i=1;i<=split(v,a," ");i++) if (a[i]!="") man[++nm]=a[i]
+          }
+          $1=="homeproxy" && $2=="config" && $3=="hp_urltest_excluded_nodes" {
+            v=$0; sub(/^[^=]*=/,"",v); gsub(/\047/,"",v)
+            for (i=1;i<=split(v,a," ");i++) if (a[i]!="") exc[a[i]]=1
+          }
+          $1=="homeproxy" && $3=="node" && NF==3 { isnode[$2]=1; order[++no]=$2 }
+          $1=="homeproxy" && $3=="grouphash" { v=$4; gsub(/\047/,"",v); ghash[$2]=v }
+          END {
+            for (i=1;i<=nm;i++) { id=man[i]; if (isnode[id] && !exc[id] && !seen[id]++) printf "%s ", id }
+            for (i=1;i<=no;i++) { id=order[i]; if (grp[ghash[id]] && !exc[id] && !seen[id]++) printf "%s ", id }
+          }')
+      fi
+      for _hp_id in $_hp_candidates; do
         uci -q get "homeproxy.$_hp_id" >/dev/null 2>&1 || continue
         uci -q add_list "homeproxy.hp_muse.urltest_nodes=$_hp_id"
         _hp_count=$((_hp_count + 1))
@@ -16669,22 +16794,27 @@ hp_ensure_muse_rule() {
   fi
 
   # Muse must be tested before ai_noncn, whose remote rule-set also contains muse.ai.
-  _hp_ai_sec=$(uci -q show homeproxy 2>/dev/null | awk -F'[.=]' '
-    $3=="app_rule" { sec=$2 }
-    $3=="source" { v=$4; gsub(/\047/,"",v); if (v=="ai_noncn") { print sec; exit } }')
-  if [ -n "$_hp_ai_sec" ]; then
-    _hp_ai_pos=$(uci -q show homeproxy 2>/dev/null | awk -F'[.=]' -v target="$_hp_ai_sec" '
-      $1=="homeproxy" && NF==3 { if ($2==target) { print n; exit } n++ }')
-    if [ -n "$_hp_ai_pos" ]; then
-      uci -q reorder "homeproxy.hp_muse=$_hp_ai_pos" || return 1
-      _hp_muse_changed=1
+  # Only reorder when hp_muse is currently AFTER ai_noncn.
+  if [ "$_hp_mode" != "--pool-only" ]; then
+    _hp_ai_sec=$(uci -q show homeproxy 2>/dev/null | awk -F'[.=]' '
+      /^homeproxy\.[^.=]+=app_rule$/ { sec=$2 }
+      $1=="homeproxy" && $3=="source" { v=$4; gsub(/\047/,"",v); if (v=="ai_noncn" && sec!="") { print sec; exit } }')
+    if [ -n "$_hp_ai_sec" ]; then
+      _hp_muse_pos=$(uci -q show homeproxy 2>/dev/null | awk '
+        /^homeproxy\.[^.=]+=[^.=]+$/ { s=$0; sub(/^homeproxy\./,"",s); sub(/=.*$/,"",s); if (s=="hp_muse") { print n; exit } n++ }')
+      _hp_ai_pos=$(uci -q show homeproxy 2>/dev/null | awk -v target="$_hp_ai_sec" '
+        /^homeproxy\.[^.=]+=[^.=]+$/ { s=$0; sub(/^homeproxy\./,"",s); sub(/=.*$/,"",s); if (s==target) { print n; exit } n++ }')
+      if [ -n "$_hp_muse_pos" ] && [ -n "$_hp_ai_pos" ] && [ "$_hp_muse_pos" -gt "$_hp_ai_pos" ]; then
+        uci -q reorder "homeproxy.hp_muse=$_hp_ai_pos" || return 1
+        _hp_muse_changed=1
+      fi
     fi
   fi
 
   if [ "$_hp_muse_changed" = 1 ]; then
     uci -q commit homeproxy || return 1
   fi
-  say 'Muse AI 独立规则已就绪（分流优先级高于通用 AI）；节点可在「规则」中单独指定'
+  [ "$_hp_mode" = "--pool-only" ] || say 'Muse AI 独立规则已就绪（分流优先级高于通用 AI）；节点可在「规则」中单独指定'
 }
 
 hp_seed_exported_apps() {
@@ -16709,7 +16839,7 @@ hp_seed_exported_apps() {
   uci -c "$testdir/config" -t "$testdir/delta" -q -m import homeproxy < "$source" || { say '默认规则预检导入失败'; return 1; }
   uci -c "$testdir/config" -t "$testdir/delta" -q commit homeproxy || { say '默认规则预检提交失败'; return 1; }
   count=$(uci -c "$testdir/config" -t "$testdir/delta" -q show homeproxy | grep -Ec '^homeproxy\.[^.=]+=app_rule$' || true)
-  [ "$count" = 16 ] || { say '默认规则预检数量不是 15，未修改当前配置'; return 1; }
+  [ "$count" = 16 ] || { say '默认规则预检数量不是 16，未修改当前配置'; return 1; }
   uci -q -m import homeproxy < "$source" || { say '默认规则导入失败，请检查 UCI 暂存'; return 1; }
   uci -q commit homeproxy || { say '默认规则提交失败，请检查 UCI 暂存'; return 1; }
   rm -rf "$testdir"
@@ -16794,31 +16924,68 @@ __HP_CN_IP_ROUTE_SET__
   fi
 }
 
-# HP_CN_IP_MANUAL_V1: user-maintained CIDRs are separate from daily generated files.
+# HP_CN_IP_MANUAL_V1/V2: user-maintained CIDRs are separate from daily generated files.
+# V2 parses china_ip_manual.txt exactly once per firewall render (the V1 block
+# sat inside the china_ip4/6 loops and never unpacked fw4.parse_subnet()'s
+# array result, so it re-read the file thousands of times and emitted nothing).
 hp_cn_ip_firewall_stage() {
-  cat > "$WORK/hp-cn-ip-manual-v4.txt" <<'__HP_CN_MANUAL_V4__'
-		{# HP_CN_IP_MANUAL_V1: persistent manual IPv4 CIDRs; not auto-pruned. #}
-		{% for (let manual_ip in split(readfile(resources_dir + '/china_ip_manual.txt') || '', /[\r\n]+/)): %}
-			{% let manual_subnet = fw4.parse_subnet(trim(manual_ip)); %}
-			{% if (manual_subnet && manual_subnet.family === 4 && manual_subnet.bits >= 0): %}
-				{{ manual_subnet.addr }}/{{ manual_subnet.bits }},
-			{% endif %}
-		{% endfor %}
-__HP_CN_MANUAL_V4__
-  cat > "$WORK/hp-cn-ip-manual-v6.txt" <<'__HP_CN_MANUAL_V6__'
-		{# HP_CN_IP_MANUAL_V1: persistent manual IPv6 CIDRs; not auto-pruned. #}
-		{% for (let manual_ip in split(readfile(resources_dir + '/china_ip_manual.txt') || '', /[\r\n]+/)): %}
-			{% let manual_subnet = fw4.parse_subnet(trim(manual_ip)); %}
-			{% if (manual_subnet && manual_subnet.family === 6 && manual_subnet.bits >= 0): %}
-				{{ manual_subnet.addr }}/{{ manual_subnet.bits }},
-			{% endif %}
-		{% endfor %}
-__HP_CN_MANUAL_V6__
-  if ! grep -Fq 'HP_CN_IP_MANUAL_V1' "$WORK/firewall_post.ut"; then
-    insert_after_file "$WORK/firewall_post.ut" '{{ cnip4 }},' "$WORK/hp-cn-ip-manual-v4.txt" || fail '手工 IPv4 CIDR 防火墙集合插入失败'
-    insert_after_file "$WORK/firewall_post.ut" '{{ cnip6 }},' "$WORK/hp-cn-ip-manual-v6.txt" || fail '手工 IPv6 CIDR 防火墙集合插入失败'
+  local _hp_fw="$WORK/firewall_post.ut"
+  cat > "$WORK/hp-cn-ip-manual-parse.txt" <<'__HP_CN_MANUAL_PARSE__'
+
+/* HP_CN_IP_MANUAL_V1 HP_CN_IP_MANUAL_V2: persistent manual CIDRs, parsed once. */
+const hp_cn_manual = { v4: [], v6: [] };
+for (let hp_line in split(readfile(resources_dir + '/china_ip_manual.txt') || '', /[\r\n]+/)) {
+	hp_line = trim(hp_line);
+	if (!length(hp_line) || substr(hp_line, 0, 1) === '#' || !match(hp_line, /^[0-9A-Fa-f:.]+\/[0-9]+$/))
+		continue;
+	let hp_parts = split(hp_line, '/'), hp_addr = iptoarr(hp_parts[0]), hp_bits = int(hp_parts[1]);
+	if (!hp_addr || length(hp_parts) !== 2)
+		continue;
+	let hp_v6 = (length(hp_addr) === 16);
+	/* never let a typo such as 0.0.0.0/0 bypass the proxy for everything */
+	if (hp_bits < (hp_v6 ? 16 : 8) || hp_bits > (hp_v6 ? 128 : 32))
+		continue;
+	for (let hp_i = 0; hp_i < length(hp_addr); hp_i++) {
+		let hp_rem = hp_bits - hp_i * 8;
+		hp_addr[hp_i] &= (hp_rem >= 8) ? 255 : ((hp_rem <= 0) ? 0 : ((255 << (8 - hp_rem)) & 255));
+	}
+	let hp_cidr = arrtoip(hp_addr) + '/' + hp_bits, hp_list = hp_v6 ? hp_cn_manual.v6 : hp_cn_manual.v4;
+	if (index(hp_list, hp_cidr) < 0)
+		push(hp_list, hp_cidr);
+}
+__HP_CN_MANUAL_PARSE__
+  printf '\t\t{%% for (let hp_cidr in hp_cn_manual.v4): /* HP_CN_IP_MANUAL_V2 china_ip_manual.txt */ %%}\n\t\t{{ hp_cidr }},\n\t\t{%% endfor %%}\n' > "$WORK/hp-cn-ip-manual-v4.txt"
+  printf '\t\t{%% for (let hp_cidr in hp_cn_manual.v6): /* HP_CN_IP_MANUAL_V2 china_ip_manual.txt */ %%}\n\t\t{{ hp_cidr }},\n\t\t{%% endfor %%}\n' > "$WORK/hp-cn-ip-manual-v6.txt"
+  if grep -Fq 'HP_CN_IP_MANUAL_V2' "$_hp_fw"; then
+    [ "$(grep -Fc 'const hp_cn_manual = { v4: [], v6: [] };' "$_hp_fw")" = 1 ] &&
+    [ "$(grep -Fc 'for (let hp_cidr in hp_cn_manual.v4)' "$_hp_fw")" = 1 ] &&
+    [ "$(grep -Fc 'for (let hp_cidr in hp_cn_manual.v6)' "$_hp_fw")" = 1 ] || fail '手工国内 IP 防火墙代码残缺或重复；未写入。'
+    return 0
   fi
-  grep -Fq 'china_ip_manual.txt' "$WORK/firewall_post.ut" || fail '手工国内 IP 列表没有接入防火墙'
+  # Strip the broken V1 per-line blocks (comment .. its own endfor) if present.
+  if grep -Fq 'HP_CN_IP_MANUAL_V1' "$_hp_fw"; then
+    awk '
+      index($0, "{# HP_CN_IP_MANUAL_V1:") { drop=1; blocks++; next }
+      drop && index($0, "{% endfor %}") { drop=0; next }
+      drop { next }
+      { print }
+      END { if (drop || blocks != 2) exit 81 }
+    ' "$_hp_fw" > "$WORK/firewall_post.manual-v1" || fail '旧版手工国内 IP 防火墙代码结构不匹配；未写入。'
+    cat "$WORK/firewall_post.manual-v1" > "$_hp_fw"; rm -f "$WORK/firewall_post.manual-v1"
+    ! grep -Fq 'HP_CN_IP_MANUAL_V1' "$_hp_fw" || fail '旧版手工国内 IP 防火墙代码未清理干净；未写入。'
+  fi
+  awk -v parse="$WORK/hp-cn-ip-manual-parse.txt" -v v4="$WORK/hp-cn-ip-manual-v4.txt" -v v6="$WORK/hp-cn-ip-manual-v6.txt" '
+    function cat_file(f,   l) { while ((getline l < f) > 0) print l; close(f) }
+    $0 == "const resources_dir = '\''/etc/homeproxy/resources'\'';" { print; cat_file(parse); p++; next }
+    index($0, "{% for (let cnip4 in split(trim(readfile(resources_dir + '\''/china_ip4.txt'\'')), /[\\r\\n]/)): %}") { loop=4; f4++ }
+    index($0, "{% for (let cnip6 in split(trim(readfile(resources_dir + '\''/china_ip6.txt'\'')), /[\\r\\n]/)): %}") { loop=6; f6++ }
+    loop && index($0, "{% endfor %}") { print; cat_file(loop == 4 ? v4 : v6); loop=0; e++; next }
+    { print }
+    END { if (p != 1 || f4 != 1 || f6 != 1 || e != 2 || loop) exit 82 }
+  ' "$_hp_fw" > "$WORK/firewall_post.manual-v2" || fail '手工国内 IP 防火墙锚点不匹配；未写入。'
+  cat "$WORK/firewall_post.manual-v2" > "$_hp_fw"; rm -f "$WORK/firewall_post.manual-v2"
+  grep -Fq 'china_ip_manual.txt' "$_hp_fw" || fail '手工国内 IP 列表没有接入防火墙'
+  grep -Fq 'HP_CN_IP_MANUAL_V1' "$_hp_fw" || fail '手工国内 IP 防火墙标记缺失'
 }
 
 # Best-effort map refresh: never block HomeProxy core start/reload.
@@ -17020,9 +17187,64 @@ hp_web_asset_permissions() {
   done
 }
 
+
+# Make application DNS policy follow application route order, after explicit lists
+# but before generic geosite/fallback rules. Modify generated code only; UCI,
+# nodes, network and DNS server definitions are never rewritten. Fail closed if
+# the pinned upstream generator shape changes.
+hp_app_dns_order_stage() {
+  _hp_gen="$WORK/generate_client.uc"
+  if grep -Fq 'HP_APP_DNS_ORDER_V1_BEGIN' "$_hp_gen"; then
+    [ "$(grep -Fc 'HP_APP_DNS_ORDER_V1_BEGIN' "$_hp_gen")" = 1 ] &&
+    [ "$(grep -Fc 'HP_APP_DNS_ORDER_V1_END' "$_hp_gen")" = 1 ] &&
+    [ "$(grep -Fc 'let hp_app_dns_rules = [];' "$_hp_gen")" = 1 ] &&
+    [ "$(grep -Fc '_hp_app_dns_anchor: true' "$_hp_gen")" = 1 ] &&
+    [ "$(grep -Fc 'push(hp_app_dns_rules, {' "$_hp_gen")" = 2 ] || fail '应用 DNS 顺序代码残缺或重复；未写入。'
+    return 0
+  fi
+  ! grep -Fq 'HP_APP_DNS_ORDER_V1_END' "$_hp_gen" || fail '应用 DNS 顺序代码残缺；未写入。'
+  cat > "$WORK/app-dns-transform.awk" <<'__HP_APP_DNS_AWK__'
+/\/\* DNS start \*\// { print "let hp_app_dns_rules = [];"; dns=1; dns_count++ }
+dns && /^[ \t]*if \(routing_mode === 'bypass_mainland_china'\) \{/ {
+  print "\tpush(config.dns.rules, { _hp_app_dns_anchor: true });"; anchor_count++
+}
+/\/\* DNS end \*\// { dns=0 }
+/\/\* Let the corresponding DNS server resolve these domains \*\// { in_app=1; app_count++ }
+in_app && /if \(!length\(domain_tags\)\)/ {
+  print "\t\tif (cfg.source === 'custom' && (cfg.custom_mode || 'url_domain') === 'domains' && index(domain_tags, base_tag) < 0)";
+  print "\t\t\tpush(domain_tags, base_tag);"; custom_count++
+}
+in_app && index($0, "push(config.dns.rules, {") {
+  sub(/push\(config[.]dns[.]rules, \{/, "push(hp_app_dns_rules, {"); push_count++
+}
+in_app && $0 == "\t});" { in_app=0 }
+/\/\* Routing rules end \*\// {
+  print "/* HP_APP_DNS_ORDER_V1_BEGIN */";
+  print "if (!isEmpty(main_node)) {";
+  print "  let hp_ordered_dns = [], hp_dns_anchors = 0;";
+  print "  for (let r in config.dns.rules) {";
+  print "    if (r._hp_app_dns_anchor === true) {";
+  print "      hp_dns_anchors++;";
+  print "      for (let a in hp_app_dns_rules) push(hp_ordered_dns, a);";
+  print "    } else push(hp_ordered_dns, r);";
+  print "  }";
+  print "  if (hp_dns_anchors !== 1) die('HP_APP_DNS_ORDER: missing or duplicate anchor');";
+  print "  config.dns.rules = hp_ordered_dns;";
+  print "}";
+  print "/* HP_APP_DNS_ORDER_V1_END */"; end_count++
+}
+{ print }
+END { if (dns_count != 1 || anchor_count != 1 || app_count != 1 || custom_count != 1 || push_count != 2 || in_app || end_count != 1) exit 71 }
+__HP_APP_DNS_AWK__
+  awk -f "$WORK/app-dns-transform.awk" "$_hp_gen" > "$WORK/app-dns-new.uc" || fail '应用 DNS 顺序生成器锚点不匹配；未写入。'
+  cat "$WORK/app-dns-new.uc" > "$_hp_gen" || fail '应用 DNS 顺序暂存失败；未写入。'
+}
+
 case "${1:-ui-fix}" in
   install) install; hp_web_asset_permissions ;;
   seed-rules|seed-default-rules) mkdir -p "$WORK"; hp_embedded_default_apps; hp_seed_exported_apps; hp_ensure_muse_rule; rm -rf "$WORK" ;;
+  ensure-muse) shift; hp_ensure_muse_rule "${1:-full}" ;;
+  ensure-muse-pool) hp_ensure_muse_rule --pool-only ;;
   regrant) hp_session_regrant ;;
   status|check) status ;;
   repair|fix) hp_clash_api_repair ;;

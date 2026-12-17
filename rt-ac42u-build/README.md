@@ -64,6 +64,9 @@ rt-ac42u-build/
 |---|---|
 | HomeProxy LuCI 界面美化与修复 | 构建时运行 `homeproxy-ui-layer.sh install`，修改后的 LuCI 文件直接打进 `luci-app-homeproxy` IPK；原脚本及自检服务一并安装。 |
 | 内置 Dashboard 中文显示 | `homeproxy-dashboard-zh.sh` 与 `dashboard-display-zh.js` 随 IPK 打包；`S99homeproxy-dashboard-zh` 在开机后将 Dashboard 自身的 `sing-box-dashboard.language` 持久化为 `zh-Hans`，再读取 UCI `homeproxy.app_rule` 生成动态代理组名称映射。这样 React 应用内部也使用上游简体中文词典。只改变显示，不修改代理 tag、API 请求、节点选择、路由或核心配置；脚本幂等，规则名称变化后下次开机自动刷新。 |
+| Muse AI 独立出口 | 默认规则 `hp_muse`（`muse.ai`）排在通用 AI 之前；生成器在 `proxy_ipv4_domain_list` 之前插入 `muse-domains-route`，固定单节点或独立测速组都真正生效，且不改全局 IPv6；主节点为 URLTest 时，首次启动/重载自动复制一次节点池（`ensure-muse-pool`），用户自选的节点或测速池不会被覆盖。 |
+| 国内双栈 CIDR | `homeproxy-cn-ip-update.sh 4/6` 每次都从 IPCIDR-CHINA + Sukka 新鲜源重建并去重/去包含（可选合并 `china_ip4_custom.txt` / `china_ip6_custom.txt`），首次替换前备份一次 `china_ipN.before-fresh-merge.bak`，成功后用单个 `nft -f` 事务原子刷新运行中的 `homeproxy_mainland_addr_v4/v6`（含 `china_ip_manual.txt`）；`S99homeproxy-cn-schedule` 保证每天 04:23 运行一次。`china_ip_manual.txt` 为用户手工维护文件（conffile，不被自动更新覆盖），防火墙每次渲染只读取一次，空行/注释/无效或过宽（IPv4 小于 /8、IPv6 小于 /16）的条目会被跳过。 |
+| 应用分流 DNS 优先级 | 应用分流规则的域名 DNS 解析排在通用代理域名列表之前（`HP_APP_DNS_ORDER_V1`），保持 A/AAAA 双栈行为。 |
 | IPv6 中继 | `custom/router-defaults/network`、`dhcp` 首次开机写入 `/etc/config/` |
 | 内置无线 | `custom/router-defaults/wireless` 首次开机写入 |
 | 默认密码 root | 首次开机 `passwd root`（Kwrt 自己的默认设置也是 root） |

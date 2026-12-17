@@ -113,7 +113,7 @@ IPK_DIR="$OUTDIR/ipk"
 LOG_DIR="$OUTDIR/logs"
 UI_LAYER="$CUSTOM_DIR/homeproxy-ui-layer.sh"
 DASH_ZH_LAYER="$CUSTOM_DIR/homeproxy-dashboard-zh.sh"
-DASH_ZH_VERSION="1.0.3"
+DASH_ZH_VERSION="1.0.4"
 # CF 优选 IP 插件（v11.18.78：说明与填写框分清 + 链接胶囊全宽 + 外部源先筛机房再测速 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ 配套 mcis ARMv7 程序（gzip，原样保存）
 CFIP_INSTALLER="$CUSTOM_DIR/cfip-install-v11.18.78.sh"
 CFIP_INSTALLER_SHA256="34bc34d528ee8964d2acdf273f3404b3a064aef201c8495592830278d1a7552f"
@@ -185,7 +185,7 @@ preflight() {
   case "$HIDDIFY_EMBED" in none) ;; *) in_list "$HIDDIFY_EMBED" $HIDDIFY_BUILDS || die "HIDDIFY_EMBED=$HIDDIFY_EMBED 不在 HIDDIFY_BUILDS（$HIDDIFY_BUILDS）里";; esac
   case "$HP_DASHBOARD" in full|slim|none) ;; *) die "HP_DASHBOARD 只能是 full|slim|none";; esac
   local f
-  for f in "$UI_LAYER" "$DASH_ZH_LAYER" "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless}; do
+  for f in "$UI_LAYER" "$DASH_ZH_LAYER" "$CUSTOM_DIR/homeproxy-cn-schedule.sh" "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless}; do
     [ -s "$f" ] || die "缺少自定义文件：$f"
   done
   if grep -q $'\r' "$UI_LAYER" "$CUSTOM_DIR"/router-defaults/*; then
@@ -193,6 +193,14 @@ preflight() {
   fi
   busybox ash -n "$UI_LAYER" || die "custom/homeproxy-ui-layer.sh 语法错误"
   busybox ash -n "$DASH_ZH_LAYER" || die "custom/homeproxy-dashboard-zh.sh 语法错误"
+  busybox ash -n "$CUSTOM_DIR/homeproxy-cn-schedule.sh" || die "国内 IP 定时脚本语法错误"
+  busybox ash -n "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" || die "国内 IP 双源更新器语法错误"
+  python3 "$ROOT_DIR/tests/test-cn-ip-merge.py" || die "国内 IP CIDR 合并器预检失败"
+  python3 "$ROOT_DIR/tests/test-cn-ip-update-live.py" || die "国内 IP 更新器（备份/自定义合并/nft 原子刷新）预检失败"
+  python3 "$ROOT_DIR/tests/test-resource-fetch.py" || die "资源下载重试和升级预检失败"
+  python3 "$ROOT_DIR/tests/test-cn-schedule.py" || die "国内 IP 定时任务预检失败"
+  python3 "$ROOT_DIR/tests/test-app-dns-order.py" || die "应用 DNS 顺序补丁预检失败"
+  python3 "$ROOT_DIR/tests/test-muse-rule.py" || die "Muse AI 独立出口预检失败"
 }
 
 # ----------------------------- 阶段 1：SDK 编译 IPK -----------------------------
@@ -514,6 +522,10 @@ PY
   grep -Fq 'hpNodeExtras.addSubscriptionControls' "$v/node.js"       || { echo "node.js 未接入订阅控件"; fail=1; }
   grep -Fq 'hp_selector_enabled' "$s/generate_client.uc"             || { echo "generate_client.uc 未接入抽样"; fail=1; }
   grep -Fq 'HP_RANKED_DOMAINS_V1_END' "$s/generate_client.uc"        || { echo "generate_client.uc 未接入域名细化优先级"; fail=1; }
+  grep -Fq 'HP_APP_DNS_ORDER_V1_END' "$s/generate_client.uc"          || { echo "generate_client.uc 未接入应用 DNS 优先级修正"; fail=1; }
+  grep -Fq 'muse-domains-route' "$s/generate_client.uc"               || { echo "generate_client.uc 未接入 Muse 独立分流规则"; fail=1; }
+  grep -Fq 'HP_CN_IP_MANUAL_V2' "$s/firewall_post.ut" && [ "$(grep -Fc "china_ip_manual.txt')" "$s/firewall_post.ut")" = 1 ] || { echo "firewall_post.ut 手工国内 IP 未单次解析"; fail=1; }
+  [ "$(grep -Fc 'HP_FETCH_WGET_V1' "$s/update_resources.sh")" = 1 ] || { echo "资源下载 wget 兼容修复缺失"; fail=1; }
   for p in homeproxy-fastdeps.js homeproxy-theme.js homeproxy-cards.js homeproxy-score.js homeproxy-netq.js homeproxy-node-extras.js homeproxy-urltest-selector.js; do
     [ -f "$stage/www/luci-static/custom-layer/$p" ] && [ "$(stat -c %a "$stage/www/luci-static/custom-layer/$p")" = 644 ] || { echo "界面模块缺失或权限错误：$p"; fail=1; }
   done
@@ -579,6 +591,40 @@ EOF_DASH_ZH
   echo "HomeProxy Dashboard 中文显示层 $DASH_ZH_VERSION 已集成（开机按 UCI 规则动态生成映射）"
 }
 
+install_cn_schedule() { # package_stage_dir
+  local stage="$1"
+  install -D -m 0755 "$CUSTOM_DIR/homeproxy-cn-schedule.sh" "$stage/usr/libexec/homeproxy-custom-layer/homeproxy-cn-schedule.sh"
+  mkdir -p "$stage/etc/init.d" "$stage/etc/rc.d"
+  cat > "$stage/etc/init.d/homeproxy-cn-schedule" <<'EOF_CN_SCHEDULE'
+#!/bin/sh /etc/rc.common
+START=99
+boot() { start; }
+start() { /usr/libexec/homeproxy-custom-layer/homeproxy-cn-schedule.sh; }
+EOF_CN_SCHEDULE
+  chmod 0755 "$stage/etc/init.d/homeproxy-cn-schedule"
+  ln -sf ../init.d/homeproxy-cn-schedule "$stage/etc/rc.d/S99homeproxy-cn-schedule"
+}
+
+# HP_MUSE_POOL_SEED: after a subscription is first imported, the next HomeProxy
+# start/reload clones the main URLTest pool into hp_muse once (only while Muse
+# is still untouched at main-out). Synchronous and best-effort: never blocks start.
+install_muse_pool_hook() { # package_stage_dir
+  local init="$1/etc/init.d/homeproxy"
+  [ -f "$init" ] || die "HomeProxy 启动脚本缺失，无法接入 Muse 测速组补克隆"
+  grep -Fq 'HP_MUSE_POOL_SEED' "$init" && return 0
+  awk '
+    /^(start_service|reload_service)\(\) \{/ {
+      print;
+      print "\t# HP_MUSE_POOL_SEED: clone main URLTest pool once if Muse is still untouched at main-out";
+      print "\t[ ! -x /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ] || /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ensure-muse-pool >>/var/log/homeproxy-muse.log 2>&1 || :"; n++; next
+    }
+    { print }
+    END { if (n != 2) exit 1 }
+  ' "$init" > "$init.hp-muse" || die "HomeProxy 服务 Muse 测速组锚点不匹配"
+  cat "$init.hp-muse" > "$init"; rm -f "$init.hp-muse"
+  sh -n "$init" || die "HomeProxy 启动脚本 Muse 钩子语法错误"
+}
+
 stage_sdk() {
   setup_go_bootstrap
   setup_sdk
@@ -608,6 +654,8 @@ stage_sdk() {
     full) ;;
   esac
   apply_ui_layer "$hp_stage"
+  install_cn_schedule "$hp_stage"
+  install_muse_pool_hook "$hp_stage"
   [ -s "$CUSTOM_DIR/homeproxy-cn-ip-merge.awk" ] || die "缺少国内 IP CIDR 合并器"
   [ -s "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" ] || die "缺少国内 IP 双源更新器"
   install -m 0644 "$CUSTOM_DIR/homeproxy-cn-ip-merge.awk" "$hp_stage/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk"
@@ -638,6 +686,9 @@ def sections(text):
 a,b=sections(base),sections(rules)
 if any(t=='app_rule' for t,_ in a) or len(b)!=16 or any(t!='app_rule' for t,_ in b) or len({n for _,n in b})!=16 or {n for _,n in a}&{n for _,n in b}:
     sys.exit('default app rules: existing sections, count or names unsafe')
+names=[n for _,n in b]
+if 'hp_muse' not in names or 'hp_ai_noncn' not in names or names.index('hp_muse') >= names.index('hp_ai_noncn'):
+    sys.exit('default app rules: hp_muse must precede hp_ai_noncn')
 if re.search(r'^\s*(?:option|list)\s+urltest_nodes\s+',rules,re.M):
     sys.exit('default app rules contain node references')
 with open(sys.argv[1], 'a', encoding='utf-8') as f:
@@ -957,6 +1008,10 @@ stage_verify() {
      chk "双栈国内 CIDR：手工列表独立保留" '[ -s "$r/etc/homeproxy/resources/china_ip_manual.txt" ] && grep -Fxq /etc/homeproxy/resources/china_ip_manual.txt "$IPK_DIR/luci-app-homeproxy.conffiles"'
       chk "双栈国内 CIDR：fzxb cn4/cn6 直连规则集" 'grep -Fq fzxb-cn4 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq fzxb-cn6 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq manual-cn-ip "$r/etc/homeproxy/scripts/generate_client.uc"'
       chk "双栈国内 CIDR：手工地址 nft 防火墙集合" 'grep -Fq HP_CN_IP_MANUAL_V1 "$r/etc/homeproxy/scripts/firewall_post.ut" && grep -Fq china_ip_manual.txt "$r/etc/homeproxy/scripts/firewall_post.ut"'
+  chk "双栈国内 CIDR：手工列表单次解析（V2）"     'grep -Fq HP_CN_IP_MANUAL_V2 "$r/etc/homeproxy/scripts/firewall_post.ut" && [ "$(grep -Fc "china_ip_manual.txt" "$r/etc/homeproxy/scripts/firewall_post.ut")" -ge 1 ] && ! grep -Fq "{# HP_CN_IP_MANUAL_V1:" "$r/etc/homeproxy/scripts/firewall_post.ut"'
+  chk "双栈国内 CIDR：每日定时与运行态 nft 刷新"   '[ -L "$r/etc/rc.d/S99homeproxy-cn-schedule" ] && [ -x "$r/usr/libexec/homeproxy-custom-layer/homeproxy-cn-schedule.sh" ] && grep -Fq HP_CN_IP_LIVE_V1 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh"'
+  chk "Muse AI 独立分流规则与优先级"               'grep -Fq "HP_MUSE_RULE_V1" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh" && grep -Fq "muse-domains-route" "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq HP_MUSE_POOL_SEED "$r/etc/init.d/homeproxy" && awk "/^config app_rule/{s=\$3; gsub(/\047/,\"\",s); if(s==\"hp_muse\")m=NR; if(s==\"hp_ai_noncn\")a=NR} END{exit !(m && a && m<a)}" "$r/etc/config/homeproxy"'
+  chk "应用分流 DNS 优先级与资源下载兼容"         'grep -Fq HP_APP_DNS_ORDER_V1_END "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq HP_FETCH_WGET_V1 "$r/etc/homeproxy/scripts/update_resources.sh"'
   chk "HomeProxy 一体化：开机自检服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-ui-layer >/dev/null 2>&1'
   chk "HomeProxy 一体化：订阅定时服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-subscription-scheduler >/dev/null 2>&1'
   chk "HomeProxy 一体化：维护脚本与 custom/ 一致" 'cmp -s "$UI_LAYER" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"'

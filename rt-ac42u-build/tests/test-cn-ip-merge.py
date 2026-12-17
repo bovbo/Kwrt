@@ -10,10 +10,16 @@ ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "rt-ac42u-build/custom/homeproxy-cn-ip-merge.awk"
 UPDATER = ROOT / "rt-ac42u-build/custom/homeproxy-cn-ip-update.sh"
 
-if shutil.which("busybox"):
-    AWK = ["busybox", "awk"]
-else:
-    AWK = ["awk"]
+def _busybox_awk_has_math() -> bool:
+    # Router BusyBox (OpenWrt/Kwrt) is built with FEATURE_AWK_LIBM; some host
+    # builds are not, and would fail on the helper's ``2^n`` for unrelated reasons.
+    if not shutil.which("busybox"):
+        return False
+    probe = subprocess.run(["busybox", "awk", "BEGIN { print 2^3 }"], text=True, capture_output=True)
+    return probe.returncode == 0 and probe.stdout.strip() == "8"
+
+
+AWK = ["busybox", "awk"] if _busybox_awk_has_math() else ["awk"]
 
 
 def run_awk(family: int, mode: str, data: str):

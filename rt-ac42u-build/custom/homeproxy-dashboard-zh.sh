@@ -177,7 +177,12 @@ const defaults = {
 };
 
 let seen = {};
-let outbounds = {};
+let outbounds = {
+  'main-out': '主节点',
+  'direct-out': '直连',
+  'block-out': '拒绝',
+  'dns-out': 'DNS 出站'
+};
 c.foreach('homeproxy', 'app_rule', function(r) {
   let source = trim('' + (r.source || ''));
   let section = trim('' + (r['.name'] || ''));
@@ -324,7 +329,7 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
     init();
 })();
 JAVASCRIPT
-sed 's@var lang = "en";@var lang = "zh-Hans";@; s@var stored = localStorage.getItem("sing-box-dashboard.language");@localStorage.setItem("sing-box-dashboard.language","zh-Hans"); var stored = "zh-Hans";@; s@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=7"></script></body>@' "$T/original-index.html" > "$T/index.html"
+sed 's@var lang = "en";@var lang = "zh-Hans";@; s@var stored = localStorage.getItem("sing-box-dashboard.language");@localStorage.setItem("sing-box-dashboard.language","zh-Hans"); var stored = "zh-Hans";@; s@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=8"></script></body>@' "$T/original-index.html" > "$T/index.html"
 [ "$(grep -c 'id="hp-dashboard-display-zh"' "$T/index.html" || true)" = 1 ] || { echo '面板入口生成异常，未修改。' >&2; exit 1; }
 
 echo '检查通过：原生简体中文语言锁定、中文映射、UCI 规则读取及面板入口生成均正常。'
