@@ -113,7 +113,7 @@ IPK_DIR="$OUTDIR/ipk"
 LOG_DIR="$OUTDIR/logs"
 UI_LAYER="$CUSTOM_DIR/homeproxy-ui-layer.sh"
 DASH_ZH_LAYER="$CUSTOM_DIR/homeproxy-dashboard-zh.sh"
-DASH_ZH_VERSION="1.0.2"
+DASH_ZH_VERSION="1.0.3"
 # CF 优选 IP 插件（v11.18.78：说明与填写框分清 + 链接胶囊全宽 + 外部源先筛机房再测速 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ 配套 mcis ARMv7 程序（gzip，原样保存）
 CFIP_INSTALLER="$CUSTOM_DIR/cfip-install-v11.18.78.sh"
 CFIP_INSTALLER_SHA256="34bc34d528ee8964d2acdf273f3404b3a064aef201c8495592830278d1a7552f"
