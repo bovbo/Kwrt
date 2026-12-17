@@ -38,6 +38,8 @@ const base = {
   'direct-out':'直连',
   'block-out':'拒绝',
   'youtube':'油管视频',
+  'YouTube':'油管视频',
+  'Google':'谷歌服务',
   'ai_noncn':'AI 服务',
   'github':'代码托管',
   'google':'谷歌服务',
@@ -175,6 +177,7 @@ const defaults = {
 };
 
 let seen = {};
+let outbounds = {};
 c.foreach('homeproxy', 'app_rule', function(r) {
   let source = trim('' + (r.source || ''));
   let section = trim('' + (r['.name'] || ''));
@@ -182,20 +185,20 @@ c.foreach('homeproxy', 'app_rule', function(r) {
   let service = trim('' + (r.custom_service_name || ''));
   let label = source == 'custom' ? service : trim('' + (r.label || ''));
   if (!label || label == source) {
-    if (/ai.*ipv4|ipv4.*ai/i.test(source)) label = 'AI 仅 IPv4';
-    else label = defaults[source.toLowerCase()] || source;
+    if (match(source, /ai.*ipv4|ipv4.*ai/i)) label = 'AI 仅 IPv4';
+    else label = defaults[lc(source)] || source;
   }
   let tag = 'app-' + (source == 'custom' ? ((service || 'custom') + '-' + section) : source) + '-out';
-  if (seen[tag] && base[tag] != label) {
-    base[tag] = defaults[source] || base[tag] || '应用服务';
+  if (seen[tag] && outbounds[tag] != label) {
+    outbounds[tag] = '应用服务';
     return;
   }
   if (!seen[tag]) {
-    base[tag] = label;
+    outbounds[tag] = label;
     seen[tag] = true;
   }
 });
-print(sprintf('%J', base));
+print(sprintf('%J', { tokens: base, outbounds: outbounds }));
 UCODE
 
 ucode -S "$T/names.uc" > "$T/names.json" || { echo '无法读取规则名称，未修改。' >&2; exit 1; }
@@ -205,41 +208,65 @@ if command -v jsonfilter >/dev/null 2>&1; then
 fi
 
 cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
-/* Chinese display labels only. Internal proxy IDs, API payloads and routing are untouched. */
+/* Chinese display labels only. Internal proxy IDs, URLs, node names and user input remain unchanged. */
 (function () {
   'use strict';
-  var names = Object.create(null), root = null, observer = null;
+  var tokens = Object.create(null), outbounds = Object.create(null), root = null;
   var pending = false, queue = [];
 
   function escapeRegExp(value) {
-    return value.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&');
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
-  function fixText(t) {
-    if (!t || t.nodeType !== 3 || !t.parentElement) return;
-    if (t.parentElement.closest('script,style,textarea,input,code,pre,[contenteditable="true"]')) return;
-    var original = t.nodeValue || '';
-    if (!original.trim()) return;
+  function protectedNode(el) {
+    if (!el || !el.closest) return false;
+    return !!el.closest(
+      'script,style,textarea,input,code,pre,[contenteditable="true"],' +
+      '[data-node-name],[data-proxy-name],[data-testid*="node"],[data-testid*="proxy"],' +
+      '.node-name,.proxy-name,.proxy-node-name,.node-label,.proxy-label,' +
+      '[class*="node-name"],[class*="proxy-name"],[class*="node-item"],[class*="proxy-item"],' +
+      '[class*="node-card"],[class*="proxy-card"],[class*="itemTag"],[class*="itemMenuTag"]'
+    );
+  }
+
+  function translateToken(original) {
+    var trimmed = original.trim();
+    if (!trimmed) return original;
+    if (Object.prototype.hasOwnProperty.call(tokens, trimmed))
+      return original.replace(trimmed, tokens[trimmed]);
+
     var translated = original;
-    /* Translate complete visible tokens inside combined labels, e.g.
-       "main-out URLTest 117" -> "主节点 自动测速 117".
-       Hyphens/underscores remain part of identifiers, preventing partial tag rewrites. */
-    Object.keys(names).sort(function (a, b) { return b.length - a.length; }).forEach(function (key) {
-      if (typeof names[key] !== 'string' || !key) return;
-      var pattern = new RegExp('(^|[^A-Za-z0-9_-])' + escapeRegExp(key) + '(?=$|[^A-Za-z0-9_-])', 'g');
-      translated = translated.replace(pattern, function (_, prefix) { return prefix + names[key]; });
+    Object.keys(outbounds).sort(function (a, b) { return b.length - a.length; }).forEach(function (key) {
+      if (!key || typeof outbounds[key] !== 'string') return;
+      /* Only match an entire generated outbound tag. Dot, slash, @, ?, =, %, hyphen
+         and underscore are NOT boundaries: URLs, domains, paths and node IDs stay intact. */
+      var pattern = new RegExp(
+        '(^|\\s|\\[|\\(|\\{|<|,|:|;)' + escapeRegExp(key) + '(?=$|\\s|\\]|\\}|>|\\)|,|;|:|!)',
+        'g'
+      );
+      translated = translated.replace(pattern, function (_, prefix) {
+        return prefix + outbounds[key];
+      });
     });
-    if (translated !== original) t.nodeValue = translated;
+    return translated;
+  }
+
+  function fixText(node) {
+    if (!node || node.nodeType !== 3 || !node.parentElement || protectedNode(node.parentElement)) return;
+    var original = node.nodeValue || '';
+    if (!original.trim()) return;
+    /* Group cards expose the raw node tag in both the text and button title. */
+    var titleOwner = node.parentElement.closest('[title]');
+    if (titleOwner && (titleOwner.getAttribute('title') || '').trim() === original.trim()) return;
+    var translated = translateToken(original);
+    if (translated !== original) node.nodeValue = translated;
   }
 
   function scanNode(node) {
     if (!node) return;
-    if (node.nodeType === 3) {
-      fixText(node);
-      return;
-    }
+    if (node.nodeType === 3) { fixText(node); return; }
     if (node.nodeType !== 1 && node.nodeType !== 9 && node.nodeType !== 11) return;
-    if (node.nodeType === 1 && node.matches('script,style,textarea,input,code,pre,[contenteditable="true"]')) return;
+    if (node.nodeType === 1 && protectedNode(node)) return;
     var walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) fixText(walker.currentNode);
   }
@@ -254,41 +281,50 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
   function schedule(records) {
     if (records) {
       for (var i = 0; i < records.length; i++) {
-        var r = records[i];
-        if (r.type === 'characterData') queue.push(r.target);
-        else for (var j = 0; j < r.addedNodes.length; j++) queue.push(r.addedNodes[j]);
+        var record = records[i];
+        if (record.type === 'characterData') queue.push(record.target);
+        else for (var j = 0; j < record.addedNodes.length; j++) queue.push(record.addedNodes[j]);
       }
-    } else if (root) {
-      queue.push(root);
-    }
+    } else if (root) queue.push(root);
     if (pending || !queue.length) return;
     pending = true;
-    (window.requestAnimationFrame || function (f) { return setTimeout(f, 16); })(flush);
+    (window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); })(flush);
+  }
+
+  function validStringMap(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    return Object.keys(value).every(function (key) {
+      return !!key && typeof value[key] === 'string';
+    });
   }
 
   function init() {
     root = document.getElementById('root');
     if (!root) return;
     scanNode(root);
-    observer = new MutationObserver(schedule);
+    var observer = new MutationObserver(schedule);
     observer.observe(root, { childList:true, characterData:true, subtree:true });
-    fetch('./dashboard-display-zh-names.json', { cache:'no-store' }).then(function (r) {
-      if (!r.ok) throw new Error('names unavailable');
-      return r.json();
+    fetch('./dashboard-display-zh-names.json', { cache:'no-store' }).then(function (response) {
+      if (!response.ok) throw new Error('name map unavailable');
+      return response.json();
     }).then(function (data) {
-      if (data && typeof data === 'object' && !Array.isArray(data)) {
-        names = data;
-        schedule();
-      }
-    }).catch(function () { /* Keep original text if the optional name map is unavailable. */ });
+      if (!data || !validStringMap(data.tokens) || !validStringMap(data.outbounds))
+        throw new Error('invalid name map');
+      tokens = data.tokens;
+      outbounds = data.outbounds;
+      schedule();
+    }).catch(function () {
+      /* An unavailable or malformed optional map must never break the Dashboard. */
+    });
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, {once:true});
-  else init();
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', init, {once:true});
+  else
+    init();
 })();
 JAVASCRIPT
-
-sed 's@var lang = "en";@var lang = "zh-Hans";@; s@var stored = localStorage.getItem("sing-box-dashboard.language");@localStorage.setItem("sing-box-dashboard.language","zh-Hans"); var stored = "zh-Hans";@; s@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=6"></script></body>@' "$T/original-index.html" > "$T/index.html"
+sed 's@var lang = "en";@var lang = "zh-Hans";@; s@var stored = localStorage.getItem("sing-box-dashboard.language");@localStorage.setItem("sing-box-dashboard.language","zh-Hans"); var stored = "zh-Hans";@; s@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=7"></script></body>@' "$T/original-index.html" > "$T/index.html"
 [ "$(grep -c 'id="hp-dashboard-display-zh"' "$T/index.html" || true)" = 1 ] || { echo '面板入口生成异常，未修改。' >&2; exit 1; }
 
 echo '检查通过：原生简体中文语言锁定、中文映射、UCI 规则读取及面板入口生成均正常。'

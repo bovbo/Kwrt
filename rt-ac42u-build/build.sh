@@ -113,7 +113,7 @@ IPK_DIR="$OUTDIR/ipk"
 LOG_DIR="$OUTDIR/logs"
 UI_LAYER="$CUSTOM_DIR/homeproxy-ui-layer.sh"
 DASH_ZH_LAYER="$CUSTOM_DIR/homeproxy-dashboard-zh.sh"
-DASH_ZH_VERSION="1.0.1"
+DASH_ZH_VERSION="1.0.3"
 # CF 优选 IP 插件（v11.18.78：说明与填写框分清 + 链接胶囊全宽 + 外部源先筛机房再测速 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ 配套 mcis ARMv7 程序（gzip，原样保存）
 CFIP_INSTALLER="$CUSTOM_DIR/cfip-install-v11.18.78.sh"
 CFIP_INSTALLER_SHA256="34bc34d528ee8964d2acdf273f3404b3a064aef201c8495592830278d1a7552f"
@@ -608,18 +608,22 @@ stage_sdk() {
     full) ;;
   esac
   apply_ui_layer "$hp_stage"
+  [ -s "$CUSTOM_DIR/homeproxy-cn-ip-merge.awk" ] || die "缺少国内 IP CIDR 合并器"
+  [ -s "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" ] || die "缺少国内 IP 双源更新器"
+  install -m 0644 "$CUSTOM_DIR/homeproxy-cn-ip-merge.awk" "$hp_stage/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk"
+  install -m 0755 "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" "$hp_stage/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh"
   if [ "$HP_DASHBOARD" != none ]; then
     install_dashboard_zh "$hp_stage"
   else
     warn "HP_DASHBOARD=none：按设置不打包内置面板及中文显示层"
   fi
 
-  # Fresh-image configuration only: append the 15 approved rules with all node
+  # Fresh-image configuration only: append the 16 approved rules with all node
   # IDs removed. Existing installed /etc/config/homeproxy is a conffile; backup
   # and sysupgrade preservation must still be tested on the actual device.
   local app_rules="$CUSTOM_DIR/homeproxy-default-app-rules" base_cfg="$hp_stage/etc/config/homeproxy"
   [ -f "$base_cfg" ] && [ -s "$app_rules" ] || die "默认规则模板或 HomeProxy 配置缺失"
-  echo 'd17819db6789ffcda03ad4683aef330061edc4baa9d664733177982797d07e08  '"$app_rules" | sha256sum -c --quiet - || die "默认规则模板校验失败"
+  echo 'a1592c53fdf137bc37d949b486e3664e34d9da913a469706d5465a6f1219ea76  '"$app_rules" | sha256sum -c --quiet - || die "默认规则模板校验失败"
   cmp -s "$app_rules" "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" || die "内嵌规则模板与构建文件不一致"
   python3 - "$base_cfg" "$app_rules" <<'PY_RULES'
 import re, shlex, sys
@@ -632,13 +636,13 @@ def sections(text):
             if len(t)>=3: found.append((t[1],t[2]))
     return found
 a,b=sections(base),sections(rules)
-if any(t=='app_rule' for t,_ in a) or len(b)!=15 or any(t!='app_rule' for t,_ in b) or len({n for _,n in b})!=15 or {n for _,n in a}&{n for _,n in b}:
+if any(t=='app_rule' for t,_ in a) or len(b)!=16 or any(t!='app_rule' for t,_ in b) or len({n for _,n in b})!=16 or {n for _,n in a}&{n for _,n in b}:
     sys.exit('default app rules: existing sections, count or names unsafe')
 if re.search(r'^\s*(?:option|list)\s+urltest_nodes\s+',rules,re.M):
     sys.exit('default app rules contain node references')
 with open(sys.argv[1], 'a', encoding='utf-8') as f:
     f.write('\n'+rules)
-print('default app rules: 15 sections, node references removed')
+print('default app rules: 16 sections, node references removed')
 PY_RULES
 
   # HP_FIVE_LISTS_V1: exact user-provided defaults, declared as conffiles.
@@ -647,7 +651,7 @@ PY_RULES
   # separately rather than assumed from these declarations alone.
   local rules_src="$CUSTOM_DIR/homeproxy-default-lists" rule
   mkdir -p "$hp_stage/etc/homeproxy/resources"
-  for rule in customsite.txt direct_ipv4_domain_list.txt direct_list.txt proxy_ipv4_domain_list.txt proxy_list.txt; do
+  for rule in china_ip_manual.txt customsite.txt direct_ipv4_domain_list.txt direct_list.txt proxy_ipv4_domain_list.txt proxy_list.txt; do
     [ -f "$rules_src/$rule" ] || die "缺少内置规则 $rule"
     install -m 0644 "$rules_src/$rule" "$hp_stage/etc/homeproxy/resources/$rule"
     grep -Fxq "/etc/homeproxy/resources/$rule" "$IPK_DIR/luci-app-homeproxy.conffiles" || printf '%s\n' "/etc/homeproxy/resources/$rule" >> "$IPK_DIR/luci-app-homeproxy.conffiles"
@@ -936,7 +940,9 @@ stage_verify() {
     chk "Dashboard 原生中文语言入口锚点" 'grep -Fq "sing-box-dashboard.language" "$r/etc/homeproxy/dashboard/index.html" && grep -Fq "root" "$r/etc/homeproxy/dashboard/index.html"'
     chk "Dashboard 中文脚本含 zh-Hans 锁定" 'grep -Fq "zh-Hans" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh"'
     chk "HomeProxy Dashboard 中文显示脚本" '[ -x "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" ]'
+     chk "Dashboard 精确翻译映射结构" 'grep -Fq "tokens: base, outbounds: outbounds" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" && grep -Fq "match(source" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh" && grep -Fq "lc(source)" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh"'
     chk "HomeProxy Dashboard 中文显示启动服务" '[ -x "$r/etc/init.d/homeproxy-dashboard-zh" ] && [ -L "$r/etc/rc.d/S99homeproxy-dashboard-zh" ]'
+     chk "Dashboard 名称映射自动刷新（非阻塞）" 'grep -Fq HP_DASH_REFRESH_START "$r/etc/init.d/homeproxy" && grep -Fq HP_DASH_REFRESH_RELOAD "$r/etc/init.d/homeproxy" && grep -Fq "homeproxy-dashboard-zh.sh --apply" "$r/etc/homeproxy/scripts/update_resources.sh"'
   fi
   chk "HomeProxy 一体化：主题/选择器模块"        '[ -s "$r/www/luci-static/resources/homeproxy-theme.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-urltest-selector.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-node-extras.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-netq.js" ]'
   chk "HomeProxy 一体化：实时分组检测与叠加协议" '[ -x "$r/etc/homeproxy/scripts/hp-netq.uc" ] && grep -Fq HP_CHAIN_DETOUR_V1 "$r/etc/homeproxy/scripts/generate_client.uc"'
@@ -947,6 +953,10 @@ stage_verify() {
   chk "HomeProxy 一体化：卡片排版与评分模块"     '[ -s "$r/www/luci-static/resources/homeproxy-cards.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-score.js" ] && [ -x "$r/etc/homeproxy/scripts/hp-cards.sh" ] && [ -x "$r/etc/homeproxy/scripts/hp-score.sh" ] && grep -Fq hpCards.attach "$r/www/luci-static/resources/view/homeproxy/client.js" && grep -Fq hpScore.attach "$r/www/luci-static/resources/view/homeproxy/client.js"'
   chk "HomeProxy 一体化：零边缘探针与无额度测速" '[ -s "$r/etc/homeproxy/scripts/hp-score.uc" ] && grep -Fq zero_edge_probe "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq generate_204 "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq /cdn-cgi/trace "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq HP_NO_QUOTA_PROBE "$r/usr/share/rpcd/ucode/luci.homeproxy"'
   chk "HomeProxy 一体化：customsite 直连规则"     '[ -e "$r/etc/homeproxy/resources/customsite.txt" ] && grep -Fq HP_CUSTOMSITE_V1 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq customsite "$r/usr/share/rpcd/ucode/luci.homeproxy"'
+      chk "双栈国内 CIDR：Sukka/IPCIDR 合并器" '[ -s "$r/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk" ] && [ -x "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" ] && grep -Fq HP_CN_IP_MERGE_V1 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk" && grep -Fq HP_CN_IP_MERGE_V1 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq "homeproxy-cn-ip-update.sh 4" "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq "homeproxy-cn-ip-update.sh 6" "$r/etc/homeproxy/scripts/update_resources.sh"'
+     chk "双栈国内 CIDR：手工列表独立保留" '[ -s "$r/etc/homeproxy/resources/china_ip_manual.txt" ] && grep -Fxq /etc/homeproxy/resources/china_ip_manual.txt "$IPK_DIR/luci-app-homeproxy.conffiles"'
+      chk "双栈国内 CIDR：fzxb cn4/cn6 直连规则集" 'grep -Fq fzxb-cn4 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq fzxb-cn6 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq manual-cn-ip "$r/etc/homeproxy/scripts/generate_client.uc"'
+      chk "双栈国内 CIDR：手工地址 nft 防火墙集合" 'grep -Fq HP_CN_IP_MANUAL_V1 "$r/etc/homeproxy/scripts/firewall_post.ut" && grep -Fq china_ip_manual.txt "$r/etc/homeproxy/scripts/firewall_post.ut"'
   chk "HomeProxy 一体化：开机自检服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-ui-layer >/dev/null 2>&1'
   chk "HomeProxy 一体化：订阅定时服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-subscription-scheduler >/dev/null 2>&1'
   chk "HomeProxy 一体化：维护脚本与 custom/ 一致" 'cmp -s "$UI_LAYER" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"'

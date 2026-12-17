@@ -25,7 +25,7 @@ UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
 HP_INITD='/etc/init.d/homeproxy'
 HP_CRONTAB='/etc/crontabs/root'
-HP_LAYER_VERSION='lee-20261217.16'
+HP_LAYER_VERSION='lee-20261217.19'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
@@ -39,6 +39,7 @@ hp_verify_installed() {
   grep -Fq 'HP_AI_DOMAINS_V3' "$HP_SCRIPT/generate_client.uc" 2>/dev/null || _hp_missing="$_hp_missing 分流生成器"
   grep -Fq 'ai-video-out' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && _hp_missing="$_hp_missing 克隆组残留"
   grep -Fq 'HP_MAIN_MANUAL' "$HP_SCRIPT/generate_client.uc" 2>/dev/null || _hp_missing="$_hp_missing 主节点自动/手动开关"
+  grep -Fq 'HP_MUSE_RULE_V1' "$PERSIST" 2>/dev/null || _hp_missing="$_hp_missing Muse独立分流规则"
   grep -Fq 'hpCards.attach(node)' "$VIEW/client.js" 2>/dev/null || _hp_missing="$_hp_missing 客户端卡片"
   cmp -s "$0" "$PERSIST" 2>/dev/null || _hp_missing="$_hp_missing 持久化脚本"
   [ -z "$_hp_missing" ] || fail "半装未生效：缺$_hp_missing。版本号 $HP_LAYER_VERSION 不算生效，请重装本文件后看页面版本号。"
@@ -10440,6 +10441,7 @@ install() {
   backup_once "$HP_SCRIPT/update_subscriptions.uc" update_subscriptions.uc
   backup_once "$HP_SCRIPT/update_crond.sh" update_crond.sh
   backup_once "$HP_SCRIPT/update_resources.sh" update_resources.sh
+  backup_once "$HP_SCRIPT/firewall_post.ut" firewall_post.ut
   backup_once "$RPC" luci.homeproxy
   backup_once "$RESOURCE/homeproxy.js" homeproxy.js
 
@@ -10453,6 +10455,7 @@ install() {
   cp -p "$HP_SCRIPT/update_subscriptions.uc" "$WORK/update_subscriptions.uc"
   cp -p "$HP_SCRIPT/update_crond.sh" "$WORK/update_crond.sh"
   cp -p "$HP_SCRIPT/update_resources.sh" "$WORK/update_resources.sh"
+  cp -p "$HP_SCRIPT/firewall_post.ut" "$WORK/firewall_post.ut"
   cp -p "$RPC" "$WORK/luci.homeproxy"
 
   # Load the shared theme directly from each page; do not rely on indirect homeproxy.js imports.
@@ -11285,6 +11288,10 @@ __HP_CORE_VERSION_CACHED__
   hp_shared_probe_stage
   hp_ech_stage
   hp_resfix_stage
+  hp_cn_ip_resource_stage
+  hp_cn_ip_core_stage
+  hp_cn_ip_firewall_stage
+  hp_dashboard_refresh_stage
 
   # Commit patched sources only after preflight passed.
   cp -p "$WORK/client.js" "$VIEW/client.js"
@@ -11297,6 +11304,7 @@ __HP_CORE_VERSION_CACHED__
   chmod 0755 "$HP_SCRIPT/update_subscriptions.uc"
   cp -p "$WORK/update_crond.sh" "$HP_SCRIPT/update_crond.sh"
   cp -p "$WORK/update_resources.sh" "$HP_SCRIPT/update_resources.sh"
+  cp -p "$WORK/firewall_post.ut" "$HP_SCRIPT/firewall_post.ut"
   chmod 0755 "$HP_SCRIPT/update_resources.sh"
   cp -p "$WORK/luci.homeproxy" "$RPC"
   cp -p "$WORK/homeproxy.js" "$RESOURCE/homeproxy.js"
@@ -11333,6 +11341,7 @@ __HP_CORE_VERSION_CACHED__
     uci -q set homeproxy.hp_chain=hp_chain && uci -q commit homeproxy || true
   fi
   hp_seed_exported_apps || say '默认规则未自动导入；已有配置或稍后可重试。'
+  hp_ensure_muse_rule || say 'Muse AI 规则迁移失败；请检查 HomeProxy UCI 配置。'
   hp_urltest_interval_uci
   patch_exec_acl
   hp_netq_install
@@ -11667,7 +11676,7 @@ write_embedded_theme() {
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261217.16';
+const HP_LAYER_VERSION='lee-20261217.19';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -16428,6 +16437,19 @@ config app_rule 'hp_rs_adrules'
 	option label '广告规则集'
 	option node 'reject-out'
 
+# HP_MUSE_RULE_V1: dedicated egress; keep before the generic AI rule.
+config app_rule 'hp_muse'
+	option enabled '1'
+	option source 'custom'
+	option custom_service_name 'Muse AI'
+	option custom_mode 'domains'
+	option custom_domains 'muse.ai'
+	option node 'main-out'
+	option label 'Muse AI'
+	option urltest_interval '1800'
+	option urltest_tolerance '150'
+	option urltest_failover '1'
+
 config app_rule 'hp_ai_noncn'
 	option enabled '1'
 	option source 'ai_noncn'
@@ -16600,13 +16622,78 @@ __HP_DEFAULT_APP_RULES_END__
   fi
 }
 
+
+# HP_MUSE_RULE_V1：运行时升级迁移。只新增缺失规则，不覆盖用户已选的节点/测速池。
+hp_ensure_muse_rule() {
+  [ -z "${HPL_ROOT:-}" ] || return 0
+  command -v uci >/dev/null 2>&1 || return 0
+  uci -q get homeproxy.config >/dev/null 2>&1 || return 0
+  local _hp_muse_changed=0 _hp_main_mode _hp_id _hp_count=0 _hp_ai_sec _hp_ai_pos _hp_rule_node _hp_pool_seeded _hp_muse_pos
+
+  if ! uci -q get homeproxy.hp_muse >/dev/null 2>&1; then
+    uci -q set 'homeproxy.hp_muse=app_rule' || return 1
+    uci -q set 'homeproxy.hp_muse.enabled=1'
+    uci -q set 'homeproxy.hp_muse.source=custom'
+    uci -q set 'homeproxy.hp_muse.custom_service_name=Muse AI'
+    uci -q set 'homeproxy.hp_muse.custom_mode=domains'
+    uci -q set 'homeproxy.hp_muse.custom_domains=muse.ai'
+    uci -q set 'homeproxy.hp_muse.node=main-out'
+    uci -q set 'homeproxy.hp_muse.label=Muse AI'
+    uci -q set 'homeproxy.hp_muse.urltest_interval=1800'
+    uci -q set 'homeproxy.hp_muse.urltest_tolerance=150'
+    uci -q set 'homeproxy.hp_muse.urltest_failover=1'
+    _hp_muse_changed=1
+  fi
+
+  # A fresh template starts at main-out. Clone the current main URLTest list once,
+  # giving Muse its own selectable/testable group. A manually selected single node
+  # or an already configured Muse URLTest pool is left untouched.
+  _hp_rule_node=$(uci -q get homeproxy.hp_muse.node || true)
+  _hp_pool_seeded=$(uci -q get homeproxy.hp_muse.hp_muse_pool_seeded || true)
+  if [ "$_hp_rule_node" = main-out ] && [ "$_hp_pool_seeded" != 1 ] && [ -z "$(uci -q get homeproxy.hp_muse.urltest_nodes || true)" ]; then
+    _hp_main_mode=$(uci -q get homeproxy.config.main_node || true)
+    if [ "$_hp_main_mode" = urltest ]; then
+      for _hp_id in $(uci -q get homeproxy.config.main_urltest_nodes || true); do
+        uci -q get "homeproxy.$_hp_id" >/dev/null 2>&1 || continue
+        uci -q add_list "homeproxy.hp_muse.urltest_nodes=$_hp_id"
+        _hp_count=$((_hp_count + 1))
+      done
+      if [ "$_hp_count" -gt 0 ]; then
+        uci -q set 'homeproxy.hp_muse.node=urltest'
+        uci -q set 'homeproxy.hp_muse.hp_own_pool=1'
+        uci -q set 'homeproxy.hp_muse.hp_muse_pool_seeded=1'
+        _hp_muse_changed=1
+        say 'Muse AI 已复制主 URLTest 节点成员，建立独立测速组'
+      fi
+    fi
+  fi
+
+  # Muse must be tested before ai_noncn, whose remote rule-set also contains muse.ai.
+  _hp_ai_sec=$(uci -q show homeproxy 2>/dev/null | awk -F'[.=]' '
+    $3=="app_rule" { sec=$2 }
+    $3=="source" { v=$4; gsub(/\047/,"",v); if (v=="ai_noncn") { print sec; exit } }')
+  if [ -n "$_hp_ai_sec" ]; then
+    _hp_ai_pos=$(uci -q show homeproxy 2>/dev/null | awk -F'[.=]' -v target="$_hp_ai_sec" '
+      $1=="homeproxy" && NF==3 { if ($2==target) { print n; exit } n++ }')
+    if [ -n "$_hp_ai_pos" ]; then
+      uci -q reorder "homeproxy.hp_muse=$_hp_ai_pos" || return 1
+      _hp_muse_changed=1
+    fi
+  fi
+
+  if [ "$_hp_muse_changed" = 1 ]; then
+    uci -q commit homeproxy || return 1
+  fi
+  say 'Muse AI 独立规则已就绪（分流优先级高于通用 AI）；节点可在「规则」中单独指定'
+}
+
 hp_seed_exported_apps() {
   [ -z "${HPL_ROOT:-}" ] || return 0
   command -v uci >/dev/null 2>&1 || { say 'UCI 不可用，未导入默认规则'; return 1; }
   local source="$HP_SCRIPT/../resources/default-app-rules.uci" testdir="$WORK/uci-app-rules-check" sec count
   [ -s "$source" ] && [ -f /etc/config/homeproxy ] || { say '规则模板或 HomeProxy 配置不存在'; return 1; }
   [ ! -L "$source" ] || { say '默认规则模板是符号链接，停止自动导入'; return 1; }
-  [ "$(sha256sum "$source" | awk '{print $1}')" = d17819db6789ffcda03ad4683aef330061edc4baa9d664733177982797d07e08 ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
+  [ "$(sha256sum "$source" | awk '{print $1}')" = a1592c53fdf137bc37d949b486e3664e34d9da913a469706d5465a6f1219ea76 ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
   if uci -q show homeproxy | grep -Eq '^homeproxy\.[^.=]+=app_rule$'; then
     say '已有分流规则，保留原配置，不导入默认规则'; return 0
   fi
@@ -16622,11 +16709,156 @@ hp_seed_exported_apps() {
   uci -c "$testdir/config" -t "$testdir/delta" -q -m import homeproxy < "$source" || { say '默认规则预检导入失败'; return 1; }
   uci -c "$testdir/config" -t "$testdir/delta" -q commit homeproxy || { say '默认规则预检提交失败'; return 1; }
   count=$(uci -c "$testdir/config" -t "$testdir/delta" -q show homeproxy | grep -Ec '^homeproxy\.[^.=]+=app_rule$' || true)
-  [ "$count" = 15 ] || { say '默认规则预检数量不是 15，未修改当前配置'; return 1; }
+  [ "$count" = 16 ] || { say '默认规则预检数量不是 15，未修改当前配置'; return 1; }
   uci -q -m import homeproxy < "$source" || { say '默认规则导入失败，请检查 UCI 暂存'; return 1; }
   uci -q commit homeproxy || { say '默认规则提交失败，请检查 UCI 暂存'; return 1; }
   rm -rf "$testdir"
-  say '已导入 15 条默认规则；未包含节点 ID，空测速组暂时回退主节点。'
+  say '已导入 16 条默认规则；未包含节点 ID，空测速组暂时回退主节点。'
+}
+
+
+# HP_CN_IP_MERGE_V1: replace the old single-source cron handlers with the
+# independent two-source updater. The normal HomeProxy daily schedule is unchanged.
+hp_cn_ip_resource_stage() {
+  if ! grep -Fq 'HP_CN_IP_MERGE_V1' "$WORK/update_resources.sh"; then
+    replace_once "$WORK/update_resources.sh" \
+      'check_list_update "$1" "1715173329/IPCIDR-CHINA" "master" "ipv4.txt"' \
+      '/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 4' || fail 'IPv4 国内 IP 双源更新入口替换失败'
+    replace_once "$WORK/update_resources.sh" \
+      'check_list_update "$1" "1715173329/IPCIDR-CHINA" "master" "ipv6.txt"' \
+      '/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 6' || fail 'IPv6 国内 IP 双源更新入口替换失败'
+    printf '%s\n' '# HP_CN_IP_MERGE_V1: dual-source validated IPv4/IPv6 CIDR updater' > "$WORK/hp-cn-ip-update-marker.txt"
+    insert_after_file "$WORK/update_resources.sh" '#!/bin/sh' "$WORK/hp-cn-ip-update-marker.txt" || fail '国内 IP 更新标记插入失败'
+  fi
+  grep -Fq 'homeproxy-cn-ip-update.sh 4' "$WORK/update_resources.sh" || fail 'IPv4 国内 IP 双源更新入口缺失'
+  grep -Fq 'homeproxy-cn-ip-update.sh 6' "$WORK/update_resources.sh" || fail 'IPv6 国内 IP 双源更新入口缺失'
+  grep -Fq 'HP_CN_IP_MERGE_V1' "$WORK/update_resources.sh" || fail '国内 IP 更新标记缺失'
+  sh -n "$WORK/update_resources.sh" || fail '双栈国内 IP 更新脚本语法预检失败'
+}
+
+# HP_CN_IP_RULESET_V1: use fzxb geo-rules cn4/cn6 SRS when China IP firewall
+# bypass is disabled; application routing rules stay earlier and keep priority.
+hp_cn_ip_core_stage() {
+  cat > "$WORK/hp-cn-ip-route-set.txt" <<'__HP_CN_IP_ROUTE_SET__'
+  /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
+  if (!rule_set_defined('fzxb-cn4'))
+    push(config.route.rule_set, {
+      type: 'remote',
+      tag: 'fzxb-cn4',
+      format: 'binary',
+      url: 'https://raw.githubusercontent.com/fzxb/geo-rules/rule-set/ip/cn4.srs',
+      update_interval: '1d'
+    });
+  if (!rule_set_defined('fzxb-cn6'))
+    push(config.route.rule_set, {
+      type: 'remote',
+      tag: 'fzxb-cn6',
+      format: 'binary',
+      url: 'https://raw.githubusercontent.com/fzxb/geo-rules/rule-set/ip/cn6.srs',
+      update_interval: '1d'
+    });
+
+  const hp_cn_direct_rule_sets = [ 'geosite-cn', 'geoip-cn', 'fzxb-cn4', 'fzxb-cn6' ];
+  let hp_cn_manual_text = '';
+  try {
+    hp_cn_manual_text = readfile(HP_DIR + '/resources/china_ip_manual.txt') || '';
+  } catch (e) {}
+  const hp_cn_manual_lines = filter(split(hp_cn_manual_text, /[\r\n]+/), (v) => {
+    const value = trim(v);
+    return !isEmpty(value) && !match(value, /^#/);
+  });
+  const hp_cn_manual_cidrs = valid_ip_list(hp_cn_manual_lines);
+  if (length(hp_cn_manual_cidrs)) {
+    if (!rule_set_defined('manual-cn-ip'))
+      push(config.route.rule_set, {
+        type: 'inline',
+        tag: 'manual-cn-ip',
+        rules: [ { ip_cidr: hp_cn_manual_cidrs } ]
+      });
+    push(hp_cn_direct_rule_sets, 'manual-cn-ip');
+  }
+__HP_CN_IP_ROUTE_SET__
+  if ! grep -Fq 'HP_CN_IP_RULESET_V1' "$WORK/generate_client.uc"; then
+    insert_after_file "$WORK/generate_client.uc" 'if (!bypass_china_ip) {' "$WORK/hp-cn-ip-route-set.txt" || fail 'fzxb 国内 IP SRS 规则集插入失败'
+    replace_once "$WORK/generate_client.uc" \
+      "rule_set: [ 'geosite-cn', 'geoip-cn' ]" \
+      "rule_set: hp_cn_direct_rule_sets" || fail 'fzxb 国内 IP 直连规则替换失败'
+  fi
+  grep -Fq 'fzxb-cn4' "$WORK/generate_client.uc" || fail 'fzxb cn4 规则集缺失'
+  grep -Fq 'fzxb-cn6' "$WORK/generate_client.uc" || fail 'fzxb cn6 规则集缺失'
+  grep -Fq 'manual-cn-ip' "$WORK/generate_client.uc" || fail '手工国内 IP 路由规则缺失'
+  if command -v ucode >/dev/null 2>&1; then
+    ucode -c -o "$WORK/cn-ip-route.ucb" "$WORK/generate_client.uc" > "$WORK/cn-ip-route.log" 2>&1 ||
+      { cat "$WORK/cn-ip-route.log" >&2; fail '国内 IP 路由规则 Ucode 语法预检失败'; }
+    rm -f "$WORK/cn-ip-route.ucb" "$WORK/cn-ip-route.log"
+  fi
+}
+
+# HP_CN_IP_MANUAL_V1: user-maintained CIDRs are separate from daily generated files.
+hp_cn_ip_firewall_stage() {
+  cat > "$WORK/hp-cn-ip-manual-v4.txt" <<'__HP_CN_MANUAL_V4__'
+		{# HP_CN_IP_MANUAL_V1: persistent manual IPv4 CIDRs; not auto-pruned. #}
+		{% for (let manual_ip in split(readfile(resources_dir + '/china_ip_manual.txt') || '', /[\r\n]+/)): %}
+			{% let manual_subnet = fw4.parse_subnet(trim(manual_ip)); %}
+			{% if (manual_subnet && manual_subnet.family === 4 && manual_subnet.bits >= 0): %}
+				{{ manual_subnet.addr }}/{{ manual_subnet.bits }},
+			{% endif %}
+		{% endfor %}
+__HP_CN_MANUAL_V4__
+  cat > "$WORK/hp-cn-ip-manual-v6.txt" <<'__HP_CN_MANUAL_V6__'
+		{# HP_CN_IP_MANUAL_V1: persistent manual IPv6 CIDRs; not auto-pruned. #}
+		{% for (let manual_ip in split(readfile(resources_dir + '/china_ip_manual.txt') || '', /[\r\n]+/)): %}
+			{% let manual_subnet = fw4.parse_subnet(trim(manual_ip)); %}
+			{% if (manual_subnet && manual_subnet.family === 6 && manual_subnet.bits >= 0): %}
+				{{ manual_subnet.addr }}/{{ manual_subnet.bits }},
+			{% endif %}
+		{% endfor %}
+__HP_CN_MANUAL_V6__
+  if ! grep -Fq 'HP_CN_IP_MANUAL_V1' "$WORK/firewall_post.ut"; then
+    insert_after_file "$WORK/firewall_post.ut" '{{ cnip4 }},' "$WORK/hp-cn-ip-manual-v4.txt" || fail '手工 IPv4 CIDR 防火墙集合插入失败'
+    insert_after_file "$WORK/firewall_post.ut" '{{ cnip6 }},' "$WORK/hp-cn-ip-manual-v6.txt" || fail '手工 IPv6 CIDR 防火墙集合插入失败'
+  fi
+  grep -Fq 'china_ip_manual.txt' "$WORK/firewall_post.ut" || fail '手工国内 IP 列表没有接入防火墙'
+}
+
+# Best-effort map refresh: never block HomeProxy core start/reload.
+hp_dashboard_refresh_stage() {
+  cat > "$WORK/hp-dashboard-refresh-function.txt" <<'__HP_DASH_REFRESH_FN__'
+# HP_DASH_REFRESH_V1
+hp_dashboard_refresh() {
+	local _hp_dash_zh='/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh'
+	[ -x "$_hp_dash_zh" ] || return 0
+	(
+		sleep 2
+		"$_hp_dash_zh" --apply >>/var/log/homeproxy-dashboard-zh.log 2>&1 ||
+			logger -t homeproxy 'Dashboard name-map refresh failed (non-fatal)' 2>/dev/null || true
+	) &
+	return 0
+}
+__HP_DASH_REFRESH_FN__
+  cp -p "$HP_INITD" "$WORK/homeproxy-dashboard-refresh.initd" || fail 'HomeProxy 启动脚本暂存失败'
+  if ! grep -Fq 'HP_DASH_REFRESH_V1' "$WORK/homeproxy-dashboard-refresh.initd"; then
+    insert_before_file "$WORK/homeproxy-dashboard-refresh.initd" 'start_service() {' "$WORK/hp-dashboard-refresh-function.txt" || fail 'HomeProxy Dashboard 映射刷新函数插入失败'
+  fi
+  if ! grep -Fq 'HP_DASH_REFRESH_START' "$WORK/homeproxy-dashboard-refresh.initd"; then
+    printf '\thp_dashboard_refresh # HP_DASH_REFRESH_START\n' > "$WORK/hp-dashboard-refresh-start.txt"
+    insert_after_file "$WORK/homeproxy-dashboard-refresh.initd" 'start_service() {' "$WORK/hp-dashboard-refresh-start.txt" || fail 'HomeProxy 启动映射刷新调用插入失败'
+  fi
+  if ! grep -Fq 'HP_DASH_REFRESH_RELOAD' "$WORK/homeproxy-dashboard-refresh.initd"; then
+    printf '\thp_dashboard_refresh # HP_DASH_REFRESH_RELOAD\n' > "$WORK/hp-dashboard-refresh-reload.txt"
+    insert_after_file "$WORK/homeproxy-dashboard-refresh.initd" 'reload_service() {' "$WORK/hp-dashboard-refresh-reload.txt" || fail 'HomeProxy 重载映射刷新调用插入失败'
+  fi
+  grep -Fq 'HP_DASH_REFRESH_V1' "$WORK/homeproxy-dashboard-refresh.initd" || fail 'HomeProxy Dashboard 映射刷新函数缺失'
+  grep -Fq 'HP_DASH_REFRESH_START' "$WORK/homeproxy-dashboard-refresh.initd" || fail 'HomeProxy 启动映射刷新调用缺失'
+  grep -Fq 'HP_DASH_REFRESH_RELOAD' "$WORK/homeproxy-dashboard-refresh.initd" || fail 'HomeProxy 重载映射刷新调用缺失'
+  sh -n "$WORK/homeproxy-dashboard-refresh.initd" || fail 'HomeProxy Dashboard 映射刷新 init 脚本语法预检失败'
+  cp -p "$WORK/homeproxy-dashboard-refresh.initd" "$HP_INITD" || fail 'HomeProxy Dashboard 映射刷新 init 脚本写回失败'
+  if ! grep -Fq 'homeproxy-dashboard-zh.sh --apply' "$WORK/update_resources.sh"; then
+    replace_once "$WORK/update_resources.sh" \
+      'log "[DASHBOARD] Successfully updated."' \
+      'log "[DASHBOARD] Successfully updated."\n\tif [ -x /usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh ]; then ( /usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh --apply >>/var/log/homeproxy-dashboard-zh.log 2>&1 || logger -t homeproxy "Dashboard map refresh failed (non-fatal)" 2>/dev/null || true ) & fi' ||
+      fail 'Dashboard 下载更新后的名称映射刷新插入失败'
+  fi
 }
 
 hp_customsite_stage() {
@@ -16790,7 +17022,7 @@ hp_web_asset_permissions() {
 
 case "${1:-ui-fix}" in
   install) install; hp_web_asset_permissions ;;
-  seed-rules|seed-default-rules) mkdir -p "$WORK"; hp_embedded_default_apps; hp_seed_exported_apps; rm -rf "$WORK" ;;
+  seed-rules|seed-default-rules) mkdir -p "$WORK"; hp_embedded_default_apps; hp_seed_exported_apps; hp_ensure_muse_rule; rm -rf "$WORK" ;;
   regrant) hp_session_regrant ;;
   status|check) status ;;
   repair|fix) hp_clash_api_repair ;;

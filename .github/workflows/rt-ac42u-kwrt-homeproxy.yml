@@ -37,6 +37,10 @@ jobs:
           df -h /
           free -g
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Validate HomeProxy Chinese dashboard layer
         run: |
           set -euo pipefail
@@ -55,7 +59,7 @@ jobs:
           cat > "$tmp/bin/ucode" <<'EOF_UCODE'
           #!/bin/sh
           [ "$1" = "-S" ] || exit 2
-          printf '{"main-out":"主节点","Proxies":"代理"}\n'
+          printf '{"tokens":{"main-out":"主节点","Proxies":"代理","Google":"谷歌服务"},"outbounds":{"app-google-out":"谷歌专用组"}}\n'
           EOF_UCODE
           chmod 0755 "$tmp/bin/ucode"
           export PATH="$tmp/bin:$PATH"
@@ -66,7 +70,7 @@ jobs:
           grep -Fq 'var lang = "zh-Hans";' "$DASH/index.html"
           grep -Fq 'var stored = "zh-Hans";' "$DASH/index.html"
           grep -Fq 'localStorage.setItem("sing-box-dashboard.language","zh-Hans")' "$DASH/index.html"
-          grep -Fq 'dashboard-display-zh.js?v=5' "$DASH/index.html"
+          grep -Fq 'dashboard-display-zh.js?v=7' "$DASH/index.html"
           test -s "$DASH/dashboard-display-zh-names.json"
           before="$(find "$tmp" -maxdepth 1 -type d -name 'dashboard-zh-backup.*' | wc -l)"
           sh rt-ac42u-build/custom/homeproxy-dashboard-zh.sh --apply
@@ -75,7 +79,15 @@ jobs:
           sed -n '/^cat > .*dashboard-display-zh.js.*JAVASCRIPT$/,/^JAVASCRIPT$/p' \
             rt-ac42u-build/custom/homeproxy-dashboard-zh.sh | sed '1d;$d' > "$tmp/dashboard-display-zh.js"
           node --check "$tmp/dashboard-display-zh.js"
-          echo "Dashboard zh-Hans / apply / idempotence / JavaScript syntax checks passed"
+          npm install --prefix rt-ac42u-build/tests --no-audit --no-fund
+          npm --prefix rt-ac42u-build/tests test
+
+      - name: Validate dual-stack China CIDR merger
+        run: |
+          set -euo pipefail
+          busybox ash -n rt-ac42u-build/custom/homeproxy-cn-ip-update.sh
+          python3 rt-ac42u-build/tests/test-cn-ip-merge.py
+          echo "Dashboard zh-Hans / apply / idempotence / JS syntax / jsdom regression checks passed"
 
       - name: Cache downloads and Go module cache
         uses: actions/cache@v4

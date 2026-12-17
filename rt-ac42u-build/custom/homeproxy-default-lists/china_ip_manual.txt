@@ -1,0 +1,3 @@
+# HP_CN_IP_MANUAL_V1
+# One CIDR per line. Supports IPv4 and IPv6.
+# This file is user-maintained and is never overwritten by automatic source updates.
