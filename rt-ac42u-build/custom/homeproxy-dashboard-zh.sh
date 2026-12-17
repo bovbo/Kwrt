@@ -225,7 +225,7 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
       '[data-node-name],[data-proxy-name],[data-testid*="node"],[data-testid*="proxy"],' +
       '.node-name,.proxy-name,.proxy-node-name,.node-label,.proxy-label,' +
       '[class*="node-name"],[class*="proxy-name"],[class*="node-item"],[class*="proxy-item"],' +
-      '[class*="node-card"],[class*="proxy-card"],[class*="groupItem"],[class*="itemTag"],[class*="itemMenuTag"]'
+      '[class*="node-card"],[class*="proxy-card"],[class*="itemTag"],[class*="itemMenuTag"]'
     );
   }
 
