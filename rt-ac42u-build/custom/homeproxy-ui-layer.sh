@@ -16621,7 +16621,7 @@ hp_ensure_muse_rule() {
   [ -z "${HPL_ROOT:-}" ] || return 0
   command -v uci >/dev/null 2>&1 || return 0
   uci -q get homeproxy.config >/dev/null 2>&1 || return 0
-  local _hp_muse_changed=0 _hp_main_mode _hp_id _hp_count=0 _hp_ai_sec _hp_ai_pos
+  local _hp_muse_changed=0 _hp_main_mode _hp_id _hp_count=0 _hp_ai_sec _hp_ai_pos _hp_rule_node _hp_pool_seeded _hp_muse_pos
 
   if ! uci -q get homeproxy.hp_muse >/dev/null 2>&1; then
     uci -q set 'homeproxy.hp_muse=app_rule' || return 1
@@ -16643,7 +16643,7 @@ hp_ensure_muse_rule() {
   # or an already configured Muse URLTest pool is left untouched.
   _hp_rule_node=$(uci -q get homeproxy.hp_muse.node || true)
   _hp_pool_seeded=$(uci -q get homeproxy.hp_muse.hp_muse_pool_seeded || true)
-  if [ "$_hp_rule_node" = main-out ] && [ "$_hp_pool_seeded" != 1 ]; then
+  if [ "$_hp_rule_node" = main-out ] && [ "$_hp_pool_seeded" != 1 ] && [ -z "$(uci -q get homeproxy.hp_muse.urltest_nodes || true)" ]; then
     _hp_main_mode=$(uci -q get homeproxy.config.main_node || true)
     if [ "$_hp_main_mode" = urltest ]; then
       for _hp_id in $(uci -q get homeproxy.config.main_urltest_nodes || true); do
