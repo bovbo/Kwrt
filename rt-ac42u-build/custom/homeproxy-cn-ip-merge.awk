@@ -26,7 +26,7 @@ function parse4(cidr,    n,a,p,i,o,mask,net,parts) {
   n=split(parts[1],a,"."); if (n!=4) return 0;
   net=0;
   for (i=1;i<=4;i++) {
-    if (a[i]!~/^[0-9]+$/ || length(a[i])>3 || a[i]+0>255) return 0;
+    if (a[i]!~/^[0-9]+$/ || length(a[i])>3 || a[i]+0>255 || (length(a[i])>1 && substr(a[i],1,1)=="0")) return 0;
     net=net*256+(a[i]+0);
   }
   mask=2^(32-p); net=int(net/mask)*mask;
@@ -52,6 +52,8 @@ function parse6(cidr,    parts,n,p,s,pos,left,right,ln,rn,la,ra,i,j,v,full,rem,s
   p=parts[2]+0; if (p<0 || p>128) return 0;
   s=tolower(parts[1]);
   if (s !~ /^[0-9a-f:]+$/ || index(s,":::")>0) return 0;
+  if (substr(s,1,1)==":" && substr(s,1,2)!="::") return 0;
+  if (substr(s,length(s),1)==":" && substr(s,length(s)-1,2)!="::") return 0;
   pos=index(s,"::");
   for (i=1;i<=8;i++) g6[i]=0;
   if (pos>0) {
