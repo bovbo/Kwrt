@@ -16720,14 +16720,19 @@ hp_seed_exported_apps() {
 # HP_CN_IP_MERGE_V1: replace the old single-source cron handlers with the
 # independent two-source updater. The normal HomeProxy daily schedule is unchanged.
 hp_cn_ip_resource_stage() {
-  replace_once "$WORK/update_resources.sh" \
-    'check_list_update "$1" "1715173329/IPCIDR-CHINA" "master" "ipv4.txt"' \
-    '/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 4' || fail 'IPv4 国内 IP 双源更新入口替换失败'
-  replace_once "$WORK/update_resources.sh" \
-    'check_list_update "$1" "1715173329/IPCIDR-CHINA" "master" "ipv6.txt"' \
-    '/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 6' || fail 'IPv6 国内 IP 双源更新入口替换失败'
+  if ! grep -Fq 'HP_CN_IP_MERGE_V1' "$WORK/update_resources.sh"; then
+    replace_once "$WORK/update_resources.sh" \
+      'check_list_update "$1" "1715173329/IPCIDR-CHINA" "master" "ipv4.txt"' \
+      '/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 4' || fail 'IPv4 国内 IP 双源更新入口替换失败'
+    replace_once "$WORK/update_resources.sh" \
+      'check_list_update "$1" "1715173329/IPCIDR-CHINA" "master" "ipv6.txt"' \
+      '/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 6' || fail 'IPv6 国内 IP 双源更新入口替换失败'
+    printf '%s\n' '# HP_CN_IP_MERGE_V1: dual-source validated IPv4/IPv6 CIDR updater' > "$WORK/hp-cn-ip-update-marker.txt"
+    insert_after_file "$WORK/update_resources.sh" '#!/bin/sh' "$WORK/hp-cn-ip-update-marker.txt" || fail '国内 IP 更新标记插入失败'
+  fi
   grep -Fq 'homeproxy-cn-ip-update.sh 4' "$WORK/update_resources.sh" || fail 'IPv4 国内 IP 双源更新入口缺失'
   grep -Fq 'homeproxy-cn-ip-update.sh 6' "$WORK/update_resources.sh" || fail 'IPv6 国内 IP 双源更新入口缺失'
+  grep -Fq 'HP_CN_IP_MERGE_V1' "$WORK/update_resources.sh" || fail '国内 IP 更新标记缺失'
   sh -n "$WORK/update_resources.sh" || fail '双栈国内 IP 更新脚本语法预检失败'
 }
 
