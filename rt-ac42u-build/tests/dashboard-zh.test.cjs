@@ -114,6 +114,9 @@ test('dynamic UI labels and outbound tags are translated after insertion', async
 test('Ucode generator uses Ucode match/lc and mirrors the real outbound tag scheme', () => {
   assert.match(source, /match\(source, \/ai\.\*ipv4\|ipv4\.\*ai\/i\)/);
   assert.match(source, /defaults\[lc\(source\)\]/);
+  assert.match(source, /'YouTube':'油管视频'/);
+  assert.match(source, /'Google':'谷歌服务'/);
+  assert.match(source, /let service = trim\('' \+ \(r\.custom_service_name \|\| ''\)\)/);
   assert.doesNotMatch(source, /\/ai\.\*ipv4\|ipv4\.\*ai\/i\.test\(source\)/);
   assert.doesNotMatch(source, /source\.toLowerCase\(\)/);
   assert.match(source, /'app-' \+ \(source == 'custom' \? \(\(service \|\| 'custom'\) \+ '-' \+ section\) : source\) \+ '-out'/);
