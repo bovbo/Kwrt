@@ -16833,13 +16833,23 @@ hp_dashboard_refresh() {
 	return 0
 }
 __HP_DASH_REFRESH_FN__
-  if ! grep -Fq 'HP_DASH_REFRESH_V1' "$HP_INITD"; then
-    insert_before_file "$HP_INITD" 'start_service() {' "$WORK/hp-dashboard-refresh-function.txt" || fail 'HomeProxy Dashboard 映射刷新函数插入失败'
-    printf '\thp_dashboard_refresh # HP_DASH_REFRESH_V1\n' > "$WORK/hp-dashboard-refresh-call.txt"
-    insert_after_file "$HP_INITD" 'start_service() {' "$WORK/hp-dashboard-refresh-call.txt" || fail 'HomeProxy 启动映射刷新调用插入失败'
-    insert_after_file "$HP_INITD" 'reload_service() {' "$WORK/hp-dashboard-refresh-call.txt" || fail 'HomeProxy 重载映射刷新调用插入失败'
+  cp -p "$HP_INITD" "$WORK/homeproxy-dashboard-refresh.initd" || fail 'HomeProxy 启动脚本暂存失败'
+  if ! grep -Fq 'HP_DASH_REFRESH_V1' "$WORK/homeproxy-dashboard-refresh.initd"; then
+    insert_before_file "$WORK/homeproxy-dashboard-refresh.initd" 'start_service() {' "$WORK/hp-dashboard-refresh-function.txt" || fail 'HomeProxy Dashboard 映射刷新函数插入失败'
   fi
-  grep -Fq 'HP_DASH_REFRESH_V1' "$HP_INITD" || fail 'HomeProxy Dashboard 映射刷新未安装'
+  if ! grep -Fq 'HP_DASH_REFRESH_START' "$WORK/homeproxy-dashboard-refresh.initd"; then
+    printf '\thp_dashboard_refresh # HP_DASH_REFRESH_START\n' > "$WORK/hp-dashboard-refresh-start.txt"
+    insert_after_file "$WORK/homeproxy-dashboard-refresh.initd" 'start_service() {' "$WORK/hp-dashboard-refresh-start.txt" || fail 'HomeProxy 启动映射刷新调用插入失败'
+  fi
+  if ! grep -Fq 'HP_DASH_REFRESH_RELOAD' "$WORK/homeproxy-dashboard-refresh.initd"; then
+    printf '\thp_dashboard_refresh # HP_DASH_REFRESH_RELOAD\n' > "$WORK/hp-dashboard-refresh-reload.txt"
+    insert_after_file "$WORK/homeproxy-dashboard-refresh.initd" 'reload_service() {' "$WORK/hp-dashboard-refresh-reload.txt" || fail 'HomeProxy 重载映射刷新调用插入失败'
+  fi
+  grep -Fq 'HP_DASH_REFRESH_V1' "$WORK/homeproxy-dashboard-refresh.initd" || fail 'HomeProxy Dashboard 映射刷新函数缺失'
+  grep -Fq 'HP_DASH_REFRESH_START' "$WORK/homeproxy-dashboard-refresh.initd" || fail 'HomeProxy 启动映射刷新调用缺失'
+  grep -Fq 'HP_DASH_REFRESH_RELOAD' "$WORK/homeproxy-dashboard-refresh.initd" || fail 'HomeProxy 重载映射刷新调用缺失'
+  sh -n "$WORK/homeproxy-dashboard-refresh.initd" || fail 'HomeProxy Dashboard 映射刷新 init 脚本语法预检失败'
+  cp -p "$WORK/homeproxy-dashboard-refresh.initd" "$HP_INITD" || fail 'HomeProxy Dashboard 映射刷新 init 脚本写回失败'
   if ! grep -Fq 'homeproxy-dashboard-zh.sh --apply' "$WORK/update_resources.sh"; then
     replace_once "$WORK/update_resources.sh" \
       'log "[DASHBOARD] Successfully updated."' \
