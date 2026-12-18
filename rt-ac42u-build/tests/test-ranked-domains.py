@@ -1,6 +1,6 @@
 from pathlib import Path
 import json,os,subprocess
-D=Path(__file__).resolve().parents[1]; shell=(D/'custom/homeproxy-ui-layer.sh').read_text(); marker="  cat > \"$WORK/ranked-domains.uc\" <<'__HP_RANKED_UC_END__'\n"; start=shell.index(marker)+len(marker); block=shell[start:shell.index('\n__HP_RANKED_UC_END__',start)]; U=os.environ.get('UCODE','ucode'); env=dict(os.environ)
+D=Path(__file__).resolve().parents[1]; import sys; sys.path.insert(0,str(Path(__file__).resolve().parent)); import hp_layer; block=hp_layer.added('/etc/homeproxy/scripts/generate_client.uc','/* HP_RANKED_DOMAINS_V1:','HP_RANKED_DOMAINS_V1_END'); U=os.environ.get('UCODE','ucode'); env=dict(os.environ)
 def run(p4=(),d4=(),p=(),d=(),cs=None,main=True):
  cs=cs or {'domain':[],'domain_suffix':[],'domain_keyword':[],'domain_regex':[],'ip_cidr':[]}
  inp={'p4':p4,'d4':d4,'p':p,'d':d,'cs':cs,'main':main}

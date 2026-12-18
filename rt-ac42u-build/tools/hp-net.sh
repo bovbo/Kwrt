@@ -76,7 +76,7 @@ ucode -e '
 if grep -q 'HP_EP_PICK2 end' /etc/homeproxy/scripts/generate_client.uc 2>/dev/null; then
   echo "  [✓] 已装隧道节点智能挑选（去重、排除 CN 出口、按测速挑，每组最多 3 个；每天 4 点全量实测）"
 else
-  echo "  [✗] 还没装新版隧道节点挑选（HP_EP_PICK）——请先装新版 homeproxy-ui-layer.sh：sh /tmp/hp-check.sh fix"
+  echo "  [✗] 还没装新版隧道节点挑选（HP_EP_PICK）——请先运行：sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh install"
 fi
 
 echo

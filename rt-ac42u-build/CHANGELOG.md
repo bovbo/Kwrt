@@ -1,0 +1,243 @@
+# 更新说明
+
+RT-AC42U Kwrt + HomeProxy（Hiddify 6）固件的全部修改记录，最新的在前。
+版本号即界面层版本 `lee-YYYYMMDD.N`（`custom/homeproxy-ui-layer.sh` 里的 `HP_LAYER_VERSION`）。
+迭代修复说明只写在这里；README 只描述当前状态，代码注释只说明代码本身。
+
+## lee-20261218.23（2026-12-18）界面层重写、版本对齐、仓库清理
+
+### 界面层重写（`custom/homeproxy-ui-layer.sh`）
+
+- 从 17,822 行 / 986 KB 重写为约 14,500 行 / 793 KB。旧脚本是逐轮叠加的补丁：同一文件被几十个函数按锚点反复插入、删除、替换，还带着修旧版本状态的迁移代码；新脚本每个文件只有一份最终内容。
+- 新结构：
+  - 新增文件逐字节内嵌（`hp_payloads`）。
+  - 对上游文件的修改以 `-U0` unified diff 内嵌（`hp_patches`）。
+  - `hp_manifest` 列出每个文件的权限、上游原版 sha256 和目标 sha256。
+  - 只对 sha256 完全匹配的上游原版打补丁；全部结果先在临时目录生成并核对 sha256，任何一处不符都不写入。
+  - 写入时只替换内容有变化的文件，原子 `mv`；上游原版备份在 `feature-original/`。
+- 生成区由新增的 `tools/hp-layer-pack.py` 根据「上游原版文件树 → 目标文件树」生成：`unpack` 得到安装结果，改完后 `pack` 写回。
+- 删除的旧代码：
+  - 修 .21 及更早状态的迁移：`hp_ipv4_v3_migrate`；`hp_ovpn_g*_backup` → `_bak` 的 UCI 迁移；`hp_init_v20` / `v21` / `fast2` / `guard` / `failclosed_upgrade` 叠加层；旧克隆组清理；短测速间隔抬高；时间戳备份清理（`clean`）。
+  - 从未被调用的死代码：`hp_seed_app_rules`、`hp_normalize_app_rules`、`hp_dedupe_app_rules`、`hp_seed_dns_defaults`、`hp_default_rules_install`，共约 33 KB。其中「国内直连 / IPv6 缺失补 1」不需要这段代码：上游默认配置本来就是 `bypass_china_ip=1`、`ipv6_support=1`，防火墙模板在缺省时也按开启处理。
+  - 已失效的 `hp_ipv4_priority_fix` 和 `ipv4-priority` 命令。
+  - `ui_fix`、`style-fix`、`detail-ui` 这些局部更新路径，以及 `ui_fix` 往 Dashboard `index.html` 注入旧中文脚本的做法。中文显示统一由 `homeproxy-dashboard-zh.sh` 负责。
+  - Clash API 超时修复（RPC 已是 3 秒）。
+- 编译产物与 .22 逐字节一致，只有以下几处是有意修正：
+  1. `update_crond.sh`、`generate_client.uc` 恢复可执行权限。.22 把这两个文件改成了 644，而 cron 是直接执行 `update_crond.sh` 的，结果报「Permission denied」，资源自动更新一直没有运行。
+  2. rpcd ACL 预置证书上传用的 4 个 tmp 路径。.22 固件的前端已经改为按文件名上传，但 ACL 只有在路由器上手动重装时才会补上，所以刷完固件后上传证书或 ECH 配置会被拒绝。
+  3. Muse 测速组首次克隆钩子（`HP_MUSE_POOL_SEED`）并入界面层的 `init.d/homeproxy` 补丁，build.sh 不再单独修改该文件。结果与 .22 固件逐字节相同。
+  4. 隧道每日测速（`#hp-tunscan`）和共用测速组探测（`#hp-score`）的计划任务改由安装和开机自检补齐，软件包不再附带 `/etc/crontabs/root`，以免 IPK 升级覆盖用户的 crontab。.22 固件里缺少 `#hp-score`，共用测速组从不探测，现在已补上。
+- 开机自检（`/etc/init.d/homeproxy-ui-layer` → `homeproxy-ui-layer.sh boot`）：
+  - 旧版用 30 多条 grep 标记判断是否装好，新版改为核对全部受管文件的 sha256。
+  - 文件一致时只做 Muse 检查、补计划任务、补会话权限；不一致才重装。
+- 修复 .22 的两个安装失败：
+  - 在纯上游 IPK 的路由器上执行 `install` 会失败：RPC 预检引用了还没更新的 `homeproxy.uc`。
+  - 在 .22 固件上再次执行 `install` 会失败：资源下载 wget 路径校验不通过，导致开机自检的补装路径实际上不可用。
+  - .23 在这两种情况下都能装完，重复运行时不改动任何文件。
+- 命令：`install`（默认）、`status`、`verify`、`boot`、`seed-rules`、`seed-lists`、`ensure-muse`、`ensure-muse-pool`、`regrant`、`off`。`ui-fix`、`repair` 等同于 `install`。
+- 支持范围：编译时在暂存目录应用、在 .22 路由器上重复运行、在纯上游 IPK 上一键安装。不再修复 .21 及更早版本留下的状态。
+
+### 编译
+
+- `HP_REF` 改为 `a1705ddf62435252998bb8a676ceab752e2d2878`（上游已把 hiddify-core 升到 6.1.0），删除把 5.9.15 改写成 6.1.0 的特判。
+- build.sh 直接以 `HPL_ROOT=<暂存目录>` 运行界面层，不再用 python 改写路径变量和锚点。
+- 打包 IPK 前再校验一次界面层文件；固件解包校验新增「界面层文件 sha256 全部一致」。
+- 删除 RPC 字面量逐字节比较：每个产物都已按 sha256 校验，这项比较是多余的。
+- `build-info.txt` 里 CF 优选 IP 的历次改动说明移到本文件。
+- 其余版本不变：Kwrt SDK / OpenWrt 25.12.6、hiddify-core 6.1.0、Go 1.27.4、内核 6.12.121、Dashboard 中文层 1.0.4、CF 优选 IP v11.18.78、mcis 0.2.4-cfip5。
+
+### 测试
+
+- 新增 `tests/test-ui-layer.py`（构建预检），用 BusyBox 实跑真实引擎和打包工具，检查：
+  - 清单、内嵌文件、diff 三者一致。
+  - 内嵌的规则列表与 `custom/homeproxy-default-*` 一致。
+  - 在合成文件树上逐字节复现目标、重复运行无改动、损坏文件能修复、未知上游文件拒绝且不改动任何文件、`off` 能完整还原。
+- `test-resource-fetch.py` 改为测试实际安装的 RESFIX11/13 下载逻辑。旧版测的是早已被替换掉的内嵌片段。
+- `test-ranked-domains.py`、`test-muse-rule.py` 改从新结构取代码。`test-firewall-manual-render.py` 改为渲染实际安装的模板。
+- 删除 `test-app-dns-order.py`：它测试的 awk 改写过程已经不存在，生成器行为仍由 `test-installed-generator.py` 覆盖。新增 `tests/hp_layer.py`（读取内嵌内容的辅助模块）和 `tests/README.md`。
+
+### 仓库清理（只动 `rt-ac42u-build/`）
+
+- 删除 `custom/cfip-no-scanner/`（v18 补丁脚本和旧版 v11.18.0 安装器）和 `custom/part4/`。
+- 删除 `custom/homeproxy-netq/`：内容已落后于界面层内嵌版本，构建也不使用。
+- 删除 `hp-chain/` 下的诊断、修复脚本和过期的 `hp_chain_sub.uc`。使用说明移到 `docs/本地双跳订阅-使用说明.md`。
+- 删除过期的工作流副本 `rt-ac42u-kwrt-homeproxy.yml`，以仓库 `.github/workflows/` 中的为准。
+- 删除 `tools/hp-check.sh`：它按旧标记检查，当前版本有 7 项会误报「没装上」；改用 `homeproxy-ui-layer.sh status`（逐文件 sha256 校验）。`tools/hp-net.sh` 的提示同步修改。
+- 4 份分散的 `CHANGELOG-*.md` 和 README 里的历次修复记录合并到本文件。
+
+## lee-20261218.22（2026-12-18，`008da1a`）国内 IP 库更新卡住、RPC 修复
+
+- 根因：
+  - BusyBox `sort` 不支持 `-t` / `-k`，也没有 `comm`，合并器出错。
+  - 异步启动器的 `exit 2` 与「正在更新」冲突，第二梯队镜像从未启动。
+  - .21 的 RPC 行级补丁让 `exit_code` 未声明。
+- 修复：
+  - 合并器 V3 只用普通整行排序，差量刷新改用 awk。
+  - 锁改用 `flock`。
+  - 第一梯队全部失败时立即回落到镜像（`HP_RESFIX13`）。
+  - RPC 资源更新方法整段替换（`HP_RESFIX13_RPC`），返回码：0 成功、2 正在更新、3 已是最新、1 失败（原因取日志最后一行）。
+- 真机：检查更新正常，IPv4 4048 条、IPv6 约 1242 条已进 nft。
+
+## lee-20261218.21（2026-12-18，`41cd9c7`）国内直连、IPv6 DNS、Muse V4、资源更新
+
+- 国内 IPv4 / IPv6 全部由防火墙直连，不进核心（`bypass_china_ip` 缺失时补开，显式值不覆盖）。
+- IPv6 DNS 强制劫持到本地 dnsmasq → 核心 DNS，修复运营商 IPv6 DNS 污染的 AAAA 落入国内集合后直连绕过核心的问题（gemini / reuters SSL 错误）。
+- muse.ai 独立出口 V4：DNS 和路由都优先于仅 IPv4 名单、直连名单与通用 AI 规则，走 Muse AI 组。
+- 资源更新：
+  - gh-proxy 竞速下载（直连 + http 代理，首个成功即终止其余请求）。
+  - 修正 Sukka 镜像。
+  - RPC 版本 / 状态归一，并改为异步更新轮询；`status.js` 显示本地时间和明确的成功文案。
+  - nft 增量刷新；合并器 V2。
+
+## 2026-12-17（`c43df21`，Actions #68 成功）手工国内 CIDR、Muse 优先级、国内 IP 实时刷新
+
+- `firewall_post.ut` `HP_CN_IP_MANUAL_V2`：
+  - 每次渲染只解析一次 `china_ip_manual.txt`（V1 放在循环里且没有展开 `fw4.parse_subnet()` 的数组，手工 CIDR 从未生效）。
+  - 跳过注释、无效和过宽（IPv4 小于 /8、IPv6 小于 /16）的条目。
+- Muse AI：`muse-domains-route` 插在 `proxy-ipv4-domain` 和 `ai_noncn` 之前；主节点为 URLTest 时首次启动或重载复制一次节点池。
+- `homeproxy-cn-ip-update.sh`（`HP_CN_IP_LIVE_V1`）：
+  - 可选合并 `china_ipN_custom.txt`，首次替换前备份一次。
+  - 用单个 `nft -f` 事务原子刷新运行中的集合。
+  - 每天 04:23 由 `S99homeproxy-cn-schedule` 运行。
+- 资源下载防截断；BusyBox wget 兼容（`HP_FETCH_WGET_V1`）；应用分流 DNS 优先级（`HP_APP_DNS_ORDER_V1`）。
+- Dashboard 中文层 1.0.4：组合组标题中的 main-out / direct-out / block-out / dns-out 也翻译。
+
+## 2026.12.17.16-rc3 — Hiddify 6.1.0 验证脚本修复
+
+### 本轮改动
+
+- 保留并整合已确认有效的 HomeProxy LuCI 性能、DOM 刷新和卡片布局补丁（界面层版本 `lee-20261217.16`）。
+- 新增 `custom/homeproxy-dashboard-zh.sh`：构建时随 `luci-app-homeproxy` IPK 打包。
+- 新增 `ucode-mod-uci` 运行依赖；设备启动时由 `homeproxy-dashboard-zh` 服务读取 `homeproxy.app_rule`，生成当前设备实际使用的显示名称映射。
+- Dashboard 在应用模块加载前，将其自身的 `sing-box-dashboard.language` 持久化为 `zh-Hans`，确保 React 内部语言状态也使用上游简体中文词典（不仅修改 HTML `lang`）；原生词典覆盖导航、设置和状态文案。额外显示映射补齐动态代理组与应用规则名称。观察器按变更节点增量扫描，不在每次 DOM 更新时全量遍历页面。
+- 覆盖常见代理组、控制项、状态文案、路由/DNS/传输协议词汇，以及 YouTube、AI、GitHub、Google 等应用规则显示名；用户配置的自定义服务显示名优先。同一应用组出现冲突标签时回退到中文通用名。
+- 内部代理 tag、UCI section、API 请求、节点配置、选择状态、分流规则、路由和 Hiddify Core 配置均不修改。
+- `--apply` 支持幂等检查；内容未变化时不重复写入或创建备份。
+- `HP_DASHBOARD=none` 时不打包 Dashboard 中文层。
+
+### 构建集成
+
+- `build.sh` 在 HomeProxy 安装目录暂存阶段安装中文脚本和 `START=99` 启动服务。
+- 固件解包验证增加中文脚本、init 服务及启动链接检查。
+- `build-info.txt` 记录中文层版本和 SHA256。
+- `rt-ac42u-build/README.md` 已更新集成说明和目录结构。
+
+### 验证状态
+
+- 已完成：对固定的 XiaoHaiSly HomeProxy 上游提交核对 Dashboard 入口（`zh-Hans` 语言初始化、`#root` 容器）；确认上游 JS bundle 内置简体中文词典；检查脚本、构建集成和固件校验路径。
+- 已加入 GitHub Actions 构建前测试：Bash / BusyBox ash 语法检查、模拟 UCI 生成器的 `--check` / `--apply` / 重复执行幂等测试，以及 Dashboard JavaScript 的 `node --check`。
+- 待完成：Actions 实际执行上述测试、真实 ucode/UCI 设备运行、完整 SDK + ImageBuilder 编译和固件解包校验。
+- **当前仍是候选版本，不是已验证可刷版本。** 只有 Actions 全流程成功并确认产物中的 Dashboard 中文文件、启动服务和原有 HomeProxy 修复均通过校验，才可标记构建通过。
+
+### 2026-12-17：GitHub Actions #66 失败定位与修复
+
+- #66 的 SDK 编译和 ImageBuilder 固件生成步骤均成功；Hiddify Core 产物为 `hiddify-core_6.1.0-r2_arm_cortex-a7_neon-vfpv4_slim.ipk`，`file` 确认为 32 位 ARM EABI5。
+- #66 的失败发生在独立核心 QEMU 验证步骤：工作流仍硬编码 `grep -q '6.0.0'`，而核心已升级为 6.1.0，`set -e` 因版本匹配失败退出；不是 Go 编译错误。
+- 工作流现从 `HIDDIFY_VERSION` 的 `build.sh` 固定配置读取预期版本，并同时核对 `hiddify-core` / `hiddify-sing-box` 版本；QEMU 测试成功提示也改为使用实际预期版本，不再显示过期的 6.0.0。
+- 防火墙检查现在只将 firewall4 / nftables 依赖错误判为防火墙阻断；Kwrt ImageBuilder 另有 `luci-i18n-base-zh-cn` 缺包警告，单独标为语言包警告，不再错误归类成防火墙故障。该基础 LuCI 翻译包是否需要单独补齐，仍需独立验证。
+- **修复已推送到 `25.12` 工作流分支和 `ac42u-hiddify-6` 构建源码分支；尚未重新运行 Actions。** 在新的完整运行通过 QEMU smoke test、防火墙依赖检查和产物校验之前，不能标记构建成功。
+
+## 2026-12-17 Dashboard 中文显示整合
+
+- 新增 `custom/homeproxy-dashboard-zh.sh`，随 `luci-app-homeproxy` IPK 一起打包，不再要求刷机后手工复制脚本。
+- 新增 `ucode-mod-uci` 运行依赖；设备启动时由 `/etc/init.d/homeproxy-dashboard-zh`（START=99）读取实际的 `homeproxy.app_rule`，生成 `dashboard-display-zh-names.json`。
+- 注入的前端脚本只处理 Dashboard 根节点内的可见文本节点；MutationObserver 只扫描新增或变更的节点，避免每次页面更新都全量遍历。
+- 覆盖常见代理组、协议/状态/操作文案，以及 YouTube、AI、GitHub、Google 等应用规则名称。自定义服务名优先使用 UCI 中配置的显示名。
+- **显示层与内部标识分离**：不改配置 section、出站 tag、API URL、节点名称原始值、选择状态、分流规则或路由。`HP_DASHBOARD=none` 时明确跳过该功能。
+- 启动脚本具备重复执行检查；只有面板入口或映射内容发生变化时才备份并写入，避免每次开机重复产生备份。
+- 本轮提交完成后仍需以 GitHub Actions 的完整 SDK + ImageBuilder 工作流结果为最终编译验证；Actions 未成功前保持候选状态。
+
+## 2026.12.16.14 — RPC 语法修复候选
+
+- 修复 `.13` 固件中 BusyBox awk 在替换连接检查代码时错误解释反斜杠，导致 `luci.homeproxy` 语法错误、RPC 对象未注册、客户端设置页面无法加载的问题。新安装、旧版修复与重复安装均从文件按原样读取代码。
+- 构建阶段逐字比较 RPC 连接检查代码与内嵌模板；不一致即停止构建。这是针对此问题的完整性检查，不是对所有 ucode 的语法或运行时验证。
+- 设备定点修复后 RPC 对象已注册，用户确认客户端页面可以打开；尚未验证新固件的设备刷入、升级配置保留和代理协议联通。
+- `.13` 的五列表、脱敏的 15 条规则、CFIP 设置及 Hiddify 6.1.0 核心单独安装方案保持不变。导入节点后须重新为 13 个测速组选择节点。
+
+## 2026.12.16.13 — 待构建候选
+
+相对于 `.12`：
+
+- 新固件及安装脚本包含用户提供的 15 条已启用应用规则：广告拒绝、Cloudflare 直连，其余 13 条保留各自的测速组设置。已移除全部测速节点 ID；保留用户授权公开的规则集网址和域名。导入自己的节点后，需要为每个测速组重新选择节点。测速组无有效节点时，生成器回退至主节点；这并不保证 IPv4 或代理可用。
+- 仅在配置没有任何应用规则时尝试初始化模板；已有规则不由该导入逻辑覆盖。规则模板发生变化、节名冲突或 UCI 有待提交改动时拒绝自动导入。独立脚本安装流程仍有其他 UCI 设置步骤，不能据此推断其会保留所有未提交编辑。
+- 四个域名列表按域名后缀而非任意字符串包含匹配；customsite 的 domain、domain_suffix 与这四个列表按更具体域名优先，完全相同域名代理优先。customsite 的关键词、正则和 IP 保留原规则位置，不参与域名具体度排序；其他较早规则仍可能抢先匹配。DNS 和路由规则的位置及具体生效仍取决于完整配置。
+- 其余 `.12` 的五文件不覆盖逻辑、CFIP v11.18.78、界面修复及 Hiddify 6.1.0 单独安装方案保留。CF 域名、Zone ID、规则网址及域名在公开源码和固件中可提取；Token 未内置。
+
+已在本地执行真实 UCI 模板合并、已有规则/冲突/待提交编辑保护、BusyBox 暂存安装与重装、真实 ucode 编译及模拟 UCI 的完整生成器测试。未在设备验证实际启动、规则编辑保存、升级备份恢复、协议连通或 CFIP API；完整固件需另行 Actions 构建验证。内置规则有空测速组时，LuCI 编辑可能要求先选择节点。不能将本地测试视为实际设备可刷证明。
+
+## 2026.12.16.12-rc1 — 候选构建
+
+- HomeProxy 上游固定到 `00a6d960f447360d95cb04776e6114202b0bd2dd`；其默认核心版本为 5.9.15，构建时按用户选择改用 Hiddify Core 6.1.0。
+- 保留 OpenVPN 前置连接和测速组增强；Tailscale 使用 6.1 上游的 32 位默认类型实现，附带源代码锚点检查。MASQUE、OpenVPN、WireGuard 和 AWG 标签保留；full 含 Tailscale，slim 不含 Tailscale。
+- HomeProxy 界面 `lee-20261216.12`：七个公开 JS 模块固定为 0644，修复 403；构建暂存路径隔离。
+- 内置五个上传的列表；已有文件（包括空文件）在脚本初始化时不覆盖。软件包声明 conffiles，但具体升级/系统备份行为仍需实测。
+- 四列表和 customsite 的确定域名规则按匹配字面量长度降序，长度相同时代理优先；同向同长度时 IPv4-only 优先。DNS 和路由共同排序；customsite 正则和 IP 网段保留原位置。关键词保持原有包含匹配，不等同于精确域名匹配；其他更靠前规则仍可能先命中。
+- 集成 CF 优选 IP v11.18.78 及用户提供的域名、Zone ID 和参数。API Token 为空，需在设备上自行填写。**源码和固件可提取这些域名与 Zone ID，不能视为私密。**
+- 固件默认不内置核心；full/slim 核心 IPK 另行安装。无可用节点时不能保证代理可用。
+
+本候选已做本地语法、模拟生成器、规则优先级和静态安装测试；完整固件编译结果以 Actions 为准，设备实测、升级保留、协议联通和截图中所有规则的精确复现仍待验证。不要将候选构建视为已经验证可刷的正式版。
+
+## 2026-12-05 合并与增强（ac42u-build + ac42u-fix + arena 全量合并）
+- **hiddify-core 双核心启用 `with_openvpn` + `with_masque`**：`_slim.ipk` 与 `_full.ipk` 均编译原生 `openvpn-client` 端点与 `MASQUE/WARP` 支持，配合 `fusion-sub-worker` 的 `/singbox` 订阅即可一键导入 `CFPilot (VLESS+WS+ECH) → VPNGate (OpenVPN 住宅落地)` 链式叠加协议，生成器自动装配前置 `hp-front-*` 测速组并规避 `detour` 与 `routing_mark` 冲突，同时纳入 256MB 内存每组最多 3 条隧道保护。
+- **HomeProxy 实时网络质量检测重构（`hp-netq`）**：
+  - 国内 4 站（百度 / 腾讯 QQ / 淘宝 / 京东）及国内直连出口强制走 `china-dns` / 大陆 DNS + WAN 直连，修复代理解析污染、QQ `HTTP 501` 与直连出口误显示 `LAX` 的问题。
+  - 海外 6 站（Google / YouTube / GitHub / ChatGPT / Claude / Cloudflare）改为与内置 sing-box 面板（`:9096/dashboard/#/groups`）一致的核心 Clash API `/proxies/<专用组>/delay` 并发实时真连接测速，自动对应各自专用分流组（如 `油管视频`、`代码托管`、`AI 服务 (非大陆)`、`奈飞与CF网络` 的独立负载均衡组、独立测速组、链式隧道或主节点），去除 180 秒锁定与 3 站轮转。
+- **CF 优选 IP 升级至 v11.18.6（`sni-trace-v2`）**：修复安装脚本 heredoc 截断问题；新增对全部优选域名「已写入 DNS 的在用 IP + 实时解析 IP」配对 HomeProxy 对应节点真实 TLS SNI 的全量并发真连接实测（TCP + TLS + `/cdn-cgi/trace`）。
+
+## 2026-12-01 合并（ac42u-fix 补丁 + 之前的修复，一个分支）
+`ac42u-fix.patch` 是从较早的 78233929 做的，缺少之后的导入/订阅修复；这次三方合并成一份界面层：
+- **保留补丁的**：fastdeps 索引、滚动保持、订阅队列 V3、开机就绪即跳过、uhttpd/rpcd 参数、规则 4、MASQUE（`masque_link`/`masque_json` 节点，masque:// / Xray / Throne JSON）。
+- **补回之前的**：导入分享链接逐条容错（`HP_IMPORT_SUB_FIX_V2`）、按钮旁/右下角跟随视口的状态提示（不再 `location.reload()` 跳回页头）、`wget --tries=1`（死链不再卡 9 分钟）、残留锁自愈 + 15 分钟看门狗、**hiddify-core 版本/特性缓存**。
+- 旧的 `HP_MASQUE_SUPPORT`（awk 版）去掉，统一用补丁的 MASQUE；补丁本身兼容旧字段（masque_private_key …）的节点。
+
+| 问题 | 原因 | 修复 |
+|---|---|---|
+| 客户端设置 `XHR request timed out` | 每次打开页面 rpcd 都现跑一次 `hiddify-core version`（50 MB 程序，路由器上十几秒），rpcd 单线程，期间所有 ubus 请求排队超时 | `core_version_cached.sh`：按程序大小/时间缓存结果，开机服务后台预热；rpcd 不再等 hiddify-core |
+| 节点多时仍会“页面无响应” | 索引后剩下的大头：`cbid()`/`lookupOption()` 里的 `String.format`；主题 `hpHeadCards`/`hpCapsules` 每批 DOM 变化都扫描整页所有 a/span/div 并反复强制排版；每行写内联列宽；屏幕外几千张卡片也要排版 | fastdeps V2：cbid 缓存、lookupOption 直接查索引、操作列宽改 CSS 变量、节点卡片 `content-visibility:auto`；主题扫描跳过节点表、对齐每个宽度最多 4 次（`HP_THEME_FAST`） |
+| 超长订阅地址/密钥把页面横向撑宽 | 几百字符没有空格，不换行 | 单行省略号，鼠标悬停显示全文 |
+| 「保存并应用」后切到别的标签页，5～10 分钟回来还在“正在应用” | 原版是带回滚的应用：页面要在 90 秒内不停发确认，浏览器把后台标签节流/冻结后确认发不出去，回来卡住，甚至改动被回滚；应用完还要整页重载（节点多时很慢） | `HP_BG_APPLY`：只改了 homeproxy 配置时由路由器端直接应用（不依赖页面确认），遮罩立即关闭，右下角提示后台进度，切回标签立即刷新状态，不再整页重载；改了网络等其他配置仍走原版安全流程。保存阶段复用索引（`HP_SAVE_INDEX`） |
+| 更新订阅会断网：几十个订阅排队就重启几十次，每次约 1 分 40 秒；提示框停在“正在重启 HomeProxy…”看不到成功/失败 | 每个订阅跑完 `update_subscriptions.uc` 都会 stop/start 一次 | `HP_DEFER_RESTART`：队列 Worker 运行时只写 `restart-pending` 标记；队列清空（再等 8 秒合并连点）后 `hp_deferred_restart.sh` 先重新生成配置，和运行中一致就不重启，否则只重启一次。提示框立即显示 ✅/❌ 结果，再跟踪统一重启。另：Worker 改用纯 sh 看门狗（busybox `timeout` 会让 rpcd file exec 一直挂着）；“移除 N 个节点”改名为“移除全部订阅的节点” |
+| 保存/保存并应用后「URLTest 节点」变回原始列表，刷新才好 | 卡片选择器只在首次 attach 时建一次，LuCI 保存后重画表单把它冲掉，MutationObserver 重扫又特意跳过 main_urltest_nodes | `HP_POOL_REBUILD`：重扫时发现未接管的原始行就重建 |
+| 超长订阅地址把页面撑到几千像素宽 | 主题把 `.cbi-section-node-tabbed` 设成 `display:table`，表格按内容扩宽，`max-width` 无效 | 改 `display:flow-root`；地址单行省略，点击展开 / 再点收回 |
+| 面板要彩色线框 + 3D 立体，每处颜色不同 | — | 保留 bovbo 的 `HP_RAINBOW`（双色线框）与 `HP_DYNLIST_WRAP`（点击展开）；`HP_NEON3D` 补 3D 文字、标题线框、输入框彩线、极光青可读性。修正 HP_DYNLIST_WRAP 在隐藏标签页里量到 left=0 导致限宽 1472px 仍溢出：跳过隐藏列表、切标签重算、`min(100%, …)` |
+| 装了热修复“什么都没变” | LuCI 的 `?v=` 缓存键 = 软件包数据库修改时间，热修复不改软件包 → 浏览器一直用旧 JS | `HP_CACHE_BUST`：安装后 `touch` 软件包数据库；另附 `hotfix/hp-check.sh` 逐项检查 / 一键修复 |
+| 双线 / 三线框、多余外框、文字重影 | HP_RAINBOW 的线框是 彩线+白缝+彩线 三层 box-shadow；标签栏 / 状态行外面还套了框；3D 文字用多层硬偏移阴影 | `HP_ONELINE`：胶囊 / 卡片 / 按钮 / 徽标 / 面包屑 / 页面标签统一 2px 单线贴边（各自颜色，实心按钮用同色系深一档）；去掉标签栏和状态行外框；文字只留一层柔和阴影；状态页分区标题改紧凑胶囊；极光青下日志标题可读 |
+| 显示“运行中”但国内外全断、仪表盘白屏 | 订阅组整组进测速池后，几十上百个 MASQUE/WARP 节点全部生成为常驻端点（每个一条 QUIC 连接 + 一套用户态网络栈），RT-AC42U 被拖垮，DNS 和连接全部超时 | `HP_EP_CAP`：生成配置时每个在用的测速 / 故障转移 / 负载均衡组最多启用 3 个隧道节点（HP_EP_CAP2；RT-AC42U 只有 256MB 内存）（`uci set homeproxy.config.hp_tunnel_cap=N`，0 = 不限），超出写入日志；卡片选择器里选多了会黄框提示；`tools/hp-net.sh` 断网诊断 |
+| 面包屑当前页胶囊外多一块白方块 | 主题给外层按钮的悬停 / 展开状态刷白底 | 外层按钮背景透明 |
+| 点启动 / 重启后 HomeProxy“一直停住”，日志没任何提示 | 主节点是「禁用」(nil) 时原版启动脚本直接 return 1，不写日志 | `HP_NIL_LOG`：启动脚本写一行“主节点是「禁用」，客户端不启动…”；`hp-net.sh` 也会直接指出 |
+| HomeProxy 显示运行中但全屋断网（国内也打不开） | 绕过大陆只在核心正常时有效：DNS 被转给 hiddify-core、LAN 53 端口被劫持到核心；核心卡死 / 崩溃 / 启动慢时国内域名也解析不了 | `HP_FAILOPEN`：`hp_guard.sh` 每 10 秒直接问核心 DNS 一个国内域名；连续 3 次没答（启动阶段 1 次）就撤掉 fw4 接管规则和 dnsmasq 转发 → 等于临时停用，国内照常、外网不通；连续 2 次正常自动切回。日志 `[GUARD]`；`uci set homeproxy.config.hp_failopen=0` 关闭 |
+| 隧道节点限流是“盲选前 3 个”，选中的可能不通、跳过的反而能用 | 生成器不知道哪个节点能用 | `HP_EP_PICK`：先去掉完全相同的重复节点；按 `/etc/homeproxy/tunnel-health.json` 排序——测得通（延迟低优先）→ 没测过 → 测不通（24 小时后重新给机会）。`hp_guard.sh` 在核心正常 3 分钟后每分钟从 Clash API 记录测速结果（状态变化才写闪存）；主节点组全部测不通且还有没试过的隧道节点时，自动换一批重启（最多 15 分钟一次，`hp_tunnel_rotate=0` 关闭） |
+| 只测启用的 3 个，跳过的从没测过；出口在中国的 WARP 也被选上 | 核心只能测配置里的节点 | `HP_TUN_SCAN`：每天 04:00（cron `#hp-tunscan`）`hp_tunnel_scan.sh` 不停 HomeProxy：把所有在用组里的隧道节点去重后每批 3 个起一个临时小核心（程序文件与运行中的核心共享内存，`GOMEMLIMIT=32MiB`；可用内存低于 `hp_tunnel_scan_minmem`（默认 40MB）就不测，测速中掉到 15MB 立刻杀掉测速核心），经各自本地端口请求 `https://1.1.1.1/cdn-cgi/trace`，记录延迟和出口国家（`loc=`）；出口 CN 的排除 7 天，测不通的不再占名额；按新记录重算每组该启用的 3 个，和正在用的组合不同才重启 HomeProxy，相同就不动。名字带 (CN)/[CN]/🇨🇳 的隧道节点一律排除。手动：`sh /etc/homeproxy/scripts/hp_tunnel_scan.sh now`；关闭：`hp_tunnel_scan=0` |
+| 重启一次要好几分钟；装热修复要跑两次 fix | ① 启动脚本 `config_load` 把 600 多个节点整份读进 shell，一次重启读 3 遍；② 每次启动都跑节点清理和 `hiddify-core parse`（多加载一次 80MB 核心）；③ 停止 / 启动 / 直连保护切换 / 切回各重载一次防火墙和 dnsmasq（共 4 次）；④ 任何保存并应用、WAN 重连都完整重启；⑤ 安装脚本 `set -u` 下用了未定义的 `HPL_ROOT` | `HP_FAST_START`：`config_get` 改成 `uci get`；节点清理只在配置改过后跑，parse 不在启动时跑（`hp_check_config=1` 恢复），核心起不来时直连保护把核心报错写进日志；有直连保护时防火墙接管和 DNS 转发等核心 DNS 就绪后一次性生效（核心初始化期间全屋直连，重载只 2 次）；reload 先生成新配置算运行签名，没变不重启；核心软内存上限 `GOMEMLIMIT`（默认物理内存 45%，`hp_core_memlimit=0` 关）；隧道测速记录改为 5 分钟一次；`${HPL_ROOT:-}`；hp-check 不再写死 sha256、fix 后台 reload |
+| 状态栏「当前节点」常显示「测速未通过」，延迟不醒目 | 当前节点的延迟只读核心的测速记录：单节点模式核心从不测，分组刚启动 / 刚切换时记录也是空的；而且没测到的结果也缓存 4 秒 | `HP_DELAY_PROBE`：记录为空时 RPC 立刻通过 Clash API 对当前节点测一次（`cp.cloudflare.com/generate_204`，2.5 秒超时，wget 只试 1 次），单节点 / 自动测速 / 故障转移 / 负载均衡都覆盖；没测到延迟不缓存，下次 5 秒轮询马上重试。`HP_NODE_PILL`：当前节点、延迟都是空心渐变描边胶囊（`#be93c5→#7bc6cc`，遮罩挖空的伪元素描边）；节点字色跟延迟（`:has()`，<800ms 绿、<1500ms 黄、其余和测速未通过红）；延迟数字渐变色加粗 + 渐变发光描边（两种主题分别调色） |
+| 一次重启要好几分钟 | 原版每次启动加载 3 次核心（parse 检查、运行、查版本），低内存机器上很慢 | `HP_START_TIME`：配置和核心没变时跳过 parse、版本号缓存；日志记录「启动耗时 N 秒：生成配置 / 配置检查 / DNS·路由·进程 / 防火墙」 |
+| 改了节点 / 订阅也要等核心重新初始化两分多钟；核心日志是 UTC 时间 | 每次重新应用都停掉核心、重新从闪存加载 80MB 程序；固件没装时区数据库，Go 程序不认 `/etc/TZ` 的 `CST-8` | `HP_HOT_RELOAD`：运行签名里只有核心配置变了时（节点、订阅、隧道组合）发 SIGHUP 让核心原地检查并换上新配置（沙箱里挂载的是文件本身，新内容写回原 inode）；核心拒绝新配置自动改完整重启；订阅统一应用、隧道换组、凌晨测速都走 reload；启动时后台预读核心程序；直连保护启动阶段 2 秒一测并记录耗时分解。`HP_LOCALTIME`：按 `/etc/TZ` 生成最小 TZif 时区文件，以 `TZ=/var/run/homeproxy/localtime` 交给核心（沙箱里一并挂载） |
+| 核心启动慢到两分钟、热重载后核心被挤掉；延迟数字颜色看不出好坏 | 隧道测速脚本被意外杀掉时临时核心留成孤儿一直占内存；热重载期间新旧两份配置同时在内存里；延迟数字是固定渐变色 | `HP_HOT_MEM`：可用内存不够（默认核心匿名内存一半 + 40MB，`hp_hot_reload_minmem` 可调）不热重载、改完整重启。测速脚本记录 PID，残留锁 / 孤儿临时核心由下次测速、直连保护（约 30 秒一查）、`hp-check fix` 清理。延迟数字字色跟随延迟状态（绿 / 黄 / 红）。restart 时 cron 与 chown 的无关报错静音 |
+| 每次启动、改节点都要等两分钟 | hiddify-core 放在固件只读区（squashfs xz），83 MB 程序在 234 MB 内存上反复解压读取，冷启动 `version` 就要 48 秒～4 分钟 | 固件默认不内置核心（`HIDDIFY_EMBED=none`），编译 `_full` / `_slim` 两个 IPK，刷机后装进可写区（UBIFS）：核心初始化 117 秒 → 6 秒。`HP_NO_CORE`：没装核心时 HomeProxy 不启动、日志写明安装命令；隧道测速也跳过；hp-check 提示核心位置和版本 |
+
+无头 Chromium 实测 2067 个节点（模拟器里的 rpcd）：节点页主线程总阻塞 4.6s→2.3s，最长单次 2.8s→1.8s；加订阅地址 1.35s→0.38s；打字无卡顿。
+
+热修复（不用重刷）：
+- `homeproxy-ui-layer.sh` sha256 `9df507faad748162b0ae6275d4f0110fae9da0dc78dec3d34e477b92b6974999`
+- `cfip-install.sh` (v11.18.35) sha256 `c4f91f5546e13103f7a42acda3f775aa20d91817226b5689bdad906aaa6fc6a1`
+
+## 2026-12-01 修复（分支 ac42u-fix）
+| 问题 | 原因 | 修复 |
+|---|---|---|
+| 节点页“正在载入视图…”卡死、浏览器提示页面无响应 | LuCI 表单联动检查每个选项都 querySelectorAll 整个页面，O(节点×选项×DOM)；原版 HomeProxy 就有（965 节点卡 118 秒） | `homeproxy-fastdeps.js`：检查期间建索引查表。实测 325 节点 9.5s→0.7s，965 节点 118s→1.4s，1925 节点 2.9s |
+| 点击后弹回页头 | 保存/应用后表单整体重画、或整页刷新，页面高度归零 | 重画前锁高度、画完回到原位置；刷新前记位置、载入后恢复 |
+| “更新 N 个订阅”一直转圈 / 只更新此订阅 0 个节点 | 请求被掐断时队列锁残留，Worker 永远等锁；Worker 被杀后状态永远是 running；连点重复入队 | 订阅队列 V3：残留锁 15 秒自动回收、Worker PID 校验、中断自动标记失败/自动重新拉起、防连点、单订阅 7 分钟/全部 30 分钟超时 |
+| `/ubus/ ERR_INCOMPLETE_CHUNKED_ENCODING`、`XHR request aborted` | 开机服务每次重装并重启 rpcd；uhttpd 默认 3 并发、60 秒超时 | 开机已就绪即跳过；uhttpd 16 并发/300 秒，rpcd 120 秒 |
+| MASQUE 订阅 `No valid node found (json, lines: 0)` | XiaoHaiSly HomeProxy 没有 MASQUE 节点类型，JSON 订阅只认数组/SIP008 | 新增 MASQUE 节点：识别 `masque://`、Xray JSON（`protocol: masque`）、Throne/sing-box JSON（`endpoints` 里 `type: masque`）；生成时 WARP 网段 → `warp` 端点（mode=masque），其他 → `masque` 出站 |
+| 规则 4 | 之前 full 标签原样 | 去掉 `with_openvpn`（XiaoHaiSly 标签里本来没有 Naive），缺 `with_masque` 直接构建失败 |
+
+## 2026-11-30 初版验证（本沙箱）
+- 你上传的脚本原本是 Windows 换行（CRLF），放进 `custom/` 时已转成 LF，内容没有改动。
+- 你的 `homeproxy-ui-layer.sh`：在 XiaoHaiSly@bca5d944 上用 BusyBox ash 执行 `install`，所有锚点都匹配，状态检查全部正常；再执行一次不会产生任何改动（幂等）。
+- 完整流程跑通：SDK 编译 → IPK → Kwrt IB → 解包检查（13 项全部 OK）。固件 43,980 KiB，overlay 估计剩约 70 MiB。
+  - ImageBuilder 默认包里不在你出厂清单中的，只去掉了 `luci-app-upnp` 和 `luci-app-fan`。
+  - manifest 里有 `hiddify-core 6.0.0-r1`、内核 `6.12.118~1-r1`、Vantage 1.2.2。
+- 沙箱只有约 2 GB 内存，hiddify-core 只能用 slim 标签测试，所以 `out-sample/` 是 slim 版。full 标签在 GitHub Actions 上编译，固件预计约 50 MB。
+- 第二轮（加入理想图例主题 + CF 优选 IP）：重新打包 luci-app-homeproxy（界面层 v25）→ `STAGES=ib`，解包检查 **17 项全部 OK**（新增 4 项 CF 优选 IP 检查）。沙箱测试固件 40,350 KiB（slim hiddify + slim Dashboard）。
+- 界面在无头 Chromium 里用模拟的 HomeProxy 页面结构截图核对过两套配色（不是真机 LuCI）。
+- **没有上机测试过**。

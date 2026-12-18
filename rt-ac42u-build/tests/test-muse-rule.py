@@ -14,10 +14,10 @@ ui_text = UI_LAYER.read_text(encoding='utf-8')
 ext_text = APP_RULES.read_text(encoding='utf-8')
 expected_sha = 'a1592c53fdf137bc37d949b486e3664e34d9da913a469706d5465a6f1219ea76'
 assert hashlib.sha256(ext_text.encode()).hexdigest() == expected_sha
-start_mark = "cat > \"$dest\" <<'__HP_DEFAULT_APP_RULES_END__'\n"
-a = ui_text.index(start_mark) + len(start_mark)
-b = ui_text.index("\n__HP_DEFAULT_APP_RULES_END__", a)
-assert ui_text[a:b] + '\n' == ext_text
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hp_layer
+assert hp_layer.payload('/etc/homeproxy/resources/default-app-rules.uci') == ext_text
 
 sections = []
 for line in ext_text.splitlines():

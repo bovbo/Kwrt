@@ -57,7 +57,7 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 
 # 源码固定到提交，保证可复现（升级时改这里）
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
-: "${HP_REF:=00a6d960f447360d95cb04776e6114202b0bd2dd}"        # 2026-12-15 上游最新提交；核心升级 6.1.0 并应用用户补丁
+: "${HP_REF:=a1705ddf62435252998bb8a676ceab752e2d2878}"        # 上游提交：hiddify-core 6.1.0
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
 : "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
 : "${HIDDIFY_VERSION:=6.1.0}"
@@ -200,7 +200,7 @@ preflight() {
   python3 "$ROOT_DIR/tests/test-cn-ip-update-live.py" || die "国内 IP 更新器（备份/自定义合并/nft 原子刷新）预检失败"
   python3 "$ROOT_DIR/tests/test-resource-fetch.py" || die "资源下载重试和升级预检失败"
   python3 "$ROOT_DIR/tests/test-cn-schedule.py" || die "国内 IP 定时任务预检失败"
-  python3 "$ROOT_DIR/tests/test-app-dns-order.py" || die "应用 DNS 顺序补丁预检失败"
+  python3 "$ROOT_DIR/tests/test-ui-layer.py" || die "界面层清单与文件引擎预检失败"
   python3 "$ROOT_DIR/tests/test-muse-rule.py" || die "Muse AI 独立出口预检失败"
 }
 
@@ -257,14 +257,8 @@ setup_sdk() {
   rm -rf package/hiddify-core package/luci-app-homeproxy
   cp -a "$hp/hiddify-core" package/hiddify-core
   cp -a "$hp/luci-app-homeproxy" package/luci-app-homeproxy
-  # Upstream package defaults to 5.9.15; user requested upstream core 6.1.0.
-  # These patches target 6.1.0 only. Refuse other versions rather than silently mispatch.
+  # custom/hiddify-patches 只适配 6.1.0；上游包版本必须一致，不在这里改写版本号。
   [ "$HIDDIFY_VERSION" = 6.1.0 ] || die "当前增强补丁只适配 Hiddify 6.1.0"
-  if [ "$HP_REF" = 00a6d960f447360d95cb04776e6114202b0bd2dd ] && [ "$HIDDIFY_VERSION" = 6.1.0 ]; then
-    grep -qxF 'PKG_VERSION:=5.9.15' package/hiddify-core/Makefile || die "上游核心版本声明发生变化"
-    grep -qxF 'PKG_SOURCE_VERSION:=v$(PKG_VERSION)' package/hiddify-core/Makefile || die "上游核心源码引用发生变化"
-    sed -i 's/^PKG_VERSION:=5\.9\.15$/PKG_VERSION:=6.1.0/' package/hiddify-core/Makefile
-  fi
   grep -q "^PKG_VERSION:=$HIDDIFY_VERSION\$" package/hiddify-core/Makefile \
     || die "XiaoHaiSly@$HP_REF 的 hiddify-core 不是 $HIDDIFY_VERSION"
 
@@ -472,49 +466,34 @@ pack_hiddify_built() { # profile
 
 }
 
-# 在 HomeProxy 的安装目录上运行你的一体化脚本（install），结果直接打进 luci-app-homeproxy IPK。
-# 脚本原样不改，只是用 BusyBox ash + BusyBox 工具运行（和路由器同一套命令行为），
-# 并把它开头的路径变量指向暂存目录。任何锚点对不上都会让构建失败，而不是刷进路由器后才发现。
+# 在 HomeProxy 的安装目录上运行界面层（install），结果直接打进 luci-app-homeproxy IPK。
+# 脚本原样不改，用 BusyBox ash + BusyBox 工具运行（和路由器同一套命令行为）；上游文件或生成结果
+# 的 sha256 对不上都会让构建失败，而不是刷进路由器后才发现。
+# BusyBox 小工具目录：界面层在路由器上由 BusyBox ash 运行，构建时也用同一套工具执行。
+busybox_bin() {
+  local bb="$WORKDIR/busybox-bin" a
+  if [ ! -x "$bb/ash" ]; then
+    rm -rf "$bb"; mkdir -p "$bb"
+    for a in $(busybox --list); do ln -s "$(command -v busybox)" "$bb/$a"; done
+  fi
+  echo "$bb"
+}
+
+# 在 HPL_ROOT=<目录> 下运行界面层（全部路径落在该目录内，不触碰 uci、rpcd、cron）。
+ui_layer_run() { # root command
+  local bb; bb="$(busybox_bin)"
+  ( cd "$WORKDIR" && env -i PATH="$bb" HOME="$WORKDIR" HPL_ROOT="$1" "$bb/ash" "$UI_LAYER" "$2" )
+}
+
 apply_ui_layer() { # stage_dir
-  local stage="$1" bb="$WORKDIR/busybox-bin" host_copy="$WORKDIR/homeproxy-ui-layer.host.sh" a
-  log "应用 HomeProxy 一体化界面层（custom/homeproxy-ui-layer.sh）"
-  rm -rf "$bb"; mkdir -p "$bb"
-  for a in $(busybox --list); do ln -s "$(command -v busybox)" "$bb/$a"; done
-
-  python3 - "$UI_LAYER" "$host_copy" <<'PY'
-import re, sys
-src, dst = sys.argv[1], sys.argv[2]
-s = open(src, encoding='utf-8').read()
-lines = s.split('\n')
-n = 0
-for i in range(min(35, len(lines))):
-    m = re.match(r"^([A-Z_]+)='(/[^']*)'$", lines[i])
-    if m:
-        lines[i] = f"{m.group(1)}=\"$HPL_ROOT\"'{m.group(2)}'"
-        n += 1
-s = '\n'.join(lines)
-def once(old, new):
-    global s
-    c = s.count(old)
-    if c != 1:
-        sys.exit(f"homeproxy-ui-layer.sh: 锚点出现 {c} 次（应为 1）：{old}")
-    s = s.replace(old, new)
-# rpcd ACL 白名单在暂存目录里改
-once('for f in /usr/share/rpcd/acl.d/*.json; do', 'for f in "$HPL_ROOT"/usr/share/rpcd/acl.d/*.json; do')
-# 订阅定时任务要读路由器上的 uci，留到路由器开机时由 homeproxy-subscription-scheduler 生成
-once('"$HP_SCRIPT/update_subscription_schedule.sh" || fail', ': "$HP_SCRIPT/update_subscription_schedule.sh" || fail')
-if n < 13:
-    sys.exit(f"homeproxy-ui-layer.sh: 只找到 {n} 个路径变量，脚本结构变了，请检查")
-open(dst, 'w', encoding='utf-8').write(s)
-print(f"路径变量已指向暂存目录：{n} 个")
-PY
-
-  ( cd "$WORKDIR" && env -i PATH="$bb" HOME="$WORKDIR" HPL_ROOT="$stage" "$bb/ash" "$host_copy" install ) \
-    >"$LOG_DIR/homeproxy-ui-layer.log" 2>&1 || { cat "$LOG_DIR/homeproxy-ui-layer.log"; die "一体化界面层应用失败（XiaoHaiSly 代码和脚本锚点不匹配？）"; }
+  local stage="$1"
+  log "应用 HomeProxy 界面层（custom/homeproxy-ui-layer.sh）"
+  # 界面层只接受 sha256 与清单一致的上游原版；换了 HP_REF 而界面层没有重新生成时会在这里失败，
+  # 按 tools/hp-layer-pack.py 的说明重新生成即可。
+  ui_layer_run "$stage" install >"$LOG_DIR/homeproxy-ui-layer.log" 2>&1 \
+    || { cat "$LOG_DIR/homeproxy-ui-layer.log"; die "界面层应用失败（上游文件与界面层清单不符？）"; }
   cat "$LOG_DIR/homeproxy-ui-layer.log"
-
-  # 路由器上保存的是原版脚本（开机时 homeproxy-ui-layer 服务用它自检/补装）
-  install -D -m 0755 "$UI_LAYER" "$stage/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"
+  cmp -s "$UI_LAYER" "$stage/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh" || die "维护脚本没有保存到暂存目录"
 
   # 校验（同脚本自己的 status 项目）
   local v="$stage/www/luci-static/resources/view/homeproxy" s="$stage/etc/homeproxy/scripts" p fail=0
@@ -540,21 +519,6 @@ PY
     [ -f "$stage/www/luci-static/custom-layer/$p" ] && [ "$(stat -c %a "$stage/www/luci-static/custom-layer/$p")" = 644 ] || { echo "界面模块缺失或权限错误：$p"; fail=1; }
   done
   grep -Fq 'proxy_ipv4_domain_list' "$stage/usr/share/rpcd/ucode/luci.homeproxy" || { echo "RPC 未接入"; fail=1; }
-  # BusyBox awk -v unescapes backslashes: fail the build if the RPC payload
-  # differs even by one byte from the approved literal in the installer.
-  python3 - "$UI_LAYER" "$stage/usr/share/rpcd/ucode/luci.homeproxy" <<'PY_RPC_EXACT' || fail=1
-import sys
-key = 'const hp_site = req.args?.site; const hp_cmd ='
-def find(path):
-    with open(path, encoding='utf-8') as f:
-        lines = [line.lstrip().rstrip('\n') for line in f if line.lstrip().startswith(key) and 'HP_GOOGLE_CORE_V30' in line]
-    if len(lines) != 1:
-        raise SystemExit(f'{path}: expected one RPC check block, got {len(lines)}')
-    return lines[0]
-if find(sys.argv[1]) != find(sys.argv[2]):
-    raise SystemExit('RPC check block changed during installation; refusing broken firmware')
-print('RPC Google-check literal matches installer byte-for-byte')
-PY_RPC_EXACT
   grep -Fq 'all_subscription_urls' "$s/update_subscriptions.uc"      || { echo "单订阅更新未接入"; fail=1; }
   grep -Fql 'start_subscription_update.sh' "$stage"/usr/share/rpcd/acl.d/*.json || { echo "rpcd ACL 未接入"; fail=1; }
   for p in "$stage"/usr/share/rpcd/acl.d/*.json; do
@@ -566,9 +530,8 @@ PY_RPC_EXACT
   for p in homeproxy-ui-layer homeproxy-subscription-scheduler; do
     [ -x "$stage/etc/init.d/$p" ] || { echo "缺少 /etc/init.d/$p"; fail=1; }
   done
-  [ $fail = 0 ] || die "一体化界面层校验失败"
-  rm -f "$host_copy"
-  echo "一体化界面层已打进 luci-app-homeproxy（$(du -sh "$stage" | cut -f1)）"
+  [ $fail = 0 ] || die "界面层校验失败"
+  echo "界面层已打进 luci-app-homeproxy（$(du -sh "$stage" | cut -f1)）"
 }
 
 # 将内置 Dashboard 中文显示层打进 luci-app-homeproxy IPK。
@@ -615,26 +578,6 @@ EOF_CN_SCHEDULE
   ln -sf ../init.d/homeproxy-cn-schedule "$stage/etc/rc.d/S99homeproxy-cn-schedule"
 }
 
-# HP_MUSE_POOL_SEED: after a subscription is first imported, the next HomeProxy
-# start/reload clones the main URLTest pool into hp_muse once (only while Muse
-# is still untouched at main-out). Synchronous and best-effort: never blocks start.
-install_muse_pool_hook() { # package_stage_dir
-  local init="$1/etc/init.d/homeproxy"
-  [ -f "$init" ] || die "HomeProxy 启动脚本缺失，无法接入 Muse 测速组补克隆"
-  grep -Fq 'HP_MUSE_POOL_SEED' "$init" && return 0
-  awk '
-    /^(start_service|reload_service)\(\) \{/ {
-      print;
-      print "\t# HP_MUSE_POOL_SEED: clone main URLTest pool once if Muse is still untouched at main-out";
-      print "\t[ ! -x /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ] || /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ensure-muse-pool >>/var/log/homeproxy-muse.log 2>&1 || :"; n++; next
-    }
-    { print }
-    END { if (n != 2) exit 1 }
-  ' "$init" > "$init.hp-muse" || die "HomeProxy 服务 Muse 测速组锚点不匹配"
-  cat "$init.hp-muse" > "$init"; rm -f "$init.hp-muse"
-  sh -n "$init" || die "HomeProxy 启动脚本 Muse 钩子语法错误"
-}
-
 stage_sdk() {
   setup_go_bootstrap
   setup_sdk
@@ -665,7 +608,6 @@ stage_sdk() {
   esac
   apply_ui_layer "$hp_stage"
   install_cn_schedule "$hp_stage"
-  install_muse_pool_hook "$hp_stage"
   [ -s "$CUSTOM_DIR/homeproxy-cn-ip-merge.awk" ] || die "缺少国内 IP CIDR 合并器"
   [ -s "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" ] || die "缺少国内 IP 双源更新器"
   install -m 0644 "$CUSTOM_DIR/homeproxy-cn-ip-merge.awk" "$hp_stage/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk"
@@ -718,6 +660,7 @@ PY_RULES
     grep -Fxq "/etc/homeproxy/resources/$rule" "$IPK_DIR/luci-app-homeproxy.conffiles" || printf '%s\n' "/etc/homeproxy/resources/$rule" >> "$IPK_DIR/luci-app-homeproxy.conffiles"
   done
 
+  ui_layer_run "$hp_stage" verify || die "打包前界面层文件校验失败（后续步骤改动了界面层文件）"
   pack_ipk "$hp_stage" "$IPK_DIR/luci-app-homeproxy_${hp_ver}-r${hp_rel}_all.ipk" \
     luci-app-homeproxy "${hp_ver}-r${hp_rel}" all "$(cat "$IPK_DIR/luci-app-homeproxy.depends")" \
     "$IPK_DIR/luci-app-homeproxy.conffiles" "HomeProxy LuCI (XiaoHaiSly, Hiddify Core) + custom UI layer" 1
@@ -1022,13 +965,14 @@ stage_verify() {
   chk "双栈国内 CIDR：手工列表单次解析（V2）"     'grep -Fq HP_CN_IP_MANUAL_V2 "$r/etc/homeproxy/scripts/firewall_post.ut" && [ "$(grep -Fc "china_ip_manual.txt" "$r/etc/homeproxy/scripts/firewall_post.ut")" -ge 1 ] && ! grep -Fq "{# HP_CN_IP_MANUAL_V1:" "$r/etc/homeproxy/scripts/firewall_post.ut"'
   chk "双栈国内 CIDR：每日定时与运行态 nft 刷新"   '[ -L "$r/etc/rc.d/S99homeproxy-cn-schedule" ] && [ -x "$r/usr/libexec/homeproxy-custom-layer/homeproxy-cn-schedule.sh" ] && grep -Fq HP_CN_IP_LIVE_V1 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh"'
   chk "Muse AI 独立分流规则与优先级"               'grep -Fq "HP_MUSE_RULE_V1" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh" && grep -Fq "muse-domains-route" "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq HP_MUSE_POOL_SEED "$r/etc/init.d/homeproxy" && awk "/^config app_rule/{s=\$3; gsub(/\047/,\"\",s); if(s==\"hp_muse\")m=NR; if(s==\"hp_ai_noncn\")a=NR} END{exit !(m && a && m<a)}" "$r/etc/config/homeproxy"'
-  chk "国内直连+IPv6 DNS+muse V4（2026-12-18）" 'grep -Fq HP_IPV6_DNS_V1 "$r/etc/homeproxy/scripts/firewall_post.ut" && grep -Fq HP_AI_DOMAINS_V4 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq bypass_china_ip "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"'
-  chk "资源更新异步竞速（2026-12-18）"           'grep -Fq HP_RESFIX11 "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq HP_RESFIX11 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX12 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX13 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX13 "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq HP_RESFIX9_V1 "$r/usr/share/rpcd/ucode/luci.homeproxy" && grep -Fq HP_RESFIX10_V1 "$r/www/luci-static/resources/view/homeproxy/status.js" && [ -x "$r/etc/homeproxy/scripts/hp-res-async.sh" ]'
+  chk "国内直连 + IPv6 DNS + Muse 独立出口" 'grep -Fq HP_IPV6_DNS_V1 "$r/etc/homeproxy/scripts/firewall_post.ut" && grep -Fq HP_AI_DOMAINS_V4 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq bypass_china_ip "$r/etc/homeproxy/scripts/firewall_post.ut"'
+  chk "资源更新异步竞速" 'grep -Fq HP_RESFIX11 "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq HP_RESFIX11 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX12 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX13 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX13 "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq HP_RESFIX9_V1 "$r/usr/share/rpcd/ucode/luci.homeproxy" && grep -Fq HP_RESFIX10_V1 "$r/www/luci-static/resources/view/homeproxy/status.js" && [ -x "$r/etc/homeproxy/scripts/hp-res-async.sh" ]'
   chk "应用分流 DNS 优先级与资源下载兼容"         'grep -Fq HP_APP_DNS_ORDER_V1_END "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq HP_FETCH_WGET_V1 "$r/etc/homeproxy/scripts/update_resources.sh"'
   chk "HomeProxy 一体化：开机自检服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-ui-layer >/dev/null 2>&1'
   chk "HomeProxy 一体化：订阅定时服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-subscription-scheduler >/dev/null 2>&1'
   chk "HomeProxy 一体化：维护脚本与 custom/ 一致" 'cmp -s "$UI_LAYER" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"'
-  chk "base64 / timeout 命令（界面层需要）"      '[ "$(readlink "$r/bin/base64" || readlink "$r/usr/bin/base64")" = /usr/libexec/base64-coreutils ] && [ "$(readlink "$r/usr/bin/timeout" || readlink "$r/bin/timeout")" = /usr/libexec/timeout-coreutils ]'
+  chk "HomeProxy 一体化：界面层文件 sha256 全部一致" 'ui_layer_run "$r" verify >/dev/null'
+  chk "base64 / timeout 命令"                  '[ "$(readlink "$r/bin/base64" || readlink "$r/usr/bin/base64")" = /usr/libexec/base64-coreutils ] && [ "$(readlink "$r/usr/bin/timeout" || readlink "$r/bin/timeout")" = /usr/libexec/timeout-coreutils ]'
   chk "IPv6 中继 network/dhcp + 无线配置"         'cmp -s "$CUSTOM_DIR/router-defaults/network" "$r/etc/ac42u-defaults/network" && cmp -s "$CUSTOM_DIR/router-defaults/dhcp" "$r/etc/ac42u-defaults/dhcp" && cmp -s "$CUSTOM_DIR/router-defaults/wireless" "$r/etc/ac42u-defaults/wireless"'
   chk "首次开机脚本（配置 + root 密码 + 永久在线）" '[ -x "$r/etc/uci-defaults/zzzz-ac42u-custom" ]'
   chk "永久在线：rpcd 会话持久化服务已启用"      'ls "$r"/etc/rc.d/S11ac42u-rpcd-sessions >/dev/null 2>&1'
@@ -1056,7 +1000,7 @@ stage_verify() {
     [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk 传到路由器 /tmp，运行 opkg install --force-space --force-reinstall /tmp/hiddify-core_*_slim.ipk && rm -f /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
     echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
     echo "homeproxy_dashboard_zh=$DASH_ZH_VERSION sha256=$(sha256sum "$DASH_ZH_LAYER" | cut -d' ' -f1) enabled=$([ "$HP_DASHBOARD" = none ] && echo no || echo yes)"
-    echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.78 desc-vs-input + link-capsule-fullwidth; v11.18.72 countdown-stays + shortage-reason + settings-block + capsules-on-overview; v11.18.22 overview-matches-mockup + monitor-progress; v11.18.21 deal-owned-no-drop + quota-reason-fix; v11.18.20 colo-chip-contrast + mcis-heartbeat + quota-log-wording + no-infinite-pulse; v11.18.19 procd-respawn + watchdog + split-v4v6-quota + split-pools + sni-all + dark-glacier-theme + v11.18.15 ext-colo-first + chip-cards + plain-text + ip-count + dom-latency-card + mon-custom-sni + dns-count-guard + hp-sni-cache + start-confirm + sync-settle + sni-trace-v2 + mon-heal + inuse-final + dl-cooldown + ip-share)"
+    echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.78)"
     echo "mcis_gz_sha256=$MCIS_GZ_SHA256 ($MCIS_VERSION)"
     echo "custom_router_defaults_sha256=$(cat "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless} | sha256sum | cut -d' ' -f1)"
     echo "image_kib=$size"

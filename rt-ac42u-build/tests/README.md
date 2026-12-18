@@ -1,0 +1,29 @@
+# 测试
+
+## 构建预检（`build.sh` 每次都会运行）
+
+| 测试 | 内容 |
+|---|---|
+| `test-ui-layer.py` | 界面层清单、内嵌文件、diff 三者一致；内嵌规则列表与 `custom/homeproxy-default-*` 一致；用 BusyBox 实跑真实文件引擎和 `tools/hp-layer-pack.py`，检查以下几项：逐字节复现（含权限、链接）、重复运行无改动、修复损坏文件、未知上游文件拒绝且不改动任何文件、`off` 完整还原 |
+| `test-resource-fetch.py` | 实际安装的 `update_resources.sh` 下载逻辑（RESFIX11/13），用假 wget 检查以下几项：部分或空下载被拒绝、直连请求不带代理变量、raw.githubusercontent.com 先走 gh-proxy 再走 jsDelivr；主机有 wget 时再测截断的本地 HTTP 响应 |
+| `test-muse-rule.py` | 默认规则模板（16 条，sha256 固定）、Muse AI 的 UCI 迁移和排序（模拟 UCI）、生成器优先级 |
+| `test-cn-ip-merge.py` / `test-cn-ip-update-live.py` / `test-cn-schedule.py` | 国内 CIDR 合并器、双源更新器（备份、自定义合并、nft 原子刷新）、每日定时 |
+| `test-cn-ip-busybox.py` | 设置 `HP_TEST_BUSYBOX` 时用固件 BusyBox 实跑更新器 |
+
+## 需要单独准备环境的回归测试
+
+先得到一个安装结果目录，例如：
+
+```sh
+python3 tools/hp-layer-pack.py unpack --pristine <上游原版文件树> --out /tmp/hp-stage
+```
+
+| 测试 | 需要 |
+|---|---|
+| `test-ranked-domains.py` | `UCODE`（主机 ucode），测试域名细化优先级代码块 |
+| `test-firewall-manual-render.py` | `HP_STAGE_DIR`、`UTPL`（可选 `UCODE_LIB`、`HP_TEST_NFT`），渲染安装后的 `firewall_post.ut`，检查手工国内 CIDR |
+| `test-installed-generator.py` | `HP_STAGE_DIR`、`HP_BASELINE_STAGE_DIR`、`UCODE`、`UCODE_LIB`、`HIDDIFY_CORE`，用假 UCI/ubus 运行安装后的生成器，对比两个版本的路由、出站和 DNS，并让测试核心实跑生成的 DNS 规则 |
+| `hiddify6-arm-smoke.py` | QEMU 运行 ARM 核心的冒烟测试（Actions 使用） |
+| `dashboard-zh.test.cjs` | `npm test`（jsdom），Dashboard 中文显示层 |
+
+这些测试不能代替真机验证：真实 UCI/ubus、远程规则更新、ARM 路由器网络和 sysupgrade 行为仍需在设备上确认。

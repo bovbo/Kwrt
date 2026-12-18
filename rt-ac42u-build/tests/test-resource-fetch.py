@@ -1,86 +1,118 @@
 #!/usr/bin/env python3
-"""Exercise actual staged hp_fetch helpers in BusyBox, using a fake wget only."""
-import os,pathlib,subprocess,tempfile
-ROOT=pathlib.Path(__file__).resolve().parents[1]
-shell=(ROOT/'custom/homeproxy-ui-layer.sh').read_text()
-def payload(name,marker):
- prefix=f'  cat > "$WORK/{name}" <<\'{marker}\'\n'; assert shell.count(prefix)==1
- return shell.split(prefix,1)[1].split('\n'+marker,1)[0]
-blocks=[payload('hp-resfix-fetch.txt','__HP_RESFIX_FETCH__'),payload('hp-resfix-helper.txt','__HP_RESFIX_HELPER__')]
-assert all(b.count('hp_fetch() {')==1 for b in blocks)
-with tempfile.TemporaryDirectory(prefix='hp-fetch-test-') as tmp:
- d=pathlib.Path(tmp);(d/'bin').mkdir();(d/'counter').write_text('0')
- wget='''#!/bin/sh
-[ -z "${http_proxy:-}${https_proxy:-}${HTTP_PROXY:-}${HTTPS_PROXY:-}" ] || exit 90
-n=$(cat "$FAKE_COUNTER"); n=$((n + 1)); echo "$n" > "$FAKE_COUNTER"
-while [ "$#" -gt 0 ]; do case "$1" in -O) out=$2; shift 2 ;; *) shift ;; esac; done
+"""Run the installed update_resources.sh download helpers (HP_RESFIX11/13) in BusyBox.
+
+The helper block is taken from the layer's update_resources.sh diff and run with
+a fake wget (no curl on PATH), covering: direct success, partial and empty
+downloads rejected, raw.githubusercontent.com tried through gh-proxy first and
+then the jsDelivr mirrors when gh-proxy fails (RESFIX13), proxy variables
+stripped for direct requests, and hp_fetch_stdout. When the host has wget, a
+truncated loopback HTTP response must be rejected as well.
+"""
+import os, shutil, subprocess, sys, tempfile, threading, http.server
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hp_layer  # noqa: E402
+
+block = hp_layer.added('/etc/homeproxy/scripts/update_resources.sh', 'hp_proxy_ports() {', 'hp_fetch_stdout() {')
+tail = hp_layer.diff('/etc/homeproxy/scripts/update_resources.sh')
+assert block.count('hp_fetch() {') == 1 and 'HP_FETCH_WGET' in block
+# complete hp_fetch_stdout (block stops at its first line)
+plus = [l[1:] for l in tail.splitlines() if l.startswith('+')]
+i = plus.index('hp_fetch_stdout() {')
+j = plus.index('}', i)
+block = block.rsplit('hp_fetch_stdout() {', 1)[0] + '\n'.join(plus[i:j + 1]) + '\n'
+
+BB = shutil.which('busybox')
+assert BB, 'busybox is required'
+
+FAKE_WGET = r'''#!/bin/sh
+# args: -q --timeout=8 --tries=1 [--header=..] -O out url
+while [ "$#" -gt 0 ]; do case "$1" in -O) out=$2; shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done
+via=direct; [ -n "${http_proxy:-}${https_proxy:-}" ] && via=proxy
+echo "$via $url" >> "$FAKE_LOG"
 case "$FAKE_CASE" in
- partial_always) printf partial > "$out"; exit 4 ;;
- partial_then_success) if [ "$n" = 1 ]; then printf partial > "$out"; exit 4; fi; printf complete > "$out"; exit 0 ;;
- empty_then_success) if [ "$n" = 1 ]; then : > "$out"; exit 0; fi; printf complete > "$out"; exit 0 ;;
- success) printf complete > "$out"; exit 0 ;;
- dns_failure) exit 4 ;;
+  success) printf complete > "$out"; exit 0 ;;
+  partial) printf partial > "$out"; exit 4 ;;
+  empty) : > "$out"; exit 0 ;;
+  proxy_only) [ "$via" = proxy ] || exit 4; printf complete > "$out"; exit 0 ;;
+  mirror_only) case "$url" in https://gcore.jsdelivr.net/*) printf mirror > "$out"; exit 0 ;; esac; exit 4 ;;
 esac
 exit 99
 '''
- (d/'bin/wget').write_text(wget);(d/'bin/wget').chmod(0o755)
- (d/'bin/sleep').write_text('#!/bin/sh\nexit 0\n');(d/'bin/sleep').chmod(0o755)
- for idx,block in enumerate(blocks):
-  for case,expected_code,expected_count,expected_data in [('partial_always',1,3,None),('partial_then_success',0,2,'complete'),('empty_then_success',0,2,'complete'),('success',0,1,'complete'),('dns_failure',1,3,None)]:
-   (d/'counter').write_text('0');out=d/'download';out.unlink(missing_ok=True)
-   test=block+'\nif hp_fetch https://example.invalid/data "$OUT" -q 1; then exit 0; else exit 1; fi\n'
-   env=dict(os.environ,PATH=str(d/'bin')+':'+os.environ['PATH'],OUT=str(out),FAKE_COUNTER=str(d/'counter'),FAKE_CASE=case,HP_FETCH_TRIES='3',HP_FETCH_WGET=str(d/'bin/wget'),http_proxy='http://ignored',https_proxy='http://ignored',HTTP_PROXY='http://ignored',HTTPS_PROXY='http://ignored')
-   result=subprocess.run(['busybox','ash','-eu','-c',test],env=env,capture_output=True,text=True)
-   assert result.returncode==expected_code,(idx,case,result.returncode,result.stderr)
-   assert int((d/'counter').read_text())==expected_count,(idx,case,(d/'counter').read_text())
-   assert (out.read_text() if out.exists() else None)==expected_data,(idx,case)
-   print('PASS helper',idx,case)
-print('PASS BusyBox actual payloads: failed partial files rejected, retries, failure cleanup, proxy vars removed')
-# Test the actual migration block against the previously published helper and
-# ensure it neither damages hp_fetch_stdout nor rewrites unknown implementations.
-new_pair='"$_hp_wget" --timeout="$_hp_tmo" --tries=1 -q "$_hp_hdr" -O "$_hp_out" "$_hp_url" 2>/dev/null &&\n\t\t\t[ -s "$_hp_out" ] && return 0'
-old_pair='wget --timeout="$_hp_tmo" --tries=1 -q "$_hp_hdr" -O "$_hp_out" "$_hp_url" 2>/dev/null\n\t\t[ -s "$_hp_out" ] && return 0'
-assert blocks[1].count(new_pair)==1
-init='\t_hp_wget="${HP_FETCH_WGET:-/usr/libexec/wget-ssl}" # HP_FETCH_WGET_V1\n\t[ -x "$_hp_wget" ] || { [ -z "${HP_FETCH_WGET:-}" ] || return 1; _hp_wget=/usr/bin/wget; }\n\t[ -x "$_hp_wget" ] || return 1\n'
-assert blocks[1].count(init)==1
-old=blocks[1].replace(init,'').replace(new_pair,old_pair)+'\n'
-start='  # Upgrade an already-installed V2 helper as well as fresh installs.'
-end='  grep -Fq \'hp_fetch_stdout "https://api.github.com\' "$WORK/update_resources.sh"'
-assert shell.count(start)==1 and shell.count(end)==1
-migration=shell[shell.index(start):shell.index(end)]
-with tempfile.TemporaryDirectory(prefix='hp-fetch-migration-') as tmp:
- d=pathlib.Path(tmp);target=d/'update_resources.sh';target.write_text(old+'\n# keep unrelated custom setting\n')
- cmd='fail(){ echo "$*" >&2; exit 1; }; WORK="$1"\n'+migration
- def upgrade():return subprocess.run(['busybox','ash','-eu','-c',cmd,'test',str(d)],capture_output=True,text=True)
- r=upgrade();assert r.returncode==0,(r.stdout,r.stderr)
- new=target.read_text();assert '# keep unrelated custom setting' in new and 'hp_fetch_stdout() {' in new
- assert '\t"$_hp_wget" --timeout="$_hp_tmo" --tries=1 -q "$_hp_hdr" -O "$_hp_out" "$_hp_url" 2>/dev/null &&\n\t\t\t[ -s "$_hp_out" ] && return 0' in new
- assert upgrade().returncode==0 and target.read_text()==new
- modified=old.replace('wget --timeout="$_hp_tmo"','wget --custom-timeout="$_hp_tmo"');target.write_text(modified)
- assert upgrade().returncode!=0 and target.read_text()==modified
- print('PASS migration of old helper, idempotency, unrelated code preserved, unknown variant fails closed')
-# Exercise a real host wget on a local HTTP response that ends prematurely.
-# The router's wget-ssl version is not substituted for by this host test.
-import http.server,threading,shutil
-real_wget=shutil.which('wget')
-if real_wget:
- class Handler(http.server.BaseHTTPRequestHandler):
-  def do_GET(self):
-   payload=b'partial' if self.path=='/truncated' else b'complete'
-   self.send_response(200);self.send_header('Content-Length',str(100 if self.path=='/truncated' else len(payload)));self.end_headers();self.wfile.write(payload);self.close_connection=True
-  def log_message(self,*args):pass
- srv=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler);thread=threading.Thread(target=srv.serve_forever,daemon=True);thread.start()
- try:
-  with tempfile.TemporaryDirectory(prefix='hp-fetch-local-') as tmp:
-   d=pathlib.Path(tmp);(d/'wget').symlink_to(real_wget)
-   for block in blocks:
-    for path,ok in [('truncated',False),('complete',True)]:
-     out=d/'out';out.unlink(missing_ok=True)
-     cmd=block+'\nif hp_fetch "$URL" "$OUT" -q 2; then exit 0; else exit 1; fi\n'
-     env=dict(os.environ,PATH=str(d)+':'+os.environ['PATH'],URL=f'http://127.0.0.1:{srv.server_port}/{path}',OUT=str(out),HP_FETCH_TRIES='1',HP_FETCH_WGET=str(d/'wget'))
-     r=subprocess.run(['busybox','ash','-eu','-c',cmd],env=env,capture_output=True,text=True,timeout=8)
-     assert (r.returncode==0)==ok,(path,r.returncode,r.stderr)
-     assert (out.read_text() if out.exists() else None)==('complete' if ok else None)
-  print('PASS actual host wget: truncated loopback HTTP rejected and complete response accepted')
- finally:
-  srv.shutdown();srv.server_close();thread.join(timeout=3)
+
+
+def env_for(d, case):
+    return {'PATH': str(d / 'bin'), 'FAKE_LOG': str(d / 'log'), 'FAKE_CASE': case,
+            'HP_FETCH_WGET': str(d / 'bin' / 'wget'), 'RUN_DIR': str(d),
+            'http_proxy': 'http://ignored', 'https_proxy': 'http://ignored'}
+
+
+def run(d, case, call):
+    (d / 'log').write_text('')
+    out = d / 'out'
+    out.unlink(missing_ok=True)
+    script = block + f'\nOUT="{out}"\n{call}\n'
+    r = subprocess.run([str(d / 'bin' / 'ash'), '-c', script], env=env_for(d, case),
+                       capture_output=True, text=True, timeout=60)
+    return r, (out.read_text() if out.exists() else None), (d / 'log').read_text().splitlines()
+
+
+with tempfile.TemporaryDirectory(prefix='hp-fetch-test-') as tmp:
+    d = Path(tmp)
+    (d / 'bin').mkdir()
+    for a in subprocess.run([BB, '--list'], capture_output=True, text=True, check=True).stdout.split():
+        if a not in ('wget', 'curl'):
+            os.symlink(BB, d / 'bin' / a)
+    (d / 'bin' / 'uci').write_text('#!/bin/sh\nexit 1\n')
+    (d / 'bin' / 'wget').write_text(FAKE_WGET)
+    for f in ('uci', 'wget'):
+        (d / 'bin' / f).chmod(0o755)
+
+    r, data, log = run(d, 'success', 'hp_fetch https://example.invalid/data "$OUT" -q')
+    assert r.returncode == 0 and data == 'complete', (r.stderr, data)
+    assert any(l.startswith('direct ') for l in log)
+    print('PASS direct download accepted')
+
+    for case in ('partial', 'empty'):
+        r, data, log = run(d, case, 'hp_fetch https://example.invalid/data "$OUT" -q')
+        assert r.returncode == 1 and data is None, (case, r.returncode, data)
+    print('PASS partial and empty downloads rejected, output removed')
+
+    r, data, log = run(d, 'proxy_only', 'hp_fetch https://example.invalid/data "$OUT" -q')
+    assert r.returncode == 0 and data == 'complete', (r.stderr, data)
+    print('PASS proxy path used when direct fails; direct requests carry no proxy variables')
+
+    url = 'https://raw.githubusercontent.com/o/r/main/list.txt'
+    r, data, log = run(d, 'mirror_only', f'hp_fetch {url} "$OUT" -q')
+    assert r.returncode == 0 and data == 'mirror', (r.stderr, data, log)
+    first = log[0].split(' ', 1)[1]
+    assert first.startswith('https://gh-proxy.'), log
+    assert any('gcore.jsdelivr.net/gh/o/r@main/list.txt' in l for l in log)
+    print('PASS raw.githubusercontent.com: gh-proxy first, jsDelivr mirrors after gh-proxy fails (RESFIX13)')
+
+    r, data, log = run(d, 'success', 'hp_fetch_stdout https://example.invalid/api -q > "$OUT"')
+    assert r.returncode == 0 and data == 'complete', (r.stderr, data)
+    print('PASS hp_fetch_stdout')
+
+    real = shutil.which('wget')
+    if real:
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b'partial' if self.path == '/truncated' else b'complete'
+                self.send_response(200)
+                self.send_header('Content-Length', str(100 if self.path == '/truncated' else len(body)))
+                self.end_headers(); self.wfile.write(body); self.close_connection = True
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        th = threading.Thread(target=srv.serve_forever, daemon=True); th.start()
+        try:
+            os.unlink(d / 'bin' / 'wget'); os.symlink(real, d / 'bin' / 'wget')
+            for path, ok in (('truncated', False), ('complete', True)):
+                r, data, _ = run(d, '', f'hp_fetch http://127.0.0.1:{srv.server_port}/{path} "$OUT" -q')
+                assert (r.returncode == 0) == ok and data == ('complete' if ok else None), (path, r.returncode, data)
+            print('PASS host wget: truncated loopback response rejected, complete response accepted')
+        finally:
+            srv.shutdown(); srv.server_close(); th.join(timeout=3)
