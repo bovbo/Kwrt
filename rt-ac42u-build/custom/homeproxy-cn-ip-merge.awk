@@ -1,10 +1,10 @@
-# HP_CN_IP_MERGE_V1
+# HP_CN_IP_MERGE_V2
 # Validate/canonicalise CIDRs and remove duplicates or prefixes covered by a
 # broader prefix. BusyBox awk compatible; no 128-bit integer arithmetic needed.
 #
 # Usage:
 #   awk -v family=4 -v mode=normalize -f homeproxy-cn-ip-merge.awk input.txt
-#   sort -t'|' -k1,1n -k2,2 ...
+#   sort -t'|' -k2,2 -k1,1n ... (sortkey asc, prefix asc)
 #   awk -v family=4 -v mode=compact -f homeproxy-cn-ip-merge.awk sorted.txt
 #
 function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
@@ -82,36 +82,25 @@ function parse6(cidr,    parts,n,p,s,pos,left,right,ln,rn,la,ra,i,j,v,full,rem,s
   return 1;
 }
 
-function compact4(net,p,    q,step,parent,k) {
-  for(q=0;q<=p;q++) {
-    step=2^(32-q); parent=int(net/step)*step;
-    k=q SUBSEP sprintf("%.0f",parent);
-    if(k in seen) return 1;
+# HP_CN_IP_MERGE_V2: single-pass containment. Input must be sorted by
+# sortkey asc, then prefix asc (broader first at the same start). A canonical
+# CIDR is covered iff its end <= running max end of kept prefixes: any
+# covering prefix starts at or before it, and partial overlap cannot occur
+# between canonical CIDRs. O(n) instead of O(n*prefix) parent lookups.
+function endkey6(key,p,    a,i,full,rem,g,out) {
+  split(key,a,":"); full=int(p/16); rem=p%16; out="";
+  for(i=1;i<=8;i++) {
+    g=hexval(a[i]);
+    if(i<=full) { }
+    else if(i==full+1 && rem>0) g=g+(2^(16-rem)-1);
+    else g=65535;
+    if(i>1) out=out ":";
+    out=out sprintf("%04x",g);
   }
-  k=p SUBSEP sprintf("%.0f",net); seen[k]=1;
-  return 0;
+  return out;
 }
 
-function compact6(cidr,p,    a,i,q,full,rem,step,val,k,key) {
-  split(cidr,a,"/"); split(a[1],a,":");
-  for(i=1;i<=8;i++) g6[i]=hexval(a[i]);
-  for(q=0;q<=p;q++) {
-    full=int(q/16); rem=q%16; key="";
-    for(i=1;i<=8;i++) {
-      val=g6[i];
-      if(i<=full) { }
-      else if(i==full+1 && rem>0) { step=2^(16-rem); val=int(val/step)*step; }
-      else val=0;
-      if(i>1) key=key ":";
-      key=key sprintf("%04x",val);
-    }
-    k=q SUBSEP key; if(k in seen) return 1;
-  }
-  k=p SUBSEP net6; seen[k]=1;
-  return 0;
-}
-
-BEGIN { bad=0; count=0; }
+BEGIN { bad=0; count=0; maxend=-1; maxend6=""; }
 {
   line=trim($0);
   if(line=="" || line ~ /^#/) next;
@@ -130,12 +119,14 @@ BEGIN { bad=0; count=0; }
     if(n!=3 || a[1]!~/^[0-9]+$/) { bad++; next; }
     p=a[1]+0; cidr=a[3];
     if(family==4) {
-      net=a[2]+0;
-      if(compact4(net,p)) next;
+      net=a[2]+0; end=net+(2^(32-p))-1;
+      if(count>0 && end<=maxend) next;
+      if(end>maxend) maxend=end;
     }
     else {
-      net6=a[2];
-      if(compact6(cidr,p)) next;
+      ek=endkey6(a[2],p);
+      if(count>0 && (ek "")<=(maxend6 "")) next;
+      if((ek "")>(maxend6 "")) maxend6=ek;
     }
     print cidr; count++;
   }

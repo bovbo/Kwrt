@@ -5,7 +5,7 @@
 # Based on XiaoHaiSly/luci-app-homeproxy main; UI, generated-config, RPC API and subscription extensions.
 # Added on top: movable/adaptive cards (hp-cards), zero-edge public generate_204 + real-SNI
 # TLS/trace scoring (hp-score), no-quota live-delay removal, AI-domain rules via the
-# AI service group / foreign-video rule (HP_AI_DOMAINS_V3, no clone group) and customsite.json direct rules (HP_CUSTOMSITE_V1,
+# AI service group / foreign-video rule (HP_AI_DOMAINS_V4, no clone group) and customsite.json direct rules (HP_CUSTOMSITE_V1,
 # custom/customsite.json -> /etc/homeproxy/resources/customsite.txt at build time).
 # 2026-12-15 merge: corrected local rebuild layer (HP_REBUILD_V2, sha256 781abfc8)
 # + arena branch customsite (branch-only feature preserved).
@@ -25,7 +25,7 @@ UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
 HP_INITD='/etc/init.d/homeproxy'
 HP_CRONTAB='/etc/crontabs/root'
-HP_LAYER_VERSION='lee-20261217.20'
+HP_LAYER_VERSION='lee-20261218.21'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
@@ -36,10 +36,14 @@ hp_verify_installed() {
   _hp_missing=''
   grep -Fq "HP_LAYER_VERSION='$HP_LAYER_VERSION'" "$CUSTOM/homeproxy-theme.js" 2>/dev/null || _hp_missing="$_hp_missing 界面主题"
   grep -Fq 'HP_GOOGLE_CORE_V30' "$RPC" 2>/dev/null || _hp_missing="$_hp_missing 谷歌检查RPC"
-  grep -Fq 'HP_AI_DOMAINS_V3' "$HP_SCRIPT/generate_client.uc" 2>/dev/null || _hp_missing="$_hp_missing 分流生成器"
+  grep -Fq 'HP_AI_DOMAINS_V4' "$HP_SCRIPT/generate_client.uc" 2>/dev/null || _hp_missing="$_hp_missing 分流生成器"
   grep -Fq 'ai-video-out' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && _hp_missing="$_hp_missing 克隆组残留"
   grep -Fq 'HP_MAIN_MANUAL' "$HP_SCRIPT/generate_client.uc" 2>/dev/null || _hp_missing="$_hp_missing 主节点自动/手动开关"
   grep -Fq 'HP_MUSE_RULE_V1' "$PERSIST" 2>/dev/null || _hp_missing="$_hp_missing Muse独立分流规则"
+  grep -Fq 'HP_IPV6_DNS_V1' "$HP_SCRIPT/firewall_post.ut" 2>/dev/null || _hp_missing="$_hp_missing IPv6-DNS劫持"
+  grep -Fq 'HP_RESFIX9_V1' "$RPC" 2>/dev/null || _hp_missing="$_hp_missing 资源异步RPC"
+  grep -Fq 'HP_RESFIX10_V1' "$VIEW/status.js" 2>/dev/null || _hp_missing="$_hp_missing 资源轮询页面"
+  grep -Fq 'HP_RESFIX11' "$HP_SCRIPT/update_resources.sh" 2>/dev/null || _hp_missing="$_hp_missing 资源竞速下载"
   grep -Fq 'hpCards.attach(node)' "$VIEW/client.js" 2>/dev/null || _hp_missing="$_hp_missing 客户端卡片"
   cmp -s "$0" "$PERSIST" 2>/dev/null || _hp_missing="$_hp_missing 持久化脚本"
   [ -z "$_hp_missing" ] || fail "半装未生效：缺$_hp_missing。版本号 $HP_LAYER_VERSION 不算生效，请重装本文件后看页面版本号。"
@@ -10108,6 +10112,13 @@ hp_seed_app_rules() {
   done
   [ -n "$(uci -q get homeproxy.config.enabled || true)" ] || { uci -q set 'homeproxy.config.enabled=1'; _hp_changed=1; }
   [ -n "$(uci -q get homeproxy.config.routing_mode || true)" ] || { uci -q set 'homeproxy.config.routing_mode=bypass_mainland_china'; _hp_changed=1; }
+  # HP_IPV6_DNS_V1: missing option means upstream defaults in the scripts are
+  # ipv6_support=0, so IPv6 TCP/UDP never enters the core. Seed it on once;
+  # an explicit user value (including 0) is left untouched.
+  [ -n "$(uci -q get homeproxy.config.ipv6_support || true)" ] || { uci -q set 'homeproxy.config.ipv6_support=1'; _hp_changed=1; say 'IPv6 支持缺失，已补为开启（IPv6 进核心分流，不关 IPv6）'; }
+  # lee 2026-12-18: 国内 IPv4/IPv6 全部直连、不进核心。缺失时补 1 写明；
+  # 显式设的值（包括 0）不覆盖，关着时热修复 --check 会警告。
+  [ -n "$(uci -q get homeproxy.config.bypass_china_ip || true)" ] || { uci -q set 'homeproxy.config.bypass_china_ip=1'; _hp_changed=1; say '国内直连缺失，已补为开启（国内 IPv4/IPv6 防火墙直连，不进核心）'; }
   mkdir -p /etc/homeproxy
   [ -e /etc/homeproxy/cards-layout.txt ] || printf 'default\n' > /etc/homeproxy/cards-layout.txt
   [ -e /etc/homeproxy/hp-score.json ] || ln -s /tmp/hp-score.json /etc/homeproxy/hp-score.json 2>/dev/null || printf '{}\n' > /etc/homeproxy/hp-score.json
@@ -11280,7 +11291,7 @@ __HP_CORE_VERSION_CACHED__
   hp_customsite_stage
   hp_ranked_domains_stage
   hp_app_dns_order_stage
-  grep -Fq 'HP_AI_DOMAINS_V3' "$WORK/generate_client.uc" || fail '生成器 AI/视频域名规则校验失败'
+  grep -Fq 'HP_AI_DOMAINS_V4' "$WORK/generate_client.uc" || fail '生成器 AI/视频域名规则校验失败'
   if grep -Fq 'ai-video-out' "$WORK/generate_client.uc"; then fail '生成器仍残留内置 AI/视频克隆组'; fi
   grep -Fq 'HP_CUSTOMSITE_V1' "$WORK/generate_client.uc" || fail '生成器 customsite 直连规则块校验失败'
   hp_netq_stage
@@ -11290,9 +11301,11 @@ __HP_CORE_VERSION_CACHED__
   hp_shared_probe_stage
   hp_ech_stage
   hp_resfix_stage
+  hp_resfix1218_stage
   hp_cn_ip_resource_stage
   hp_cn_ip_core_stage
   hp_cn_ip_firewall_stage
+  hp_ipv6_dns_stage
   hp_dashboard_refresh_stage
 
   # Commit patched sources only after preflight passed.
@@ -11460,7 +11473,7 @@ status() {
   grep -Fq 'baseclass.extend' "$CUSTOM/homeproxy-urltest-selector.js" 2>/dev/null && echo 'homeproxy-urltest-selector.js: 模块返回类 [正常]' || echo 'homeproxy-urltest-selector.js: [需重装]'
   grep -Fq 'customsite' "$RPC" 2>/dev/null && echo 'luci.homeproxy RPC: customsite 直连规则读写 [正常]' || echo 'luci.homeproxy RPC: customsite [未接入]'
   grep -Fq 'HP_CUSTOMSITE_V1' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && echo 'generate_client.uc: customsite 直连规则块 [正常]' || echo 'generate_client.uc: customsite [未接入]'
-  grep -Fq 'HP_AI_DOMAINS_V3' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && ! grep -Fq 'ai-video-out' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && echo 'generate_client.uc: arena.ai 走 AI 服务组、huaren.live / huavod.com 走国外视频规则（无克隆组，仅 IPv4）[正常]' || echo 'generate_client.uc: AI/视频域名规则 [未接入或仍有克隆组]'
+  grep -Fq 'HP_AI_DOMAINS_V4' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && ! grep -Fq 'ai-video-out' "$HP_SCRIPT/generate_client.uc" 2>/dev/null && echo 'generate_client.uc: arena.ai 走 AI 服务组、huaren.live / huavod.com 走国外视频规则（无克隆组，仅 IPv4）[正常]' || echo 'generate_client.uc: AI/视频域名规则 [未接入或仍有克隆组]'
   [ -s "$HP_SCRIPT/../resources/customsite.txt" ] && echo 'customsite 直连规则：resources/customsite.txt 已就位' || true
   echo '-- 分组自动更新 --'
   grep -n '#hp-sub-' /etc/crontabs/root 2>/dev/null || echo '当前没有配置单订阅自动更新时间'
@@ -11544,6 +11557,7 @@ ui_fix() {
   cp -p "$RPC" "$WORK/luci.homeproxy" || fail '暂存 RPC 失败，未改动。'
   cp -p "$HP_SCRIPT/update_resources.sh" "$WORK/update_resources.sh" || fail '暂存 update_resources.sh 失败，未改动。'
   hp_resfix_stage
+  hp_resfix1218_stage
   grep -Fq 'HP_GOOGLE_CORE_V30' "$WORK/luci.homeproxy" || fail '谷歌检查 V30 未写入 RPC 暂存，已停止（未改动）。'
   [ -e "$BACKUP/ui-clean-before/luci.homeproxy" ] || cp -p "$RPC" "$BACKUP/ui-clean-before/luci.homeproxy" || fail '备份 RPC 失败，未改动。'
   [ -e "$BACKUP/ui-clean-before/update_resources.sh" ] || cp -p "$HP_SCRIPT/update_resources.sh" "$BACKUP/ui-clean-before/update_resources.sh" || fail '备份 update_resources.sh 失败，未改动。'
@@ -11555,7 +11569,7 @@ ui_fix() {
   awk 'BEGIN{inside=0} /\/\* HP_SCORE_V1:/{if(inside)exit 2; inside=1; print "/* HP_SCORE_V1: removed score selector; shared probe backend remains. */"; next} /HP_SCORE_V1 end \*\//{if(!inside)exit 2; print "/* HP_SCORE_V1 end */"; inside=0; next} !inside{print} END{if(inside)exit 2}' "$HP_SCRIPT/generate_client.uc" > "$WORK/generate-client-new.uc" || fail '评分生成器边界不匹配。'
   grep -Fq 'HP_SCORE_V1 end' "$WORK/generate-client-new.uc" || fail '生成器标记缺失。'
   # AI/视频域名与克隆组清理也必须随默认 ui-fix 一起暂存落盘：此前只在 install()
-  # 里跑 hp_ai_video_stage，lee 无参数运行时生成器仍是旧克隆组/无 HP_AI_DOMAINS_V3，
+  # 里跑 hp_ai_video_stage，lee 无参数运行时生成器仍是旧克隆组/无 HP_AI_DOMAINS_V4，
   # 最后 hp_verify_installed 必然报半装。先在暂存副本上删旧块（任何位置）再插 V3，
   # 校验无 ai-video-out 后才继续；失败时尚未写任何目标文件。
   cp -p "$WORK/generate-client-new.uc" "$WORK/generate_client.uc" || fail '暂存生成器失败，未改动。'
@@ -11563,7 +11577,7 @@ ui_fix() {
   hp_ai_video_stage
   hp_shared_probe_stage
   grep -Fq 'HP_MAIN_MANUAL' "$WORK/generate_client.uc" || fail '主节点自动/手动开关暂存校验失败，未改动。'
-  grep -Fq 'HP_AI_DOMAINS_V3' "$WORK/generate_client.uc" || fail '生成器 AI/视频域名规则暂存校验失败，未改动。'
+  grep -Fq 'HP_AI_DOMAINS_V4' "$WORK/generate_client.uc" || fail '生成器 AI/视频域名规则暂存校验失败，未改动。'
   if grep -Fq 'ai-video-out' "$WORK/generate_client.uc"; then fail '生成器暂存仍残留内置 AI/视频克隆组，未改动。'; fi
   cp -p "$WORK/generate_client.uc" "$WORK/generate-client-new.uc" || fail '生成器暂存回写失败，未改动。'
   ucode -L "$HP_SCRIPT" -c -o "$WORK/generate-client-test.ucb" "$WORK/generate-client-new.uc" >/dev/null 2>&1 || fail '生成器语法检查失败，未修改。'
@@ -11591,7 +11605,7 @@ ui_fix() {
   cp "$WORK/homeproxy-netq.js" "$CUSTOM/homeproxy-netq.js" || fail '网络卡片写入失败。'
   cp "$WORK/homeproxy-score.js" "$CUSTOM/homeproxy-score.js" || fail '评分模块移除失败。'
   cp "$WORK/generate-client-new.uc" "$HP_SCRIPT/generate_client.uc" || fail '生成器写入失败。'
-  grep -Fq 'HP_AI_DOMAINS_V3' "$HP_SCRIPT/generate_client.uc" || fail '生成器落盘校验失败：仍无 HP_AI_DOMAINS_V3。'
+  grep -Fq 'HP_AI_DOMAINS_V4' "$HP_SCRIPT/generate_client.uc" || fail '生成器落盘校验失败：仍无 HP_AI_DOMAINS_V4。'
   if grep -Fq 'ai-video-out' "$HP_SCRIPT/generate_client.uc"; then fail '生成器落盘校验失败：仍残留克隆组。'; fi
   cp "$WORK/dashboard-display-zh.js" /etc/homeproxy/dashboard/dashboard-display-zh.js || fail '面板汉化文件写入失败。'
   cp "$WORK/dashboard-index.html" /etc/homeproxy/dashboard/index.html || fail '面板入口写入失败。'
@@ -11681,7 +11695,7 @@ write_embedded_theme() {
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261217.20';
+const HP_LAYER_VERSION='lee-20261218.21';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -15374,6 +15388,537 @@ __HP_CC_NEW__
 }
 
 
+
+# HP_RESFIX1218 (lee 2026-12-18 真机逐项验证后整合): 资源更新全链修复。
+# 旧病: 面板检查更新 undefined/未知错误/假报下载未通/几十KB等几分钟。
+# 根因链: 下载直连单路串行慢 -> RPC 同步等超时空返回 -> status.js 把空
+# 返回当失败; ucode system() 原始 wait 状态 256/512/768 未归一; Sukka
+# 镜像仓库写错; 代理走 socks 而非真机验证通的 http mixed 入站; 竞速等
+# 慢镜像。修法 (原 resfix2/3/6/7/8/9/10/11 最终态):
+# - 下载: gh-proxy(直连+http代理)第一梯队竞速, 2秒后其余镜像第二梯队,
+#   首胜杀光, 单文件上限10秒; 带 GitHub token 头绝不扩 gh-proxy。
+# - RPC: version 永远字符串; status 归一 0/1/2/3 + 中文 reason;
+#   resources_update 改异步启动 hp-res-async.sh 立刻回正在更新。
+# - status.js: getResVersion 整段换异步轮询版 (多点只发一次, 空返回不
+#   判失败), 版本按本地时间年月日时分秒显示, 成功带明确文案。
+hp_resfix1218_stage() {
+  # 1) update_resources.sh 下载 lib 换最终竞速版
+  if ! grep -Fq 'HP_RESFIX11' "$WORK/update_resources.sh"; then
+cat > "$WORK/hp1218-fetch.txt" <<'__HP1218_FETCH__'
+# HP_RESFIX11 HP_FETCH_WGET_V1: gh-proxy(直连+代理)优先竞速, 首胜杀光, 单文件上限10秒
+hp_proxy_ports() {
+	_p="$(uci -q get homeproxy.infra.mixed_port 2>/dev/null)"
+	[ -n "$_p" ] || _p="$(uci -q get homeproxy.config.mixed_port 2>/dev/null)"
+	case "$_p" in ''|*[!0-9]*) _p=5330 ;; esac
+	echo "$_p"
+}
+# hp_dl_one <out> <url> <mode:direct|端口> [header]
+hp_dl_one() {
+	_o="$1"; _u="$2"; _m="$3"; _h="${4:-}"
+	if command -v curl >/dev/null 2>&1; then
+		if [ "$_m" = direct ]; then
+			exec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+				curl -fsSL -4 --connect-timeout 2 --max-time 6 \
+				${_h:+-H "$_h"} -o "$_o" "$_u" 2>/dev/null
+			return 1
+		fi
+		exec curl -fsSL -x "http://127.0.0.1:$_m" --noproxy "" \
+			--connect-timeout 2 --max-time 6 ${_h:+-H "$_h"} \
+			-o "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
+		return 1
+	fi
+	_w="${HP_FETCH_WGET:-/usr/libexec/wget-ssl}"
+	[ -x "$_w" ] || _w=/usr/bin/wget
+	[ -x "$_w" ] || _w=wget
+	if [ "$_m" = direct ]; then
+		exec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+			"$_w" -q --timeout=5 --tries=1 ${_h:+--header="$_h"} \
+			-O "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
+		return 1
+	fi
+	exec env http_proxy="http://127.0.0.1:$_m" https_proxy="http://127.0.0.1:$_m" \
+		"$_w" -q --timeout=5 --tries=1 ${_h:+--header="$_h"} \
+		-O "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
+	return 1
+}
+# hp_race_launch <dir> <tag> <url> <mode> <header>; 结果写入全局 _pids
+hp_race_launch() {
+	( _cp=""
+	  trap '[ -n "$_cp" ] && kill "$_cp" 2>/dev/null; exit 1' TERM INT
+	  hp_dl_one "$1/$2" "$3" "$4" "$5" & _cp=$!
+	  wait "$_cp" && [ -s "$1/$2" ] && touch "$1/$2.ok"
+	) &
+	_pids="$_pids $!"
+}
+hp_race_killall() {
+	[ -n "${_pids:-}" ] || return 0
+	kill $_pids 2>/dev/null
+	sleep 0.2 2>/dev/null || sleep 1
+	kill -9 $_pids 2>/dev/null
+	wait $_pids 2>/dev/null
+	_pids=""
+}
+# HP_RESFIX11 hp_fetch_any <out> <header> <url...>
+hp_fetch_any() {
+	_out="$1"; _hdr="$2"; shift 2
+	_gh=""; _rest=""
+	for _u in "$@"; do
+		_rest="$_rest $_u"
+		if [ -z "$_hdr" ]; then
+			case "$_u" in
+				https://raw.githubusercontent.com/*|https://github.com/*)
+					_gh="$_gh https://gh-proxy.com/$_u https://gh-proxy.org/$_u" ;;
+			esac
+		fi
+	done
+	_port="$(hp_proxy_ports)"
+	_d="$(mktemp -d)" || return 1
+	_pids=""; _i=0
+	# 第一梯队: gh-proxy 直连+代理同时发; 无gh-proxy时全部镜像直连+代理
+	if [ -n "$_gh" ]; then
+		for _url in $_gh; do
+			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" direct "$_hdr"
+			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" "$_port" "$_hdr"
+		done
+	else
+		for _url in $_rest; do
+			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" direct "$_hdr"
+			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" "$_port" "$_hdr"
+		done
+		_rest=""
+	fi
+	_tier2=0; _waited=0
+	# 0.2秒轮询 x50 = 单文件总上限10秒
+	while [ "$_waited" -lt 50 ]; do
+		for _ok in "$_d"/*.ok; do
+			[ -e "$_ok" ] || continue
+			if cp "${_ok%.ok}" "$_out" && [ -s "$_out" ]; then
+				hp_race_killall; rm -rf "$_d"; return 0
+			fi
+		done
+		# 2秒无胜者: 第二梯队其余镜像直连+代理
+		if [ "$_tier2" = 0 ] && [ "$_waited" -ge 10 ] && [ -n "$_rest" ]; then
+			_tier2=1
+			for _url in $_rest; do
+				_i=$((_i + 1)); hp_race_launch "$_d" "b$_i" "$_url" direct "$_hdr"
+				_i=$((_i + 1)); hp_race_launch "$_d" "b$_i" "$_url" "$_port" "$_hdr"
+			done
+		fi
+		_alive=0
+		for _pid in $_pids; do kill -0 "$_pid" 2>/dev/null && _alive=1; done
+		[ "$_alive" = 1 ] || break
+		sleep 0.2 2>/dev/null || sleep 1
+		_waited=$((_waited + 1))
+	done
+	# 最后一查(刚完成就到上限的情况)
+	for _ok in "$_d"/*.ok; do
+		[ -e "$_ok" ] || continue
+		if cp "${_ok%.ok}" "$_out" && [ -s "$_out" ]; then
+			hp_race_killall; rm -rf "$_d"; return 0
+		fi
+	done
+	hp_race_killall; rm -rf "$_d"; rm -f "$_out"
+	return 1
+}
+hp_fetch() {
+	_hp_url="$1"; _hp_out="$2"; _hp_hdr="${3:-}"
+	case "$_hp_hdr" in --header=*) _hp_hdr="${_hp_hdr#--header=}" ;; -q|'') _hp_hdr="" ;; esac
+	case "$_hp_url" in
+		https://raw.githubusercontent.com/*/*/*)
+			_rest="${_hp_url#https://raw.githubusercontent.com/}"
+			_owner="${_rest%%/*}"; _rest="${_rest#*/}"
+			_repo="${_rest%%/*}"; _rest="${_rest#*/}"
+			_branch="${_rest%%/*}"; _path="${_rest#*/}"
+			hp_fetch_any "$_hp_out" "$_hp_hdr" "$_hp_url" \
+				"https://gcore.jsdelivr.net/gh/$_owner/$_repo@$_branch/$_path" \
+				"https://fastly.jsdelivr.net/gh/$_owner/$_repo@$_branch/$_path" \
+				"https://testingcf.jsdelivr.net/gh/$_owner/$_repo@$_branch/$_path" && return 0
+			return 1 ;;
+	esac
+	hp_fetch_any "$_hp_out" "$_hp_hdr" "$_hp_url"
+}
+__HP1218_FETCH__
+    awk -v snip="$WORK/hp1218-fetch.txt" '
+      /^# HP_RESFIX(7_V[12]|8)/ && !done { while ((getline l < snip) > 0) print l; close(snip); skip=1; done=1; next }
+      /^hp_fetch\(\) \{/ && !done { while ((getline l < snip) > 0) print l; close(snip); skip=1; done=1; next }
+      skip && /^hp_fetch_stdout\(\) \{/ { skip=0 }
+      skip { next }
+      { print }
+      END { if (!done || skip) exit 66 }
+    ' "$WORK/update_resources.sh" > "$WORK/update_resources.1218" || fail '资源下载竞速版锚点不匹配'
+    grep -Fq 'HP_RESFIX11' "$WORK/update_resources.1218" || fail '资源下载竞速版未写入'
+    [ "$(grep -Fc 'HP_FETCH_WGET_V1' "$WORK/update_resources.1218")" = 1 ] || fail '资源下载 wget 标记不唯一'
+    ! grep -Fq 'socks5-hostname' "$WORK/update_resources.1218" || fail '资源下载仍残留 socks 代理'
+    sh -n "$WORK/update_resources.1218" || fail 'update_resources.sh 竞速版语法预检失败'
+    cat "$WORK/update_resources.1218" > "$WORK/update_resources.sh"; rm -f "$WORK/update_resources.1218"
+  fi
+  # 2) RPC: version/status 归一 + 异步更新
+  if ! grep -Fq 'req.hp_status' "$WORK/luci.homeproxy"; then
+cat > "$WORK/hp1218-rpc2.awk" <<'__HP1218_RPC2__'
+
+    function indent(   ) { match($0, /^[ \t]*/); return substr($0, 1, RLENGTH) }
+    function ident_after(str, key,   i, rest) {
+      i = index(str, key); if (!i) return ""
+      rest = substr(str, i + length(key))
+      sub(/^[ \t]*/, "", rest)
+      if (match(rest, /^[A-Za-z_$][A-Za-z0-9_$]*/)) return substr(rest, 1, RLENGTH)
+      return ""
+    }
+    function emit_ver(   ) {
+      print ind "req.hp_ver = \"未安装\"; /* HP_RESFIX2_V1 */"
+      print ind "try {"
+      print ind "\treq.hp_ver_raw = readfile(" hp_path ");"
+      print ind "\tif (req.hp_ver_raw) { req.hp_ver_first = trim(split(req.hp_ver_raw, \"\\n\")[0]); if (req.hp_ver_first) req.hp_ver = req.hp_ver_first; }"
+      print ind "} catch (e) { }"
+      ver_done = 1
+    }
+    BEGIN { hp_path = "HP_DIR + \"/resources/\" + req.args.type + \".ver\""; vvar = "version" }
+    /(const|let|var)[ \t]+[A-Za-z_$][A-Za-z0-9_$]*[ \t]*=.*readfile\(.*\.ver/ && !n1 {
+      ind = indent()
+      v = ident_after($0, "const"); if (!v) v = ident_after($0, "let"); if (!v) v = ident_after($0, "var")
+      if (v) vvar = v
+      line = $0; sub(/;[ \t]*$/, "", line)
+      i = index(line, "readfile(")
+      if (i) { p = substr(line, i + 9); sub(/\)[ \t]*$/, "", p); if (p) hp_path = p }
+      print ind "req.hp_raw = readfile(" hp_path "); /* HP_RESFIX2_V1 */"
+      print ind "req.hp_version = \"\";"
+      print ind "if (req.hp_raw) req.hp_version = trim(split(req.hp_raw, \"\\n\")[0]);"
+      n1++; next
+    }
+    /return[ \t]*\{[^}]*version[ \t]*:/ && !n2 {
+      ind = indent()
+      print ind "return { version: req.hp_version ? req.hp_version : \"未安装\", error: req.hp_version ? null : \"not found\" };"
+      n2++; next
+    }
+    /illegal type/ && !n5 {
+      ind = indent()
+      print ind "return { status: 1, version: \"未安装\", reason: \"类型不合法\" };"
+      n5++; next
+    }
+    /return[ \t]*\{[^}]*status[ \t]*:/ && !n4 {
+      ind = indent()
+      svar = ident_after($0, "status:"); if (!svar) svar = "exit_code"
+      if (svar == "system") {
+        expr = $0; sub(/^.*status:[ \t]*/, "", expr); sub(/[ \t]*\}[ \t]*;?[ \t]*$/, "", expr)
+        print ind "req.hp_code = " expr ";"
+        svar = "req.hp_code"
+      }
+      emit_ver()
+      print ind "req.hp_status = 1;"
+      print ind "req.hp_reason = \"更新失败：下载源直连和代理都未通，旧库已保留\";"
+      print ind "if (" svar " == 0) { req.hp_status = 0; req.hp_reason = \"更新成功\"; }"
+      print ind "else if (" svar " == 2) { req.hp_status = 2; req.hp_reason = \"正在更新\"; }"
+      print ind "else if (" svar " == 3) { req.hp_status = 3; req.hp_reason = \"已是最新\"; }"
+      print ind "return { status: req.hp_status, version: req.hp_ver, reason: req.hp_reason };"
+      n4++; next
+    }
+    { print }
+    END { if (!n2 || !n4) exit 65 }
+__HP1218_RPC2__
+    awk -f "$WORK/hp1218-rpc2.awk" "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.1218" || fail 'RPC 资源返回值锚点不匹配'
+    grep -Fq 'req.hp_status' "$WORK/luci.homeproxy.1218" || fail 'RPC 资源返回值未写入'
+    cat "$WORK/luci.homeproxy.1218" > "$WORK/luci.homeproxy"; rm -f "$WORK/luci.homeproxy.1218"
+  fi
+  if ! grep -Fq 'HP_RESFIX3_V1' "$WORK/luci.homeproxy"; then
+cat > "$WORK/hp1218-rpc3.awk" <<'__HP1218_RPC3__'
+
+    /req\.hp_status = 0;/ {
+      if (match($0, /\([A-Za-z0-9_.$]+ == 0\)/)) svar = substr($0, RSTART + 1, RLENGTH - 7)
+      print; next
+    }
+    /req\.hp_status = 2;/ { sub(/== 2\)/, "== 2 || " svar " == 512)"); print; next }
+    /req\.hp_status = 3;/ { sub(/== 3\)/, "== 3 || " svar " == 768)"); print; next }
+    /req\.hp_status = 1;/ && !n1 {
+      print "/* HP_RESFIX3_V1 状态码归一 */"
+      n1++
+    }
+    {
+      line = $0
+      gsub(/"not found"/, "\"版本文件缺失，点检查更新重建\"", line)
+      # 记住比较用的变量名, 供上面 512/768 行复用
+      if (match(line, /if \([A-Za-z0-9_.$]+ == 0\)/)) {
+        s = substr(line, RSTART + 4, RLENGTH - 10); svar = s
+      }
+      print line
+    }
+__HP1218_RPC3__
+    awk -f "$WORK/hp1218-rpc3.awk" "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.1218" || fail 'RPC 状态码归一失败'
+    grep -Fq 'HP_RESFIX3_V1' "$WORK/luci.homeproxy.1218" && grep -Fq '== 512' "$WORK/luci.homeproxy.1218" || fail 'RPC 状态码归一未写入'
+    cat "$WORK/luci.homeproxy.1218" > "$WORK/luci.homeproxy"; rm -f "$WORK/luci.homeproxy.1218"
+  fi
+  if ! grep -Fq 'HP_RESFIX9_V1' "$WORK/luci.homeproxy"; then
+cat > "$WORK/hp1218-rpc9.awk" <<'__HP1218_RPC9__'
+      /resources_update[ \t]*:/ { inupd = 1 }
+      inupd && /req\.hp_status[ \t]*=/ { inupd = 0 }
+      inupd && !done && /system[ \t]*\(/ {
+        line = $0
+        # 单行形态才改: system( ... ); 且括号在同一行配平
+        if (line ~ /;[ \t]*$/) {
+          i = index(line, "system")
+          rest = substr(line, i)
+          sub(/^system[ \t]*\(/, "", rest)
+          sub(/\);[ \t]*$/, "", rest)
+          if (rest != "" && rest !~ /hp-res-async/) {
+            pre = substr(line, 1, i - 1)
+            print pre "system(\"sh " helper " \" + req.args.type + \" -- \" + (" rest ")); /* HP_RESFIX9_V1 异步更新 */"
+            done = 1; next
+          }
+        }
+      }
+      { print }
+      END { if (!done) exit 72 }
+__HP1218_RPC9__
+    awk -v helper='/etc/homeproxy/scripts/hp-res-async.sh' -f "$WORK/hp1218-rpc9.awk" "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.1218" || fail 'RPC 异步更新锚点不匹配'
+    grep -Fq 'HP_RESFIX9_V1' "$WORK/luci.homeproxy.1218" || fail 'RPC 异步更新未写入'
+    cat "$WORK/luci.homeproxy.1218" > "$WORK/luci.homeproxy"; rm -f "$WORK/luci.homeproxy.1218"
+  fi
+  if command -v ucode >/dev/null 2>&1 && ! ucode -c -o "$WORK/luci.homeproxy.1218.ucb" "$WORK/luci.homeproxy" >"$WORK/rpc-1218.log" 2>&1; then
+    cat "$WORK/rpc-1218.log" >&2; fail 'luci.homeproxy 资源更新补丁语法检查失败，未改动'
+  fi
+  rm -f "$WORK/luci.homeproxy.1218.ucb" "$WORK/rpc-1218.log"
+  # 3) 异步启动器落盘 (构建时 $HP_SCRIPT 是暂存目录, 真机是 /etc/homeproxy/scripts)
+cat > "$HP_SCRIPT/hp-res-async.sh" <<'__HP1218_HELPER__'
+#!/bin/sh
+# HP_RESFIX9_V1 资源更新异步启动/轮询 (由 RPC resources_update 调用)
+# 用法: hp-res-async.sh <type> -- <更新命令...>
+# 退出码: 2=已启动/正在更新  0=更新成功  3=已是最新  1=更新失败
+# 语义: 无状态->后台启动并回2; 在跑->回2; 跑完->回真实退出码并清状态
+#       (结果保留120秒, 过期作废重新启动, 防旧结果被下一次点击误领)
+set -u
+type="${1:-}"; shift 2>/dev/null || true
+[ "${1:-}" = "--" ] && shift
+case "$type" in ''|*[!a-z0-9_]*) echo "类型不合法: $type" >&2; exit 1 ;; esac
+[ $# -ge 1 ] || { echo "无更新命令" >&2; exit 1; }
+DIR="${HP_RES_ASYNC_DIR:-/var/run/homeproxy/res-async}"
+mkdir -p "$DIR" || exit 1
+run="$DIR/$type.running"; done="$DIR/$type.done"; log="$DIR/$type.log"
+
+if [ -f "$run" ]; then
+  pid="$(cat "$run" 2>/dev/null)"
+  case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    exit 2
+  fi
+  # 进程已死却没写结果: 当失败收尾, 不无限重启
+  rm -f "$run"
+  [ -f "$done" ] || { printf '1\n%s\n' "$(date +%s)" > "$done"; }
+fi
+
+if [ -f "$done" ]; then
+  code="$(sed -n '1p' "$done" 2>/dev/null)"
+  ts="$(sed -n '2p' "$done" 2>/dev/null)"
+  case "$code" in ''|*[!0-9]*) code=1 ;; esac
+  case "$ts" in ''|*[!0-9]*) ts=0 ;; esac
+  now="$(date +%s)"
+  rm -f "$done"
+  if [ $((now - ts)) -le 120 ]; then
+    exit "$code"
+  fi
+  # 结果过期: 落到下面重新启动
+fi
+
+# 后台启动: 完全脱离 rpcd, 跑完写退出码+时间戳
+cmd="$*"
+(
+  eval "$cmd" >"$log" 2>&1
+  printf '%s\n%s\n' "$?" "$(date +%s)" > "$done.tmp.$$" && mv "$done.tmp.$$" "$done"
+  rm -f "$run"
+) </dev/null >/dev/null 2>&1 &
+echo $! > "$run"
+exit 2
+__HP1218_HELPER__
+  chmod 0755 "$HP_SCRIPT/hp-res-async.sh"
+  sh -n "$HP_SCRIPT/hp-res-async.sh" || fail 'hp-res-async.sh 语法预检失败'
+  # 4) status.js getResVersion 整段换轮询+本地时间版
+  _hp_status="$WORK/status.js"
+  [ -s "$_hp_status" ] || _hp_status="$VIEW/status.js"
+  if [ -s "$_hp_status" ] && ! grep -Fq 'HP_RESFIX10_V1' "$_hp_status"; then
+cat > "$WORK/hp1218-newfunc.js" <<'__HP1218_NEWFUNC__'
+function getResVersion(o, type) { /* HP_RESFIX10_V1 本地时间+明确成功文案 (含resfix9轮询) */
+	const callResVersion = rpc.declare({ object: 'luci.homeproxy', method: 'resources_get_version', params: [ 'type' ], expect: { '': {} } });
+	const callResUpdate = rpc.declare({ object: 'luci.homeproxy', method: 'resources_update', params: [ 'type' ], expect: { '': {} } });
+	const pollMs = (typeof HP_RES_POLL_MS !== 'undefined') ? HP_RES_POLL_MS : 5000;
+	const deadlineMs = (typeof HP_RES_DEADLINE_MS !== 'undefined') ? HP_RES_DEADLINE_MS : 360000;
+	let busy = false;
+	let curVer = '';
+	const verSpan = E('span', { 'style': 'color:green' }, [ '…' ]);
+	const descSpan = E('span', {}, [ '' ]);
+	const btn = E('button', { 'class': 'btn cbi-button cbi-button-action' }, [ _('Check update') ]);
+	function pad(n) { return (n < 10 ? '0' : '') + n; }
+	function fmtLocal(d) {
+		return d.getFullYear() + '年' + pad(d.getMonth() + 1) + '月' + pad(d.getDate()) + '日 ' +
+			pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+	}
+	/* 版本原始值不改, 只换显示: 带时区(Z/+08:00)按浏览器本地时区换算;
+	   无时区标记(仪表盘紧凑时间戳等)只排版不移时, 防错位。 */
+	function fmtVer(v) {
+		v = String(v == null ? '' : v).trim();
+		let m = v.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(Z|[+-]\d{2}:?\d{2})?$/);
+		if (m) {
+			if (m[7]) {
+				const d = new Date(v.replace(' ', 'T'));
+				if (!isNaN(d.getTime()))
+					return fmtLocal(d);
+			}
+			return m[1] + '年' + m[2] + '月' + m[3] + '日 ' + m[4] + ':' + m[5] + ':' + m[6];
+		}
+		m = v.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/);
+		if (m)
+			return m[1] + '年' + m[2] + '月' + m[3] + '日 ' + m[4] + ':' + m[5] + ':' + m[6];
+		m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+		if (m)
+			return m[1] + '年' + m[2] + '月' + m[3] + '日';
+		if (/^\d{10}$/.test(v) || /^\d{13}$/.test(v)) {
+			const d = new Date(v.length == 10 ? Number(v) * 1000 : Number(v));
+			if (!isNaN(d.getTime()))
+				return fmtLocal(d);
+		}
+		return v;
+	}
+	function showVer(res) {
+		if (res && res.version && res.version != '未安装') {
+			curVer = res.version;
+			verSpan.style.color = 'green';
+			verSpan.textContent = fmtVer(res.version);
+		} else {
+			verSpan.style.color = 'red';
+			verSpan.textContent = (res && res.error) ? res.error : '版本文件缺失，点检查更新重建';
+		}
+	}
+	function showDesc(text) {
+		descSpan.textContent = text;
+		o.description = text;
+	}
+	function refresh() {
+		return L.resolveDefault(callResVersion(type), {}).then(showVer);
+	}
+	function wait(ms) {
+		return new Promise(function(resolve) { setTimeout(resolve, ms); });
+	}
+	function finish(text) {
+		showDesc(text);
+		return refresh().then(function() {
+			busy = false;
+			btn.disabled = false;
+		});
+	}
+	/* 成功文案明确: 带本地完成时间和当前版本, 一眼确认 */
+	function finishOk(kind) {
+		return refresh().then(function() {
+			showDesc('✓ ' + kind + '（' + fmtLocal(new Date()) + '），当前版本：' + fmtVer(curVer));
+			busy = false;
+			btn.disabled = false;
+		});
+	}
+	function poll(startedAt, verBefore, verOnly) {
+		const waited = Math.round((Date.now() - startedAt) / 1000);
+		if (Date.now() - startedAt >= deadlineMs)
+			return finish('更新未确认：后台可能仍在跑，稍后刷新看版本号，旧库未动。当前版本：' + fmtVer(curVer));
+		showDesc('正在更新…已等 ' + waited + ' 秒（更新要几分钟，别关页面）');
+		return wait(pollMs).then(function() {
+			if (verOnly)
+				return L.resolveDefault(callResVersion(type), {}).then(function(res) {
+					if (res && res.version && res.version != '未安装' && res.version != verBefore) {
+						showVer(res);
+						return finishOk('更新成功');
+					}
+					return poll(startedAt, verBefore, true);
+				});
+			return L.resolveDefault(callResUpdate(type), {}).then(function(res) {
+				res = res || {};
+				if (res.status == 2)
+					return poll(startedAt, verBefore, false);
+				if (res.status == 0)
+					return finishOk('更新成功');
+				if (res.status == 3)
+					return finishOk('已是最新，无需更新');
+				if (res.status == 1)
+					return finish(res.reason || '更新失败：下载源直连和代理都未通，旧库已保留。');
+				return poll(startedAt, verBefore, true);
+			});
+		});
+	}
+	btn.addEventListener('click', function(ev) {
+		ev.preventDefault();
+		if (busy)
+			return;
+		busy = true;
+		btn.disabled = true;
+		const verBefore = curVer;
+		const startedAt = Date.now();
+		showDesc('正在更新…');
+		L.resolveDefault(callResUpdate(type), {}).then(function(res) {
+			res = res || {};
+			if (res.status == 2)
+				return poll(startedAt, verBefore, false);
+			if (res.status == 0)
+				return finishOk('更新成功');
+			if (res.status == 3)
+				return finishOk('已是最新，无需更新');
+			if (res.status == 1)
+				return finish(res.reason || '更新失败：下载源直连和代理都未通，旧库已保留。');
+			return poll(startedAt, verBefore, true);
+		}).then(null, function() {
+			return poll(startedAt, verBefore, true);
+		});
+	});
+	const node = E('div', { 'style': 'cbi-value-field' }, [
+		btn, ' ', verSpan,
+		E('div', { 'class': 'cbi-value-description' }, [ descSpan ])
+	]);
+	return refresh().then(function() { return node; });
+}
+__HP1218_NEWFUNC__
+cat > "$WORK/hp1218-replace.awk" <<'__HP1218_REPLACE__'
+BEGIN {
+	newfunc = ""
+	while ((getline line < newfile) > 0)
+		newfunc = newfunc line "\n"
+	sub(/\n$/, "", newfunc)
+}
+{ buf = buf $0 "\n" }
+END {
+	start = index(buf, "function getResVersion")
+	if (!start && match(buf, /function[ \t\n]+getResVersion[ \t\n]*\(/))
+		start = RSTART
+	if (!start) { print "NOANCHOR" > "/dev/stderr"; exit 69 }
+	i = start; n = length(buf)
+	while (i <= n && substr(buf, i, 1) != "{") i++
+	if (i > n) { print "NOBODY" > "/dev/stderr"; exit 70 }
+	depth = 0; state = 0; end = 0
+	for (j = i; j <= n; j++) {
+		c = substr(buf, j, 1); d = substr(buf, j + 1, 1)
+		if (state == 1) { if (c == "\\") j++; else if (c == "'") state = 0; continue }
+		if (state == 2) { if (c == "\\") j++; else if (c == "\"") state = 0; continue }
+		if (state == 3) { if (c == "\\") j++; else if (c == "`") state = 0; continue }
+		if (state == 4) { if (c == "\n") state = 0; continue }
+		if (state == 5) { if (c == "*" && d == "/") { state = 0; j++ } continue }
+		if (c == "'") { state = 1; continue }
+		if (c == "\"") { state = 2; continue }
+		if (c == "`") { state = 3; continue }
+		if (c == "/" && d == "/") { state = 4; j++; continue }
+		if (c == "/" && d == "*") { state = 5; j++; continue }
+		if (c == "{") depth++
+		else if (c == "}") { depth--; if (depth == 0) { end = j; break } }
+	}
+	if (!end) { print "UNBALANCED" > "/dev/stderr"; exit 71 }
+	out = substr(buf, 1, start - 1) newfunc substr(buf, end + 1)
+	m = split(out, lines, "\n"); res = ""
+	for (k = 1; k <= m; k++) {
+		if (lines[k] ~ /HP_RESFIX5_V1/ && lines[k] !~ /HP_RESFIX10_V1/)
+			continue
+		res = res lines[k] (k < m ? "\n" : "")
+	}
+	printf "%s", res
+}
+__HP1218_REPLACE__
+    awk -v newfile="$WORK/hp1218-newfunc.js" -f "$WORK/hp1218-replace.awk" "$_hp_status" > "$WORK/status.1218" || fail 'status.js getResVersion 定位失败'
+    grep -Fq 'HP_RESFIX10_V1' "$WORK/status.1218" || fail 'status.js 轮询版未写入'
+    cat "$WORK/status.1218" > "$_hp_status"; rm -f "$WORK/status.1218"
+  fi
+  say '资源更新：gh-proxy 竞速下载 + RPC 异步轮询 + 本地时间显示（不再 undefined/未知错误/假失败）'
+}
+
 # HP_CUSTOMSITE_V1：用户直连规则（customsite）。
 # 权威清单是 custom/customsite.json（构建时由 build.sh 转成 line 格式）；
 # 生成器读 /etc/homeproxy/resources/customsite.txt，每行 "<type>=<value>"，
@@ -16301,16 +16846,19 @@ hp_ai_video_payloads() {
   # 「国外视频」规则自己的出口。都仅 IPv4；对应规则没开/找不到/出口直连或拒绝时
   # 不生成那一条，绝不改走另一组或主节点冒充。
   cat > "$WORK/ai-video-generator.txt" <<'__HP_AI_DOMAINS_GENERATOR_UC__'
-/* HP_AI_DOMAINS_V3: muse.ai via hp_muse dedicated egress (dual-stack, before proxy-ipv4-domain & ai_noncn);
-   arena.ai via the AI service group; huaren.live / huavod.com via the foreign-video rule; no clone group. */
-let hp_muse_out = null, hp_muse_domains = [];
+/* HP_AI_DOMAINS_V4: muse.ai via hp_muse dedicated egress FIRST (dual-stack DNS+route,
+   before proxy-ipv4-domain/proxy-domain/direct lists & ai_noncn); arena.ai via AI
+   service group; huaren.live / huavod.com via foreign-video rule; no clone group. */
+let hp_muse_out = null, hp_muse_domains = [ 'muse.ai' ];
 let hp_ai_domains_out = null;
 let hp_video_domains_out = null;
 uci.foreach(uciconfig, uciapprule, (cfg) => {
 	if (!hp_muse_out && cfg.enabled === '1' && (cfg['.name'] === 'hp_muse' || (cfg.source === 'custom' && trim(cfg.custom_service_name || '') === 'Muse AI'))) {
 		hp_muse_out = app_rule_outbound(cfg);
-		if ((cfg.custom_mode || 'url_domain') === 'domains')
-			for (let d in split(trim(cfg.custom_domains || ''), /\r?\n/)) {
+		let hp_cd = cfg.custom_domains;
+		if (type(hp_cd) === 'array') hp_cd = join(' ', hp_cd);
+		if (type(hp_cd) === 'string')
+			for (let d in split(hp_cd, /[\s,;]+/)) {
 				d = lc(trim(d));
 				if (!isEmpty(d) && index(hp_muse_domains, d) < 0)
 					push(hp_muse_domains, d);
@@ -16322,19 +16870,24 @@ uci.foreach(uciconfig, uciapprule, (cfg) => {
 		hp_video_domains_out = app_rule_outbound(cfg);
 });
 let hp_domains_new = [];
-if (hp_muse_out && length(hp_muse_domains) && outbound_tag_defined(hp_muse_out)) {
+if (hp_muse_out && outbound_tag_defined(hp_muse_out)) {
 	if (!config.route.rule_set) config.route.rule_set = [];
 	if (!rule_set_defined('muse-domains-route'))
 		push(config.route.rule_set, { type: 'inline', tag: 'muse-domains-route', rules: [ { domain_suffix: hp_muse_domains } ] });
 	push(hp_domains_new, { rule_set: 'muse-domains-route', action: 'route', outbound: hp_muse_out });
-	if (config.dns && type(config.dns.rules) === 'array' && (hp_muse_out === 'direct-out' || hp_muse_out === 'block-out')) {
+	/* DNS 也必须优先于仅IPv4名单：否则 muse.ai 在名单里时 AAAA 先被 reject、
+	   解析走主组 DNS，独立出口只剩半截。代理出口用 main-dns 双栈解析。 */
+	if (config.dns && type(config.dns.rules) === 'array') {
 		let hp_muse_dns_r = (hp_muse_out === 'block-out') ?
 			{ rule_set: 'muse-domains-route', action: 'reject' } :
-			{ rule_set: 'muse-domains-route', action: 'route', server: (routing_mode === 'bypass_mainland_china') ? 'china-dns' : 'default-dns' };
+			{ rule_set: 'muse-domains-route', action: 'route',
+			  server: (hp_muse_out === 'direct-out') ?
+				((routing_mode === 'bypass_mainland_china') ? 'china-dns' : 'default-dns') : 'main-dns' };
 		let hp_muse_dns_at = length(config.dns.rules);
 		for (let hp_di = 0; hp_di < length(config.dns.rules); hp_di++) {
 			let hp_drs = config.dns.rules[hp_di].rule_set;
-			if (hp_drs === 'proxy-ipv4-domain' || (type(hp_drs) === 'array' && index(hp_drs, 'proxy-ipv4-domain') >= 0)) {
+			if (hp_drs === 'proxy-ipv4-domain' || hp_drs === 'direct-ipv4-domain' ||
+			    (type(hp_drs) === 'array' && (index(hp_drs, 'proxy-ipv4-domain') >= 0 || index(hp_drs, 'direct-ipv4-domain') >= 0))) {
 				hp_muse_dns_at = hp_di; break;
 			}
 		}
@@ -16360,7 +16913,7 @@ if (hp_video_domains_out && hp_video_domains_out !== 'direct-out' && hp_video_do
 	push(hp_domains_new, { rule_set: 'video-domains-proxy', ip_version: 4, action: 'route', outbound: hp_video_domains_out });
 }
 if (length(hp_domains_new)) {
-	/* 插在代理仅IPv4名单 / 代理名单 / 通用AI / CF直连之前：不被主节点名单或通用AI抢走 */
+	/* 插在代理仅IPv4/直连仅IPv4/代理名单/直连名单/通用AI/CF直连之前 */
 	let hp_ai_at = length(config.route.rules);
 	for (let hp_ai_i = 0; hp_ai_i < length(config.route.rules); hp_ai_i++) {
 		let hp_ai_rs = config.route.rules[hp_ai_i].rule_set;
@@ -16368,7 +16921,7 @@ if (length(hp_domains_new)) {
 		let hp_ai_hit = false;
 		if (type(hp_ai_rs) === 'array')
 			for (let hp_ai_t in hp_ai_rs)
-				if (hp_ai_t === 'proxy-ipv4-domain' || hp_ai_t === 'proxy-domain' || index(hp_ai_t, 'app-rule-Muse AI-') === 0 || index(hp_ai_t, 'app-rule-ai_noncn') === 0 || index(hp_ai_t, 'app-rule-cloudflare') === 0)
+				if (hp_ai_t === 'proxy-ipv4-domain' || hp_ai_t === 'direct-ipv4-domain' || hp_ai_t === 'proxy-domain' || hp_ai_t === 'direct-domain' || index(hp_ai_t, 'app-rule-Muse AI-') === 0 || index(hp_ai_t, 'app-rule-ai_noncn') === 0 || index(hp_ai_t, 'app-rule-cloudflare') === 0)
 					hp_ai_hit = true;
 		if (hp_ai_hit) { hp_ai_at = hp_ai_i; break; }
 	}
@@ -16382,7 +16935,7 @@ if (length(hp_domains_new)) {
 		for (let hp_domains_r in hp_domains_new) push(hp_ai_rules, hp_domains_r);
 	config.route.rules = hp_ai_rules;
 }
-/* HP_AI_DOMAINS_V3 end */
+/* HP_AI_DOMAINS_V4 end */
 __HP_AI_DOMAINS_GENERATOR_UC__
 }
 
@@ -16390,7 +16943,9 @@ hp_ai_video_stage() {
   [ -s "$WORK/generate_client.uc" ] || return 0
   # 先删旧克隆组块和本块的任何旧位置残留（错位也删），再插到分流规则生成完之后
   # 的语句级锚点 /* Routing rules end */ 前：此时 AI 服务组出口已生成、可查。
-  for _hp_mark in '/* HP_AI_VIDEO_V1:' '/* HP_AI_DOMAINS_V2:' '/* HP_AI_DOMAINS_V3:'; do
+  # HP_AI_DOMAINS_V4: muse.ai 独立出口 DNS+路由双优先于仅IPv4/直连名单与
+  # 通用 AI 规则 (lee 2026-12-18: muse 走 Muse AI 组)。
+  for _hp_mark in '/* HP_AI_VIDEO_V1:' '/* HP_AI_DOMAINS_V2:' '/* HP_AI_DOMAINS_V3:' '/* HP_AI_DOMAINS_V4:'; do
     _hp_end=$(printf '%s' "$_hp_mark" | sed 's|/\* ||; s|:| end|')
     if grep -Fq "$_hp_mark" "$WORK/generate_client.uc"; then
       awk -v s="$_hp_mark" -v e="$_hp_end" '
@@ -16404,9 +16959,9 @@ hp_ai_video_stage() {
     fi
   done
   insert_before_file "$WORK/generate_client.uc" '/* Routing rules end */' "$WORK/ai-video-generator.txt" || fail 'AI 域名规则插入锚点不匹配'
-  [ "$(grep -cF 'HP_AI_DOMAINS_V3 end' "$WORK/generate_client.uc")" = 1 ] || fail 'AI/视频域名规则重复或残缺'
+  [ "$(grep -cF 'HP_AI_DOMAINS_V4 end' "$WORK/generate_client.uc")" = 1 ] || fail 'AI/视频域名规则重复或残缺'
   if grep -Fq 'ai-video-out' "$WORK/generate_client.uc"; then fail '生成器仍残留内置 AI/视频克隆组'; fi
-  say '已删除内置 AI/视频克隆组：arena.ai 走 AI 服务组，huaren.live / huavod.com 走国外视频规则'
+  say '已删除内置 AI/视频克隆组：arena.ai 走 AI 服务组，huaren.live / huavod.com 走国外视频规则，muse.ai 走 Muse AI 组'
 }
 
 hp_ranked_domains_stage() {
@@ -16986,6 +17541,48 @@ __HP_CN_MANUAL_PARSE__
   cat "$WORK/firewall_post.manual-v2" > "$_hp_fw"; rm -f "$WORK/firewall_post.manual-v2"
   grep -Fq 'china_ip_manual.txt' "$_hp_fw" || fail '手工国内 IP 列表没有接入防火墙'
   grep -Fq 'HP_CN_IP_MANUAL_V1' "$_hp_fw" || fail '手工国内 IP 防火墙标记缺失'
+}
+
+
+# HP_IPV6_DNS_V1: fw4/dnsmasq dns_redirect only intercepts IPv4 DNS. The old
+# template skipped HomeProxy DNS hijack entirely when dns_hijacked=1, so LAN
+# clients using the ISP IPv6 resolver got poisoned AAAA answers; those often
+# land in the mainland IPv6 set and the firewall then returns them direct,
+# bypassing the core (ERR_SSL_VERSION_OR_CIPHER_MISMATCH, no core connection).
+# Always redirect IPv6 port 53 to local dnsmasq (-> core DNS); keep IPv4
+# redirect only when fw4 is not already doing it, avoiding duplicates.
+hp_ipv6_dns_stage() {
+  local _hp_fw="$WORK/firewall_post.ut"
+  [ -s "$_hp_fw" ] || return 0
+  if grep -Fq 'HP_IPV6_DNS_V1' "$_hp_fw"; then
+    grep -Fq 'meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 counter redirect' "$_hp_fw" || fail 'IPv6 DNS 劫持标记存在但规则缺失'
+    return 0
+  fi
+  awk '
+    index($0, "{% if ((dns_redirect === '\''1'\'') && (dns_hijacked !== '\''1'\'')): %}") {
+      print "{% if (dns_redirect === '\''1'\''): %}"
+      print "{# HP_IPV6_DNS_V1: IPv6 DNS always hijacked; IPv4 only if fw4 dns_redirect is off #}"
+      print "\t{% if (control_info.listen_interfaces): %}"
+      print "\tmeta iifname {{ array_to_nftarr(control_info.listen_interfaces) }}"
+      print "\t{%- endif /* listen_interfaces */ %}"
+      print "\tmeta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 counter redirect to :{{ dns_port }} comment \"!{{ cfgname }}: IPv6 DNS hijack\""
+      print "\t{% if (dns_hijacked !== '\''1'\''): %}"
+      state = "old"; done = 1; next
+    }
+    state == "old" && index($0, "meta nfproto { ipv4, ipv6 } meta l4proto { tcp, udp } th dport 53") {
+      print "\tmeta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 counter redirect to :{{ dns_port }} comment \"!{{ cfgname }}: DNS hijack\""
+      print "\t{% endif /* dns_hijacked ipv4 */ %}"
+      state = "tail"; next
+    }
+    state == "old" { next }
+    state == "tail" && index($0, "{% endif /* dns_hijacked */ %}") { print "{% endif /* HP_IPV6_DNS_V1 */ %}"; state = ""; next }
+    { print }
+    END { if (!done || state != "") exit 53 }
+  ' "$_hp_fw" > "$WORK/firewall_post.ipv6dns" || fail 'IPv6 DNS 防火墙锚点不匹配；未写入。'
+  cat "$WORK/firewall_post.ipv6dns" > "$_hp_fw"; rm -f "$WORK/firewall_post.ipv6dns"
+  grep -Fq 'HP_IPV6_DNS_V1' "$_hp_fw" || fail 'IPv6 DNS 劫持标记缺失'
+  grep -Fq 'meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 counter redirect' "$_hp_fw" || fail 'IPv6 DNS 劫持规则缺失'
+  say '防火墙：IPv6 DNS 已强制进本地 dnsmasq→核心 DNS（保留 IPv6，不再被运营商 IPv6 DNS 污染后直连）'
 }
 
 # Best-effort map refresh: never block HomeProxy core start/reload.

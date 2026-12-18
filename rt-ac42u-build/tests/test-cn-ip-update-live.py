@@ -43,6 +43,8 @@ def run_case(nft_real=None):
         for x in (res, run, scripts, b): x.mkdir()
         shutil.copy(MERGER, scripts / 'homeproxy-cn-ip-merge.awk')
         src = sources(d)
+        tool(b / 'curl', '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; -x|-H|--connect-timeout|--max-time) shift 2;; -*) shift;; *) url="$1"; shift;; esac; done\n'
+             'f="${url##*/}"; [ -f "$SRC/$f" ] || exit 22; cp "$SRC/$f" "$out"\n')
         tool(b / 'wget', '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do case "$1" in -O) out="$2"; shift 2;; -T) shift 2;; -*) shift;; *) url="$1"; shift;; esac; done\n'
              'f="${url##*/}"; [ -f "$SRC/$f" ] || exit 1; cp "$SRC/$f" "$out"\n')
         if nft_real:
@@ -55,7 +57,7 @@ def run_case(nft_real=None):
                                 '{ ' + ('192.0.2.0/24' if v == 4 else '3fff:1::/32') + ' }'], check=True)
         else:
             # Fake nft: the set exists; record each -f batch.
-            tool(b / 'nft', '#!/bin/sh\ncase "$1" in list) exit 0;; -f) n=$(ls "$LOG" 2>/dev/null | wc -l); cp "$2" "$LOG/batch$n"; exit 0;; esac\nexit 1\n')
+            tool(b / 'nft', '#!/bin/sh\ncase "$1" in list) exit 0;; -c) cat >/dev/null; exit 0;; -f) n=$(ls "$LOG" 2>/dev/null | wc -l); cp "$2" "$LOG/batch$n"; exit 0;; esac\nexit 1\n')
             (d / 'nftlog').mkdir()
         manual = res / 'china_ip_manual.txt'
         manual.write_text('# HP_CN_IP_MANUAL_V1\n  203.0.113.7/24  \n\n2001:db9::1/32\n0.0.0.0/0\nnot-a-cidr\n999.1.1.1/24\n')
@@ -74,11 +76,13 @@ def run_case(nft_real=None):
         log = update(4); update(6)
         out4 = (res / 'china_ip4.txt').read_text().split()
         assert '100.64.0.0/16' in out4 and '198.51.100.0/24' in out4 and '192.0.2.0/24' not in out4
-        assert (res / 'china_ip4.before-fresh-merge.bak').read_text() == '192.0.2.0/24\n'
-        assert not (res / 'china_ip6.before-fresh-merge.bak').exists()  # nothing to back up
-        update(4)  # backup is kept from the FIRST run only
-        assert (res / 'china_ip4.before-fresh-merge.bak').read_text() == '192.0.2.0/24\n'
-        assert 'manual CIDR ignored (invalid): 999.1.1.1/24' in (run / 'homeproxy.log').read_text()
+        (res / 'china_ip4.before-fresh-merge.bak').write_text('legacy\n')
+        update(4)  # successful update deletes the legacy backup
+        assert not (res / 'china_ip4.before-fresh-merge.bak').exists()
+        assert not (res / 'china_ip6.before-fresh-merge.bak').exists()
+        ver = (res / 'china_ip4.ver').read_text()
+        assert ver.count('\n') == 1 and ver.strip().endswith('Z'), ver  # single-line version
+        assert 'manual CIDR ignored (invalid):' in (run / 'homeproxy.log').read_text() and '999.1.1.1/24' in (run / 'homeproxy.log').read_text()
 
         if nft_real:
             def has(v, e):
@@ -94,7 +98,7 @@ def run_case(nft_real=None):
             print('PASS real nftables (unshare -Urn): atomic flush+add, manual/custom kept, stale removed, /0 rejected')
         else:
             batches = sorted((d / 'nftlog').iterdir())
-            assert len(batches) == 3, batches
+            assert len(batches) == 2, batches  # 3rd run unchanged -> diff skip, no nft batch
             def body(path):
                 lines = path.read_text().splitlines()
                 return lines, {ipaddress.ip_network(x.rstrip(',')) for x in lines[2:-1]}
@@ -107,7 +111,7 @@ def run_case(nft_real=None):
             b6, n6 = body(batches[1])
             assert b6[0] == 'flush set inet fw4 homeproxy_mainland_addr_v6'
             assert ipaddress.ip_network('2001:db9::/32') in n6 and all(n.version == 6 for n in n6)
-            print(f'PASS cn-ip-update ({" ".join(SHELL)}): custom merged, one-time backup, manual per-family, single nft batch')
+            print(f'PASS cn-ip-update ({" ".join(SHELL)}): custom merged, legacy backup deleted on success, manual per-family, diff nft batch')
 
         # symlinked list refused, previous file untouched
         (res / 'china_ip4.txt').unlink(); (d / 'victim').write_text('keep\n'); (res / 'china_ip4.txt').symlink_to(d / 'victim')

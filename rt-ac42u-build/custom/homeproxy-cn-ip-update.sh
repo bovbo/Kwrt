@@ -1,9 +1,10 @@
 #!/bin/sh
-# HP_CN_IP_MERGE_V1
+# HP_CN_IP_MERGE_V1 HP_RESFIX11 HP_RESFIX12
 # Rebuild the China IPv4/IPv6 lists from fresh IPCIDR-CHINA and Sukka sources.
 # SukkaW/Surge source is CC BY-SA 2.0. Never use yesterday's merged file as input.
-# HP_CN_IP_LIVE_V1: optional china_ip{4,6}_custom.txt is merged in, the previous
-# list is backed up once (*.before-fresh-merge.bak), and the running fw4 set
+# HP_CN_IP_LIVE_V1: optional china_ip{4,6}_custom.txt is merged in, no
+# persistent backup is kept (a legacy *.before-fresh-merge.bak is deleted
+# after a successful update), and the running fw4 set
 # homeproxy_mainland_addr_v{4,6} (generated list + china_ip_manual.txt) is
 # refreshed with a single atomic `nft -f` transaction.
 set -u
@@ -22,32 +23,128 @@ log_msg() {
 WGET="${HP_FETCH_WGET:-/usr/libexec/wget-ssl}" # HP_FETCH_WGET_V1
 [ -x "$WGET" ] || WGET=wget
 
-fetch_one() {
-  _url="$1"; _out="$2"; _try=1
-  while [ "$_try" -le 2 ]; do
-    rm -f "$_out"
-    env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
-      "$WGET" -q -T 15 -O "$_out" "$_url" >/dev/null 2>&1 &&
-      [ -s "$_out" ] && return 0
-    _try=$((_try + 1))
-    [ "$_try" -gt 2 ] || sleep 1
-  done
-  rm -f "$_out"
-  return 1
+# HP_RESFIX11: gh-proxy(直连+代理)优先竞速, 首胜杀光, 单文件上限10秒
+hp_proxy_ports() {
+	_p="$(uci -q get homeproxy.infra.mixed_port 2>/dev/null)"
+	[ -n "$_p" ] || _p="$(uci -q get homeproxy.config.mixed_port 2>/dev/null)"
+	case "$_p" in ''|*[!0-9]*) _p=5330 ;; esac
+	echo "$_p"
 }
-
-fetch_any() {
-  _out="$1"; shift
-  for _url in "$@"; do
-    fetch_one "$_url" "$_out" && return 0
-  done
-  return 1
+# hp_dl_one <out> <url> <mode:direct|端口> [header]
+hp_dl_one() {
+	_o="$1"; _u="$2"; _m="$3"; _h="${4:-}"
+	if command -v curl >/dev/null 2>&1; then
+		if [ "$_m" = direct ]; then
+			exec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+				curl -fsSL -4 --connect-timeout 2 --max-time 6 \
+				${_h:+-H "$_h"} -o "$_o" "$_u" 2>/dev/null
+			return 1
+		fi
+		exec curl -fsSL -x "http://127.0.0.1:$_m" --noproxy "" \
+			--connect-timeout 2 --max-time 6 ${_h:+-H "$_h"} \
+			-o "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
+		return 1
+	fi
+	_w="${HP_FETCH_WGET:-/usr/libexec/wget-ssl}"
+	[ -x "$_w" ] || _w=/usr/bin/wget
+	[ -x "$_w" ] || _w=wget
+	if [ "$_m" = direct ]; then
+		exec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+			"$_w" -q --timeout=5 --tries=1 ${_h:+--header="$_h"} \
+			-O "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
+		return 1
+	fi
+	exec env http_proxy="http://127.0.0.1:$_m" https_proxy="http://127.0.0.1:$_m" \
+		"$_w" -q --timeout=5 --tries=1 ${_h:+--header="$_h"} \
+		-O "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
+	return 1
 }
+# hp_race_launch <dir> <tag> <url> <mode> <header>; 结果写入全局 _pids
+hp_race_launch() {
+	( _cp=""
+	  trap '[ -n "$_cp" ] && kill "$_cp" 2>/dev/null; exit 1' TERM INT
+	  hp_dl_one "$1/$2" "$3" "$4" "$5" & _cp=$!
+	  wait "$_cp" && [ -s "$1/$2" ] && touch "$1/$2.ok"
+	) &
+	_pids="$_pids $!"
+}
+hp_race_killall() {
+	[ -n "${_pids:-}" ] || return 0
+	kill $_pids 2>/dev/null
+	sleep 0.2 2>/dev/null || sleep 1
+	kill -9 $_pids 2>/dev/null
+	wait $_pids 2>/dev/null
+	_pids=""
+}
+# HP_RESFIX11 hp_fetch_any <out> <header> <url...>
+hp_fetch_any() {
+	_out="$1"; _hdr="$2"; shift 2
+	_gh=""; _rest=""
+	for _u in "$@"; do
+		_rest="$_rest $_u"
+		if [ -z "$_hdr" ]; then
+			case "$_u" in
+				https://raw.githubusercontent.com/*|https://github.com/*)
+					_gh="$_gh https://gh-proxy.com/$_u https://gh-proxy.org/$_u" ;;
+			esac
+		fi
+	done
+	_port="$(hp_proxy_ports)"
+	_d="$(mktemp -d)" || return 1
+	_pids=""; _i=0
+	# 第一梯队: gh-proxy 直连+代理同时发; 无gh-proxy时全部镜像直连+代理
+	if [ -n "$_gh" ]; then
+		for _url in $_gh; do
+			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" direct "$_hdr"
+			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" "$_port" "$_hdr"
+		done
+	else
+		for _url in $_rest; do
+			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" direct "$_hdr"
+			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" "$_port" "$_hdr"
+		done
+		_rest=""
+	fi
+	_tier2=0; _waited=0
+	# 0.2秒轮询 x50 = 单文件总上限10秒
+	while [ "$_waited" -lt 50 ]; do
+		for _ok in "$_d"/*.ok; do
+			[ -e "$_ok" ] || continue
+			if cp "${_ok%.ok}" "$_out" && [ -s "$_out" ]; then
+				hp_race_killall; rm -rf "$_d"; return 0
+			fi
+		done
+		# 2秒无胜者: 第二梯队其余镜像直连+代理
+		if [ "$_tier2" = 0 ] && [ "$_waited" -ge 10 ] && [ -n "$_rest" ]; then
+			_tier2=1
+			for _url in $_rest; do
+				_i=$((_i + 1)); hp_race_launch "$_d" "b$_i" "$_url" direct "$_hdr"
+				_i=$((_i + 1)); hp_race_launch "$_d" "b$_i" "$_url" "$_port" "$_hdr"
+			done
+		fi
+		_alive=0
+		for _pid in $_pids; do kill -0 "$_pid" 2>/dev/null && _alive=1; done
+		[ "$_alive" = 1 ] || break
+		sleep 0.2 2>/dev/null || sleep 1
+		_waited=$((_waited + 1))
+	done
+	# 最后一查(刚完成就到上限的情况)
+	for _ok in "$_d"/*.ok; do
+		[ -e "$_ok" ] || continue
+		if cp "${_ok%.ok}" "$_out" && [ -s "$_out" ]; then
+			hp_race_killall; rm -rf "$_d"; return 0
+		fi
+	done
+	hp_race_killall; rm -rf "$_d"; rm -f "$_out"
+	return 1
+}
+fetch_any() { _o="$1"; shift; hp_fetch_any "$_o" "" "$@"; }
 
 tmpdir=""
 stage=""
 ver_stage=""
 fail() {
+  echo "IPv$family 更新失败：$*（旧库已保留）" >&2
   log_msg "IPv$family update failed: $*; existing china_ip$family.txt preserved."
   [ -z "$tmpdir" ] || rm -rf "$tmpdir"
   [ -z "$stage" ] || rm -f "$stage"
@@ -94,11 +191,12 @@ sorted="$tmpdir/sorted"; merged="$tmpdir/merged"
 if ! fetch_any "$base_raw" \
   "https://gcore.jsdelivr.net/gh/1715173329/IPCIDR-CHINA@master/$old_name" \
   "https://fastly.jsdelivr.net/gh/1715173329/IPCIDR-CHINA@master/$old_name" \
+  "https://testingcf.jsdelivr.net/gh/1715173329/IPCIDR-CHINA@master/$old_name" \
   "https://raw.githubusercontent.com/1715173329/IPCIDR-CHINA/master/$old_name"; then
   fail "IPCIDR-CHINA source download failed"
 fi
 
-if ! fetch_any "$sukka_raw" "https://ruleset.skk.moe/List/ip/$sukka_name"; then
+if ! fetch_any "$sukka_raw" "https://ruleset.skk.moe/List/ip/$sukka_name" "https://ruleset-mirror.skk.moe/List/ip/$sukka_name" "https://raw.githubusercontent.com/SukkaLab/ruleset.skk.moe/master/List/ip/$sukka_name" "https://gcore.jsdelivr.net/gh/SukkaLab/ruleset.skk.moe@master/List/ip/$sukka_name" "https://fastly.jsdelivr.net/gh/SukkaLab/ruleset.skk.moe@master/List/ip/$sukka_name"; then
   fail "SukkaW/Surge source download failed"
 fi
 
@@ -147,7 +245,7 @@ if [ -e "$custom_file" ] || [ -L "$custom_file" ]; then
 fi
 awk -v family="$family" -v mode=normalize -f "$MERGER" "$candidates" > "$normalized" ||
   fail "CIDR/address-family validation failed"
-LC_ALL=C sort -t '|' -k1,1n -k2,2 "$normalized" > "$sorted" ||
+LC_ALL=C sort -t '|' -k2,2 -k1,1n "$normalized" > "$sorted" ||
   fail "CIDR sorting failed"
 awk -v family="$family" -v mode=compact -f "$MERGER" "$sorted" > "$merged" ||
   fail "CIDR de-duplication/containment pass failed"
@@ -159,30 +257,30 @@ case "$count" in ''|*[!0-9]*) count=0 ;; esac
 
 target="$RESOURCES_DIR/china_ip$family.txt"
 ver_target="$RESOURCES_DIR/china_ip$family.ver"
-backup="$RESOURCES_DIR/china_ip$family.before-fresh-merge.bak"
-[ ! -L "$target" ] && [ ! -L "$backup" ] || fail "symlinked list or backup refused"
-# Keep the very first pre-merge list once; it is never used as an input.
-if [ -s "$target" ] && [ ! -e "$backup" ]; then
-  cat "$target" > "$tmpdir/backup" && chmod 0644 "$tmpdir/backup" &&
-    cmp -s "$target" "$tmpdir/backup" && mv -f "$tmpdir/backup" "$backup" ||
-    fail "cannot back up previous china_ip$family.txt"
-fi
+legacy_backup="$RESOURCES_DIR/china_ip$family.before-fresh-merge.bak"
+[ ! -L "$target" ] || fail "symlinked list refused"
+# No persistent backup: the old list stays in place until the staged list
+# atomically replaces it, so a failed update already preserves it.
 stage="$RESOURCES_DIR/.china_ip$family.txt.$$"
 ver_stage="$RESOURCES_DIR/.china_ip$family.ver.$$"
 stamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date)"
-{
-  printf 'updated=%s\n' "$stamp"
-  printf 'family=IPv%s\n' "$family"
-  printf 'merged_cidrs=%s\n' "$count"
-  printf 'source_sha256:\n'
-  sha256sum "$base_raw" "$sukka_raw"
-} > "$ver_stage" || fail "cannot write version metadata"
+# .ver must stay a single-line version string (multi-line metadata made the
+# resources page show "undefined"); do not add extra metadata files.
+printf '%s\n' "$stamp" > "$ver_stage" || fail "cannot write version metadata"
 cat "$merged" > "$stage" && chmod 0644 "$stage" || fail "cannot stage merged list"
 
 # stage is in RESOURCES_DIR, so replacement is atomic on the target filesystem.
 mv -f "$stage" "$target" || fail "atomic replacement failed"
-if ! mv -f "$ver_stage" "$ver_target"; then
-  log_msg "IPv$family list updated but version metadata could not be replaced."
+if mv -f "$ver_stage" "$ver_target"; then
+  # Update succeeded: drop the legacy one-time backup so resources/ stays
+  # tidy and backups never accumulate. rm -f on a symlink removes only
+  # the link itself.
+  if [ -e "$legacy_backup" ] || [ -L "$legacy_backup" ]; then
+    rm -f "$legacy_backup" &&
+      log_msg "IPv$family legacy backup removed after successful update."
+  fi
+else
+  log_msg "IPv$family list updated but version metadata could not be replaced; legacy backup kept."
 fi
 
 log_msg "IPv$family updated from IPCIDR-CHINA + SukkaW/Surge: $count unique non-contained CIDRs."
@@ -190,11 +288,30 @@ log_msg "IPv$family updated from IPCIDR-CHINA + SukkaW/Surge: $count unique non-
 # Live refresh: same content the firewall template would render after a reload
 # (generated list + this family's valid china_ip_manual.txt entries), compacted
 # so the interval set never sees overlaps; flush+add in ONE nft transaction.
+# HP_RESFIX12: diff nft refresh. The old path re-normalised/re-compacted the
+# whole list and flush+re-added every element (10-35s on the router). Now:
+# manual entries are validated in one awk pass; with no manual entries the
+# already-compacted merged list is used as-is, otherwise the main merge's
+# sorted output is reused. The live set is updated with ONE transaction
+# containing only added/removed elements (diff vs the last applied list in
+# RUN_DIR); unchanged content skips nft entirely; a failed diff falls back
+# to the old atomic flush+add. Set existence is probed with `nft -c`
+# (no full set dump), falling back to `nft list set` if -c is unsupported.
 NFT="${HP_NFT:-nft}"
 nftset="homeproxy_mainland_addr_v$family"
-if command -v "$NFT" >/dev/null 2>&1 && "$NFT" list set inet fw4 "$nftset" >/dev/null 2>&1; then
+hp_t0="$(date +%s 2>/dev/null || echo 0)"
+case "$hp_t0" in ''|*[!0-9]*) hp_t0=0 ;; esac
+hp_set_ok=0
+if command -v "$NFT" >/dev/null 2>&1; then
+  if printf 'flush set inet fw4 %s\n' "$nftset" | "$NFT" -c -f - >/dev/null 2>&1; then
+    hp_set_ok=1
+  elif "$NFT" list set inet fw4 "$nftset" >/dev/null 2>&1; then
+    hp_set_ok=1
+  fi
+fi
+if [ "$hp_set_ok" = 1 ]; then
   manual="$RESOURCES_DIR/china_ip_manual.txt"
-  cat "$target" > "$tmpdir/live.in" || fail "cannot stage live set"
+  : > "$tmpdir/manual.fam"; : > "$tmpdir/manual.norm"
   if [ -f "$manual" ] && [ ! -L "$manual" ]; then
     awk -v family="$family" -v minbits="$([ "$family" = 4 ] && echo 8 || echo 16)" '
       { sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
@@ -203,24 +320,68 @@ if command -v "$NFT" >/dev/null 2>&1 && "$NFT" list set inet fw4 "$nftset" >/dev
       family == 6 && $0 !~ /:/ { next }
       { n = split($0, p, "/"); if (n == 2 && p[2] ~ /^[0-9]+$/ && p[2] + 0 >= minbits) print }
     ' "$manual" > "$tmpdir/manual.fam" 2>/dev/null || : > "$tmpdir/manual.fam"
-    while IFS= read -r cidr; do
-      if printf '%s\n' "$cidr" | awk -v family="$family" -v mode=normalize -f "$MERGER" >/dev/null 2>&1; then
-        printf '%s\n' "$cidr" >> "$tmpdir/live.in"
-      else
-        log_msg "IPv$family manual CIDR ignored (invalid): $cidr"
-      fi
-    done < "$tmpdir/manual.fam"
+    if [ -s "$tmpdir/manual.fam" ]; then
+      awk -v family="$family" -v mode=normalize -f "$MERGER" \
+        "$tmpdir/manual.fam" > "$tmpdir/manual.norm" 2> "$tmpdir/manual.err" || true
+      while IFS= read -r hp_bad; do
+        [ -n "$hp_bad" ] && log_msg "IPv$family manual CIDR ignored (invalid): $hp_bad"
+      done < "$tmpdir/manual.err"
+    fi
   fi
-  if awk -v family="$family" -v mode=normalize -f "$MERGER" "$tmpdir/live.in" > "$tmpdir/live.norm" &&
-     LC_ALL=C sort -t '|' -k1,1n -k2,2 "$tmpdir/live.norm" > "$tmpdir/live.sorted" &&
-     awk -v family="$family" -v mode=compact -f "$MERGER" "$tmpdir/live.sorted" > "$tmpdir/live.cidrs" &&
-     [ -s "$tmpdir/live.cidrs" ]; then
-    { printf 'flush set inet fw4 %s\n' "$nftset"
-      printf 'add element inet fw4 %s {\n' "$nftset"
-      sed 's/$/,/' "$tmpdir/live.cidrs"
-      printf '}\n'; } > "$tmpdir/live.nft"
-    if "$NFT" -f "$tmpdir/live.nft" >/dev/null 2>&1; then
-      log_msg "IPv$family live nft set $nftset refreshed: $(wc -l < "$tmpdir/live.cidrs" | tr -d ' ') CIDRs."
+  hp_prep=1
+  if [ -s "$tmpdir/manual.norm" ]; then
+    cat "$sorted" "$tmpdir/manual.norm" |
+      LC_ALL=C sort -t '|' -k2,2 -k1,1n > "$tmpdir/live.sorted.norm" &&
+    awk -v family="$family" -v mode=compact -f "$MERGER" \
+      "$tmpdir/live.sorted.norm" > "$tmpdir/live.cidrs" &&
+    [ -s "$tmpdir/live.cidrs" ] || hp_prep=0
+  else
+    cp "$merged" "$tmpdir/live.cidrs" || hp_prep=0
+  fi
+  if [ "$hp_prep" = 1 ] && LC_ALL=C sort "$tmpdir/live.cidrs" > "$tmpdir/live.final"; then
+    hp_base="$RUN_DIR/china_ip$family.live.cidrs"
+    hp_total="$(wc -l < "$tmpdir/live.final" | tr -d ' ')"
+    hp_mode=full; hp_add=0; hp_del=0
+    if [ -s "$hp_base" ]; then
+      LC_ALL=C comm -23 "$hp_base" "$tmpdir/live.final" > "$tmpdir/live.del"
+      LC_ALL=C comm -13 "$hp_base" "$tmpdir/live.final" > "$tmpdir/live.add"
+      hp_del="$(wc -l < "$tmpdir/live.del" | tr -d ' ')"
+      hp_add="$(wc -l < "$tmpdir/live.add" | tr -d ' ')"
+      if [ "$hp_del" = 0 ] && [ "$hp_add" = 0 ]; then hp_mode=skip; else hp_mode=diff; fi
+    fi
+    hp_ok=0
+    if [ "$hp_mode" = skip ]; then
+      hp_ok=1
+    elif [ "$hp_mode" = diff ]; then
+      { if [ -s "$tmpdir/live.del" ]; then
+          printf 'delete element inet fw4 %s {\n' "$nftset"
+          sed 's/$/,/' "$tmpdir/live.del"
+          printf '}\n'
+        fi
+        if [ -s "$tmpdir/live.add" ]; then
+          printf 'add element inet fw4 %s {\n' "$nftset"
+          sed 's/$/,/' "$tmpdir/live.add"
+          printf '}\n'
+        fi; } > "$tmpdir/live.nft"
+      if "$NFT" -f "$tmpdir/live.nft" >/dev/null 2>&1; then
+        hp_ok=1
+      else
+        log_msg "IPv$family diff nft refresh failed, falling back to full refresh."
+        hp_mode=full
+      fi
+    fi
+    if [ "$hp_mode" = full ]; then
+      { printf 'flush set inet fw4 %s\n' "$nftset"
+        printf 'add element inet fw4 %s {\n' "$nftset"
+        sed 's/$/,/' "$tmpdir/live.final"
+        printf '}\n'; } > "$tmpdir/live.nft"
+      "$NFT" -f "$tmpdir/live.nft" >/dev/null 2>&1 && hp_ok=1
+    fi
+    hp_t1="$(date +%s 2>/dev/null || echo 0)"
+    case "$hp_t1" in ''|*[!0-9]*) hp_t1="$hp_t0" ;; esac
+    if [ "$hp_ok" = 1 ]; then
+      cp "$tmpdir/live.final" "$hp_base.tmp.$$" && mv -f "$hp_base.tmp.$$" "$hp_base" || true
+      log_msg "IPv$family live nft set $nftset refreshed in $((hp_t1 - hp_t0))s ($hp_mode, +$hp_add -$hp_del, $hp_total CIDRs)."
     else
       log_msg "IPv$family list updated but live nft refresh failed (set unchanged); restart firewall to apply."
     fi

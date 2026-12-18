@@ -41,7 +41,7 @@ def merge(family: int, cidrs: list[str]):
     normalized = run_awk(family, "normalize", "\n".join(cidrs) + "\n")
     assert normalized.returncode == 0, normalized.stderr
     records = normalized.stdout.splitlines()
-    records.sort(key=lambda line: (int(line.split("|", 2)[0]), line.split("|", 2)[1]))
+    records.sort(key=lambda line: (line.split("|", 2)[1], int(line.split("|", 2)[0])))  # merger V2: sortkey first
     compacted = run_awk(family, "compact", "\n".join(records) + "\n")
     assert compacted.returncode == 0, compacted.stderr
     return compacted.stdout.splitlines()
@@ -83,9 +83,9 @@ def main():
         "2a00:1::/48",
         "2a00:1::/48",         # duplicate
     ])
-    assert ipv6 == [
-        "240e:0:0:0:0:0:0:0/16",
+    assert ipv6 == [  # merger V2: sortkey-first order
         "2001:db8:0:0:0:0:0:0/32",
+        "240e:0:0:0:0:0:0:0/16",
         "2a00:1:0:0:0:0:0:0/48",
     ], ipv6
 
