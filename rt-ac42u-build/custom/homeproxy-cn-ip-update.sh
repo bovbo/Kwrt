@@ -1,5 +1,5 @@
 #!/bin/sh
-# HP_CN_IP_MERGE_V1 HP_RESFIX11 HP_RESFIX12
+# HP_CN_IP_MERGE_V1 HP_RESFIX11 HP_RESFIX12 HP_RESFIX13 HP_CN_IP_MERGE_V3
 # Rebuild the China IPv4/IPv6 lists from fresh IPCIDR-CHINA and Sukka sources.
 # SukkaW/Surge source is CC BY-SA 2.0. Never use yesterday's merged file as input.
 # HP_CN_IP_LIVE_V1: optional china_ip{4,6}_custom.txt is merged in, no
@@ -23,7 +23,8 @@ log_msg() {
 WGET="${HP_FETCH_WGET:-/usr/libexec/wget-ssl}" # HP_FETCH_WGET_V1
 [ -x "$WGET" ] || WGET=wget
 
-# HP_RESFIX11: gh-proxy(直连+代理)优先竞速, 首胜杀光, 单文件上限10秒
+# HP_RESFIX11 HP_RESFIX13: gh-proxy(直连+代理)优先竞速, 首胜杀光, 单文件上限30秒;
+# 第一梯队全挂立刻放第二梯队 (旧版全挂即 break, jsdelivr 等镜像从未尝试)
 hp_proxy_ports() {
 	_p="$(uci -q get homeproxy.infra.mixed_port 2>/dev/null)"
 	[ -n "$_p" ] || _p="$(uci -q get homeproxy.config.mixed_port 2>/dev/null)"
@@ -36,12 +37,12 @@ hp_dl_one() {
 	if command -v curl >/dev/null 2>&1; then
 		if [ "$_m" = direct ]; then
 			exec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
-				curl -fsSL -4 --connect-timeout 2 --max-time 6 \
+				curl -fsSL -4 --connect-timeout 4 --max-time 20 \
 				${_h:+-H "$_h"} -o "$_o" "$_u" 2>/dev/null
 			return 1
 		fi
 		exec curl -fsSL -x "http://127.0.0.1:$_m" --noproxy "" \
-			--connect-timeout 2 --max-time 6 ${_h:+-H "$_h"} \
+			--connect-timeout 4 --max-time 20 ${_h:+-H "$_h"} \
 			-o "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
 		return 1
 	fi
@@ -50,12 +51,12 @@ hp_dl_one() {
 	[ -x "$_w" ] || _w=wget
 	if [ "$_m" = direct ]; then
 		exec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
-			"$_w" -q --timeout=5 --tries=1 ${_h:+--header="$_h"} \
+			"$_w" -q --timeout=8 --tries=1 ${_h:+--header="$_h"} \
 			-O "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
 		return 1
 	fi
 	exec env http_proxy="http://127.0.0.1:$_m" https_proxy="http://127.0.0.1:$_m" \
-		"$_w" -q --timeout=5 --tries=1 ${_h:+--header="$_h"} \
+		"$_w" -q --timeout=8 --tries=1 ${_h:+--header="$_h"} \
 		-O "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
 	return 1
 }
@@ -106,24 +107,24 @@ hp_fetch_any() {
 		_rest=""
 	fi
 	_tier2=0; _waited=0
-	# 0.2秒轮询 x50 = 单文件总上限10秒
-	while [ "$_waited" -lt 50 ]; do
+	# 0.2秒轮询 x150 = 单文件总上限30秒 (单路 curl 自身 20 秒上限)
+	while [ "$_waited" -lt 150 ]; do
 		for _ok in "$_d"/*.ok; do
 			[ -e "$_ok" ] || continue
 			if cp "${_ok%.ok}" "$_out" && [ -s "$_out" ]; then
 				hp_race_killall; rm -rf "$_d"; return 0
 			fi
 		done
-		# 2秒无胜者: 第二梯队其余镜像直连+代理
-		if [ "$_tier2" = 0 ] && [ "$_waited" -ge 10 ] && [ -n "$_rest" ]; then
-			_tier2=1
+		_alive=0
+		for _pid in $_pids; do kill -0 "$_pid" 2>/dev/null && _alive=1; done
+		# 2秒无胜者, 或第一梯队已全部失败: 第二梯队其余镜像直连+代理
+		if [ "$_tier2" = 0 ] && [ -n "$_rest" ] && { [ "$_waited" -ge 10 ] || [ "$_alive" = 0 ]; }; then
+			_tier2=1; _alive=1
 			for _url in $_rest; do
 				_i=$((_i + 1)); hp_race_launch "$_d" "b$_i" "$_url" direct "$_hdr"
 				_i=$((_i + 1)); hp_race_launch "$_d" "b$_i" "$_url" "$_port" "$_hdr"
 			done
 		fi
-		_alive=0
-		for _pid in $_pids; do kill -0 "$_pid" 2>/dev/null && _alive=1; done
 		[ "$_alive" = 1 ] || break
 		sleep 0.2 2>/dev/null || sleep 1
 		_waited=$((_waited + 1))
@@ -172,12 +173,67 @@ esac
 [ -s "$MERGER" ] || { log_msg "CIDR merge helper missing: $MERGER"; exit 1; }
 mkdir -p "$RESOURCES_DIR" "$RUN_DIR" || exit 1
 
-lockdir="$RUN_DIR/update_resources-china-ip$family.lock"
-if ! mkdir "$lockdir" 2>/dev/null; then
-  log_msg "IPv$family merge task already running."
-  exit 2
+# HP_RESFIX13 lock: never exit 2 for "busy" (the async RPC launcher uses 2 for
+# "still running", so a stale mkdir lock left by a killed run made the
+# resources page spin on "正在更新…" forever). flock is released by the kernel
+# when the holder dies, so no stale lock can survive. A live holder is waited
+# for; if it finished a successful update meanwhile, report that result.
+ver_file="$RESOURCES_DIR/china_ip$family.ver"
+ver_before="$(head -n 1 "$ver_file" 2>/dev/null || true)"
+lockdir=""
+legacy_lockdir="$RUN_DIR/update_resources-china-ip$family.lock"
+lockfile="$RUN_DIR/update_resources-china-ip$family.flock"
+hp_lock_wait="${HP_CN_LOCK_WAIT:-240}"
+case "$hp_lock_wait" in ''|*[!0-9]*) hp_lock_wait=240 ;; esac
+hp_waited_lock=0
+if [ -d "$legacy_lockdir" ] && [ ! -L "$legacy_lockdir" ]; then
+  # Pre-RESFIX13 mkdir lock: only removed when its owner is gone or it is old.
+  hp_lpid="$(cat "$legacy_lockdir/pid" 2>/dev/null || true)"
+  case "$hp_lpid" in ''|*[!0-9]*) hp_lpid="" ;; esac
+  if [ -z "$hp_lpid" ] || ! kill -0 "$hp_lpid" 2>/dev/null; then
+    rm -rf "$legacy_lockdir" && log_msg "IPv$family stale legacy lock removed."
+  fi
 fi
-trap 'rm -rf "$tmpdir"; rm -f "$stage" "$ver_stage"; rm -rf "$lockdir"' EXIT
+if command -v flock >/dev/null 2>&1 && [ ! -L "$lockfile" ] && exec 9>"$lockfile"; then
+  if ! flock -n 9 2>/dev/null; then
+    log_msg "IPv$family update already running; waiting up to ${hp_lock_wait}s."
+    hp_waited_lock=1
+    flock -w "$hp_lock_wait" 9 2>/dev/null || {
+      echo "IPv$family 更新失败：另一个更新任务超过 ${hp_lock_wait} 秒仍未结束（旧库已保留）" >&2
+      log_msg "IPv$family update skipped: another run still holds the lock."
+      exit 1
+    }
+  fi
+else
+  # No flock: pid-stamped mkdir lock with stale-owner reclaim.
+  lockdir="$legacy_lockdir"
+  hp_i=0
+  while ! mkdir "$lockdir" 2>/dev/null; do
+    hp_lpid="$(cat "$lockdir/pid" 2>/dev/null || true)"
+    case "$hp_lpid" in ''|*[!0-9]*) hp_lpid="" ;; esac
+    if [ -z "$hp_lpid" ] || ! kill -0 "$hp_lpid" 2>/dev/null; then
+      if [ "$hp_i" -ge 2 ] || [ -n "$hp_lpid" ]; then
+        rm -rf "$lockdir"; log_msg "IPv$family stale lock removed."; continue
+      fi
+    fi
+    hp_waited_lock=1
+    hp_i=$((hp_i + 1))
+    [ "$hp_i" -le "$hp_lock_wait" ] || {
+      echo "IPv$family 更新失败：另一个更新任务超过 ${hp_lock_wait} 秒仍未结束（旧库已保留）" >&2
+      exit 1
+    }
+    sleep 1
+  done
+  echo "$$" > "$lockdir/pid" 2>/dev/null || true
+fi
+trap 'rm -rf "$tmpdir"; rm -f "$stage" "$ver_stage"; [ -z "$lockdir" ] || rm -rf "$lockdir"' EXIT
+if [ "$hp_waited_lock" = 1 ]; then
+  hp_ver_now="$(head -n 1 "$ver_file" 2>/dev/null || true)"
+  if [ -n "$hp_ver_now" ] && [ "$hp_ver_now" != "$ver_before" ]; then
+    log_msg "IPv$family was just updated by the concurrent run ($hp_ver_now)."
+    exit 0
+  fi
+fi
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -245,7 +301,7 @@ if [ -e "$custom_file" ] || [ -L "$custom_file" ]; then
 fi
 awk -v family="$family" -v mode=normalize -f "$MERGER" "$candidates" > "$normalized" ||
   fail "CIDR/address-family validation failed"
-LC_ALL=C sort -t '|' -k2,2 -k1,1n "$normalized" > "$sorted" ||
+LC_ALL=C sort "$normalized" > "$sorted" ||
   fail "CIDR sorting failed"
 awk -v family="$family" -v mode=compact -f "$MERGER" "$sorted" > "$merged" ||
   fail "CIDR de-duplication/containment pass failed"
@@ -331,7 +387,7 @@ if [ "$hp_set_ok" = 1 ]; then
   hp_prep=1
   if [ -s "$tmpdir/manual.norm" ]; then
     cat "$sorted" "$tmpdir/manual.norm" |
-      LC_ALL=C sort -t '|' -k2,2 -k1,1n > "$tmpdir/live.sorted.norm" &&
+      LC_ALL=C sort > "$tmpdir/live.sorted.norm" &&
     awk -v family="$family" -v mode=compact -f "$MERGER" \
       "$tmpdir/live.sorted.norm" > "$tmpdir/live.cidrs" &&
     [ -s "$tmpdir/live.cidrs" ] || hp_prep=0
@@ -342,9 +398,12 @@ if [ "$hp_set_ok" = 1 ]; then
     hp_base="$RUN_DIR/china_ip$family.live.cidrs"
     hp_total="$(wc -l < "$tmpdir/live.final" | tr -d ' ')"
     hp_mode=full; hp_add=0; hp_del=0
-    if [ -s "$hp_base" ]; then
-      LC_ALL=C comm -23 "$hp_base" "$tmpdir/live.final" > "$tmpdir/live.del"
-      LC_ALL=C comm -13 "$hp_base" "$tmpdir/live.final" > "$tmpdir/live.add"
+    # BusyBox on the router has no comm applet: set difference via awk
+    # (a missing comm silently produced empty diffs = "unchanged" skip).
+    # Any awk failure keeps hp_mode=full.
+    if [ -s "$hp_base" ] &&
+       awk 'NR == FNR { n[$0] = 1; next } !($0 in n)' "$tmpdir/live.final" "$hp_base" > "$tmpdir/live.del" &&
+       awk 'NR == FNR { n[$0] = 1; next } !($0 in n)' "$hp_base" "$tmpdir/live.final" > "$tmpdir/live.add"; then
       hp_del="$(wc -l < "$tmpdir/live.del" | tr -d ' ')"
       hp_add="$(wc -l < "$tmpdir/live.add" | tr -d ' ')"
       if [ "$hp_del" = 0 ] && [ "$hp_add" = 0 ]; then hp_mode=skip; else hp_mode=diff; fi

@@ -196,6 +196,7 @@ preflight() {
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-schedule.sh" || die "国内 IP 定时脚本语法错误"
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" || die "国内 IP 双源更新器语法错误"
   python3 "$ROOT_DIR/tests/test-cn-ip-merge.py" || die "国内 IP CIDR 合并器预检失败"
+  [ -z "${HP_TEST_BUSYBOX:-}" ] || python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）预检失败"
   python3 "$ROOT_DIR/tests/test-cn-ip-update-live.py" || die "国内 IP 更新器（备份/自定义合并/nft 原子刷新）预检失败"
   python3 "$ROOT_DIR/tests/test-resource-fetch.py" || die "资源下载重试和升级预检失败"
   python3 "$ROOT_DIR/tests/test-cn-schedule.py" || die "国内 IP 定时任务预检失败"
@@ -529,6 +530,9 @@ PY
   grep -Fq 'HP_AI_DOMAINS_V4' "$s/generate_client.uc" || { echo "muse 独立出口 V4 未接入生成器"; fail=1; }
   grep -Fq 'HP_IPV6_DNS_V1' "$s/firewall_post.ut" || { echo "IPv6 DNS 劫持未接入防火墙模板"; fail=1; }
   grep -Fq 'HP_RESFIX11' "$s/update_resources.sh" || { echo "资源下载竞速版未接入"; fail=1; }
+  grep -Fq 'HP_RESFIX13' "$s/update_resources.sh" || { echo "资源下载第二梯队兜底(RESFIX13)未接入"; fail=1; }
+  grep -Fq 'HP_RESFIX13' "$s/hp-res-async.sh" || { echo "异步启动器 exit 2 归一(RESFIX13)缺失"; fail=1; }
+  grep -Fq 'HP_RESFIX13' "$stage/usr/share/rpcd/ucode/luci.homeproxy" || { echo "RPC 真实失败原因(RESFIX13)缺失"; fail=1; }
   grep -Fq 'HP_RESFIX9_V1' "$stage/usr/share/rpcd/ucode/luci.homeproxy" || { echo "资源异步更新 RPC 未接入"; fail=1; }
   grep -Fq 'HP_RESFIX10_V1' "$v/status.js" || { echo "资源轮询/本地时间页面未接入"; fail=1; }
   [ -x "$s/hp-res-async.sh" ] || { echo "资源异步启动器缺失"; fail=1; }
@@ -1011,6 +1015,7 @@ stage_verify() {
   chk "HomeProxy 一体化：零边缘探针与无额度测速" '[ -s "$r/etc/homeproxy/scripts/hp-score.uc" ] && grep -Fq zero_edge_probe "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq generate_204 "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq /cdn-cgi/trace "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq HP_NO_QUOTA_PROBE "$r/usr/share/rpcd/ucode/luci.homeproxy"'
   chk "HomeProxy 一体化：customsite 直连规则"     '[ -e "$r/etc/homeproxy/resources/customsite.txt" ] && grep -Fq HP_CUSTOMSITE_V1 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq customsite "$r/usr/share/rpcd/ucode/luci.homeproxy"'
       chk "双栈国内 CIDR：Sukka/IPCIDR 合并器" '[ -s "$r/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk" ] && [ -x "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" ] && grep -Fq HP_CN_IP_MERGE_V2 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk" && grep -Fq HP_CN_IP_MERGE_V1 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq "homeproxy-cn-ip-update.sh 4" "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq "homeproxy-cn-ip-update.sh 6" "$r/etc/homeproxy/scripts/update_resources.sh"'
+     chk "双栈国内 CIDR：BusyBox sort/comm 兼容（V3）" 'grep -Fq HP_CN_IP_MERGE_V3 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk" && grep -Fq HP_CN_IP_MERGE_V3 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && ! grep -v "^[[:space:]]*#" "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" | grep -Eq "sort -t|comm -"'
      chk "双栈国内 CIDR：手工列表独立保留" '[ -s "$r/etc/homeproxy/resources/china_ip_manual.txt" ] && grep -Fxq /etc/homeproxy/resources/china_ip_manual.txt "$IPK_DIR/luci-app-homeproxy.conffiles"'
       chk "双栈国内 CIDR：fzxb cn4/cn6 直连规则集" 'grep -Fq fzxb-cn4 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq fzxb-cn6 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq manual-cn-ip "$r/etc/homeproxy/scripts/generate_client.uc"'
       chk "双栈国内 CIDR：手工地址 nft 防火墙集合" 'grep -Fq HP_CN_IP_MANUAL_V1 "$r/etc/homeproxy/scripts/firewall_post.ut" && grep -Fq china_ip_manual.txt "$r/etc/homeproxy/scripts/firewall_post.ut"'
@@ -1018,7 +1023,7 @@ stage_verify() {
   chk "双栈国内 CIDR：每日定时与运行态 nft 刷新"   '[ -L "$r/etc/rc.d/S99homeproxy-cn-schedule" ] && [ -x "$r/usr/libexec/homeproxy-custom-layer/homeproxy-cn-schedule.sh" ] && grep -Fq HP_CN_IP_LIVE_V1 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh"'
   chk "Muse AI 独立分流规则与优先级"               'grep -Fq "HP_MUSE_RULE_V1" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh" && grep -Fq "muse-domains-route" "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq HP_MUSE_POOL_SEED "$r/etc/init.d/homeproxy" && awk "/^config app_rule/{s=\$3; gsub(/\047/,\"\",s); if(s==\"hp_muse\")m=NR; if(s==\"hp_ai_noncn\")a=NR} END{exit !(m && a && m<a)}" "$r/etc/config/homeproxy"'
   chk "国内直连+IPv6 DNS+muse V4（2026-12-18）" 'grep -Fq HP_IPV6_DNS_V1 "$r/etc/homeproxy/scripts/firewall_post.ut" && grep -Fq HP_AI_DOMAINS_V4 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq bypass_china_ip "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"'
-  chk "资源更新异步竞速（2026-12-18）"           'grep -Fq HP_RESFIX11 "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq HP_RESFIX11 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX12 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX9_V1 "$r/usr/share/rpcd/ucode/luci.homeproxy" && grep -Fq HP_RESFIX10_V1 "$r/www/luci-static/resources/view/homeproxy/status.js" && [ -x "$r/etc/homeproxy/scripts/hp-res-async.sh" ]'
+  chk "资源更新异步竞速（2026-12-18）"           'grep -Fq HP_RESFIX11 "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq HP_RESFIX11 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX12 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX13 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX13 "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq HP_RESFIX9_V1 "$r/usr/share/rpcd/ucode/luci.homeproxy" && grep -Fq HP_RESFIX10_V1 "$r/www/luci-static/resources/view/homeproxy/status.js" && [ -x "$r/etc/homeproxy/scripts/hp-res-async.sh" ]'
   chk "应用分流 DNS 优先级与资源下载兼容"         'grep -Fq HP_APP_DNS_ORDER_V1_END "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq HP_FETCH_WGET_V1 "$r/etc/homeproxy/scripts/update_resources.sh"'
   chk "HomeProxy 一体化：开机自检服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-ui-layer >/dev/null 2>&1'
   chk "HomeProxy 一体化：订阅定时服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-subscription-scheduler >/dev/null 2>&1'

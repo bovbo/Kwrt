@@ -3,6 +3,9 @@
 
 from pathlib import Path
 import shutil
+import ipaddress
+import random
+import re
 import subprocess
 import tempfile
 
@@ -19,7 +22,8 @@ def _busybox_awk_has_math() -> bool:
     return probe.returncode == 0 and probe.stdout.strip() == "8"
 
 
-AWK = ["busybox", "awk"] if _busybox_awk_has_math() else ["awk"]
+AWK = (__import__("shlex").split(__import__("os").environ["HP_TEST_AWK"]) if __import__("os").environ.get("HP_TEST_AWK")
+       else ["busybox", "awk"] if _busybox_awk_has_math() else ["awk"])
 
 
 def run_awk(family: int, mode: str, data: str):
@@ -41,10 +45,53 @@ def merge(family: int, cidrs: list[str]):
     normalized = run_awk(family, "normalize", "\n".join(cidrs) + "\n")
     assert normalized.returncode == 0, normalized.stderr
     records = normalized.stdout.splitlines()
-    records.sort(key=lambda line: (line.split("|", 2)[1], int(line.split("|", 2)[0])))  # merger V2: sortkey first
+    records.sort()  # merger V3: plain whole-line (bytewise) sort, as BusyBox `sort` does
     compacted = run_awk(family, "compact", "\n".join(records) + "\n")
     assert compacted.returncode == 0, compacted.stderr
     return compacted.stdout.splitlines()
+
+
+def reference(cidrs):
+    nets = sorted({ipaddress.ip_network(c, strict=False) for c in cidrs},
+                  key=lambda n: (int(n.network_address), n.prefixlen))
+    kept, maxend = [], -1
+    for n in nets:
+        end = int(n.broadcast_address)
+        if end <= maxend:
+            continue
+        kept.append(n); maxend = end
+    return kept
+
+
+def check_random(family: int, count: int, seed: int):
+    rnd = random.Random(seed)
+    cidrs = []
+    for _ in range(count):
+        if family == 4:
+            p = rnd.choice([14] + [18, 19, 20, 21, 22, 23] * 3 + [24] * 12 + [32] * 2)
+            a = rnd.getrandbits(32) & ~((1 << 8) - 1 if rnd.random() < .5 else 0)
+            # cluster into a few /8s so containment really happens
+            a = (rnd.choice([1, 36, 58, 101, 112, 183, 223]) << 24) | (a & 0xFFFFFF)
+            cidrs.append(f"{ipaddress.IPv4Address(a)}/{p}")
+        else:
+            p = rnd.choice([22] + [28, 29, 30, 31, 32] * 3 + [36, 40, 44, 48] * 3 + [64, 128])
+            a = (rnd.choice([0x240e, 0x2408, 0x2409, 0x2400]) << 112) | (rnd.getrandbits(8) << 104) | rnd.getrandbits(104)
+            cidrs.append(f"{ipaddress.IPv6Address(a)}/{p}")
+    got = [ipaddress.ip_network(x) for x in merge(family, cidrs)]
+    want = reference(cidrs)
+    assert sorted(got, key=lambda n: (int(n.network_address), n.prefixlen)) == want, (family, len(got), len(want))
+    # no output overlaps (nft interval sets without auto-merge reject overlaps)
+    for x, y in zip(want, want[1:]):
+        assert int(x.broadcast_address) < int(y.network_address)
+    return len(want)
+
+
+def check_unsorted_fails(family: int, cidrs: list[str]):
+    normalized = run_awk(family, "normalize", "\n".join(cidrs) + "\n")
+    assert normalized.returncode == 0, normalized.stderr
+    records = sorted(normalized.stdout.splitlines(), reverse=True)
+    compacted = run_awk(family, "compact", "\n".join(records) + "\n")
+    assert compacted.returncode != 0 and "unsorted" in compacted.stderr, compacted
 
 
 def check_invalid(family: int, cidrs: list[str]):
@@ -98,6 +145,11 @@ def main():
     check_invalid(6, ["2001:db8:1:/48"])
     check_invalid(6, ["192.0.2.0/24"])
 
+    n4 = check_random(4, 4000, 1218)
+    n6 = check_random(6, 1500, 1219)
+    check_unsorted_fails(4, ["1.0.0.0/8", "2.0.0.0/8", "1.2.0.0/16"])
+    check_unsorted_fails(6, ["240e::/16", "2408::/16"])
+
     # Static checks for the two-source update contract. Real network fetches are
     # intentionally left to the router's scheduled updater, not unit tests.
     updater = UPDATER.read_text(encoding="utf-8")
@@ -106,13 +158,17 @@ def main():
     assert 'target="$RESOURCES_DIR/china_ip$family.txt"' in updater
     assert 'mv -f "$stage" "$target"' in updater
     assert 'homeproxy-cn-ip-merge.awk' in updater
+    # Router BusyBox: sort has no -t/-k (no FEATURE_SORT_BIG) and there is no comm.
+    code = "\n".join(l for l in updater.splitlines() if not l.lstrip().startswith("#"))
+    assert not re.search(r"\bsort\b[^\n|]*\s-[tk]", code), "updater uses sort -t/-k"
+    assert not re.search(r"\bcomm\b\s+-", code), "updater uses comm"
     result = subprocess.run(["sh", "-n", str(UPDATER)], check=False)
     assert result.returncode == 0, "shell syntax check failed"
 
     print(
         f"PASS {AWK!r}: IPv4/IPv6 canonicalisation, duplicate removal, "
         "containment removal, family/prefix validation, source-count guard, "
-        "and atomic-updater syntax"
+        f"and atomic-updater syntax; random vs ipaddress ok (v4 {n4}, v6 {n6} kept); unsorted input fails closed"
     )
 
 

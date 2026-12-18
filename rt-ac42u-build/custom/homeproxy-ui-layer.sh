@@ -25,7 +25,7 @@ UI_INIT='/etc/init.d/homeproxy-ui-layer'
 LEGACY_THEME_INIT='/etc/init.d/homeproxy-custom-layer'
 HP_INITD='/etc/init.d/homeproxy'
 HP_CRONTAB='/etc/crontabs/root'
-HP_LAYER_VERSION='lee-20261218.21'
+HP_LAYER_VERSION='lee-20261218.22'
 STAMP=$(date '+%Y%m%d-%H%M%S' 2>/dev/null || echo now)
 WORK="/tmp/homeproxy-ui-work.$$"
 
@@ -43,7 +43,7 @@ hp_verify_installed() {
   grep -Fq 'HP_IPV6_DNS_V1' "$HP_SCRIPT/firewall_post.ut" 2>/dev/null || _hp_missing="$_hp_missing IPv6-DNS劫持"
   grep -Fq 'HP_RESFIX9_V1' "$RPC" 2>/dev/null || _hp_missing="$_hp_missing 资源异步RPC"
   grep -Fq 'HP_RESFIX10_V1' "$VIEW/status.js" 2>/dev/null || _hp_missing="$_hp_missing 资源轮询页面"
-  grep -Fq 'HP_RESFIX11' "$HP_SCRIPT/update_resources.sh" 2>/dev/null || _hp_missing="$_hp_missing 资源竞速下载"
+  grep -Fq 'HP_RESFIX13' "$HP_SCRIPT/update_resources.sh" 2>/dev/null || _hp_missing="$_hp_missing 资源竞速下载"
   grep -Fq 'hpCards.attach(node)' "$VIEW/client.js" 2>/dev/null || _hp_missing="$_hp_missing 客户端卡片"
   cmp -s "$0" "$PERSIST" 2>/dev/null || _hp_missing="$_hp_missing 持久化脚本"
   [ -z "$_hp_missing" ] || fail "半装未生效：缺$_hp_missing。版本号 $HP_LAYER_VERSION 不算生效，请重装本文件后看页面版本号。"
@@ -11695,7 +11695,7 @@ write_embedded_theme() {
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261218.21';
+const HP_LAYER_VERSION='lee-20261218.22';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -15403,9 +15403,10 @@ __HP_CC_NEW__
 #   判失败), 版本按本地时间年月日时分秒显示, 成功带明确文案。
 hp_resfix1218_stage() {
   # 1) update_resources.sh 下载 lib 换最终竞速版
-  if ! grep -Fq 'HP_RESFIX11' "$WORK/update_resources.sh"; then
+  if ! grep -Fq 'HP_RESFIX13' "$WORK/update_resources.sh"; then
 cat > "$WORK/hp1218-fetch.txt" <<'__HP1218_FETCH__'
-# HP_RESFIX11 HP_FETCH_WGET_V1: gh-proxy(直连+代理)优先竞速, 首胜杀光, 单文件上限10秒
+# HP_RESFIX11 HP_RESFIX13 HP_FETCH_WGET_V1: gh-proxy(直连+代理)优先竞速, 首胜杀光, 单文件上限30秒;
+# 第一梯队全挂立刻放第二梯队 (旧版全挂即 break, jsdelivr 等镜像从未尝试)
 hp_proxy_ports() {
 	_p="$(uci -q get homeproxy.infra.mixed_port 2>/dev/null)"
 	[ -n "$_p" ] || _p="$(uci -q get homeproxy.config.mixed_port 2>/dev/null)"
@@ -15418,12 +15419,12 @@ hp_dl_one() {
 	if command -v curl >/dev/null 2>&1; then
 		if [ "$_m" = direct ]; then
 			exec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
-				curl -fsSL -4 --connect-timeout 2 --max-time 6 \
+				curl -fsSL -4 --connect-timeout 4 --max-time 20 \
 				${_h:+-H "$_h"} -o "$_o" "$_u" 2>/dev/null
 			return 1
 		fi
 		exec curl -fsSL -x "http://127.0.0.1:$_m" --noproxy "" \
-			--connect-timeout 2 --max-time 6 ${_h:+-H "$_h"} \
+			--connect-timeout 4 --max-time 20 ${_h:+-H "$_h"} \
 			-o "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
 		return 1
 	fi
@@ -15432,12 +15433,12 @@ hp_dl_one() {
 	[ -x "$_w" ] || _w=wget
 	if [ "$_m" = direct ]; then
 		exec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
-			"$_w" -q --timeout=5 --tries=1 ${_h:+--header="$_h"} \
+			"$_w" -q --timeout=8 --tries=1 ${_h:+--header="$_h"} \
 			-O "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
 		return 1
 	fi
 	exec env http_proxy="http://127.0.0.1:$_m" https_proxy="http://127.0.0.1:$_m" \
-		"$_w" -q --timeout=5 --tries=1 ${_h:+--header="$_h"} \
+		"$_w" -q --timeout=8 --tries=1 ${_h:+--header="$_h"} \
 		-O "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
 	return 1
 }
@@ -15488,24 +15489,24 @@ hp_fetch_any() {
 		_rest=""
 	fi
 	_tier2=0; _waited=0
-	# 0.2秒轮询 x50 = 单文件总上限10秒
-	while [ "$_waited" -lt 50 ]; do
+	# 0.2秒轮询 x150 = 单文件总上限30秒 (单路 curl 自身 20 秒上限)
+	while [ "$_waited" -lt 150 ]; do
 		for _ok in "$_d"/*.ok; do
 			[ -e "$_ok" ] || continue
 			if cp "${_ok%.ok}" "$_out" && [ -s "$_out" ]; then
 				hp_race_killall; rm -rf "$_d"; return 0
 			fi
 		done
-		# 2秒无胜者: 第二梯队其余镜像直连+代理
-		if [ "$_tier2" = 0 ] && [ "$_waited" -ge 10 ] && [ -n "$_rest" ]; then
-			_tier2=1
+		_alive=0
+		for _pid in $_pids; do kill -0 "$_pid" 2>/dev/null && _alive=1; done
+		# 2秒无胜者, 或第一梯队已全部失败: 第二梯队其余镜像直连+代理
+		if [ "$_tier2" = 0 ] && [ -n "$_rest" ] && { [ "$_waited" -ge 10 ] || [ "$_alive" = 0 ]; }; then
+			_tier2=1; _alive=1
 			for _url in $_rest; do
 				_i=$((_i + 1)); hp_race_launch "$_d" "b$_i" "$_url" direct "$_hdr"
 				_i=$((_i + 1)); hp_race_launch "$_d" "b$_i" "$_url" "$_port" "$_hdr"
 			done
 		fi
-		_alive=0
-		for _pid in $_pids; do kill -0 "$_pid" 2>/dev/null && _alive=1; done
 		[ "$_alive" = 1 ] || break
 		sleep 0.2 2>/dev/null || sleep 1
 		_waited=$((_waited + 1))
@@ -15539,137 +15540,93 @@ hp_fetch() {
 }
 __HP1218_FETCH__
     awk -v snip="$WORK/hp1218-fetch.txt" '
-      /^# HP_RESFIX(7_V[12]|8)/ && !done { while ((getline l < snip) > 0) print l; close(snip); skip=1; done=1; next }
+      /^# HP_RESFIX(7_V[12]|8|11 )/ && !done { while ((getline l < snip) > 0) print l; close(snip); skip=1; done=1; next }
       /^hp_fetch\(\) \{/ && !done { while ((getline l < snip) > 0) print l; close(snip); skip=1; done=1; next }
       skip && /^hp_fetch_stdout\(\) \{/ { skip=0 }
       skip { next }
       { print }
       END { if (!done || skip) exit 66 }
     ' "$WORK/update_resources.sh" > "$WORK/update_resources.1218" || fail '资源下载竞速版锚点不匹配'
-    grep -Fq 'HP_RESFIX11' "$WORK/update_resources.1218" || fail '资源下载竞速版未写入'
+    grep -Fq 'HP_RESFIX13' "$WORK/update_resources.1218" || fail '资源下载竞速版未写入'
     [ "$(grep -Fc 'HP_FETCH_WGET_V1' "$WORK/update_resources.1218")" = 1 ] || fail '资源下载 wget 标记不唯一'
     ! grep -Fq 'socks5-hostname' "$WORK/update_resources.1218" || fail '资源下载仍残留 socks 代理'
     sh -n "$WORK/update_resources.1218" || fail 'update_resources.sh 竞速版语法预检失败'
     cat "$WORK/update_resources.1218" > "$WORK/update_resources.sh"; rm -f "$WORK/update_resources.1218"
   fi
-  # 2) RPC: version/status 归一 + 异步更新
-  if ! grep -Fq 'req.hp_status' "$WORK/luci.homeproxy"; then
-cat > "$WORK/hp1218-rpc2.awk" <<'__HP1218_RPC2__'
+  # 2) RPC: resources_get_version / resources_update 整段替换 (HP_RESFIX13_RPC)
+  # 41cd9c7 的 rpc2/rpc3/rpc9 行级补丁是照真机已打过 resfix 的 RPC 写的；在
+  # 上游 RPC 上会把状态块插进无花括号的 if (illegal type) 里、并改到别的方法的
+  # 'illegal type' 返回，结果检查更新永远不执行。这里按花括号配平定位两个方法，
+  # 整段换成已知正确的实现 (上游/真机旧补丁两种形态都适用)，找不到就失败不写。
+  if ! grep -Fq 'HP_RESFIX13_RPC' "$WORK/luci.homeproxy"; then
+cat > "$WORK/hp1218-rpc-methods.txt" <<'__HP1218_RPCM__'
+	resources_get_version: { /* HP_RESFIX2_V1 HP_RESFIX13_RPC: version 永远是字符串 */
+		args: { type: 'type' },
+		call: function(req) {
+			const type = req.args?.type;
+			if (!(type in ['china_ip4', 'china_ip6', 'dashboard']))
+				return { version: '未安装', error: '类型不合法' };
 
-    function indent(   ) { match($0, /^[ \t]*/); return substr($0, 1, RLENGTH) }
-    function ident_after(str, key,   i, rest) {
-      i = index(str, key); if (!i) return ""
-      rest = substr(str, i + length(key))
-      sub(/^[ \t]*/, "", rest)
-      if (match(rest, /^[A-Za-z_$][A-Za-z0-9_$]*/)) return substr(rest, 1, RLENGTH)
-      return ""
-    }
-    function emit_ver(   ) {
-      print ind "req.hp_ver = \"未安装\"; /* HP_RESFIX2_V1 */"
-      print ind "try {"
-      print ind "\treq.hp_ver_raw = readfile(" hp_path ");"
-      print ind "\tif (req.hp_ver_raw) { req.hp_ver_first = trim(split(req.hp_ver_raw, \"\\n\")[0]); if (req.hp_ver_first) req.hp_ver = req.hp_ver_first; }"
-      print ind "} catch (e) { }"
-      ver_done = 1
-    }
-    BEGIN { hp_path = "HP_DIR + \"/resources/\" + req.args.type + \".ver\""; vvar = "version" }
-    /(const|let|var)[ \t]+[A-Za-z_$][A-Za-z0-9_$]*[ \t]*=.*readfile\(.*\.ver/ && !n1 {
-      ind = indent()
-      v = ident_after($0, "const"); if (!v) v = ident_after($0, "let"); if (!v) v = ident_after($0, "var")
-      if (v) vvar = v
-      line = $0; sub(/;[ \t]*$/, "", line)
-      i = index(line, "readfile(")
-      if (i) { p = substr(line, i + 9); sub(/\)[ \t]*$/, "", p); if (p) hp_path = p }
-      print ind "req.hp_raw = readfile(" hp_path "); /* HP_RESFIX2_V1 */"
-      print ind "req.hp_version = \"\";"
-      print ind "if (req.hp_raw) req.hp_version = trim(split(req.hp_raw, \"\\n\")[0]);"
-      n1++; next
-    }
-    /return[ \t]*\{[^}]*version[ \t]*:/ && !n2 {
-      ind = indent()
-      print ind "return { version: req.hp_version ? req.hp_version : \"未安装\", error: req.hp_version ? null : \"not found\" };"
-      n2++; next
-    }
-    /illegal type/ && !n5 {
-      ind = indent()
-      print ind "return { status: 1, version: \"未安装\", reason: \"类型不合法\" };"
-      n5++; next
-    }
-    /return[ \t]*\{[^}]*status[ \t]*:/ && !n4 {
-      ind = indent()
-      svar = ident_after($0, "status:"); if (!svar) svar = "exit_code"
-      if (svar == "system") {
-        expr = $0; sub(/^.*status:[ \t]*/, "", expr); sub(/[ \t]*\}[ \t]*;?[ \t]*$/, "", expr)
-        print ind "req.hp_code = " expr ";"
-        svar = "req.hp_code"
-      }
-      emit_ver()
-      print ind "req.hp_status = 1;"
-      print ind "req.hp_reason = \"更新失败：下载源直连和代理都未通，旧库已保留\";"
-      print ind "if (" svar " == 0) { req.hp_status = 0; req.hp_reason = \"更新成功\"; }"
-      print ind "else if (" svar " == 2) { req.hp_status = 2; req.hp_reason = \"正在更新\"; }"
-      print ind "else if (" svar " == 3) { req.hp_status = 3; req.hp_reason = \"已是最新\"; }"
-      print ind "return { status: req.hp_status, version: req.hp_ver, reason: req.hp_reason };"
-      n4++; next
-    }
-    { print }
-    END { if (!n2 || !n4) exit 65 }
-__HP1218_RPC2__
-    awk -f "$WORK/hp1218-rpc2.awk" "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.1218" || fail 'RPC 资源返回值锚点不匹配'
-    grep -Fq 'req.hp_status' "$WORK/luci.homeproxy.1218" || fail 'RPC 资源返回值未写入'
-    cat "$WORK/luci.homeproxy.1218" > "$WORK/luci.homeproxy"; rm -f "$WORK/luci.homeproxy.1218"
-  fi
-  if ! grep -Fq 'HP_RESFIX3_V1' "$WORK/luci.homeproxy"; then
-cat > "$WORK/hp1218-rpc3.awk" <<'__HP1218_RPC3__'
+			/* dashboard.ver: build date on line 1, commit SHA on line 2 */
+			const versionfile = (type === 'dashboard') ?
+				`${HP_DIR}/dashboard/dashboard.ver` : `${HP_DIR}/resources/${type}.ver`;
+			const first = trim(split(trim(readfile(versionfile) || ''), /\r?\n/)[0] || '');
+			if (!first)
+				return { version: '未安装', error: '版本文件缺失，点检查更新重建' };
 
-    /req\.hp_status = 0;/ {
-      if (match($0, /\([A-Za-z0-9_.$]+ == 0\)/)) svar = substr($0, RSTART + 1, RLENGTH - 7)
-      print; next
-    }
-    /req\.hp_status = 2;/ { sub(/== 2\)/, "== 2 || " svar " == 512)"); print; next }
-    /req\.hp_status = 3;/ { sub(/== 3\)/, "== 3 || " svar " == 768)"); print; next }
-    /req\.hp_status = 1;/ && !n1 {
-      print "/* HP_RESFIX3_V1 状态码归一 */"
-      n1++
-    }
-    {
-      line = $0
-      gsub(/"not found"/, "\"版本文件缺失，点检查更新重建\"", line)
-      # 记住比较用的变量名, 供上面 512/768 行复用
-      if (match(line, /if \([A-Za-z0-9_.$]+ == 0\)/)) {
-        s = substr(line, RSTART + 4, RLENGTH - 10); svar = s
+			return { version: first, error: null };
+		}
+	},
+	resources_update: { /* HP_RESFIX3_V1 HP_RESFIX9_V1 HP_RESFIX13_RPC: 异步启动 + 状态归一 */
+		args: { type: 'type' },
+		call: function(req) {
+			const type = req.args?.type;
+			if (!(type in ['china_ip4', 'china_ip6', 'dashboard']))
+				return { status: 1, version: '未安装', reason: '类型不合法' };
+
+			/* hp-res-async.sh: 2 = started/still running, then the job's real
+			 * exit code (0 ok, 3 already latest, 1 failed) exactly once. */
+			let code = system(`sh ${HP_DIR}/scripts/hp-res-async.sh ${type} -- ${HP_DIR}/scripts/update_resources.sh ${type}`);
+			code = +code;
+			if (code > 255)
+				code = code >> 8;	/* raw wait status on some ucode builds */
+
+			const versionfile = (type === 'dashboard') ?
+				`${HP_DIR}/dashboard/dashboard.ver` : `${HP_DIR}/resources/${type}.ver`;
+			let version = trim(split(trim(readfile(versionfile) || ''), /\r?\n/)[0] || '');
+			if (!version)
+				version = '未安装';
+
+			if (code == 0)
+				return { status: 0, version: version, reason: '更新成功' };
+			if (code == 2)
+				return { status: 2, version: version, reason: '正在更新' };
+			if (code == 3)
+				return { status: 3, version: version, reason: '已是最新' };
+
+			let reason = '更新失败：下载源直连和代理都未通，旧库已保留';
+			const log = trim(readfile(`/var/run/homeproxy/res-async/${type}.log`) || '');
+			if (log) {
+				const lines = split(log, /\r?\n/);
+				const last = trim(lines[length(lines) - 1] || '');
+				if (last && length(last) <= 400)
+					reason = last;
+			}
+			return { status: 1, version: version, reason: reason };
+		}
+	},
+__HP1218_RPCM__
+    awk -v snip="$WORK/hp1218-rpc-methods.txt" '
+      function braces(str,   t, o, c) { t = str; o = gsub(/\{/, "", t); t = str; c = gsub(/\}/, "", t); return o - c }
+      !inm && /^[ \t]*resources_(get_version|update)[ \t]*:[ \t]*\{/ {
+        if (!emitted) { while ((getline l < snip) > 0) print l; close(snip); emitted = 1 }
+        inm = 1; depth = braces($0); found++; next
       }
-      print line
-    }
-__HP1218_RPC3__
-    awk -f "$WORK/hp1218-rpc3.awk" "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.1218" || fail 'RPC 状态码归一失败'
-    grep -Fq 'HP_RESFIX3_V1' "$WORK/luci.homeproxy.1218" && grep -Fq '== 512' "$WORK/luci.homeproxy.1218" || fail 'RPC 状态码归一未写入'
-    cat "$WORK/luci.homeproxy.1218" > "$WORK/luci.homeproxy"; rm -f "$WORK/luci.homeproxy.1218"
-  fi
-  if ! grep -Fq 'HP_RESFIX9_V1' "$WORK/luci.homeproxy"; then
-cat > "$WORK/hp1218-rpc9.awk" <<'__HP1218_RPC9__'
-      /resources_update[ \t]*:/ { inupd = 1 }
-      inupd && /req\.hp_status[ \t]*=/ { inupd = 0 }
-      inupd && !done && /system[ \t]*\(/ {
-        line = $0
-        # 单行形态才改: system( ... ); 且括号在同一行配平
-        if (line ~ /;[ \t]*$/) {
-          i = index(line, "system")
-          rest = substr(line, i)
-          sub(/^system[ \t]*\(/, "", rest)
-          sub(/\);[ \t]*$/, "", rest)
-          if (rest != "" && rest !~ /hp-res-async/) {
-            pre = substr(line, 1, i - 1)
-            print pre "system(\"sh " helper " \" + req.args.type + \" -- \" + (" rest ")); /* HP_RESFIX9_V1 异步更新 */"
-            done = 1; next
-          }
-        }
-      }
+      inm { depth += braces($0); if (depth <= 0) inm = 0; next }
       { print }
-      END { if (!done) exit 72 }
-__HP1218_RPC9__
-    awk -v helper='/etc/homeproxy/scripts/hp-res-async.sh' -f "$WORK/hp1218-rpc9.awk" "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.1218" || fail 'RPC 异步更新锚点不匹配'
-    grep -Fq 'HP_RESFIX9_V1' "$WORK/luci.homeproxy.1218" || fail 'RPC 异步更新未写入'
+      END { if (found != 2 || inm) exit 73 }
+    ' "$WORK/luci.homeproxy" > "$WORK/luci.homeproxy.1218" || fail 'RPC 资源方法定位失败（需要 resources_get_version 与 resources_update 各一个），未改动'
+    [ "$(grep -c 'HP_RESFIX13_RPC' "$WORK/luci.homeproxy.1218")" = 2 ] || fail 'RPC 资源方法替换不完整，未改动'
     cat "$WORK/luci.homeproxy.1218" > "$WORK/luci.homeproxy"; rm -f "$WORK/luci.homeproxy.1218"
   fi
   if command -v ucode >/dev/null 2>&1 && ! ucode -c -o "$WORK/luci.homeproxy.1218.ucb" "$WORK/luci.homeproxy" >"$WORK/rpc-1218.log" 2>&1; then
@@ -15719,9 +15676,16 @@ fi
 
 # 后台启动: 完全脱离 rpcd, 跑完写退出码+时间戳
 cmd="$*"
+# HP_RESFIX13: a job exit 2 means "another instance holds the lock"; passing
+# it through would collide with our own 2 (= still running) and make the page
+# restart the job on every poll until the deadline. Report it as a failure.
 (
   eval "$cmd" >"$log" 2>&1
-  printf '%s\n%s\n' "$?" "$(date +%s)" > "$done.tmp.$$" && mv "$done.tmp.$$" "$done"
+  rc=$?
+  if [ "$rc" = 2 ]; then
+    echo "另一个更新任务正在进行，稍后再点检查更新（旧库未动）" >> "$log"; rc=1
+  fi
+  printf '%s\n%s\n' "$rc" "$(date +%s)" > "$done.tmp.$$" && mv "$done.tmp.$$" "$done"
   rm -f "$run"
 ) </dev/null >/dev/null 2>&1 &
 echo $! > "$run"

@@ -1,11 +1,18 @@
-# HP_CN_IP_MERGE_V2
+# HP_CN_IP_MERGE_V2 HP_CN_IP_MERGE_V3
 # Validate/canonicalise CIDRs and remove duplicates or prefixes covered by a
 # broader prefix. BusyBox awk compatible; no 128-bit integer arithmetic needed.
 #
 # Usage:
 #   awk -v family=4 -v mode=normalize -f homeproxy-cn-ip-merge.awk input.txt
-#   sort -t'|' -k2,2 -k1,1n ... (sortkey asc, prefix asc)
+#   LC_ALL=C sort normalized.txt > sorted.txt     (plain whole-line sort)
 #   awk -v family=4 -v mode=compact -f homeproxy-cn-ip-merge.awk sorted.txt
+#
+# V3: normalize emits "sortkey|ppp|cidr" (fixed-width start key, 3-digit
+# prefix) so a PLAIN whole-line sort gives start asc, broader prefix first.
+# The router's BusyBox sort is built without FEATURE_SORT_BIG and silently
+# ignores -t/-k; the V2 "-t'|' -k2,2 -k1,1n" order therefore came out wrong
+# there and the single-pass compactor dropped almost every CIDR. compact now
+# also verifies the order and fails closed instead of losing entries.
 #
 function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 
@@ -100,7 +107,7 @@ function endkey6(key,p,    a,i,full,rem,g,out) {
   return out;
 }
 
-BEGIN { bad=0; count=0; maxend=-1; maxend6=""; }
+BEGIN { bad=0; count=0; maxend=-1; maxend6=""; seenrow=0; prevsk=""; prevp=-1; }
 {
   line=trim($0);
   if(line=="" || line ~ /^#/) next;
@@ -111,20 +118,28 @@ BEGIN { bad=0; count=0; maxend=-1; maxend6=""; }
       printf("invalid IPv%d CIDR at line %d: %s\n",family,NR,line) > "/dev/stderr";
       next;
     }
-    printf("%d|%s|%s\n",prefix,sortkey,canon);
+    printf("%s|%03d|%s\n",sortkey,prefix,canon);
     count++;
   }
   else if(mode=="compact") {
     n=split(line,a,"|");
-    if(n!=3 || a[1]!~/^[0-9]+$/) { bad++; next; }
-    p=a[1]+0; cidr=a[3];
+    if(n!=3 || a[2]!~/^[0-9][0-9][0-9]$/) { bad++; next; }
+    p=a[2]+0; cidr=a[3]; sk=a[1] "";
+    # fail closed on unsorted input (plain-sort contract broken)
+    if(count>0 || seenrow) {
+      if(sk < prevsk || (sk == prevsk && p < prevp)) {
+        printf("unsorted compact input at line %d: %s\n",NR,line) > "/dev/stderr";
+        bad++; exit 1;
+      }
+    }
+    seenrow=1; prevsk=sk; prevp=p;
     if(family==4) {
-      net=a[2]+0; end=net+(2^(32-p))-1;
+      net=a[1]+0; end=net+(2^(32-p))-1;
       if(count>0 && end<=maxend) next;
       if(end>maxend) maxend=end;
     }
     else {
-      ek=endkey6(a[2],p);
+      ek=endkey6(a[1],p);
       if(count>0 && (ek "")<=(maxend6 "")) next;
       if((ek "")>(maxend6 "")) maxend6=ek;
     }
