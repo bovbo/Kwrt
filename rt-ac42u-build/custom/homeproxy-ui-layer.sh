@@ -21,7 +21,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261218.23'
+HP_LAYER_VERSION='lee-20261219.1'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
 HP_SCRIPT="$R/etc/homeproxy/scripts"
@@ -356,12 +356,13 @@ hp_ensure_muse_rule() {
     uci -q set 'homeproxy.hp_muse.source=custom'
     uci -q set 'homeproxy.hp_muse.custom_service_name=Muse AI'
     uci -q set 'homeproxy.hp_muse.custom_mode=domains'
-    uci -q set 'homeproxy.hp_muse.custom_domains=muse.ai'
-    uci -q set 'homeproxy.hp_muse.node=main-out'
+    uci -q set 'homeproxy.hp_muse.custom_domains=skiv.com mus.ai meta.com muse.ai museai.com meta.ai metaaivm.com metaaiusercontent.com ecto1usercontent.com ecto1.ai hatch.ecto1.ai hatch-api.meta.ai auth.meta.com meta.graph.meta.com atmeta.com meta-agents-apps.workers.dev ai.meta.com node.hatch.one meta.privacy-gateway.cloudflare.com meta.hpke-keys.privacy-gateway.cloudflare.com meta-ohttp-relay-prod.fastly-edge.com meta-ohttp-config-prod.fastly-edge.com'
+    uci -q set 'homeproxy.hp_muse.node=urltest'
     uci -q set 'homeproxy.hp_muse.label=Muse AI'
     uci -q set 'homeproxy.hp_muse.urltest_interval=1800'
     uci -q set 'homeproxy.hp_muse.urltest_tolerance=150'
     uci -q set 'homeproxy.hp_muse.urltest_failover=1'
+    uci -q set 'homeproxy.hp_muse.hp_own_pool=1'
     uci -q set 'homeproxy.config.hp_muse_migrated_v1=1'
     _hp_muse_changed=1
   elif [ "$_hp_migrated" != 1 ] && [ "$_hp_mode" != "--pool-only" ]; then
@@ -447,7 +448,7 @@ hp_seed_exported_apps() {
   local source="$HP_SCRIPT/../resources/default-app-rules.uci" testdir="$WORK/uci-app-rules-check" sec count
   [ -s "$source" ] && [ -f /etc/config/homeproxy ] || { say '规则模板或 HomeProxy 配置不存在'; return 1; }
   [ ! -L "$source" ] || { say '默认规则模板是符号链接，停止自动导入'; return 1; }
-  [ "$(sha256sum "$source" | awk '{print $1}')" = a1592c53fdf137bc37d949b486e3664e34d9da913a469706d5465a6f1219ea76 ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
+  [ "$(sha256sum "$source" | awk '{print $1}')" = d3e8a50b8dc3a7c94e11ffe5df0ef45d37d0d69aadb3a37d51f18d3c50afaa04 ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
   if uci -q show homeproxy | grep -Eq '^homeproxy\.[^.=]+=app_rule$'; then
     say '已有分流规则，保留原配置，不导入默认规则'; return 0
   fi
@@ -937,19 +938,43 @@ config app_rule 'hp_rs_adrules'
 	option label '广告规则集'
 	option node 'reject-out'
 
-# HP_MUSE_RULE_V1: dedicated egress; keep before the generic AI rule.
+# HP_MUSE_RULE_V2: dedicated egress with full Muse/Meta domain list; keep before the generic AI rule.
+# Domains matched as domain_suffix by generator (muse-domains-route). Refresh-safe via default-app-rules + ensure-muse.
 config app_rule 'hp_muse'
 	option enabled '1'
 	option source 'custom'
 	option custom_service_name 'Muse AI'
 	option custom_mode 'domains'
-	option custom_domains 'muse.ai'
-	option node 'main-out'
+	option custom_domains 'skiv.com
+mus.ai
+meta.com
+muse.ai
+museai.com
+meta.ai
+metaaivm.com
+metaaiusercontent.com
+ecto1usercontent.com
+ecto1.ai
+hatch.ecto1.ai
+hatch-api.meta.ai
+auth.meta.com
+meta.graph.meta.com
+atmeta.com
+meta-agents-apps.workers.dev
+ai.meta.com
+node.hatch.one
+meta.privacy-gateway.cloudflare.com
+meta.hpke-keys.privacy-gateway.cloudflare.com
+meta-ohttp-relay-prod.fastly-edge.com
+meta-ohttp-config-prod.fastly-edge.com'
+	option node 'urltest'
 	option label 'Muse AI'
 	option urltest_interval '1800'
 	option urltest_tolerance '150'
 	option urltest_failover '1'
+	option hp_own_pool '1'
 
+# 通用 AI 组：自动测速；探测保留原 URL 并额外用 muse.ai 做可达性探测以避开被拦节点。
 config app_rule 'hp_ai_noncn'
 	option enabled '1'
 	option source 'ai_noncn'
@@ -960,7 +985,9 @@ config app_rule 'hp_ai_noncn'
 	option hp_rs_enabled '1'
 	option urltest_interval '1800'
 	option urltest_interrupt_exist_connections '0'
+	option hp_own_pool '1'
 
+# AI_仅IPV4: URLTest pool; generator keeps original probe URL semantics and adds muse.ai probe for blocked-node avoidance.
 config app_rule 'AI'
 	option enabled '1'
 	option source 'custom'
@@ -972,6 +999,7 @@ config app_rule 'AI'
 	option urltest_interval '1800'
 	option urltest_tolerance '80'
 	option urltest_interrupt_exist_connections '0'
+	option hp_own_pool '1'
 
 config app_rule 'hp_youtube'
 	option enabled '1'
@@ -1116,7 +1144,6 @@ config app_rule 'hp_cloudflare'
 	option label '奈飞与CF网络'
 	option urltest_tolerance '150'
 	option urltest_failover '1'
-
 __HP_EOF__
 hp_put /etc/homeproxy/resources/direct_ipv4_domain_list.txt <<'__HP_EOF__'
 sportsteam368.com
@@ -11285,6 +11312,28 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	config.route.rules = hp_ai_rules;
 +}
 +/* HP_AI_DOMAINS_V4 end */
++/* HP_AI_MUSE_PROBE_V1: 通用 AI 组测速探测 — 保留原有 URL 写入日志，主探测改为 muse.ai，
++ * 以便被拦节点快速失败。仅处理 AI / ai_noncn / AI服务 相关 urltest 组。 */
++;(function () {
++	if (!config.outbounds) return;
++	const MUSE_PROBE = 'https://muse.ai/';
++	const ORIG_FALLBACK = 'https://www.gstatic.com/generate_204';
++	for (let o in config.outbounds) {
++		if (!o || o.type !== 'urltest' || type(o.tag) !== 'string') continue;
++		const t = o.tag;
++		const is_ai = (index(t, 'ai_noncn') >= 0) || (index(t, 'AI服务') >= 0) ||
++			(index(t, 'AI 服务') >= 0) || (index(t, 'AI_仅IPV4') >= 0) ||
++			(index(t, 'app-rule-AI') >= 0) || (index(t, 'app-rule-ai') >= 0);
++		if (!is_ai) continue;
++		const orig = (o.url && length(o.url)) ? o.url : ORIG_FALLBACK;
++		if (orig === MUSE_PROBE) continue;
++		try {
++			hp_ep_cap_log(sprintf('AI 组测速探测：%s 保留原 URL=%s，额外改用 muse.ai 探测以避开被拦节点', t, orig));
++		} catch (e) {}
++		o.url = MUSE_PROBE;
++	}
++})();
++/* HP_AI_MUSE_PROBE_V1 end */
 +/* HP_CUSTOMSITE_V1: user direct rules from /etc/homeproxy/resources/customsite.txt.
 + * One entry per line: "<type>=<value>" with type one of domain, domain_suffix,
 + * domain_keyword, domain_regex, ip_cidr. A bare line (no "=") is treated as an

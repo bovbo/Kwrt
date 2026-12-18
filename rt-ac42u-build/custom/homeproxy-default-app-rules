@@ -8,19 +8,43 @@ config app_rule 'hp_rs_adrules'
 	option label '广告规则集'
 	option node 'reject-out'
 
-# HP_MUSE_RULE_V1: dedicated egress; keep before the generic AI rule.
+# HP_MUSE_RULE_V2: dedicated egress with full Muse/Meta domain list; keep before the generic AI rule.
+# Domains matched as domain_suffix by generator (muse-domains-route). Refresh-safe via default-app-rules + ensure-muse.
 config app_rule 'hp_muse'
 	option enabled '1'
 	option source 'custom'
 	option custom_service_name 'Muse AI'
 	option custom_mode 'domains'
-	option custom_domains 'muse.ai'
-	option node 'main-out'
+	option custom_domains 'skiv.com
+mus.ai
+meta.com
+muse.ai
+museai.com
+meta.ai
+metaaivm.com
+metaaiusercontent.com
+ecto1usercontent.com
+ecto1.ai
+hatch.ecto1.ai
+hatch-api.meta.ai
+auth.meta.com
+meta.graph.meta.com
+atmeta.com
+meta-agents-apps.workers.dev
+ai.meta.com
+node.hatch.one
+meta.privacy-gateway.cloudflare.com
+meta.hpke-keys.privacy-gateway.cloudflare.com
+meta-ohttp-relay-prod.fastly-edge.com
+meta-ohttp-config-prod.fastly-edge.com'
+	option node 'urltest'
 	option label 'Muse AI'
 	option urltest_interval '1800'
 	option urltest_tolerance '150'
 	option urltest_failover '1'
+	option hp_own_pool '1'
 
+# 通用 AI 组：自动测速；探测保留原 URL 并额外用 muse.ai 做可达性探测以避开被拦节点。
 config app_rule 'hp_ai_noncn'
 	option enabled '1'
 	option source 'ai_noncn'
@@ -31,7 +55,9 @@ config app_rule 'hp_ai_noncn'
 	option hp_rs_enabled '1'
 	option urltest_interval '1800'
 	option urltest_interrupt_exist_connections '0'
+	option hp_own_pool '1'
 
+# AI_仅IPV4: URLTest pool; generator keeps original probe URL semantics and adds muse.ai probe for blocked-node avoidance.
 config app_rule 'AI'
 	option enabled '1'
 	option source 'custom'
@@ -43,6 +69,7 @@ config app_rule 'AI'
 	option urltest_interval '1800'
 	option urltest_tolerance '80'
 	option urltest_interrupt_exist_connections '0'
+	option hp_own_pool '1'
 
 config app_rule 'hp_youtube'
 	option enabled '1'
@@ -187,4 +214,3 @@ config app_rule 'hp_cloudflare'
 	option label '奈飞与CF网络'
 	option urltest_tolerance '150'
 	option urltest_failover '1'
-
