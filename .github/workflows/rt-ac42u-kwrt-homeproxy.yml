@@ -13,18 +13,6 @@ on:
         type: boolean
         default: false
 
-  push:
-    branches:
-      - feature/muse-ai-dedicated-egress
-    paths:
-      - '.github/ci-dispatch/rt-ac42u-test.trigger'
-
-  pull_request:
-    branches:
-      - feature/muse-ai-dedicated-egress
-    paths:
-      - '.github/ci-dispatch/rt-ac42u-pr.trigger'
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
