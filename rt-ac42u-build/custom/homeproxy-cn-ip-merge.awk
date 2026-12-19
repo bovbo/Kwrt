@@ -1,4 +1,4 @@
-# HP_CN_IP_MERGE_V2 HP_CN_IP_MERGE_V3
+# HP_CN_IP_MERGE_V2 HP_CN_IP_MERGE_V3 HP_CN_IP_MANUAL_V3
 # Validate/canonicalise CIDRs and remove duplicates or prefixes covered by a
 # broader prefix. BusyBox awk compatible; no 128-bit integer arithmetic needed.
 #
@@ -29,7 +29,7 @@ function hexval(s,    i,c,n,v) {
 function parse4(cidr,    n,a,p,i,o,mask,net,parts) {
   n=split(cidr,parts,"/");
   if (n!=2 || parts[1]=="" || parts[2]!~/^[0-9]+$/) return 0;
-  p=parts[2]+0; if (p<0 || p>32) return 0;
+  p=parts[2]+0; if (p<1 || p>32) return 0;
   n=split(parts[1],a,"."); if (n!=4) return 0;
   net=0;
   for (i=1;i<=4;i++) {
@@ -56,7 +56,7 @@ function split_groups(s, arr,    n,i) {
 function parse6(cidr,    parts,n,p,s,pos,left,right,ln,rn,la,ra,i,j,v,full,rem,step,key) {
   n=split(cidr,parts,"/");
   if (n!=2 || parts[1]=="" || parts[2]!~/^[0-9]+$/) return 0;
-  p=parts[2]+0; if (p<0 || p>128) return 0;
+  p=parts[2]+0; if (p<1 || p>128) return 0;
   s=tolower(parts[1]);
   if (s !~ /^[0-9a-f:]+$/ || index(s,":::")>0) return 0;
   if (substr(s,1,1)==":" && substr(s,1,2)!="::") return 0;

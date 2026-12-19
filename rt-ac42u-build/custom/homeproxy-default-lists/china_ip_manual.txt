@@ -1,3 +1,15 @@
-# HP_CN_IP_MANUAL_V1
-# One CIDR per line. Supports IPv4 and IPv6.
-# This file is user-maintained and is never overwritten by automatic source updates.
+# HP_CN_IP_MANUAL_V3
+# One explicit CIDR per line. Supports both IPv4 and IPv6; comments start with #.
+# IPv4 prefixes /1 through /32 and IPv6 prefixes /1 through /128 are accepted.
+# The default routes 0.0.0.0/0 and ::/0 are always rejected.
+#
+# This file is a DIRECT-BYPASS list, not a proxy list. Every accepted network
+# bypasses the Hiddify core in the firewall (or uses direct-out in core routing).
+# Broad entries are accepted but can include large amounts of non-China address
+# space:
+#   IPv4 shorter than /8: warning is written to /var/run/homeproxy/homeproxy.log
+#   IPv6 shorter than /16: warning is written to /var/run/homeproxy/homeproxy.log
+# Check the network boundary carefully before adding a broad prefix.
+#
+# This user-maintained file is never overwritten by automatic source updates.
+# Runtime canonicalizes host-address CIDRs to their network address.

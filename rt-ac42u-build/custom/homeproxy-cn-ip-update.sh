@@ -1,5 +1,5 @@
 #!/bin/sh
-# HP_CN_IP_MERGE_V1 HP_RESFIX11 HP_RESFIX12 HP_RESFIX13 HP_CN_IP_MERGE_V3
+# HP_CN_IP_MERGE_V1 HP_RESFIX11 HP_RESFIX12 HP_RESFIX13 HP_CN_IP_MERGE_V3 HP_CN_IP_MANUAL_V3
 # Rebuild the China IPv4/IPv6 lists from fresh IPCIDR-CHINA and Sukka sources.
 # SukkaW/Surge source is CC BY-SA 2.0. Never use yesterday's merged file as input.
 # HP_CN_IP_LIVE_V1: optional china_ip{4,6}_custom.txt is merged in, no
@@ -369,13 +369,30 @@ if [ "$hp_set_ok" = 1 ]; then
   manual="$RESOURCES_DIR/china_ip_manual.txt"
   : > "$tmpdir/manual.fam"; : > "$tmpdir/manual.norm"
   if [ -f "$manual" ] && [ ! -L "$manual" ]; then
-    awk -v family="$family" -v minbits="$([ "$family" = 4 ] && echo 8 || echo 16)" '
+    awk -v family="$family" '
       { sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
       $0 == "" || $0 ~ /^#/ { next }
       family == 4 && $0 ~ /:/ { next }
       family == 6 && $0 !~ /:/ { next }
-      { n = split($0, p, "/"); if (n == 2 && p[2] ~ /^[0-9]+$/ && p[2] + 0 >= minbits) print }
-    ' "$manual" > "$tmpdir/manual.fam" 2>/dev/null || : > "$tmpdir/manual.fam"
+      {
+        n = split($0, p, "/");
+        if (n != 2 || p[2] !~ /^[0-9]+$/) {
+          printf "invalid manual IPv%d CIDR at line %d: %s\n", family, NR, $0 > "/dev/stderr";
+          next;
+        }
+        bits = p[2] + 0; maxbits = (family == 4) ? 32 : 128;
+        if (bits < 1 || bits > maxbits) {
+          printf "rejected manual IPv%d CIDR (prefix /0 is forbidden): %s\n", family, $0 > "/dev/stderr";
+          next;
+        }
+        if ((family == 4 && bits < 8) || (family == 6 && bits < 16))
+          printf "WARNING: broad manual IPv%d CIDR accepted; this may bypass non-China destinations: %s\n", family, $0 > "/dev/stderr";
+        print $0;
+      }
+    ' "$manual" > "$tmpdir/manual.fam" 2> "$tmpdir/manual-filter.err" || : > "$tmpdir/manual.fam"
+    while IFS= read -r hp_notice; do
+      [ -n "$hp_notice" ] && log_msg "$hp_notice"
+    done < "$tmpdir/manual-filter.err"
     if [ -s "$tmpdir/manual.fam" ]; then
       awk -v family="$family" -v mode=normalize -f "$MERGER" \
         "$tmpdir/manual.fam" > "$tmpdir/manual.norm" 2> "$tmpdir/manual.err" || true

@@ -60,7 +60,7 @@ def run_case(nft_real=None):
             tool(b / 'nft', '#!/bin/sh\ncase "$1" in list) exit 0;; -c) cat >/dev/null; exit 0;; -f) n=$(ls "$LOG" 2>/dev/null | wc -l); cp "$2" "$LOG/batch$n"; exit 0;; esac\nexit 1\n')
             (d / 'nftlog').mkdir()
         manual = res / 'china_ip_manual.txt'
-        manual.write_text('# HP_CN_IP_MANUAL_V1\n  203.0.113.7/24  \n\n2001:db9::1/32\n0.0.0.0/0\nnot-a-cidr\n999.1.1.1/24\n')
+        manual.write_text('# HP_CN_IP_MANUAL_V3\n  203.0.113.7/24  \n1.2.3.4/7\n\n2001:db9::1/32\n2a01::1/15\n0.0.0.0/0\nnot-a-cidr\n999.1.1.1/24\n')
         (res / 'china_ip4_custom.txt').write_text('# own\n100.64.0.0/16\n')
         (res / 'china_ip4.txt').write_text('192.0.2.0/24\n')  # yesterday's list
         env = dict(os.environ, PATH=f'{b}:{os.environ["PATH"]}', SRC=str(src), LOG=str(d / 'nftlog'),
@@ -82,7 +82,11 @@ def run_case(nft_real=None):
         assert not (res / 'china_ip6.before-fresh-merge.bak').exists()
         ver = (res / 'china_ip4.ver').read_text()
         assert ver.count('\n') == 1 and ver.strip().endswith('Z'), ver  # single-line version
-        assert 'manual CIDR ignored (invalid):' in (run / 'homeproxy.log').read_text() and '999.1.1.1/24' in (run / 'homeproxy.log').read_text()
+        log_text = (run / 'homeproxy.log').read_text()
+        assert 'manual CIDR ignored (invalid):' in log_text and '999.1.1.1/24' in log_text
+        assert 'broad manual IPv4 CIDR accepted' in log_text and '1.2.3.4/7' in log_text
+        assert 'broad manual IPv6 CIDR accepted' in log_text and '2a01::1/15' in log_text
+        assert 'prefix /0 is forbidden' in log_text and '0.0.0.0/0' in log_text
 
         if nft_real:
             def has(v, e):
@@ -90,7 +94,8 @@ def run_case(nft_real=None):
                                       capture_output=True).returncode == 0
             assert has(4, '203.0.113.0/24') and has(4, '100.64.0.0/16') and has(4, '10.1.2.0/24') and has(4, '198.51.100.0/24')
             assert not has(4, '192.0.2.0/24'), 'stale element must be flushed in the same transaction'
-            assert not has(4, '0.0.0.0/1'), 'manual /0 must never be loaded'
+            assert has(4, '0.0.0.0/7') and has(6, '2a00::/15'), 'broad valid manual prefixes must be loaded'
+            assert not has(4, '0.0.0.0/0'), 'manual /0 must never be loaded'
             assert has(6, '2001:db9::/32') and has(6, '2001:db8::/32') and not has(6, '3fff:1::/32')
             (src / 'ipv4.txt').write_text((src / 'ipv4.txt').read_text().replace('198.51.100.0/24\n', ''))
             update(4)
@@ -106,11 +111,11 @@ def run_case(nft_real=None):
             assert b4[0] == 'flush set inet fw4 homeproxy_mainland_addr_v4'
             assert b4[1] == 'add element inet fw4 homeproxy_mainland_addr_v4 {' and b4[-1] == '}'
             assert all(x.endswith(',') for x in b4[2:-1])
-            assert {ipaddress.ip_network('203.0.113.0/24'), ipaddress.ip_network('100.64.0.0/16')} <= n4
+            assert {ipaddress.ip_network('203.0.113.0/24'), ipaddress.ip_network('100.64.0.0/16'), ipaddress.ip_network('0.0.0.0/7')} <= n4
             assert all(n.version == 4 for n in n4) and ipaddress.ip_network('0.0.0.0/0') not in n4
             b6, n6 = body(batches[1])
             assert b6[0] == 'flush set inet fw4 homeproxy_mainland_addr_v6'
-            assert ipaddress.ip_network('2001:db9::/32') in n6 and all(n.version == 6 for n in n6)
+            assert ipaddress.ip_network('2001:db9::/32') in n6 and ipaddress.ip_network('2a00::/15') in n6 and all(n.version == 6 for n in n6)
             print(f'PASS cn-ip-update ({" ".join(SHELL)}): custom merged, legacy backup deleted on success, manual per-family, diff nft batch')
 
         # symlinked list refused, previous file untouched

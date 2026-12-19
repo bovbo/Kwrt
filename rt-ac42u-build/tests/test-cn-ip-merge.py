@@ -138,12 +138,17 @@ def main():
 
     check_invalid(4, ["256.1.1.0/24"])
     check_invalid(4, ["192.0.2.0/33"])
+    check_invalid(4, ["0.0.0.0/0"])
     check_invalid(4, ["010.0.0.0/8"])
     check_invalid(4, ["2001:db8::/32"])
     check_invalid(6, ["2001:db8::/129"])
+    check_invalid(6, ["::/0"])
     check_invalid(6, ["2001:db8:::1/64"])
     check_invalid(6, ["2001:db8:1:/48"])
     check_invalid(6, ["192.0.2.0/24"])
+
+    assert merge(4, ["1.2.3.4/7"]) == ["0.0.0.0/7"]
+    assert merge(6, ["2a01::1/15"]) == ["2a00:0:0:0:0:0:0:0/15"]
 
     n4 = check_random(4, 4000, 1218)
     n6 = check_random(6, 1500, 1219)
