@@ -3129,10 +3129,19 @@ for f in "$R"/*.txt; do
   L4="$L4 $(awk -F/ '$0 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/ && $2+0>=8 && $2+0<=32' "$f" 2>/dev/null | tr '\n' ' ')"
   L6="$L6 $(awk -F/ '$0 ~ /^[0-9a-fA-F:]+\/[0-9]+$/ && $0 ~ /:/ && $2+0>=16 && $2+0<=128' "$f" 2>/dev/null | tr '\n' ' ')"
 done
-L4=$(echo "$L4" | tr ' ' '\n' | sort -u | tr '\n' ' ')
-L6=$(echo "$L6" | tr ' ' '\n' | sort -u | tr '\n' ' ')
-N4=$(echo "$L4" | wc -w)
-N6=$(echo "$L6" | wc -w)
+normalize_cidrs() {
+  # Filter empty tokens before sorting/joining. Command-substitution inputs may
+  # contain leading/trailing spaces; preserving them creates invalid nft
+  # "elements = { , ... , }" lists.
+  printf '%s\n' "$1" | tr ' ' '\n' | awk 'NF { print }' | sort -u | awk '
+    NF { printf "%s%s", sep, $0; sep = " " }
+    END { printf "\n" }
+  '
+}
+L4=$(normalize_cidrs "$L4")
+L6=$(normalize_cidrs "$L6")
+N4=$(printf '%s\n' "$L4" | awk '{ n += NF } END { print n+0 }')
+N6=$(printf '%s\n' "$L6" | awk '{ n += NF } END { print n+0 }')
 
 write_candidate() {
   {

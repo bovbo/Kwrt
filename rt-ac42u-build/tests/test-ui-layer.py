@@ -105,11 +105,15 @@ with tempfile.TemporaryDirectory(prefix='hp-blackhole-gen-') as tmp:
 with tempfile.TemporaryDirectory(prefix='hp-blackhole-valid-') as tmp:
     root = Path(tmp)
     resources = root / 'etc/homeproxy/resources'
-    put_text(resources / 'china_ip_manual.txt', '1.2.3.0/24\n2001:db8::/32\n')
+    put_text(resources / 'china_ip_manual.txt',
+             '1.2.3.0/24\n1.2.3.0/24\n2001:db8::/32\n2001:db8::/32\n')
     r = run_blackhole(root)
     assert r.returncode == 0, r.stdout + r.stderr
     generated = (root / 'etc/nftables.d/hp-blackhole.nft').read_text()
-    assert '1.2.3.0/24' in generated and '2001:db8::/32' in generated
+    assert 'cn4=1 cn6=1' in generated, generated
+    assert 'set hp_blackhole_cn4 { type ipv4_addr; flags interval; auto-merge; elements = { 1.2.3.0/24 } }' in generated, generated
+    assert 'set hp_blackhole_cn6 { type ipv6_addr; flags interval; auto-merge; elements = { 2001:db8::/32 } }' in generated, generated
+    assert 'elements = { , ' not in generated and ',  }' not in generated, generated
     assert len((root / 'nft.log').read_text().splitlines()) == 1
     print('PASS blackhole generator: valid dual-stack CIDRs pass nft validation and are retained')
 

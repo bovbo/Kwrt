@@ -246,8 +246,8 @@ with tempfile.TemporaryDirectory(prefix='hp-nft-order-') as tmp:
         resources.mkdir(parents=True)
         nft_dir.mkdir(parents=True)
         fakebin.mkdir(parents=True)
-        (resources / 'china_ip4.txt').write_text('1.0.1.0/24\n36.0.0.0/10\n0.0.0.0/0\n')
-        (resources / 'china_ip6.txt').write_text('2400:3200::/32\n::/0\n')
+        (resources / 'china_ip4.txt').write_text('1.0.1.0/24\n36.0.0.0/10\n1.0.1.0/24\n0.0.0.0/0\n')
+        (resources / 'china_ip6.txt').write_text('2400:3200::/32\n2400:3200::/32\n::/0\n')
 
         # The generator must call nft -c before replacing the file. Mock only
         # this preflight command; the generated include is subsequently loaded
@@ -272,8 +272,13 @@ exit 0
         assert 'table inet' not in inc, inc
         print('PASS blackhole generator: HP_BLACKHOLE_ROOT isolates output under the temporary root')
         assert '0.0.0.0/0' not in inc and '::/0' not in inc, inc
+        # Also assert the textual list format so a fake preflight nft cannot
+        # hide empty CIDR tokens; the real nft load below remains authoritative.
+        assert 'elements = { 1.0.1.0/24, 36.0.0.0/10 }' in inc, inc
+        assert 'elements = { 2400:3200::/32 }' in inc, inc
+        assert not re.search(r'elements = \{\s*,|,\s*\}', inc), inc
         f = root / 'bh.nft'
-        f.write_text('table inet fw4 {\n include "%s"\n chain forward { type filter hook forward priority filter; }\n}\n' % (bh / 'nft/hp-blackhole.nft'))
+        f.write_text('table inet fw4 {\n include "%s"\n chain forward { type filter hook forward priority filter; }\n}\n' % inc_path)
         p = subprocess.run(NS + [NFT, '-f', str(f)], capture_output=True, text=True)
         assert p.returncode == 0, ('blackhole include must be valid inside table inet fw4', p.stderr[-1500:], inc)
         lst = subprocess.run(NS + ['sh', '-c', f'{NFT} -f {f} && {NFT} list chain inet fw4 hp_blackhole_fwd'],
