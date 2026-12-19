@@ -10,9 +10,10 @@ For Redirect, TProxy, TUN and the router's own OUTPUT path:
   * both China sets are declared before the first chain uses them;
   * an empty / missing china_ip6.txt renders an empty set (reload still works),
     malformed or over-broad rows never reach nft.
-With HP_TEST_NFT (+ unshare) every rendering is also loaded into a real nft
-inside a private network namespace, and the fail-closed blackhole include is
-loaded the way fw4 includes /etc/nftables.d/*.nft (inside table inet fw4).
+With HP_TEST_NFT and an available network namespace, every rendering is also
+loaded into real nft; the test tries an unprivileged namespace first, then a
+sudo-only network namespace for hosted runners that disable user namespaces.
+If both are blocked, it explicitly skips only kernel loading after render checks.
 
 Needs HP_STAGE_DIR and UTPL (+ UCODE_LIB), like test-firewall-manual-render.py.
 """
@@ -192,14 +193,30 @@ with tempfile.TemporaryDirectory(prefix='hp-nft-order-') as tmp:
         renders.append(('v6 list ' + state, out))
     print('PASS empty/missing china_ip6.txt: empty IPv6 set rendered, reload-safe, IPv6 China return rules kept')
 
-    if NFT and shutil.which('unshare'):
+    def namespace_prefix():
+        candidates = []
+        if shutil.which('unshare'):
+            candidates.append(['unshare', '-Urn'])
+            if shutil.which('sudo'):
+                candidates.append(['sudo', '-n', 'unshare', '-n'])
+        errors = []
+        for prefix in candidates:
+            probe = subprocess.run(prefix + ['true'], capture_output=True, text=True)
+            if probe.returncode == 0:
+                return prefix, ''
+            detail = (probe.stderr or probe.stdout).strip().replace('\n', ' ')[:180]
+            errors.append(f"{' '.join(prefix)}: {detail}")
+        return None, '; '.join(errors)
+
+    NS, NS_ERROR = namespace_prefix() if NFT else (None, '')
+    if NFT and NS:
         base = ('table inet fw4 {\n chain dstnat { type nat hook prerouting priority dstnat; }\n'
                 ' chain mangle_prerouting { type filter hook prerouting priority mangle; }\n'
                 ' chain mangle_output { type route hook output priority mangle; }\n')
         def kernel_has(rule):
             f = root / 'probe.nft'
             f.write_text('table inet probe {\n chain c { type filter hook prerouting priority mangle; %s }\n}\n' % rule)
-            return subprocess.run(['unshare', '-Urn', NFT, '-f', str(f)], capture_output=True).returncode == 0
+            return subprocess.run(NS + [NFT, '-f', str(f)], capture_output=True).returncode == 0
         missing = [k for k, rule in (('fib', 'fib daddr type local return'),
                                       ('tproxy', 'meta l4proto udp tproxy ip to 127.0.0.1:1 accept')) if not kernel_has(rule)]
         if missing:
@@ -215,7 +232,7 @@ with tempfile.TemporaryDirectory(prefix='hp-nft-order-') as tmp:
             out = stub(out)
             f = root / f'load{i}.nft'
             f.write_text(base + '}\ntable inet fw4 {\n' + out + '\n}\n')
-            p = subprocess.run(['unshare', '-Urn', NFT, '-f', str(f)], capture_output=True, text=True)
+            p = subprocess.run(NS + [NFT, '-f', str(f)], capture_output=True, text=True)
             assert p.returncode == 0, (ctx, p.stderr[-2000:])
             loaded += 1
         # fw4 includes /etc/nftables.d/*.nft INSIDE "table inet fw4 { ... }"
@@ -229,11 +246,15 @@ with tempfile.TemporaryDirectory(prefix='hp-nft-order-') as tmp:
         assert '0.0.0.0/0' not in inc and '::/0' not in inc, inc
         f = root / 'bh.nft'
         f.write_text('table inet fw4 {\n include "%s"\n chain forward { type filter hook forward priority filter; }\n}\n' % (bh / 'nft/hp-blackhole.nft'))
-        p = subprocess.run(['unshare', '-Urn', NFT, '-f', str(f)], capture_output=True, text=True)
+        p = subprocess.run(NS + [NFT, '-f', str(f)], capture_output=True, text=True)
         assert p.returncode == 0, ('blackhole include must be valid inside table inet fw4', p.stderr[-1500:], inc)
-        lst = subprocess.run(['unshare', '-Urn', 'sh', '-c', f'{NFT} -f {f} && {NFT} list chain inet fw4 hp_blackhole_fwd'],
+        lst = subprocess.run(NS + ['sh', '-c', f'{NFT} -f {f} && {NFT} list chain inet fw4 hp_blackhole_fwd'],
                              capture_output=True, text=True)
         assert lst.returncode == 0 and 'drop' in lst.stdout and '@hp_blackhole_cn6' in lst.stdout, lst.stdout + lst.stderr
         print(f'PASS real nft: {loaded} renderings loaded; fail-closed blackhole loads inside table inet fw4')
+    elif NFT:
+        print('SKIP real nft kernel load: runner forbids user/network namespaces; all nft render/order assertions above still ran')
+        if NS_ERROR:
+            print('NOTE namespace probe:', NS_ERROR)
     else:
         print('SKIP real nft load (set HP_TEST_NFT)')
