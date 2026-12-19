@@ -1,1 +1,1 @@
-round-1: trigger after default-branch workflow install
+round-1 retry: manifest hash corrected; trigger synchronized build
