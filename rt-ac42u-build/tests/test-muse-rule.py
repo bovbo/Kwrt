@@ -35,9 +35,20 @@ assert len(muse_domains) == 22 and len(muse_domains) == len(set(muse_domains)), 
 assert "https://gemini.google.com/app" in ui_text and "https://arena.ai/" in ui_text
 assert "o.url = AI_PROBE_PRIMARY;" in ui_text and "o.urls = [ AI_PROBE_SECONDARY ];" in ui_text
 assert "HP_AI_DUAL_PROBE_V1" in ui_text and "HP_AI_MUSE_PROBE_V1" not in ui_text
-assert "https://muse.ai/" not in ui_text, "Muse must not be the generic AI probe"
+assert "HP_MUSE_PROBE_V1" in ui_text, "missing dedicated Muse URLTest probe marker"
+muse_probe = re.search(
+    r"if \\(index\\(t, 'Muse AI'\\) >= 0 \\|\\| \\(hp_muse_out && t === hp_muse_out\\)\\) \\{ o\\.url = 'https://muse\\.ai/'; continue; \\}",
+    ui_text,
+)
+assert muse_probe, "Muse probe must be scoped to its dedicated Muse outbound"
+ai_probe = re.search(
+    r"if \\(!is_ai\\) continue;.*?o\\.url = AI_PROBE_PRIMARY;.*?o\\.urls = \\[ AI_PROBE_SECONDARY \\];",
+    ui_text,
+    re.S,
+)
+assert ai_probe, "generic AI URLTest must retain Gemini + Arena probes"
 print('PASS Muse template: 16 rules, 22 deduplicated domains, exact SHA-256, hp_muse precedes hp_ai_noncn')
-print('PASS AI probe template: Gemini + Arena both configured for Hiddify URLTest')
+print('PASS separate probes: Muse dedicated pool uses muse.ai; generic AI pool uses Gemini + Arena')
 
 # 2. Extract real hp_ensure_muse_rule() from homeproxy-ui-layer.sh and run under BusyBox ash
 #    with a stateful OpenWrt-compatible UCI simulator (including exact `uci reorder` semantics).
