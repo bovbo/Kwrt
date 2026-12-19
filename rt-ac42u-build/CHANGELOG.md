@@ -1,11 +1,13 @@
 # 更新说明
 
-## 未发布（测试/编译脚本，2026-12-19）
+## lee-20261219.6（2026-12-19）
+
+- 修复编译阻断：e1d093f 改 generate_client.uc 内嵌 diff 注释时手工重算的清单目标 sha256（ab0cc257…）与 diff 实际生成结果不符，CI 在界面层应用阶段以「生成结果 sha256 不符」停止。已用上游原版（HP_REF a1705dd，sha256 1ee880be…）+ 内嵌 diff 按 layer 同款 awk 重演核对，清单改为实际生成哈希 2c48172f…；全清单重演（14 个 patch、32 个 new）除 5 个 LuCI 构建期压缩的 JS 外全部一致。diff 内容本身未改，分流/测速逻辑不变。
 
 - 修复 build.sh 默认 UCI 规则模板 SHA-256 与仓库实际规则文件不一致（d3e8… → 57aa…，与 UI 层校验、test-muse-rule 三处一致），消除 SDK 打包前校验阻断。
 - 未接入 CI 的测试全部接入：test-ranked-domains、test-firewall-manual-render、test-muse-rule、test-installed-generator（含 DNS loopback）、test-cn-ip-busybox、hiddify6-arm-smoke 在 build.sh stage_verify 里用固件 rootfs 的 ARM ucode/utpl/busybox/hiddify-core 经 qemu-user 实跑；保存上游未打补丁 generator baseline，并在解包时抽取 /lib 供 QEMU 加载 ARM musl；workflow 安装 qemu-user-static 并设 HP_REQUIRE_STAGE_TESTS=1 强制执行，缺失直接失败不静默跳过。test-cn-ip-busybox 在 preflight 无条件调用（无固件 busybox 时自跳过，实跑在 stage）。
 - Muse 探测方向定版并加断言：Muse 探测可套到通用 AI 自动测速，但通用 AI 自动测速并行探测 Gemini、Arena、Muse；通用 AI 的 Gemini/Arena 不进入 Muse 专用组，Muse 专用组仅探测 https://muse.ai/。
-- 本轮修改测试、编译脚本及 UI layer 中的 URLTest 探针隔离逻辑；未修改默认分流规则模板、节点配置或 Hiddify 内核源码，generate_client.uc manifest SHA-256 已同步重算；尚未编译、未真机验证。
+- 本轮修改测试、编译脚本及 UI layer 中的 URLTest 探针隔离逻辑；未修改默认分流规则模板、节点配置或 Hiddify 内核源码，generate_client.uc manifest SHA-256 已按重演结果同步（见上）；尚未编译、未真机验证。
 
 ## lee-20261219.5（2026-12-19）
 
