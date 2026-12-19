@@ -517,7 +517,7 @@ patch 0644 /usr/share/rpcd/acl.d/luci-app-homeproxy.json c21ce41afc179e23d5ca59c
 patch 0755 /usr/share/rpcd/ucode/luci.homeproxy 25cff2f63ab0a488e80a1c53085083e9b7b78932a126c41a2021d3abe4762873 2d08ced0e5febfa8f1d7d66a12e076ef96b0f24d9d2460f70190c30f9573ebe1
 new 0644 /www/luci-static/custom-layer/homeproxy-cards.js - 9f83c2c501ec80858427d669cf29c83f5a2f84737011b45f984a217cd5e2bdb4
 new 0644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
-new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - 965bee23916d06c6beea97f9fd2c424f507fa36b2a3c8e45b03e588ab42c93b0
+new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
 new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - e1dcc974bd3239d45e706cb7c417d7c3ad675ca8816dd07d0602c222e7d92196
@@ -1358,6 +1358,10 @@ zo8nax.bdpuq.cc
 zqjy.info
 __HP_EOF__
 hp_put /etc/homeproxy/resources/direct_list.txt <<'__HP_EOF__'
+moon.bo88.eu.org
+libretv-dyd.pages.dev
+ve.bo88.eu.org
+kvideo.heimao.eu.org
 __HP_EOF__
 hp_put /etc/homeproxy/resources/proxy_ipv4_domain_list.txt <<'__HP_EOF__'
 arena.ai
@@ -1592,6 +1596,9 @@ www.olevod.com
 x.com
 __HP_EOF__
 hp_put /etc/homeproxy/resources/proxy_list.txt <<'__HP_EOF__'
+luna-tv-three-ashy.vercel.app
+lunatv-rouge.vercel.app
+calm-moon.netlify.app
 __HP_EOF__
 hp_put /etc/homeproxy/scripts/core_version_cached.sh <<'__HP_EOF__'
 #!/bin/sh
@@ -7193,12 +7200,18 @@ function attach(root){
  const head=el('div','hp-netq-head'),title=el('h3','','网络质量 · Passwall同款4站真延迟（海外经当前出站·每轮最多扣3次）'),start=el('button','','立即全量测速'),dash=el('a','hp-netq-btn','分组面板 (:9096)');
  start.type='button';dash.target='_blank';dash.rel='noopener noreferrer';
  dash.href='http://'+(window.location.hostname||'10.0.0.1')+':9096/dashboard/#/groups';
- head.append(title,start,dash); /* HP_UI_FIX: no 30s auto-refresh checkbox, manual only */
+ const autoLb=el('label','hp-netq-auto'),autoCk=document.createElement('input');
+ autoCk.type='checkbox';autoLb.style.cssText='display:inline-flex;align-items:center;gap:6px;font-weight:700;cursor:pointer;margin:0 8px';
+ let autoOn=true;try{autoOn=localStorage.getItem('hp-netq-auto')!=='0';}catch(e){}
+ autoCk.checked=autoOn;autoLb.append(autoCk,document.createTextNode('自动测速'));
+ autoLb.title='勾选：打开本页后约每 60 秒自动测一轮；不勾选：只在点「立即全量测速」时才测';
+ autoCk.addEventListener('change',()=>{autoOn=autoCk.checked;try{localStorage.setItem('hp-netq-auto',autoOn?'1':'0');}catch(e){}if(autoOn)tick();});
+ head.append(title,start,autoLb,dash); /* HP_UI_FIX: no 30s auto-refresh checkbox, manual only */
  const feedback=el('div','hp-netq-feedback','正在读取核心状态与当前出站真测路径…');feedback.setAttribute('role','status');
  const path=el('div','hp-netq-path','正在读取主出站与海外测速路径…'),summary=el('p','hp-netq-summary');
  const exits=el('div','hp-netq-grid hp-netq-exits'),cn=el('div','hp-netq-cn'),fg=el('div','hp-netq-fg'),pw=el('div','hp-netq-pw');pw.append(cn,fg);
  const details=el('details'),detailTitle=el('summary','','检测详情 / 海外测速路径与请求额度口径'),detail=el('pre','hp-netq-detail');
- const note=el('p','hp-netq-note','Passwall 状态页同款 4 张卡：阿里云（国内直连）+ Google/GitHub/YouTube（海外经当前出站 SOCKS 真测），每张真测自己的实际地址，代表当前出口真通。海外每站只发 1 个 HEAD、不重试，每轮最多扣 3 次 10W 请求额度（当前节点不是 CF Worker 时不扣）。打开客户端页时约每 60 秒测一次；离开或关闭后不再发起新一轮，正在运行的一轮最长约 30 秒结束。延迟按 Passwall 算法：HEAD 请求，延迟=首字节时间-握手完成时间，握手另列。');
+ const note=el('p','hp-netq-note','Passwall 状态页同款 4 张卡：阿里云（国内直连）+ Google/GitHub/YouTube（海外经当前出站 SOCKS 真测），每张真测自己的实际地址，代表当前出口真通。海外每站只发 1 个 HEAD、不重试，每轮最多扣 3 次 10W 请求额度（当前节点不是 CF Worker 时不扣）。勾选「自动测速」时，打开客户端页约每 60 秒测一次，不勾选则只在手动点击时测；离开或关闭后不再发起新一轮，正在运行的一轮最长约 30 秒结束。延迟按 Passwall 算法：HEAD 请求，延迟=首字节时间-握手完成时间，握手另列。');
  details.append(detailTitle,detail,note);
  const fgTitle=el('div','hp-netq-group','Passwall同款连通检测 · 阿里云直连 / Google·GitHub·YouTube 经当前出站（每轮最多扣3次10W）');
  box.append(head,feedback,path,exits,summary,fgTitle,pw,details);
@@ -7278,7 +7291,7 @@ function attach(root){
  function tick(){
   if(!box.isConnected || document.hidden) return Promise.resolve();
   return read().then(()=>{
-   if(box.isConnected && !document.hidden && data.ready && !data.running && !pending && Date.now()-lastStart>=60000) return run();
+   if(autoOn && box.isConnected && !document.hidden && data.ready && !data.running && !pending && Date.now()-lastStart>=60000) return run();
   });
  }
  draw();tick();

@@ -4,6 +4,11 @@ RT-AC42U Kwrt + HomeProxy（Hiddify 6）固件的全部修改记录，最新的�
 版本号即界面层版本 `lee-YYYYMMDD.N`（`custom/homeproxy-ui-layer.sh` 里的 `HP_LAYER_VERSION`）。
 迭代修复说明只写在这里；README 只描述当前状态，代码注释只说明代码本身。
 
+## lee-20261219.1（2026-12-19）
+
+- 内置默认列表补充：代理域名列表 3 条（`luna-tv-three-ashy.vercel.app`、`lunatv-rouge.vercel.app`、`calm-moon.netlify.app`），直连域名列表 4 条（`moon.bo88.eu.org`、`libretv-dyd.pages.dev`、`ve.bo88.eu.org`、`kvideo.heimao.eu.org`）。设备上已有的列表文件（包括空文件）不会被覆盖。
+- 客户端页「网络质量」卡片新增「自动测速」勾选框：勾选时打开页面后约每 60 秒测一轮（原有行为，默认勾选）；不勾选则只在点「立即全量测速」时测。选择保存在浏览器本地，不影响路由器后台的计划任务。
+
 ## lee-20261218.23（2026-12-18）界面层重写、版本对齐、仓库清理
 
 ### 界面层重写（`custom/homeproxy-ui-layer.sh`）
