@@ -113,7 +113,19 @@ with tempfile.TemporaryDirectory(prefix='hp-blackhole-valid-') as tmp:
     assert len((root / 'nft.log').read_text().splitlines()) == 1
     print('PASS blackhole generator: valid dual-stack CIDRs pass nft validation and are retained')
 
-def run_migration(root, with_helper=True, helper_body=None):
+with tempfile.TemporaryDirectory(prefix='hp-blackhole-invalid-v6-') as tmp:
+    root = Path(tmp)
+    resources = root / 'etc/homeproxy/resources'
+    put_text(resources / 'china_ip_manual.txt', '1.2.3.0/24\n2001:db8::1::/64\n')
+    r = run_blackhole(root, '2001:db8::1::/64')
+    assert r.returncode == 0, r.stdout + r.stderr
+    generated = (root / 'etc/nftables.d/hp-blackhole.nft').read_text()
+    assert 'cn4=0 cn6=0' in generated, generated
+    assert '2001:db8::1::/64' not in generated
+    assert len((root / 'nft.log').read_text().splitlines()) == 2
+    print('PASS blackhole generator: malformed IPv6 CIDR triggers conservative fallback')
+
+def run_migration(root, with_helper=True, helper_body=None, fw4_fail=False):
     root = Path(root)
     helper = root / 'etc/homeproxy/scripts/hp_blackhole.sh'
     if with_helper:
@@ -138,7 +150,7 @@ def run_migration(root, with_helper=True, helper_body=None):
     env.update({
         'HP_BLACKHOLE_ROOT': str(root),
         'FW4_LOG': str(root / 'fw4.log'),
-        'MOCK_FW4_FAIL': '0',
+        'MOCK_FW4_FAIL': '1' if fw4_fail else '0',
         'PATH': str(bindir) + os.pathsep + os.environ.get('PATH', '')
     })
     return subprocess.run(['/bin/sh', '-c', script], capture_output=True, text=True, env=env), old
@@ -150,7 +162,7 @@ with tempfile.TemporaryDirectory(prefix='hp-blackhole-migrate-fail-') as tmp:
     assert r.returncode != 0, r.stdout + r.stderr
     assert old.read_text() == 'table inet hp_blackhole {\n chain old {\n }\n}\n'
     assert not (root / 'fw4.log').exists()
-    assert '原文件已保留' in r.stderr + r.stdout
+    assert '旧文件已恢复并保留' in r.stderr + r.stdout
     print('PASS blackhole migration: generator failure restores and preserves the legacy file; no fw4 reload')
 
 with tempfile.TemporaryDirectory(prefix='hp-blackhole-migrate-missing-') as tmp:
@@ -182,6 +194,29 @@ mv -f "$tmp" "$HP_BLACKHOLE_ROOT/etc/nftables.d/hp-blackhole.nft"
     assert (root / 'fw4.log').read_text().strip() == 'reload'
     assert not list((root / 'etc/nftables.d').glob('hp-blackhole.nft.migrate.*'))
     print('PASS blackhole migration: verified new file replaces legacy file atomically, then fw4 reloads')
+
+with tempfile.TemporaryDirectory(prefix='hp-blackhole-migrate-reload-fail-') as tmp:
+    root = Path(tmp)
+    successful = '''#!/bin/sh
+# HP_BLACKHOLE_FW4_V2
+tmp="$HP_BLACKHOLE_ROOT/etc/nftables.d/hp-blackhole.nft.tmp"
+cat > "$tmp" <<'EOF'
+chain hp_blackhole_fwd {
+  type filter hook forward priority -10; policy accept;
+  ct direction reply accept
+  drop
+}
+EOF
+mv -f "$tmp" "$HP_BLACKHOLE_ROOT/etc/nftables.d/hp-blackhole.nft"
+'''
+    r, old = run_migration(root, helper_body=successful, fw4_fail=True)
+    assert r.returncode != 0, r.stdout + r.stderr
+    migrated = old.read_text()
+    assert 'chain hp_blackhole_fwd {' in migrated and not migrated.lstrip().startswith('table ')
+    assert (root / 'fw4.log').read_text().strip() == 'reload'
+    assert not list((root / 'etc/nftables.d').glob('hp-blackhole.nft.migrate.*'))
+    assert 'fw4 reload 失败' in r.stdout + r.stderr
+    print('PASS blackhole migration: fw4 reload failure is reported while the valid table-scoped file is retained')
 
 with tempfile.TemporaryDirectory(prefix='hp-blackhole-migrate-bad-output-') as tmp:
     root = Path(tmp)
