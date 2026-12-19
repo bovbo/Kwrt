@@ -4,7 +4,7 @@
 
 - 修复 build.sh 默认 UCI 规则模板 SHA-256 与仓库实际规则文件不一致（d3e8… → 57aa…，与 UI 层校验、test-muse-rule 三处一致），消除 SDK 打包前校验阻断。
 - 未接入 CI 的测试全部接入：test-ranked-domains、test-firewall-manual-render、test-muse-rule、test-installed-generator（含 DNS loopback）、test-cn-ip-busybox、hiddify6-arm-smoke 在 build.sh stage_verify 里用固件 rootfs 的 ARM ucode/utpl/busybox/hiddify-core 经 qemu-user 实跑；保存上游未打补丁 generator baseline，并在解包时抽取 /lib 供 QEMU 加载 ARM musl；workflow 安装 qemu-user-static 并设 HP_REQUIRE_STAGE_TESTS=1 强制执行，缺失直接失败不静默跳过。test-cn-ip-busybox 在 preflight 无条件调用（无固件 busybox 时自跳过，实跑在 stage）。
-- Muse 探测方向定版并加断言：Muse 探测可套到通用 AI 自动测速，但通用 AI 探测（Gemini/Arena）不能套到 Muse 专用组，Muse 专用组只能用 https://muse.ai/。
+- Muse 探测方向定版并加断言：Muse 探测可套到通用 AI 自动测速，但通用 AI 自动测速并行探测 Gemini、Arena、Muse；通用 AI 的 Gemini/Arena 不进入 Muse 专用组，Muse 专用组仅探测 https://muse.ai/。
 - 本次只改测试与编译脚本，未改 layer/规则/核心，生效号不变；未编译、未真机验证。
 
 ## lee-20261219.5（2026-12-19）

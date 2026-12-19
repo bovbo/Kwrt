@@ -81,4 +81,4 @@ assert "delete o.urls; o.url = 'https://muse.ai/'" in layer
 assert 'HP_AI_DUAL_PROBE_V1' in layer and 'HP_AI_MUSE_PROBE_V1' in layer
 assert "o.urls = [ AI_PROBE_SECONDARY, 'https://muse.ai/' ];" in layer
 assert 'https://gemini.google.com/app' in layer and 'https://arena.ai/' in layer
-print('PASS cn-direct-first, manual width guards, empty v6 set, Muse 22 domains + muse.ai probe, AI dual probe')
+print('PASS cn-direct-first, manual width guards, empty v6 set, Muse-only probe isolation, generic AI Gemini + Arena + Muse')

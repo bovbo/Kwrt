@@ -51,7 +51,7 @@ assert 0 <= muse_probe_at < ai_gate_at < ai_primary_at < ai_secondary_at, (
     muse_probe_at, ai_gate_at, ai_primary_at, ai_secondary_at
 )
 print('PASS Muse template: 16 rules, 22 deduplicated domains, exact SHA-256, hp_muse precedes hp_ai_noncn')
-print('PASS separate probes: Muse dedicated pool uses muse.ai; generic AI pool uses Gemini + Arena')
+print('PASS asymmetric probes: Muse-only uses muse.ai only; generic AI uses Gemini + Arena + Muse')
 # Probe direction (lee 2026-12-19): the Muse probe may be reused by the generic
 # AI pool, but generic AI probes must never be reused by the Muse dedicated
 # pool -- Muse dedicated pool probes https://muse.ai/ only.
@@ -65,7 +65,7 @@ secondary_def = re.search(r"AI_PROBE_SECONDARY = '([^']+)'", ui_text).group(1)
 allowed_generic = {'https://gemini.google.com/app', 'https://arena.ai/', 'https://muse.ai/'}
 assert primary_def in allowed_generic and secondary_def in allowed_generic, (primary_def, secondary_def)
 assert primary_def != secondary_def
-print('PASS probe direction: Muse dedicated pool probes muse.ai only; generic AI probes never enter it')
+print('PASS probe direction: Muse-only rejects Gemini/Arena; generic AI may test Muse alongside Gemini/Arena')
 
 # 2. Extract real hp_ensure_muse_rule() from homeproxy-ui-layer.sh and run under BusyBox ash
 #    with a stateful OpenWrt-compatible UCI simulator (including exact `uci reorder` semantics).

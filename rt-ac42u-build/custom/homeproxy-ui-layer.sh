@@ -483,7 +483,7 @@ seed 0644 /etc/homeproxy/resources/proxy_ipv4_domain_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_list.txt - -
 new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 73754afc77fcdd8e3a24f2f54a0fcf851ee613cb927279a9d911dba5fa3c43ba
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 720b7ba0def4581832c73129aa4f1bf3156f1400949d7d5cb5465167281bf4c0
+patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f ab0cc25720fabe118e703ba9bb592d9880ed6da214ccfb04d2fa2a88957164c9
 patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 0755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -11458,7 +11458,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +}
 +/* HP_AI_DOMAINS_V4 end */
 +/* HP_AI_DUAL_PROBE_V1: Hiddify URLTest tests url + urls concurrently; any success keeps a node healthy.
-+ * A node blocked by both services fails this round and is re-tested on the next interval.
++ * A node blocked by every configured probe URL fails this round and is re-tested on the next interval.
 + * Muse is allowed in generic AI probes; the Muse-only outbound stays restricted to muse.ai.
 + */
 +;(function () {
