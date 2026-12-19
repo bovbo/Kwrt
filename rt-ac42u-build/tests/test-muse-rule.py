@@ -12,7 +12,7 @@ PROXY_IPV4_LIST = ROOT / 'custom/homeproxy-default-lists/proxy_ipv4_domain_list.
 # 1. Verify external and embedded default templates match SHA-256, rule count 16, and order.
 ui_text = UI_LAYER.read_text(encoding='utf-8')
 ext_text = APP_RULES.read_text(encoding='utf-8')
-expected_sha = 'a1592c53fdf137bc37d949b486e3664e34d9da913a469706d5465a6f1219ea76'
+expected_sha = 'd3e8a50b8dc3a7c94e11ffe5df0ef45d37d0d69aadb3a37d51f18d3c50afaa04'
 assert hashlib.sha256(ext_text.encode()).hexdigest() == expected_sha
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -144,7 +144,8 @@ with tempfile.TemporaryDirectory(prefix='hp-muse-uci-') as tmp:
     muse_opts = st['sections']['hp_muse']['opts']
     assert muse_opts['node'] == 'urltest'
     assert muse_opts['urltest_nodes'] == ['n_us', 'n_jp']
-    assert muse_opts['custom_domains'] == 'muse.ai'
+    _dom = muse_opts['custom_domains'].split()
+    assert len(_dom) == len(set(_dom)) and {'muse.ai', 'meta.ai', 'meta.com', 'mus.ai'} <= set(_dom), _dom
 
     # Case B: Re-running multiple times must NEVER flip hp_muse behind hp_ai_noncn or duplicate pool!
     st2 = run_muse()

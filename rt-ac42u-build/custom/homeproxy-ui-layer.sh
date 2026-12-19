@@ -375,7 +375,7 @@ hp_ensure_muse_rule() {
   # or an already configured Muse URLTest/Fallback/Balancer pool is left untouched.
   _hp_rule_node=$(uci -q get homeproxy.hp_muse.node || true)
   _hp_pool_seeded=$(uci -q get homeproxy.hp_muse.hp_muse_pool_seeded || true)
-  if [ "$_hp_rule_node" = main-out ] && [ "$_hp_pool_seeded" != 1 ] &&
+  if { [ "$_hp_rule_node" = main-out ] || [ "$_hp_rule_node" = urltest ]; } && [ "$_hp_pool_seeded" != 1 ] &&
      [ -z "$(uci -q get homeproxy.hp_muse.urltest_nodes || true)" ] &&
      [ -z "$(uci -q get homeproxy.hp_muse.fallback_nodes || true)" ] &&
      [ -z "$(uci -q get homeproxy.hp_muse.balancer_nodes || true)" ]; then
