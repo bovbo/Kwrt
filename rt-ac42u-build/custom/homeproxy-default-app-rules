@@ -44,7 +44,7 @@ meta-ohttp-config-prod.fastly-edge.com'
 	option urltest_failover '1'
 	option hp_own_pool '1'
 
-# 通用 AI 组：自动测速；探测保留原 URL 并额外用 muse.ai 做可达性探测以避开被拦节点。
+# 通用 AI 组：独立自动测速池；Gemini + Arena 双 URL 并行探测，任一地址成功即视为节点可用，失败节点按周期重测。
 config app_rule 'hp_ai_noncn'
 	option enabled '1'
 	option source 'ai_noncn'
@@ -57,7 +57,7 @@ config app_rule 'hp_ai_noncn'
 	option urltest_interrupt_exist_connections '0'
 	option hp_own_pool '1'
 
-# AI_仅IPV4: URLTest pool; generator keeps original probe URL semantics and adds muse.ai probe for blocked-node avoidance.
+# AI_仅IPV4: 独立 URLTest 池；与通用 AI 组使用相同的 Gemini + Arena 双 URL 并行探测。
 config app_rule 'AI'
 	option enabled '1'
 	option source 'custom'

@@ -12,7 +12,7 @@ PROXY_IPV4_LIST = ROOT / 'custom/homeproxy-default-lists/proxy_ipv4_domain_list.
 # 1. Verify external and embedded default templates match SHA-256, rule count 16, and order.
 ui_text = UI_LAYER.read_text(encoding='utf-8')
 ext_text = APP_RULES.read_text(encoding='utf-8')
-expected_sha = 'd3e8a50b8dc3a7c94e11ffe5df0ef45d37d0d69aadb3a37d51f18d3c50afaa04'
+expected_sha = '57aa5053c137f9cd6f00b4ef9003645908ba83fb2a29c7b04248ae4b6a59ac2b'
 assert hashlib.sha256(ext_text.encode()).hexdigest() == expected_sha
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,7 +28,16 @@ names = [n for _, n in sections]
 assert len(sections) == 16 and len(set(names)) == 16
 assert names.index('hp_muse') < names.index('hp_ai_noncn')
 assert 'muse.ai' in PROXY_IPV4_LIST.read_text(encoding='utf-8').splitlines()
-print('PASS Muse template: 16 rules, exact SHA-256, hp_muse precedes hp_ai_noncn')
+muse_match = re.search(r"option custom_domains '([^']*)'", ext_text, re.S)
+assert muse_match, "missing Muse domains"
+muse_domains = muse_match.group(1).split()
+assert len(muse_domains) == 22 and len(muse_domains) == len(set(muse_domains)), muse_domains
+assert "https://gemini.google.com/app" in ui_text and "https://arena.ai/" in ui_text
+assert "o.url = AI_PROBE_PRIMARY;" in ui_text and "o.urls = [ AI_PROBE_SECONDARY ];" in ui_text
+assert "HP_AI_DUAL_PROBE_V1" in ui_text and "HP_AI_MUSE_PROBE_V1" not in ui_text
+assert "https://muse.ai/" not in ui_text, "Muse must not be the generic AI probe"
+print('PASS Muse template: 16 rules, 22 deduplicated domains, exact SHA-256, hp_muse precedes hp_ai_noncn')
+print('PASS AI probe template: Gemini + Arena both configured for Hiddify URLTest')
 
 # 2. Extract real hp_ensure_muse_rule() from homeproxy-ui-layer.sh and run under BusyBox ash
 #    with a stateful OpenWrt-compatible UCI simulator (including exact `uci reorder` semantics).
@@ -246,6 +255,24 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
         assert rr[muse_idx]['outbound'] == 'Muse Dedicated US'
         assert 'ip_version' not in rr[muse_idx]
         print('PASS Muse actual generator: dedicated fixed node precedes proxy_ipv4_domain_list and ai_noncn; global IPv6 untouched')
+
+        # General AI URLTest must emit both Hiddify v6 probe fields.
+        probe_db = json.loads(json.dumps(db))
+        probe_db['hp_ai_noncn']['node'] = 'urltest'
+        probe_db['hp_ai_noncn']['urltest_nodes'] = ['n_ai']
+        probe_db['hp_ai_noncn']['urltest_interval'] = '1800'
+        probe_db['hp_ai_noncn']['urltest_tolerance'] = '100'
+        (r / 'uci.json').write_text(json.dumps(probe_db))
+        probe_proc = subprocess.run([str(uc), '-L', ul, '-L', str(m), str(stage / 'generate_client.uc')],
+                                    capture_output=True, text=True)
+        assert probe_proc.returncode == 0, probe_proc.stderr
+        probe_cfg = json.loads((r / 'run/hiddify-core-c.json').read_text())
+        probe_group = next((o for o in probe_cfg['outbounds']
+                            if o.get('type') == 'urltest' and 'ai_noncn' in o.get('tag', '')), None)
+        assert probe_group is not None, probe_cfg['outbounds']
+        assert probe_group.get('url') == 'https://gemini.google.com/app', probe_group
+        assert probe_group.get('urls') == ['https://arena.ai/'], probe_group
+        print('PASS actual generator: AI URLTest emits Gemini primary + Arena secondary')
 
         hbin = os.environ.get('HIDDIFY_CORE')
         if hbin and Path(hbin).exists():

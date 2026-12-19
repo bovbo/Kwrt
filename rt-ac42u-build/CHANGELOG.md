@@ -4,6 +4,12 @@ RT-AC42U Kwrt + HomeProxy（Hiddify 6）固件的全部修改记录，最新的�
 版本号即界面层版本 `lee-YYYYMMDD.N`（`custom/homeproxy-ui-layer.sh` 里的 `HP_LAYER_VERSION`）。
 迭代修复说明只写在这里；README 只描述当前状态，代码注释只说明代码本身。
 
+## lee-20261219.2（2026-12-19）
+
+- 通用 AI 自动测速组改为 Gemini（主 URL）+ Arena（第二 URL）双地址并行探测；Hiddify 6 URLTest 任一地址成功即保留节点，两个地址均失败才判不可用，后续周期继续重测。
+- Muse AI 保留独立的 22 域名分流规则和独立测速池，不再使用 Muse 域名作为通用 AI 健康探测地址。
+- 固件验证新增双栈防火墙回归检查：Redirect、TProxy、TUN 和路由器 OUTPUT 链均检查中国 IPv4/IPv6 直连优先级，并核对双栈 CIDR 更新器接入。
+
 ## lee-20261219.1（2026-12-19）
 
 - 内置默认列表补充：代理域名列表 3 条（`luna-tv-three-ashy.vercel.app`、`lunatv-rouge.vercel.app`、`calm-moon.netlify.app`），直连域名列表 4 条（`moon.bo88.eu.org`、`libretv-dyd.pages.dev`、`ve.bo88.eu.org`、`kvideo.heimao.eu.org`）。设备上已有的列表文件（包括空文件）不会被覆盖。

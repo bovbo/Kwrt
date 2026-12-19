@@ -931,6 +931,7 @@ stage_verify() {
   unsquashfs -q -no-xattrs -d "$x/root" "$(find "$x" -type f -name root | head -n1)" bin etc usr www >/dev/null
   # shellcheck disable=SC2034  # r 在 chk 的 eval 里使用
   r="$x/root"
+  HP_STAGE_DIR="$r" python3 "$ROOT_DIR/tests/test-cn-ip-firewall.py" || die "国内 IPv4/IPv6 防火墙直连顺序预检失败"
   chk() { if eval "$2"; then echo "  [OK] $1"; else echo "  [缺] $1"; fail=1; fi; }
   if [ "$HIDDIFY_EMBED" = none ]; then
     chk "hiddify-core 不内置（刷机后装 IPK，启动快）" '[ ! -e "$r/usr/bin/hiddify-core" ]'

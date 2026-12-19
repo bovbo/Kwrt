@@ -7,7 +7,7 @@
 | `test-ui-layer.py` | 界面层清单、内嵌文件、diff 三者一致；内嵌规则列表与 `custom/homeproxy-default-*` 一致；用 BusyBox 实跑真实文件引擎和 `tools/hp-layer-pack.py`，检查以下几项：逐字节复现（含权限、链接）、重复运行无改动、修复损坏文件、未知上游文件拒绝且不改动任何文件、`off` 完整还原 |
 | `test-resource-fetch.py` | 实际安装的 `update_resources.sh` 下载逻辑（RESFIX11/13），用假 wget 检查以下几项：部分或空下载被拒绝、直连请求不带代理变量、raw.githubusercontent.com 先走 gh-proxy 再走 jsDelivr；主机有 wget 时再测截断的本地 HTTP 响应 |
 | `test-muse-rule.py` | 默认规则模板（16 条，sha256 固定）、Muse AI 的 UCI 迁移和排序（模拟 UCI）、生成器优先级 |
-| `test-cn-ip-merge.py` / `test-cn-ip-update-live.py` / `test-cn-schedule.py` | 国内 CIDR 合并器、双源更新器（备份、自定义合并、nft 原子刷新）、每日定时 |
+| `test-cn-ip-firewall.py` | 固件解包后检查 Redirect/TProxy/TUN/OUTPUT 链的中国 IPv4/IPv6 直连顺序，确认 IPv6 默认启用。\n| `test-cn-ip-merge.py` / `test-cn-ip-update-live.py` / `test-cn-schedule.py` | 国内 CIDR 合并器、双源更新器（备份、自定义合并、nft 原子刷新）、每日定时 |
 | `test-cn-ip-busybox.py` | 设置 `HP_TEST_BUSYBOX` 时用固件 BusyBox 实跑更新器 |
 
 ## 需要单独准备环境的回归测试

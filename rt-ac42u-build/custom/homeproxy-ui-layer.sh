@@ -21,7 +21,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261219.1'
+HP_LAYER_VERSION='lee-20261219.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
 HP_SCRIPT="$R/etc/homeproxy/scripts"
@@ -448,7 +448,7 @@ hp_seed_exported_apps() {
   local source="$HP_SCRIPT/../resources/default-app-rules.uci" testdir="$WORK/uci-app-rules-check" sec count
   [ -s "$source" ] && [ -f /etc/config/homeproxy ] || { say '规则模板或 HomeProxy 配置不存在'; return 1; }
   [ ! -L "$source" ] || { say '默认规则模板是符号链接，停止自动导入'; return 1; }
-  [ "$(sha256sum "$source" | awk '{print $1}')" = d3e8a50b8dc3a7c94e11ffe5df0ef45d37d0d69aadb3a37d51f18d3c50afaa04 ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
+  [ "$(sha256sum "$source" | awk '{print $1}')" = 57aa5053c137f9cd6f00b4ef9003645908ba83fb2a29c7b04248ae4b6a59ac2b ] || { say '默认规则模板与批准的版本不同，停止自动导入'; return 1; }
   if uci -q show homeproxy | grep -Eq '^homeproxy\.[^.=]+=app_rule$'; then
     say '已有分流规则，保留原配置，不导入默认规则'; return 0
   fi
@@ -483,7 +483,7 @@ seed 0644 /etc/homeproxy/resources/proxy_ipv4_domain_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_list.txt - -
 new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ebedfe48f5bff8322441d3c6c1796570ed17d656fcc0984d22c808aadf61f491
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 380983be7fc55dee26df115f8455a48efbae1fee41c6aeb34dc8f3d5c0402f4b
+patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f e62a036cdd5473e07d2c97f1f63f8a73e1c31cccc041a94dcaff44da5d00e414
 patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 0755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -974,7 +974,7 @@ meta-ohttp-config-prod.fastly-edge.com'
 	option urltest_failover '1'
 	option hp_own_pool '1'
 
-# 通用 AI 组：自动测速；探测保留原 URL 并额外用 muse.ai 做可达性探测以避开被拦节点。
+# 通用 AI 组：独立自动测速池；Gemini + Arena 双 URL 并行探测，任一地址成功即视为节点可用，失败节点按周期重测。
 config app_rule 'hp_ai_noncn'
 	option enabled '1'
 	option source 'ai_noncn'
@@ -987,7 +987,7 @@ config app_rule 'hp_ai_noncn'
 	option urltest_interrupt_exist_connections '0'
 	option hp_own_pool '1'
 
-# AI_仅IPV4: URLTest pool; generator keeps original probe URL semantics and adds muse.ai probe for blocked-node avoidance.
+# AI_仅IPV4: 独立 URLTest 池；与通用 AI 组使用相同的 Gemini + Arena 双 URL 并行探测。
 config app_rule 'AI'
 	option enabled '1'
 	option source 'custom'
@@ -11234,7 +11234,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 @@ -1531 +2525 @@
 -				rule_set: [ 'geosite-cn', 'geoip-cn' ],
 +				rule_set: hp_cn_direct_rule_sets,
-@@ -1541,0 +2536,219 @@
+@@ -1541,0 +2536,242 @@
 +/* HP_AI_DOMAINS_V4: muse.ai via hp_muse dedicated egress FIRST (dual-stack DNS+route,
 +   before proxy-ipv4-domain/proxy-domain/direct lists & ai_noncn); arena.ai via AI
 +   service group; huaren.live / huavod.com via foreign-video rule; no clone group. */
@@ -11325,12 +11325,14 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	config.route.rules = hp_ai_rules;
 +}
 +/* HP_AI_DOMAINS_V4 end */
-+/* HP_AI_MUSE_PROBE_V1: 通用 AI 组测速探测 — 保留原有 URL 写入日志，主探测改为 muse.ai，
-+ * 以便被拦节点快速失败。仅处理 AI / ai_noncn / AI服务 相关 urltest 组。 */
++/* HP_AI_DUAL_PROBE_V1: Hiddify URLTest tests url + urls concurrently; any success keeps a node healthy.
++ * A node blocked by both services fails this round and is re-tested on the next interval.
++ * Muse remains an independent routing rule and is never used as a generic AI health probe.
++ */
 +;(function () {
 +	if (!config.outbounds) return;
-+	const MUSE_PROBE = 'https://muse.ai/';
-+	const ORIG_FALLBACK = 'https://www.gstatic.com/generate_204';
++	const AI_PROBE_PRIMARY = 'https://gemini.google.com/app';
++	const AI_PROBE_SECONDARY = 'https://arena.ai/';
 +	for (let o in config.outbounds) {
 +		if (!o || o.type !== 'urltest' || type(o.tag) !== 'string') continue;
 +		const t = o.tag;
@@ -11338,15 +11340,14 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			(index(t, 'AI 服务') >= 0) || (index(t, 'AI_仅IPV4') >= 0) ||
 +			(index(t, 'app-rule-AI') >= 0) || (index(t, 'app-rule-ai') >= 0);
 +		if (!is_ai) continue;
-+		const orig = (o.url && length(o.url)) ? o.url : ORIG_FALLBACK;
-+		if (orig === MUSE_PROBE) continue;
++		o.url = AI_PROBE_PRIMARY;
++		o.urls = [ AI_PROBE_SECONDARY ];
 +		try {
-+			hp_ep_cap_log(sprintf('AI 组测速探测：%s 保留原 URL=%s，额外改用 muse.ai 探测以避开被拦节点', t, orig));
++			hp_ep_cap_log(sprintf('AI 双 URL 并行测速：%s → %s + %s', t, AI_PROBE_PRIMARY, AI_PROBE_SECONDARY));
 +		} catch (e) {}
-+		o.url = MUSE_PROBE;
 +	}
 +})();
-+/* HP_AI_MUSE_PROBE_V1 end */
++/* HP_AI_DUAL_PROBE_V1 end */
 +/* HP_CUSTOMSITE_V1: user direct rules from /etc/homeproxy/resources/customsite.txt.
 + * One entry per line: "<type>=<value>" with type one of domain, domain_suffix,
 + * domain_keyword, domain_regex, ip_cidr. A bare line (no "=") is treated as an
