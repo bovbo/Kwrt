@@ -50,7 +50,7 @@
 - test-cn-ip-firewall 和 test-cn-direct-order 同步到新的代码形态与标记；build.sh 安装校验加上新标记。
 - 内核校验值 EXPECTED_KERNEL 改为 6.12.122：Kwrt 25.12 ImageBuilder 已滚动到 6.12.122（kmod 由同一 IB 和在线源提供），不改的话编译在 ImageBuilder 阶段就会停止。SDK、hiddify-core、仪表盘版本都没变。
 - build.sh 传给 BusyBox 测试的 qemu-arm-static 改为绝对路径（测试只把 BusyBox applet 放进 PATH，.6 的写法在 CI 里会找不到 qemu）。
-- 本地已通过：主机预检 8 项，以及 CI 等价的 stage 测试 8 项（qemu ARM ucode/utpl/busybox/hiddify-core + 真实 nft 1.1.3 加载）；本地完整编译（HIDDIFY_BUILDS=slim，同 CI）BUILD_EXIT=0，镜像 25780 KiB。尚未真机验证。
+- 本地已通过：主机预检 8 项，以及 CI 等价的 stage 测试 8 项（qemu ARM ucode/utpl/busybox/hiddify-core + 真实 nft 1.1.3 加载）；本地完整编译（仅 HIDDIFY_BUILDS=slim；CI workflow 为 full + slim，不能视为相同矩阵）BUILD_EXIT=0，镜像 25780 KiB。尚未真机验证。
 
 ## lee-20261219.6（2026-12-19）
 

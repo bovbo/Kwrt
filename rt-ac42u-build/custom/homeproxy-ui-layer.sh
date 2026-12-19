@@ -22,7 +22,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261219.7'
+HP_LAYER_VERSION='lee-20261219.8'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
 HP_SCRIPT="$R/etc/homeproxy/scripts"
@@ -176,21 +176,41 @@ hp_cache_bust() {
   return 0
 }
 
-# HP_BLACKHOLE_FW4_V2 migration: the fail-closed file written by .6 and earlier
-# wrapped its rules in "table inet hp_blackhole { }". fw4 includes
-# /etc/nftables.d/*.nft inside its own table, so that file makes every fw4 reload
-# fail. Rewrite it in the table-scoped format (or drop it if the generator is gone).
+# HP_BLACKHOLE_FW4_V3 migration:
+# Never remove a legacy fail-closed file merely because its generator is missing
+# or failed. Keep a byte-for-byte backup until the new table-scoped file is verified.
 hp_blackhole_migrate() {
   local _f="$R/etc/nftables.d/hp-blackhole.nft"
+  local _helper="$HP_SCRIPT/hp_blackhole.sh"
+  local _backup="${_f}.migrate.$$"
   [ -f "$_f" ] && grep -q '^[[:space:]]*table[[:space:]]' "$_f" || return 0
-  if [ -x "$HP_SCRIPT/hp_blackhole.sh" ] && grep -q HP_BLACKHOLE_FW4_V2 "$HP_SCRIPT/hp_blackhole.sh"; then
-    sh "$HP_SCRIPT/hp_blackhole.sh" >/dev/null 2>&1 || :
-    ! grep -q '^[[:space:]]*table[[:space:]]' "$_f" 2>/dev/null || rm -f "$_f"
-  else
-    rm -f "$_f"
+
+  [ -x "$_helper" ] && grep -q HP_BLACKHOLE_FW4_V2 "$_helper" ||
+    fail '旧黑洞文件需要迁移，但新版生成器缺失；原文件已保留，未删除保护文件'
+
+  cp -p "$_f" "$_backup" || fail '无法备份旧黑洞文件；未执行迁移'
+  if ! sh "$_helper" >/dev/null 2>&1; then
+    mv -f "$_backup" "$_f" || fail '黑洞生成失败，且旧文件恢复失败；请立即检查 /etc/nftables.d/hp-blackhole.nft'
+    fail '黑洞迁移生成失败；旧文件已恢复并保留，未删除保护文件'
   fi
-  say '已把旧格式的 fail-closed 黑洞文件改成 fw4 表内格式（旧格式会让防火墙重载失败）'
-  command -v fw4 >/dev/null 2>&1 && fw4 reload >/dev/null 2>&1 || :
+
+  if [ ! -s "$_f" ] ||
+     grep -q '^[[:space:]]*table[[:space:]]' "$_f" ||
+     ! grep -q '^[[:space:]]*chain[[:space:]]*hp_blackhole_fwd[[:space:]]*{' "$_f"; then
+    mv -f "$_backup" "$_f" || fail '黑洞迁移结果无效，且旧文件恢复失败；请立即检查防火墙文件'
+    fail '黑洞迁移结果未通过格式校验；旧文件已恢复并保留'
+  fi
+
+  rm -f "$_backup" || fail '新黑洞文件已生成，但迁移备份清理失败；请检查 .migrate.* 文件'
+  if command -v fw4 >/dev/null 2>&1; then
+    if ! fw4 reload >/dev/null 2>&1; then
+      say '错误：黑洞文件已迁移为 fw4 表内格式，但 fw4 reload 失败；新文件保留，请检查防火墙日志'
+      return 1
+    fi
+  else
+    say '警告：黑洞文件已迁移，但未找到 fw4，跳过防火墙重载'
+  fi
+  say '旧格式 fail-closed 黑洞文件已安全迁移为 fw4 表内格式；旧文件备份已校验后清理'
 }
 
 install() {
@@ -547,7 +567,7 @@ new 0755 /etc/homeproxy/scripts/hp-netq.uc - 2bb61f0c3413c72f6668fe2188dd913b68d
 new 0755 /etc/homeproxy/scripts/hp-res-async.sh - acdbb196b48eb640c29709ee2000b276c7b80fd6905d3ebed84c6a41c14a7d28
 new 0755 /etc/homeproxy/scripts/hp-score.sh - 0178a09cb9907e6f2c07b14b1ac274efe4b6248e9c6314559ad5d987cf27fbbf
 new 0755 /etc/homeproxy/scripts/hp-score.uc - 028fd1310e4d938b755c16f972153f13505fb7d3eb1aa1c861f40cb6e5f4e6d0
-new 0755 /etc/homeproxy/scripts/hp_blackhole.sh - f4377ea7d82544d220c30fb1f73a06f8187592d80749b80e069fd66406436c77
+new 0755 /etc/homeproxy/scripts/hp_blackhole.sh - b2051c4e2a299e2b9401a4b02b2f6322974aa2530c4a34bd3b41a0b0dd48716e
 new 0755 /etc/homeproxy/scripts/hp_chain_sub.uc - 9f3a5120cf57e76913c3367c3f1b44a785b5e14d3bfef3ffa1ecebf62016c855
 new 0755 /etc/homeproxy/scripts/hp_deferred_restart.sh - d6d6b44c3fac9ae7a929f0b54bbb9fafb8379bb8f8652f649279d887a9711ac2
 new 0755 /etc/homeproxy/scripts/hp_guard.sh - 2b7b9c8db17342594fd05475f2dfc4f07f92602115747cec0810779a849edc27
@@ -3079,45 +3099,81 @@ else exit(2);
 __HP_EOF__
 hp_put /etc/homeproxy/scripts/hp_blackhole.sh <<'__HP_EOF__'
 #!/bin/sh
-# HP_FAILCLOSED: generate /etc/nftables.d/hp-blackhole.nft — while HomeProxy is stopped,
-# forwarded traffic may only reach domestic/private addresses; everything else is dropped.
+# HP_FAILCLOSED: generate /etc/nftables.d/hp-blackhole.nft.
+# While HomeProxy is stopped, only domestic/private forwarded traffic is allowed.
 # The file is removed automatically when HomeProxy starts again.
-# HP_BLACKHOLE_FW4_V2: fw4 includes /etc/nftables.d/*.nft inside "table inet fw4 { }",
-# so the file holds only sets and a base chain (a nested "table" would make the whole
-# fw4 reload fail and leave the router without its firewall).
-D=/etc/nftables.d
-F=$D/hp-blackhole.nft
-R=/etc/homeproxy/resources
-mkdir -p "$D"
-L4=""; L6=""
+# HP_BLACKHOLE_FW4_V2: fw4 includes /etc/nftables.d/*.nft inside "table inet fw4 { }".
+# This file must contain only table members, never a nested "table" declaration.
+ROOT="${HP_BLACKHOLE_ROOT:-}"
+D="${ROOT}/etc/nftables.d"
+F="$D/hp-blackhole.nft"
+R="${ROOT}/etc/homeproxy/resources"
+TMP="$F.tmp.$$"
+CHECK="$D/.hp-blackhole-check.$$"
+cleanup() { rm -f "$TMP" "$CHECK"; }
+trap cleanup EXIT HUP INT TERM
+
+mkdir -p "$D" || { echo "hp-blackhole: cannot create $D" >&2; exit 1; }
+command -v nft >/dev/null 2>&1 || { echo "hp-blackhole: nft is required for safe validation" >&2; exit 1; }
+
+L4=""
+L6=""
 for f in "$R"/*.txt; do
   [ -f "$f" ] || continue
-  case "$(basename "$f" | tr 'A-Z' 'a-z')" in *china*|*chnroute*|*cn_ip*|*china_ip*|*_cn_*|*cn-*) ;; *) continue ;; esac
-  # HP_CN_MANUAL_WIDTH_V1: skip over-broad CIDRs (IPv4 </8, IPv6 </16); a stray
-  # 0.0.0.0/0 or ::/0 must never turn the fail-closed blackhole into accept-all.
+  case "$(basename "$f" | tr 'A-Z' 'a-z')" in
+    *china*|*chnroute*|*cn_ip*|*china_ip*|*_cn_*|*cn-*) ;;
+    *) continue ;;
+  esac
+  # These lexical filters reject wrong families and over-broad prefixes.
+  # nft -c below performs the authoritative address/parser validation.
   L4="$L4 $(awk -F/ '$0 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/ && $2+0>=8 && $2+0<=32' "$f" 2>/dev/null | tr '\n' ' ')"
   L6="$L6 $(awk -F/ '$0 ~ /^[0-9a-fA-F:]+\/[0-9]+$/ && $0 ~ /:/ && $2+0>=16 && $2+0<=128' "$f" 2>/dev/null | tr '\n' ' ')"
 done
-L4=$(echo $L4 | tr ' ' '\n' | sort -u | tr '\n' ' ')
-L6=$(echo $L6 | tr ' ' '\n' | sort -u | tr '\n' ' ')
-N4=$(echo $L4 | wc -w); N6=$(echo $L6 | wc -w)
-{
-  echo "# HP_FAILCLOSED blackhole (cn4=$N4 cn6=$N6); removed automatically when HomeProxy starts"
-  [ "$N4" -gt 0 ] && echo "set hp_blackhole_cn4 { type ipv4_addr; flags interval; auto-merge; elements = { $(echo $L4 | sed 's/ /, /g') } }"
-  [ "$N6" -gt 0 ] && echo "set hp_blackhole_cn6 { type ipv6_addr; flags interval; auto-merge; elements = { $(echo $L6 | sed 's/ /, /g') } }"
-  echo "chain hp_blackhole_fwd {"
-  echo "  type filter hook forward priority -10; policy accept;"
-  # Replies belong to connections whose first packet was already allowed (in IPv6
-  # relay mode LAN hosts have public addresses, so a daddr allowlist alone would
-  # drop the answers of domestic IPv6 servers).
-  echo "  ct direction reply accept"
-  echo "  ip daddr { 127.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4 } accept"
-  [ "$N4" -gt 0 ] && echo "  ip daddr @hp_blackhole_cn4 accept"
-  echo "  ip6 daddr { ::1/128, fe80::/10, fc00::/7, ff00::/8 } accept"
-  [ "$N6" -gt 0 ] && echo "  ip6 daddr @hp_blackhole_cn6 accept"
-  echo "  drop"
-  echo "}"
-} > "$F.tmp.$$" && mv -f "$F.tmp.$$" "$F" || { rm -f "$F.tmp.$$"; echo "hp-blackhole: cannot write $F" >&2; exit 1; }
+L4=$(echo "$L4" | tr ' ' '\n' | sort -u | tr '\n' ' ')
+L6=$(echo "$L6" | tr ' ' '\n' | sort -u | tr '\n' ' ')
+N4=$(echo "$L4" | wc -w)
+N6=$(echo "$L6" | wc -w)
+
+write_candidate() {
+  {
+    echo "# HP_FAILCLOSED blackhole (cn4=$N4 cn6=$N6); removed automatically when HomeProxy starts"
+    [ "$N4" -gt 0 ] && echo "set hp_blackhole_cn4 { type ipv4_addr; flags interval; auto-merge; elements = { $(echo "$L4" | sed 's/ /, /g') } }"
+    [ "$N6" -gt 0 ] && echo "set hp_blackhole_cn6 { type ipv6_addr; flags interval; auto-merge; elements = { $(echo "$L6" | sed 's/ /, /g') } }"
+    echo "chain hp_blackhole_fwd {"
+    echo "  type filter hook forward priority -10; policy accept;"
+    echo "  ct direction reply accept"
+    echo "  ip daddr { 127.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4 } accept"
+    [ "$N4" -gt 0 ] && echo "  ip daddr @hp_blackhole_cn4 accept"
+    echo "  ip6 daddr { ::1/128, fe80::/10, fc00::/7, ff00::/8 } accept"
+    [ "$N6" -gt 0 ] && echo "  ip6 daddr @hp_blackhole_cn6 accept"
+    echo "  drop"
+    echo "}"
+  } > "$TMP"
+}
+
+validate_candidate() {
+  {
+    printf 'table inet hp_blackhole_check {\n'
+    cat "$TMP"
+    printf '}\n'
+  } > "$CHECK" || return 1
+  nft -c -f "$CHECK" >/dev/null 2>&1
+}
+
+write_candidate || { echo "hp-blackhole: cannot write temporary candidate" >&2; exit 1; }
+if ! validate_candidate; then
+  # If any resource line is malformed (for example 999.1.1.1/8 or an invalid
+  # IPv6 literal), discard the entire CN allowlist and keep a conservative
+  # private/reply-only blackhole. Do not write syntactically invalid nft code.
+  echo "hp-blackhole: nft rejected a CN CIDR; retrying with an empty CN allowlist (fail-closed)" >&2
+  L4=""; L6=""; N4=0; N6=0
+  write_candidate && validate_candidate || {
+    echo "hp-blackhole: even the conservative candidate failed nft validation; existing file is unchanged" >&2
+    exit 1
+  }
+fi
+
+mv -f "$TMP" "$F" || { echo "hp-blackhole: cannot atomically replace $F" >&2; exit 1; }
 echo "hp-blackhole: $F written (cn4=$N4 cn6=$N6)"
 __HP_EOF__
 hp_put /etc/homeproxy/scripts/hp_chain_sub.uc <<'__HP_EOF__'

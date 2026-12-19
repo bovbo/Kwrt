@@ -49,6 +49,149 @@ for kind, mode, path, a, b in rows:
     assert hp_layer.payload(path) == src.read_text(encoding='utf-8'), f'{path} differs from {src}'
 print('PASS seed payloads equal custom/homeproxy-default-lists and custom/homeproxy-default-app-rules')
 
+# 2b. fail-closed blackhole generator and migration regressions (run even without BusyBox).
+import shlex
+
+BLACKHOLE = hp_layer.payload('/etc/homeproxy/scripts/hp_blackhole.sh')
+MIGRATE = hp_layer.function('hp_blackhole_migrate')
+assert 'nft -c -f' in BLACKHOLE
+assert 'conservative candidate failed nft validation' in BLACKHOLE
+assert 'rm -f "$_f"' not in MIGRATE
+assert 'sh "$_helper" >/dev/null 2>&1' in MIGRATE
+
+def put_text(path, data, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(data, encoding='utf-8')
+    os.chmod(path, mode)
+
+def run_blackhole(root, reject=''):
+    bindir = root / 'bin'
+    bindir.mkdir(parents=True, exist_ok=True)
+    nft = bindir / 'nft'
+    put_text(nft, """#!/bin/sh
+file=''
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = '-f' ] && [ "$#" -gt 1 ]; then file="$2"; shift 2; else shift; fi
+done
+echo "$file" >> "$MOCK_NFT_LOG"
+if [ -n "$MOCK_NFT_REJECT" ] && grep -q -- "$MOCK_NFT_REJECT" "$file"; then exit 1; fi
+exit 0
+""", 0o755)
+    helper = root / 'hp_blackhole.sh'
+    put_text(helper, BLACKHOLE, 0o755)
+    env = os.environ.copy()
+    env.update({
+        'HP_BLACKHOLE_ROOT': str(root),
+        'MOCK_NFT_LOG': str(root / 'nft.log'),
+        'MOCK_NFT_REJECT': reject,
+        'PATH': str(bindir) + os.pathsep + os.environ.get('PATH', '')
+    })
+    return subprocess.run(['/bin/sh', str(helper)], capture_output=True, text=True, env=env)
+
+with tempfile.TemporaryDirectory(prefix='hp-blackhole-gen-') as tmp:
+    root = Path(tmp)
+    resources = root / 'etc/homeproxy/resources'
+    put_text(resources / 'china_ip_manual.txt',
+             '1.2.3.0/24\n999.1.1.1/8\n2001:db8::/32\n2001:db8::1::/64\n')
+    r = run_blackhole(root, '999.1.1.1/8')
+    assert r.returncode == 0, r.stdout + r.stderr
+    generated = (root / 'etc/nftables.d/hp-blackhole.nft').read_text()
+    assert 'cn4=0 cn6=0' in generated, generated
+    assert '999.1.1.1/8' not in generated and '2001:db8::1::/64' not in generated
+    assert 'ct direction reply accept' in generated and ' drop' in generated
+    assert len((root / 'nft.log').read_text().splitlines()) == 2
+    print('PASS blackhole generator: invalid IPv4/IPv6 CIDR falls back to a validated conservative blackhole')
+
+with tempfile.TemporaryDirectory(prefix='hp-blackhole-valid-') as tmp:
+    root = Path(tmp)
+    resources = root / 'etc/homeproxy/resources'
+    put_text(resources / 'china_ip_manual.txt', '1.2.3.0/24\n2001:db8::/32\n')
+    r = run_blackhole(root)
+    assert r.returncode == 0, r.stdout + r.stderr
+    generated = (root / 'etc/nftables.d/hp-blackhole.nft').read_text()
+    assert '1.2.3.0/24' in generated and '2001:db8::/32' in generated
+    assert len((root / 'nft.log').read_text().splitlines()) == 1
+    print('PASS blackhole generator: valid dual-stack CIDRs pass nft validation and are retained')
+
+def run_migration(root, with_helper=True, helper_body=None):
+    root = Path(root)
+    helper = root / 'etc/homeproxy/scripts/hp_blackhole.sh'
+    if with_helper:
+        put_text(helper, helper_body, 0o755)
+    old = root / 'etc/nftables.d/hp-blackhole.nft'
+    put_text(old, 'table inet hp_blackhole {\n chain old {\n }\n}\n')
+    bindir = root / 'bin'
+    bindir.mkdir(parents=True, exist_ok=True)
+    fw4 = bindir / 'fw4'
+    put_text(fw4, '#!/bin/sh\necho "$*" >> "$FW4_LOG"\n[ "$MOCK_FW4_FAIL" != 1 ]\n', 0o755)
+    script = "\n".join([
+        '#!/bin/sh', 'set -eu',
+        'R=' + shlex.quote(str(root)),
+        'HP_SCRIPT="$R/etc/homeproxy/scripts"',
+        'WORK="$R/work"',
+        "say() { printf '%s\n' \"$*\"; }",
+        'fail() { echo "ERROR:$*" >&2; exit 1; }',
+        MIGRATE,
+        'hp_blackhole_migrate'
+    ])
+    env = os.environ.copy()
+    env.update({
+        'HP_BLACKHOLE_ROOT': str(root),
+        'FW4_LOG': str(root / 'fw4.log'),
+        'MOCK_FW4_FAIL': '0',
+        'PATH': str(bindir) + os.pathsep + os.environ.get('PATH', '')
+    })
+    return subprocess.run(['/bin/sh', '-c', script], capture_output=True, text=True, env=env), old
+
+with tempfile.TemporaryDirectory(prefix='hp-blackhole-migrate-fail-') as tmp:
+    root = Path(tmp)
+    failing = '#!/bin/sh\n# HP_BLACKHOLE_FW4_V2\nexit 23\n'
+    r, old = run_migration(root, helper_body=failing)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert old.read_text() == 'table inet hp_blackhole {\n chain old {\n }\n}\n'
+    assert not (root / 'fw4.log').exists()
+    assert '原文件已保留' in r.stderr + r.stdout
+    print('PASS blackhole migration: generator failure restores and preserves the legacy file; no fw4 reload')
+
+with tempfile.TemporaryDirectory(prefix='hp-blackhole-migrate-missing-') as tmp:
+    root = Path(tmp)
+    r, old = run_migration(root, with_helper=False)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert old.read_text() == 'table inet hp_blackhole {\n chain old {\n }\n}\n'
+    assert not (root / 'fw4.log').exists()
+    print('PASS blackhole migration: missing generator fails closed and preserves the legacy file')
+
+with tempfile.TemporaryDirectory(prefix='hp-blackhole-migrate-ok-') as tmp:
+    root = Path(tmp)
+    successful = '''#!/bin/sh
+# HP_BLACKHOLE_FW4_V2
+tmp="$HP_BLACKHOLE_ROOT/etc/nftables.d/hp-blackhole.nft.tmp"
+cat > "$tmp" <<'EOF'
+chain hp_blackhole_fwd {
+  type filter hook forward priority -10; policy accept;
+  ct direction reply accept
+  drop
+}
+EOF
+mv -f "$tmp" "$HP_BLACKHOLE_ROOT/etc/nftables.d/hp-blackhole.nft"
+'''
+    r, old = run_migration(root, helper_body=successful)
+    assert r.returncode == 0, r.stdout + r.stderr
+    migrated = old.read_text()
+    assert 'chain hp_blackhole_fwd {' in migrated and not migrated.lstrip().startswith('table ')
+    assert (root / 'fw4.log').read_text().strip() == 'reload'
+    assert not list((root / 'etc/nftables.d').glob('hp-blackhole.nft.migrate.*'))
+    print('PASS blackhole migration: verified new file replaces legacy file atomically, then fw4 reloads')
+
+with tempfile.TemporaryDirectory(prefix='hp-blackhole-migrate-bad-output-') as tmp:
+    root = Path(tmp)
+    unchanged = '#!/bin/sh\n# HP_BLACKHOLE_FW4_V2\nexit 0\n'
+    r, old = run_migration(root, helper_body=unchanged)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert old.read_text() == 'table inet hp_blackhole {\n chain old {\n }\n}\n'
+    assert '旧文件已恢复并保留' in r.stderr + r.stdout
+    print('PASS blackhole migration: successful exit without a valid replacement is rejected and rolled back')
+
 # 3. engine on synthetic trees
 if not shutil.which('busybox') or not shutil.which('diff'):
     print('SKIP engine test: busybox and diff are required'); sys.exit(0)
