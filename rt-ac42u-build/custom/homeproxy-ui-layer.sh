@@ -483,7 +483,7 @@ seed 0644 /etc/homeproxy/resources/proxy_ipv4_domain_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_list.txt - -
 new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 73754afc77fcdd8e3a24f2f54a0fcf851ee613cb927279a9d911dba5fa3c43ba
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 229d999caf630435cf7d35ced329ad6d030755f55031726465d18d512bbee954
+patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 720b7ba0def4581832c73129aa4f1bf3156f1400949d7d5cb5465167281bf4c0
 patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 0755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -11459,7 +11459,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +/* HP_AI_DOMAINS_V4 end */
 +/* HP_AI_DUAL_PROBE_V1: Hiddify URLTest tests url + urls concurrently; any success keeps a node healthy.
 + * A node blocked by both services fails this round and is re-tested on the next interval.
-+ * Muse remains an independent routing rule and is never used as a generic AI health probe.
++ * Muse is allowed in generic AI probes; the Muse-only outbound stays restricted to muse.ai.
 + */
 +;(function () {
 +	if (!config.outbounds) return;
@@ -11471,12 +11471,12 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		const is_ai = (index(t, 'ai_noncn') >= 0) || (index(t, 'AI服务') >= 0) ||
 +			(index(t, 'AI 服务') >= 0) || (index(t, 'AI_仅IPV4') >= 0) ||
 +			(index(t, 'app-rule-AI') >= 0) || (index(t, 'app-rule-ai') >= 0);
-+		if (index(t, 'Muse AI') >= 0 || (hp_muse_out && t === hp_muse_out)) { o.url = 'https://muse.ai/'; continue; } /* HP_MUSE_PROBE_V1: Muse independent pool probes muse.ai */
++		if (index(t, 'Muse AI') >= 0 || (hp_muse_out && t === hp_muse_out)) { delete o.urls; o.url = 'https://muse.ai/'; continue; } /* HP_MUSE_PROBE_V1: Muse independent pool probes muse.ai */
 +		if (!is_ai) continue;
 +		o.url = AI_PROBE_PRIMARY;
-+		o.urls = [ AI_PROBE_SECONDARY ];
++		o.urls = [ AI_PROBE_SECONDARY, 'https://muse.ai/' ]; /* HP_AI_MUSE_PROBE_V1: generic AI may also probe Muse */
 +		try {
-+			hp_ep_cap_log(sprintf('AI 双 URL 并行测速：%s → %s + %s', t, AI_PROBE_PRIMARY, AI_PROBE_SECONDARY));
++			hp_ep_cap_log(sprintf('AI 多 URL 并行测速：%s → %s + %s + Muse', t, AI_PROBE_PRIMARY, AI_PROBE_SECONDARY));
 +		} catch (e) {}
 +	}
 +})();

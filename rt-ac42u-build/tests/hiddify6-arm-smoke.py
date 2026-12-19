@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local QEMU user-mode smoke test of the built image, no router/network access."""
 import contextlib,http.server,json,os,pathlib,socket,subprocess,tempfile,threading,time,urllib.request
-root=pathlib.Path(os.environ.get('HP_SMOKE_ROOT','/tmp/hp-build-auth/smoke/rootfs'));bin=root/'usr/bin/hiddify-core';assert bin.is_file()
+root=pathlib.Path(os.environ.get('HP_SMOKE_ROOT','/tmp/hp-build-auth/smoke/rootfs'));bin=pathlib.Path(os.environ.get('HP_SMOKE_BINARY',str(root/'usr/bin/hiddify-core')));assert bin.is_file()
 def port():
  with socket.socket() as s:s.bind(('127.0.0.1',0));return s.getsockname()[1]
 class Server(http.server.BaseHTTPRequestHandler):

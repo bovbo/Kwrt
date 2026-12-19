@@ -14,6 +14,9 @@ ui_text = UI_LAYER.read_text(encoding='utf-8')
 ext_text = APP_RULES.read_text(encoding='utf-8')
 expected_sha = '57aa5053c137f9cd6f00b4ef9003645908ba83fb2a29c7b04248ae4b6a59ac2b'
 assert hashlib.sha256(ext_text.encode()).hexdigest() == expected_sha
+build_text = (ROOT / 'build.sh').read_text(encoding='utf-8')
+assert expected_sha in build_text, "build.sh default-app-rules SHA-256 mismatch"
+assert expected_sha in ui_text, "UI layer default-app-rules SHA-256 mismatch"
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hp_layer
@@ -33,16 +36,17 @@ assert muse_match, "missing Muse domains"
 muse_domains = muse_match.group(1).split()
 assert len(muse_domains) == 22 and len(muse_domains) == len(set(muse_domains)), muse_domains
 assert "https://gemini.google.com/app" in ui_text and "https://arena.ai/" in ui_text
-assert "o.url = AI_PROBE_PRIMARY;" in ui_text and "o.urls = [ AI_PROBE_SECONDARY ];" in ui_text
-assert "HP_AI_DUAL_PROBE_V1" in ui_text and "HP_AI_MUSE_PROBE_V1" not in ui_text
+assert "o.url = AI_PROBE_PRIMARY;" in ui_text
+assert "o.urls = [ AI_PROBE_SECONDARY, 'https://muse.ai/' ];" in ui_text
+assert "HP_AI_DUAL_PROBE_V1" in ui_text and "HP_AI_MUSE_PROBE_V1" in ui_text
 assert "HP_MUSE_PROBE_V1" in ui_text, "missing dedicated Muse URLTest probe marker"
 muse_probe_at = ui_text.find(
-    "if (index(t, 'Muse AI') >= 0 || (hp_muse_out && t === hp_muse_out)) { o.url = 'https://muse.ai/'; continue; }"
+    "if (index(t, 'Muse AI') >= 0 || (hp_muse_out && t === hp_muse_out)) { delete o.urls; o.url = 'https://muse.ai/'; continue; }"
 )
-assert muse_probe_at >= 0, "Muse probe must be scoped to its dedicated Muse outbound"
+assert muse_probe_at >= 0, "Muse-only pool must use muse.ai and clear generic secondary probes"
 ai_gate_at = ui_text.find("if (!is_ai) continue;", muse_probe_at)
 ai_primary_at = ui_text.find("o.url = AI_PROBE_PRIMARY;", ai_gate_at)
-ai_secondary_at = ui_text.find("o.urls = [ AI_PROBE_SECONDARY ];", ai_primary_at)
+ai_secondary_at = ui_text.find("o.urls = [ AI_PROBE_SECONDARY, 'https://muse.ai/' ];", ai_primary_at)
 assert 0 <= muse_probe_at < ai_gate_at < ai_primary_at < ai_secondary_at, (
     muse_probe_at, ai_gate_at, ai_primary_at, ai_secondary_at
 )
@@ -280,8 +284,11 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
         assert 'ip_version' not in rr[muse_idx]
         print('PASS Muse actual generator: dedicated fixed node precedes proxy_ipv4_domain_list and ai_noncn; global IPv6 untouched')
 
-        # General AI URLTest must emit both Hiddify v6 probe fields.
+        # Muse-only URLTest must use only muse.ai; generic AI may reuse Muse alongside Gemini + Arena.
         probe_db = json.loads(json.dumps(db))
+        probe_db['hp_muse']['node'] = 'urltest'
+        probe_db['hp_muse']['urltest_nodes'] = ['n_muse']
+        probe_db['hp_muse']['urltest_interval'] = '1800'
         probe_db['hp_ai_noncn']['node'] = 'urltest'
         probe_db['hp_ai_noncn']['urltest_nodes'] = ['n_ai']
         probe_db['hp_ai_noncn']['urltest_interval'] = '1800'
@@ -291,12 +298,17 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
                                     capture_output=True, text=True)
         assert probe_proc.returncode == 0, probe_proc.stderr
         probe_cfg = json.loads((r / 'run/hiddify-core-c.json').read_text())
+        muse_group = next((o for o in probe_cfg['outbounds']
+                           if o.get('type') == 'urltest' and 'Muse AI' in o.get('tag', '')), None)
         probe_group = next((o for o in probe_cfg['outbounds']
                             if o.get('type') == 'urltest' and 'ai_noncn' in o.get('tag', '')), None)
+        assert muse_group is not None, probe_cfg['outbounds']
+        assert muse_group.get('url') == 'https://muse.ai/', muse_group
+        assert not muse_group.get('urls'), muse_group
         assert probe_group is not None, probe_cfg['outbounds']
         assert probe_group.get('url') == 'https://gemini.google.com/app', probe_group
-        assert probe_group.get('urls') == ['https://arena.ai/'], probe_group
-        print('PASS actual generator: AI URLTest emits Gemini primary + Arena secondary')
+        assert probe_group.get('urls') == ['https://arena.ai/', 'https://muse.ai/'], probe_group
+        print('PASS actual generator: Muse-only URLTest uses muse.ai only; generic AI uses Gemini + Arena + Muse')
 
         hbin = os.environ.get('HIDDIFY_CORE')
         if hbin and Path(hbin).exists():
