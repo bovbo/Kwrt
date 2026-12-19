@@ -1,15 +1,13 @@
 # HP_CN_IP_MANUAL_V3
 # One explicit CIDR per line. Supports both IPv4 and IPv6; comments start with #.
-# IPv4 prefixes /1 through /32 and IPv6 prefixes /1 through /128 are accepted.
-# The default routes 0.0.0.0/0 and ::/0 are always rejected.
+# IPv4 prefixes /8 through /32 and IPv6 prefixes /16 through /128 are accepted.
+# Over-broad entries (IPv4 </8, IPv6 </16, incl. 0.0.0.0/0 and ::/0) are skipped.
 #
 # This file is a DIRECT-BYPASS list, not a proxy list. Every accepted network
 # bypasses the Hiddify core in the firewall (or uses direct-out in core routing).
-# Broad entries are accepted but can include large amounts of non-China address
-# space:
-#   IPv4 shorter than /8: warning is written to /var/run/homeproxy/homeproxy.log
-#   IPv6 shorter than /16: warning is written to /var/run/homeproxy/homeproxy.log
-# Check the network boundary carefully before adding a broad prefix.
+# Over-broad entries are skipped at every entry point (firewall, core routing,
+# customsite ip_cidr, fail-closed blackhole, China list merge) so a stray
+# 0.0.0.0/0 or ::/0 can never direct all traffic or open the blackhole.
 #
 # This user-maintained file is never overwritten by automatic source updates.
 # Runtime canonicalizes host-address CIDRs to their network address.

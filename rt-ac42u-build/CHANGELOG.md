@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261219.4（2026-12-19）
+
+- 合并各分支新功能到 muse-ai 专用分支（feature/muse-ai-dedicated-egress）并以该分支为准：含 .2 通用 AI 双地址（Gemini+Arena）自动测速、Muse AI 独立规则/独立测速池（22 个去重域名）、.3 中国 IPv4/IPv6 直连优先级（Redirect/TProxy/TUN/OUTPUT 中国目的 return 先于强制代理源规则）。
+- 加强 china_ip_manual.txt 过宽条目处理：IPv4 </8、IPv6 </16 一律跳过（取代 .3 的接受+警告），覆盖防火墙模板、核心 manual-cn-ip、customsite ip_cidr、fail-closed blackhole 与中国列表合并全部入口，0.0.0.0/0、::/0 不得让全网直连或黑洞变全放行。
+- IPv6 地址集为空/文件缺失时安全解析为空集，不中断防火墙重载、不误报已保护；更新失败保留最后一份有效地址集，双栈集合与各自更新入口保留。新增回归测试 test-cn-direct-order.py。未编译、未真机验证。
+
 ## lee-20261219.3（2026-12-19）
 
 - 修正中国 IPv4/IPv6 直连优先级：防火墙 Redirect、TProxy、TUN 链将中国目的地址 return 提前到 LAN 全局代理设备的源 IP/MAC 强制代理规则之前；保留核心自身 mark、代理服务器目标 IP、Tailscale 和本机地址等防环/端点例外。

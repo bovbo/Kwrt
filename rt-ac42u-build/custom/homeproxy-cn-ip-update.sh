@@ -296,7 +296,11 @@ custom_file="$RESOURCES_DIR/china_ip${family}_custom.txt"
 if [ -e "$custom_file" ] || [ -L "$custom_file" ]; then
   [ -f "$custom_file" ] && [ ! -L "$custom_file" ] && [ -r "$custom_file" ] ||
     fail "china_ip${family}_custom.txt is not a readable regular file"
-  awk '{ sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); if ($0 == "" || $0 ~ /^#/) next; print }' \
+  # HP_CN_MANUAL_WIDTH_V1: over-broad custom CIDRs (IPv4 </8, IPv6 </16) skipped,
+  # never merged into the generated China list (0.0.0.0/0 would direct everything).
+  awk -v minbits="$([ "$family" = 4 ] && echo 8 || echo 16)" '
+    { sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); if ($0 == "" || $0 ~ /^#/) next;
+      n = split($0, p, "/"); if (n == 2 && p[2] ~ /^[0-9]+$/ && p[2] + 0 < minbits) next; print }' \
     "$custom_file" >> "$candidates" || fail "cannot read china_ip${family}_custom.txt"
 fi
 awk -v family="$family" -v mode=normalize -f "$MERGER" "$candidates" > "$normalized" ||
@@ -381,12 +385,10 @@ if [ "$hp_set_ok" = 1 ]; then
           next;
         }
         bits = p[2] + 0; maxbits = (family == 4) ? 32 : 128;
-        if (bits < 1 || bits > maxbits) {
-          printf "rejected manual IPv%d CIDR (prefix /0 is forbidden): %s\n", family, $0 > "/dev/stderr";
+        if (bits < ((family == 4) ? 8 : 16) || bits > maxbits) {
+          printf "rejected over-broad manual IPv%d CIDR (IPv4 </8, IPv6 </16 skipped): %s\n", family, $0 > "/dev/stderr";
           next;
         }
-        if ((family == 4 && bits < 8) || (family == 6 && bits < 16))
-          printf "WARNING: broad manual IPv%d CIDR accepted; this may bypass non-China destinations: %s\n", family, $0 > "/dev/stderr";
         print $0;
       }
     ' "$manual" > "$tmpdir/manual.fam" 2> "$tmpdir/manual-filter.err" || : > "$tmpdir/manual.fam"

@@ -202,6 +202,7 @@ preflight() {
   python3 "$ROOT_DIR/tests/test-cn-schedule.py" || die "国内 IP 定时任务预检失败"
   python3 "$ROOT_DIR/tests/test-ui-layer.py" || die "界面层清单与文件引擎预检失败"
   python3 "$ROOT_DIR/tests/test-muse-rule.py" || die "Muse AI 独立出口预检失败"
+  python3 "$ROOT_DIR/tests/test-cn-direct-order.py" || die "国内直连顺序/手工CIDR宽度预检失败"
 }
 
 # ----------------------------- 阶段 1：SDK 编译 IPK -----------------------------
