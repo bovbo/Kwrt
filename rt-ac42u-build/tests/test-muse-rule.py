@@ -36,17 +36,16 @@ assert "https://gemini.google.com/app" in ui_text and "https://arena.ai/" in ui_
 assert "o.url = AI_PROBE_PRIMARY;" in ui_text and "o.urls = [ AI_PROBE_SECONDARY ];" in ui_text
 assert "HP_AI_DUAL_PROBE_V1" in ui_text and "HP_AI_MUSE_PROBE_V1" not in ui_text
 assert "HP_MUSE_PROBE_V1" in ui_text, "missing dedicated Muse URLTest probe marker"
-muse_probe = re.search(
-    r"if \\(index\\(t, 'Muse AI'\\) >= 0 \\|\\| \\(hp_muse_out && t === hp_muse_out\\)\\) \\{ o\\.url = 'https://muse\\.ai/'; continue; \\}",
-    ui_text,
+muse_probe_at = ui_text.find(
+    "if (index(t, 'Muse AI') >= 0 || (hp_muse_out && t === hp_muse_out)) { o.url = 'https://muse.ai/'; continue; }"
 )
-assert muse_probe, "Muse probe must be scoped to its dedicated Muse outbound"
-ai_probe = re.search(
-    r"if \\(!is_ai\\) continue;.*?o\\.url = AI_PROBE_PRIMARY;.*?o\\.urls = \\[ AI_PROBE_SECONDARY \\];",
-    ui_text,
-    re.S,
+assert muse_probe_at >= 0, "Muse probe must be scoped to its dedicated Muse outbound"
+ai_gate_at = ui_text.find("if (!is_ai) continue;", muse_probe_at)
+ai_primary_at = ui_text.find("o.url = AI_PROBE_PRIMARY;", ai_gate_at)
+ai_secondary_at = ui_text.find("o.urls = [ AI_PROBE_SECONDARY ];", ai_primary_at)
+assert 0 <= muse_probe_at < ai_gate_at < ai_primary_at < ai_secondary_at, (
+    muse_probe_at, ai_gate_at, ai_primary_at, ai_secondary_at
 )
-assert ai_probe, "generic AI URLTest must retain Gemini + Arena probes"
 print('PASS Muse template: 16 rules, 22 deduplicated domains, exact SHA-256, hp_muse precedes hp_ai_noncn')
 print('PASS separate probes: Muse dedicated pool uses muse.ai; generic AI pool uses Gemini + Arena')
 
