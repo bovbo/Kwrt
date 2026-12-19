@@ -1,1 +1,1 @@
-round-1: c618a8cdeec285478630cca1e51b1eb6ae1196be
+round-2: compile and validate latest manifest-synced candidate c618a8c
