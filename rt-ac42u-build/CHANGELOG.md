@@ -1,5 +1,11 @@
 # 更新说明
 
+## Run #75 回归修正（2026-12-19）
+
+- 修复全模式 nft stage 测试的黑洞生成器路径隔离：测试改用 `HP_BLACKHOLE_ROOT` 构造完整临时 `/etc/homeproxy/resources` 与 `/etc/nftables.d` 布局，不再对已变更的 shell 路径字面量做失效替换，避免 CI runner 尝试写入系统 `/etc`。
+- 仅 mock 生成器前置的 `nft -c` 检查；生成的黑洞 include 仍由真实 nft 在可用 network namespace 中加载校验。72 组 IPv4/IPv6 全模式规则渲染、顺序及集合断言不变；namespace 不可用时仅跳过内核加载。
+- 本次只修改测试与更新说明，不改固件运行时代码、国内 IPv4/IPv6 直连规则或 IPv6 配置。
+
 ## lee-20261219.8（2026-12-19）
 
 **黑洞迁移 fail-closed 修复**

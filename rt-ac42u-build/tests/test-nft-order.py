@@ -236,13 +236,41 @@ with tempfile.TemporaryDirectory(prefix='hp-nft-order-') as tmp:
             assert p.returncode == 0, (ctx, p.stderr[-2000:])
             loaded += 1
         # fw4 includes /etc/nftables.d/*.nft INSIDE "table inet fw4 { ... }"
-        bh = root / 'bh'; (bh / 'res').mkdir(parents=True); (bh / 'nft').mkdir()
-        (bh / 'res/china_ip4.txt').write_text('1.0.1.0/24\n36.0.0.0/10\n0.0.0.0/0\n')
-        (bh / 'res/china_ip6.txt').write_text('2400:3200::/32\n::/0\n')
-        script = BLACKHOLE.read_text().replace('D=/etc/nftables.d', f'D={bh}/nft').replace('R=/etc/homeproxy/resources', f'R={bh}/res')
-        p = subprocess.run(['sh', '-c', script], capture_output=True, text=True)
+        # Give the generator the exact rooted filesystem layout it uses on-router.
+        # Do not rewrite shell source literals: the generator derives both D and R
+        # from HP_BLACKHOLE_ROOT, so stale string replacements silently hit /etc.
+        bh = root / 'bh'
+        resources = bh / 'etc/homeproxy/resources'
+        nft_dir = bh / 'etc/nftables.d'
+        fakebin = bh / 'bin'
+        resources.mkdir(parents=True)
+        nft_dir.mkdir(parents=True)
+        fakebin.mkdir(parents=True)
+        (resources / 'china_ip4.txt').write_text('1.0.1.0/24\n36.0.0.0/10\n0.0.0.0/0\n')
+        (resources / 'china_ip6.txt').write_text('2400:3200::/32\n::/0\n')
+
+        # The generator must call nft -c before replacing the file. Mock only
+        # this preflight command; the generated include is subsequently loaded
+        # by the real nft binary inside the network namespace below.
+        nft_mock = fakebin / 'nft'
+        nft_mock.write_text("""#!/bin/sh
+[ "$#" -eq 3 ] && [ "$1" = "-c" ] && [ "$2" = "-f" ] || exit 2
+[ -s "$3" ] || exit 3
+grep -q '^table inet hp_blackhole_check {' "$3" || exit 4
+exit 0
+""")
+        nft_mock.chmod(0o755)
+        env = os.environ.copy()
+        env['HP_BLACKHOLE_ROOT'] = str(bh)
+        env['PATH'] = str(fakebin) + os.pathsep + env.get('PATH', '')
+        script = BLACKHOLE.read_text()
+        p = subprocess.run(['sh', '-c', script], env=env, capture_output=True, text=True)
         assert p.returncode == 0, p.stderr
-        inc = (bh / 'nft/hp-blackhole.nft').read_text()
+        inc_path = nft_dir / 'hp-blackhole.nft'
+        assert inc_path.is_file(), (p.stdout, p.stderr, str(inc_path))
+        inc = inc_path.read_text()
+        assert 'table inet' not in inc, inc
+        print('PASS blackhole generator: HP_BLACKHOLE_ROOT isolates output under the temporary root')
         assert '0.0.0.0/0' not in inc and '::/0' not in inc, inc
         f = root / 'bh.nft'
         f.write_text('table inet fw4 {\n include "%s"\n chain forward { type filter hook forward priority filter; }\n}\n' % (bh / 'nft/hp-blackhole.nft'))
