@@ -1,5 +1,10 @@
 # 更新说明
 
+## lee-20261219.5（2026-12-19）
+
+- 修复 .4 构建阻断：核心生成器 generate_client.uc 的 manual-cn-ip 解析此前仍接受 IPv4 /1–/7、IPv6 /1–/15（只警告不跳过），与“全部入口统一跳过过宽条目”不一致；现与防火墙模板一致，IPv4 </8、IPv6 </16 一律跳过并记录日志，bypass_china_ip=0 由核心分流时宽网段不再被当中国地址直连。清单中 generate_client.uc 目标 sha256 已同步重算（上游原版不变）。
+- 同步回归测试到新策略：test-cn-ip-update-live.py 改为断言更新器拒绝过宽手工条目（/7、/15、/0 不进 nft 集合，日志为 rejected over-broad）；test-cn-ip-firewall.py 删除 .3“宽前缀接受”断言，改查防火墙模板与核心生成器两处宽度守卫；test-cn-direct-order.py 改为逐入口验证（防火墙模板、核心 manual-cn-ip、customsite ip_cidr、fail-closed blackhole、更新器 live 刷新与 custom 合并各自在所属段内检查），堵住“防火墙正确、核心仍接受而测试通过”的盲点。未编译、未真机验证。
+
 ## lee-20261219.4（2026-12-19）
 
 - 合并各分支新功能到 muse-ai 专用分支（feature/muse-ai-dedicated-egress）并以该分支为准：含 .2 通用 AI 双地址（Gemini+Arena）自动测速、Muse AI 独立规则/独立测速池（22 个去重域名）、.3 中国 IPv4/IPv6 直连优先级（Redirect/TProxy/TUN/OUTPUT 中国目的 return 先于强制代理源规则）。

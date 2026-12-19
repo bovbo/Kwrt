@@ -11,11 +11,53 @@ layer = (ROOT / 'custom/homeproxy-ui-layer.sh').read_text(encoding='utf-8')
 cn_update = (ROOT / 'custom/homeproxy-cn-ip-update.sh').read_text(encoding='utf-8')
 manual = (ROOT / 'custom/homeproxy-default-lists/china_ip_manual.txt').read_text(encoding='utf-8')
 
-# Over-broad manual/custom CIDRs skipped everywhere (IPv4 </8, IPv6 </16)
-assert layer.count('HP_CN_MANUAL_WIDTH_V1') >= 4, 'firewall+generator+customsite+blackhole width guards'
-assert 'HP_CN_MANUAL_WIDTH_V1' in cn_update, 'cn custom width guard'
-assert 'hp_bits < (hp_v6 ? 16 : 8)' in layer, 'manual width guard'
+# Over-broad manual/custom CIDRs skipped at EVERY entry point (IPv4 </8,
+# IPv6 </16). Each entry is checked inside its own section: a correct guard
+# in the firewall must not mask a missing guard in the core generator.
+def section(start, ends):
+    a = layer.index(start)
+    b = min(layer.index(e, a + 1) for e in ends)
+    return layer[a:b]
+
+def added_lines(sec):
+    return '\n'.join(l[1:] for l in sec.splitlines() if l.startswith('+'))
+
+WIDTH = 'hp_bits < (hp_v6 ? 16 : 8) || hp_bits > (hp_v6 ? 128 : 32)'
+# 1. firewall template (firewall_post.ut diff): manual parse skips over-broad
+fw_sec = section('hp_diff /etc/homeproxy/scripts/firewall_post.ut',
+                 ['hp_diff /etc/homeproxy/scripts/generate_client.uc'])
+fw_added = added_lines(fw_sec)
+assert WIDTH in fw_added, 'firewall manual width guard missing'
+assert 'hp_bits < 1' not in fw_added, 'firewall must not fall back to /0-only rejection'
+# 2. core generator (generate_client.uc diff): manual-cn-ip parse skips
+#    over-broad BEFORE collecting, never warn-and-accept
+gen_sec = section('hp_diff /etc/homeproxy/scripts/generate_client.uc',
+                  ['hp_diff /etc/homeproxy/scripts/homeproxy.uc'])
+gen_added = added_lines(gen_sec)
+mb = gen_added[gen_added.index('const hp_cn_manual_cidrs = []'):
+               gen_added.index("rule_set_defined('manual-cn-ip')")]
+assert WIDTH in mb, 'generator manual-cn-ip width guard missing'
+assert mb.index(WIDTH) < mb.index('push(hp_cn_manual_cidrs'), \
+    'generator width guard must run before manual CIDRs are collected'
+assert 'continue' in mb[mb.index(WIDTH):mb.index('push(hp_cn_manual_cidrs')], \
+    'generator over-broad manual CIDR must be skipped with continue'
+assert 'accepted and bypasses' not in gen_added, 'generator must not accept over-broad manual CIDRs'
+assert 'hp_bits < 1' not in mb, 'generator must not fall back to /0-only rejection'
+# 3. customsite ip_cidr (same generator diff, own block)
+cs = gen_added[gen_added.index("cs_type === 'ip_cidr'"):]
+cs = cs[:cs.index('push(cs_set[cs_type]')]
+assert 'cs_bits < ((index(cs_value' in cs and '? 16 : 8)' in cs and 'continue' in cs, \
+    'customsite ip_cidr width guard missing'
+# 4. fail-closed blackhole payload: awk filters keep only /8+ v4, /16+ v6
+bh = section('hp_put /etc/homeproxy/scripts/hp_blackhole.sh',
+             ['hp_put /etc/homeproxy/scripts/hp_chain_sub.uc'])
+assert '$2+0>=8' in bh and '$2+0>=16' in bh, 'blackhole width guard missing'
+# 5. cn-ip updater: live manual refresh rejects, custom merge drops over-broad
+assert 'rejected over-broad manual IPv%d CIDR' in cn_update, 'updater manual width guard missing'
+assert 'bits < ((family == 4) ? 8 : 16)' in cn_update
+assert 'minbits' in cn_update and 'p[2] + 0 < minbits' in cn_update, 'updater custom width guard missing'
 assert 'broad manual IPv%d CIDR accepted' not in cn_update
+assert 'CIDR accepted' not in cn_update
 assert 'IPv4 </8, IPv6 </16' in manual
 
 # Firewall diff: China return precedes forced-proxy source rules (all modes)

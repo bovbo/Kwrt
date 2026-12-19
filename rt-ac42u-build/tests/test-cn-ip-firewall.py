@@ -12,13 +12,14 @@ src = tpl.read_text(encoding="utf-8")
 
 assert "HP_CN_IP_RULE_PRIORITY_V2" in src, "firewall direct-return priority marker missing"
 assert "HP_CN_IP_MANUAL_V3" in src, "manual CIDR policy version marker missing"
-assert "if (hp_bits < 1 || hp_bits > (hp_v6 ? 128 : 32))" in src, "firewall template must reject /0 only"
-assert "Broad prefixes (/1-/7 IPv4, /1-/15 IPv6) are valid here" in src
+assert "if (hp_bits < (hp_v6 ? 16 : 8) || hp_bits > (hp_v6 ? 128 : 32))" in src, "firewall template must skip over-broad manual CIDRs (IPv4 </8, IPv6 </16)"
+assert "hp_bits < 1" not in src, "firewall template must not fall back to /0-only rejection"
+assert "Broad prefixes (/1-/7 IPv4, /1-/15 IPv6) are valid here" not in src
 assert "const bypass_cn_ip = (routing_mode === 'bypass_mainland_china')" in src
 assert "uci.get(cfgname, 'config', 'bypass_china_ip') !== '0'" in src
 assert "set homeproxy_mainland_addr_v4" in src
 assert "set homeproxy_mainland_addr_v6" in src
-assert "china_ip4.txt" in src and "china_ip6.txt" in src
+assert "'/china_ip' + hp_fam + '.txt'" in src and "hp_cn_lists.v4" in src and "hp_cn_lists.v6" in src, "dual-stack China lists must load via the safe parser"
 
 manual = root / "etc/homeproxy/resources/china_ip_manual.txt"
 assert manual.is_file() and "HP_CN_IP_MANUAL_V3" in manual.read_text(encoding="utf-8"), "manual CIDR seed missing"
@@ -82,6 +83,11 @@ force_mac = gsrc.index("source_mac_address: force_mac", china_direct)
 force_src = gsrc.index("source_ip_cidr: force_src", force_mac)
 assert force_dst < china_direct < force_mac < force_src, "China direct must precede forced source-MAC/IP proxy routes"
 assert gsrc.index("rule_set: 'proxy-domain'") < china_direct, "explicit proxy domain policy must retain priority"
+manual_block = gsrc[gsrc.index("const hp_cn_manual_cidrs = []"):gsrc.index("rule_set_defined('manual-cn-ip')")]
+assert "if (hp_bits < (hp_v6 ? 16 : 8) || hp_bits > (hp_v6 ? 128 : 32))" in manual_block, "generator manual-cn-ip must skip over-broad CIDRs (IPv4 </8, IPv6 </16)"
+assert manual_block.index("hp_bits < (hp_v6 ? 16 : 8)") < manual_block.index("push(hp_cn_manual_cidrs"), "width guard must run before manual CIDRs are collected"
+assert "accepted and bypasses" not in gsrc, "generator must not accept over-broad manual CIDRs"
+assert "hp_bits < 1" not in manual_block, "generator must not fall back to /0-only rejection"
 
 upd = root / "etc/homeproxy/scripts/update_resources.sh"
 assert upd.is_file()

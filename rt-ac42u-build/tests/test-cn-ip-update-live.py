@@ -84,9 +84,10 @@ def run_case(nft_real=None):
         assert ver.count('\n') == 1 and ver.strip().endswith('Z'), ver  # single-line version
         log_text = (run / 'homeproxy.log').read_text()
         assert 'manual CIDR ignored (invalid):' in log_text and '999.1.1.1/24' in log_text
-        assert 'broad manual IPv4 CIDR accepted' in log_text and '1.2.3.4/7' in log_text
-        assert 'broad manual IPv6 CIDR accepted' in log_text and '2a01::1/15' in log_text
-        assert 'prefix /0 is forbidden' in log_text and '0.0.0.0/0' in log_text
+        assert 'rejected over-broad manual IPv4 CIDR' in log_text and '1.2.3.4/7' in log_text
+        assert 'rejected over-broad manual IPv6 CIDR' in log_text and '2a01::1/15' in log_text
+        assert '0.0.0.0/0' in log_text
+        assert 'accepted' not in log_text, 'over-broad manual CIDRs must be skipped, never accepted'
 
         if nft_real:
             def has(v, e):
@@ -94,13 +95,13 @@ def run_case(nft_real=None):
                                       capture_output=True).returncode == 0
             assert has(4, '203.0.113.0/24') and has(4, '100.64.0.0/16') and has(4, '10.1.2.0/24') and has(4, '198.51.100.0/24')
             assert not has(4, '192.0.2.0/24'), 'stale element must be flushed in the same transaction'
-            assert has(4, '0.0.0.0/7') and has(6, '2a00::/15'), 'broad valid manual prefixes must be loaded'
+            assert not has(4, '0.0.0.0/7') and not has(6, '2a00::/15'), 'over-broad manual prefixes (IPv4 </8, IPv6 </16) must be skipped'
             assert not has(4, '0.0.0.0/0'), 'manual /0 must never be loaded'
             assert has(6, '2001:db9::/32') and has(6, '2001:db8::/32') and not has(6, '3fff:1::/32')
             (src / 'ipv4.txt').write_text((src / 'ipv4.txt').read_text().replace('198.51.100.0/24\n', ''))
             update(4)
             assert not has(4, '198.51.100.0/24') and has(4, '203.0.113.0/24')
-            print('PASS real nftables (unshare -Urn): atomic flush+add, manual/custom kept, stale removed, /0 rejected')
+            print('PASS real nftables (unshare -Urn): atomic flush+add, manual/custom kept, stale removed, over-broad manual skipped')
         else:
             batches = sorted((d / 'nftlog').iterdir())
             assert len(batches) == 2, batches  # 3rd run unchanged -> diff skip, no nft batch
@@ -111,11 +112,13 @@ def run_case(nft_real=None):
             assert b4[0] == 'flush set inet fw4 homeproxy_mainland_addr_v4'
             assert b4[1] == 'add element inet fw4 homeproxy_mainland_addr_v4 {' and b4[-1] == '}'
             assert all(x.endswith(',') for x in b4[2:-1])
-            assert {ipaddress.ip_network('203.0.113.0/24'), ipaddress.ip_network('100.64.0.0/16'), ipaddress.ip_network('0.0.0.0/7')} <= n4
+            assert {ipaddress.ip_network('203.0.113.0/24'), ipaddress.ip_network('100.64.0.0/16')} <= n4
             assert all(n.version == 4 for n in n4) and ipaddress.ip_network('0.0.0.0/0') not in n4
+            assert ipaddress.ip_network('0.0.0.0/7') not in n4, 'over-broad manual IPv4 /7 must be skipped'
             b6, n6 = body(batches[1])
             assert b6[0] == 'flush set inet fw4 homeproxy_mainland_addr_v6'
-            assert ipaddress.ip_network('2001:db9::/32') in n6 and ipaddress.ip_network('2a00::/15') in n6 and all(n.version == 6 for n in n6)
+            assert ipaddress.ip_network('2001:db9::/32') in n6 and all(n.version == 6 for n in n6)
+            assert ipaddress.ip_network('2a00::/15') not in n6, 'over-broad manual IPv6 /15 must be skipped'
             print(f'PASS cn-ip-update ({" ".join(SHELL)}): custom merged, legacy backup deleted on success, manual per-family, diff nft batch')
 
         # symlinked list refused, previous file untouched
