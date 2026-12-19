@@ -196,7 +196,7 @@ preflight() {
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-schedule.sh" || die "国内 IP 定时脚本语法错误"
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" || die "国内 IP 双源更新器语法错误"
   python3 "$ROOT_DIR/tests/test-cn-ip-merge.py" || die "国内 IP CIDR 合并器预检失败"
-  [ -z "${HP_TEST_BUSYBOX:-}" ] || python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）预检失败"
+  python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）预检失败"
   python3 "$ROOT_DIR/tests/test-cn-ip-update-live.py" || die "国内 IP 更新器（备份/自定义合并/nft 原子刷新）预检失败"
   python3 "$ROOT_DIR/tests/test-resource-fetch.py" || die "资源下载重试和升级预检失败"
   python3 "$ROOT_DIR/tests/test-cn-schedule.py" || die "国内 IP 定时任务预检失败"
@@ -626,7 +626,7 @@ stage_sdk() {
   # and sysupgrade preservation must still be tested on the actual device.
   local app_rules="$CUSTOM_DIR/homeproxy-default-app-rules" base_cfg="$hp_stage/etc/config/homeproxy"
   [ -f "$base_cfg" ] && [ -s "$app_rules" ] || die "默认规则模板或 HomeProxy 配置缺失"
-  echo 'd3e8a50b8dc3a7c94e11ffe5df0ef45d37d0d69aadb3a37d51f18d3c50afaa04  '"$app_rules" | sha256sum -c --quiet - || die "默认规则模板校验失败"
+  echo '57aa5053c137f9cd6f00b4ef9003645908ba83fb2a29c7b04248ae4b6a59ac2b  '"$app_rules" | sha256sum -c --quiet - || die "默认规则模板校验失败"
   cmp -s "$app_rules" "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" || die "内嵌规则模板与构建文件不一致"
   python3 - "$base_cfg" "$app_rules" <<'PY_RULES'
 import re, shlex, sys
@@ -935,6 +935,43 @@ stage_verify() {
   # shellcheck disable=SC2034  # r 在 chk 的 eval 里使用
   r="$x/root"
   HP_STAGE_DIR="$r" python3 "$ROOT_DIR/tests/test-cn-ip-firewall.py" || die "国内 IPv4/IPv6 防火墙直连顺序预检失败"
+  # 未接入 CI 的测试统一在这里跑：用固件 rootfs 里的 ARM ucode/utpl/busybox/core
+  # 经 qemu-user 执行，测的是将要刷进路由器的那套二进制与脚本，不是主机替身。
+  # workflow 设 HP_REQUIRE_STAGE_TESTS=1 并安装 qemu-user-static，缺任一条件直接失败，
+  # 不允许静默跳过；本地无 qemu 时只警告（HP_REQUIRE_STAGE_TESTS=1 可强制）。
+  if command -v qemu-arm-static >/dev/null 2>&1; then
+    local tw="$x/stage-test-bin"; mkdir -p "$tw"
+    # HIDDIFY_EMBED=none 时 rootfs 里没有 core，从本次构建的 slim IPK 里取同一二进制
+    if [ ! -x "$r/usr/bin/hiddify-core" ]; then
+      local core_ipk; core_ipk="$(ls "$IPK_DIR"/hiddify-core_*_slim.ipk 2>/dev/null | head -n1)"
+      [ -n "$core_ipk" ] || die "stage 测试需要 hiddify-core：rootfs 与 slim IPK 都没有"
+      mkdir -p "$r/usr/bin"
+      tar -xzOf "$core_ipk" ./data.tar.gz | tar -xzO ./usr/bin/hiddify-core > "$r/usr/bin/hiddify-core" \
+        || die "从 slim IPK 提取 hiddify-core 失败"
+      chmod 0755 "$r/usr/bin/hiddify-core"
+    fi
+    for pair in "ucode:/usr/bin/ucode" "utpl:/usr/bin/utpl" "hiddify-core:/usr/bin/hiddify-core"; do
+      local tn="${pair%%:*}" tp="${pair#*:}"
+      [ -x "$r$tp" ] || die "stage 测试需要固件里的 $tp，rootfs 里缺失"
+      printf '#!/bin/sh\nexec qemu-arm-static -cpu cortex-a7 -L "%s" "%s%s" "$@"\n' "$r" "$r" "$tp" > "$tw/$tn"
+      chmod 0755 "$tw/$tn"
+    done
+    [ -x "$r/bin/busybox" ] || die "stage 测试需要固件里的 /bin/busybox，rootfs 里缺失"
+    HP_STAGE_DIR="$r" UCODE="$tw/ucode" UCODE_LIB="$r/usr/lib/ucode" \
+      python3 "$ROOT_DIR/tests/test-ranked-domains.py" || die "排序域名（ranked domains）stage 测试失败"
+    HP_STAGE_DIR="$r" UTPL="$tw/utpl" UCODE_LIB="$r/usr/lib/ucode" \
+      python3 "$ROOT_DIR/tests/test-firewall-manual-render.py" || die "防火墙手工 CIDR 渲染 stage 测试失败"
+    HP_STAGE_DIR="$r" UCODE="$tw/ucode" UCODE_LIB="$r/usr/lib/ucode" HIDDIFY_CORE="$tw/hiddify-core" \
+      python3 "$ROOT_DIR/tests/test-installed-generator.py" || die "安装后生成器/DNS loopback stage 测试失败"
+    HP_TEST_BUSYBOX="qemu-arm-static -cpu cortex-a7 -L $r $r/bin/busybox" \
+      python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）stage 测试失败"
+    HP_SMOKE_ROOT="$r" python3 "$ROOT_DIR/tests/hiddify6-arm-smoke.py" || die "hiddify-core ARM 冒烟 stage 测试失败"
+    echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / installed-generator / cn-ip-busybox / hiddify6-arm-smoke"
+  elif [ "${HP_REQUIRE_STAGE_TESTS:-0}" = 1 ]; then
+    die "HP_REQUIRE_STAGE_TESTS=1 但主机没有 qemu-arm-static（workflow 需安装 qemu-user-static）"
+  else
+    warn "主机没有 qemu-arm-static，跳过 stage 测试（ranked/firewall-manual/installed-generator/busybox/smoke）；CI 里强制执行"
+  fi
   chk() { if eval "$2"; then echo "  [OK] $1"; else echo "  [缺] $1"; fail=1; fi; }
   if [ "$HIDDIFY_EMBED" = none ]; then
     chk "hiddify-core 不内置（刷机后装 IPK，启动快）" '[ ! -e "$r/usr/bin/hiddify-core" ]'

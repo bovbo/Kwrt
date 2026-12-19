@@ -1,5 +1,12 @@
 # 更新说明
 
+## 未发布（测试/编译脚本，2026-12-19）
+
+- 修复 build.sh 默认 UCI 规则模板 SHA-256 与仓库实际规则文件不一致（d3e8… → 57aa…，与 UI 层校验、test-muse-rule 三处一致），消除 SDK 打包前校验阻断。
+- 未接入 CI 的测试全部接入：test-ranked-domains、test-firewall-manual-render、test-installed-generator（含 DNS loopback）、test-cn-ip-busybox、hiddify6-arm-smoke 在 build.sh stage_verify 里用固件 rootfs 的 ARM ucode/utpl/busybox/hiddify-core 经 qemu-user 实跑；workflow 安装 qemu-user-static 并设 HP_REQUIRE_STAGE_TESTS=1 强制执行，缺失直接失败不静默跳过。test-cn-ip-busybox 在 preflight 无条件调用（无固件 busybox 时自跳过，实跑在 stage）。
+- Muse 探测方向定版并加断言：Muse 探测可套到通用 AI 自动测速，但通用 AI 探测（Gemini/Arena）不能套到 Muse 专用组，Muse 专用组只能用 https://muse.ai/。
+- 本次只改测试与编译脚本，未改 layer/规则/核心，生效号不变；未编译、未真机验证。
+
 ## lee-20261219.5（2026-12-19）
 
 - 修复 .4 构建阻断：核心生成器 generate_client.uc 的 manual-cn-ip 解析此前仍接受 IPv4 /1–/7、IPv6 /1–/15（只警告不跳过），与“全部入口统一跳过过宽条目”不一致；现与防火墙模板一致，IPv4 </8、IPv6 </16 一律跳过并记录日志，bypass_china_ip=0 由核心分流时宽网段不再被当中国地址直连。清单中 generate_client.uc 目标 sha256 已同步重算（上游原版不变）。
