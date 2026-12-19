@@ -70,7 +70,7 @@ jobs:
           grep -Fq 'var lang = "zh-Hans";' "$DASH/index.html"
           grep -Fq 'var stored = "zh-Hans";' "$DASH/index.html"
           grep -Fq 'localStorage.setItem("sing-box-dashboard.language","zh-Hans")' "$DASH/index.html"
-          grep -Fq 'dashboard-display-zh.js?v=7' "$DASH/index.html"
+          grep -Fq 'dashboard-display-zh.js?v=8' "$DASH/index.html"
           test -s "$DASH/dashboard-display-zh-names.json"
           before="$(find "$tmp" -maxdepth 1 -type d -name 'dashboard-zh-backup.*' | wc -l)"
           sh rt-ac42u-build/custom/homeproxy-dashboard-zh.sh --apply
