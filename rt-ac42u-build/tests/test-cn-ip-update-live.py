@@ -57,7 +57,7 @@ def run_case(nft_real=None):
                                 '{ ' + ('192.0.2.0/24' if v == 4 else '3fff:1::/32') + ' }'], check=True)
         else:
             # Fake nft: the set exists; record each -f batch.
-            tool(b / 'nft', '#!/bin/sh\ncase "$1" in list) exit 0;; -c) cat >/dev/null; exit 0;; -f) n=$(ls "$LOG" 2>/dev/null | wc -l); cp "$2" "$LOG/batch$n"; exit 0;; esac\nexit 1\n')
+            tool(b / 'nft', '#!/bin/sh\ncase "$1" in list|get) exit 0;; -c) cat >/dev/null; exit 0;; -f) n=$(ls "$LOG" 2>/dev/null | wc -l); cp "$2" "$LOG/batch$n"; exit 0;; esac\nexit 1\n')
             (d / 'nftlog').mkdir()
         manual = res / 'china_ip_manual.txt'
         manual.write_text('# HP_CN_IP_MANUAL_V3\n  203.0.113.7/24  \n1.2.3.4/7\n\n2001:db9::1/32\n2a01::1/15\n0.0.0.0/0\nnot-a-cidr\n999.1.1.1/24\n')
@@ -101,7 +101,12 @@ def run_case(nft_real=None):
             (src / 'ipv4.txt').write_text((src / 'ipv4.txt').read_text().replace('198.51.100.0/24\n', ''))
             update(4)
             assert not has(4, '198.51.100.0/24') and has(4, '203.0.113.0/24')
-            print('PASS real nftables (unshare -Urn): atomic flush+add, manual/custom kept, stale removed, over-broad manual skipped')
+            # HP_CN_LIVE_GUARD_V1: list unchanged but the live set was emptied (fw4 reload
+            # while the file was empty, manual flush) -> the updater must refill it.
+            subprocess.run([nft_real, 'flush', 'set', 'inet', 'fw4', 'homeproxy_mainland_addr_v6'], check=True)
+            update(6)
+            assert has(6, '2001:db8::/32') and has(6, '2001:db9::/32'), 'emptied live IPv6 set must be refilled even if the list is unchanged'
+            print('PASS real nftables (unshare -Urn): atomic flush+add, manual/custom kept, stale removed, over-broad manual skipped, emptied live set refilled')
         else:
             batches = sorted((d / 'nftlog').iterdir())
             assert len(batches) == 2, batches  # 3rd run unchanged -> diff skip, no nft batch

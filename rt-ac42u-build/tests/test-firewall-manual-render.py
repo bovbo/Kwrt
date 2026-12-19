@@ -26,7 +26,7 @@ def render(tpl_path, root):
     t = tpl_path.read_text().replace("'/etc/homeproxy/resources'", repr(str(root / 'res'))) \
         .replace("'/etc/homeproxy/scripts/homeproxy.uc'", "'hpmock'")
     (root / 'r.ut').write_text(t)
-    args = [UTPL] + (['-L', LIB] if LIB else []) + ['-L', str(m), '-S', str(root / 'r.ut')]
+    args = [UTPL, '-L', str(m)] + (['-L', LIB] if LIB else []) + ['-S', str(root / 'r.ut')]
     p = subprocess.run(args, capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
     return p.stdout

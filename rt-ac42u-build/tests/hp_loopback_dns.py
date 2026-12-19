@@ -33,6 +33,16 @@ def serve(sock,stop,requests):
             sock.sendto(hdr+data[12:end]+ans,addr)
         except Exception as e: print('stub error',e)
 
+def wait_ready(proc,port):
+    """Base wait, then until the core has bound its UDP DNS inbound (slow under qemu-user)."""
+    time.sleep(float(os.environ.get('HP_CORE_STARTUP_WAIT', '.6')))
+    deadline=time.time()+float(os.environ.get('HP_CORE_READY_TIMEOUT', '30')); want=':%04X' % port
+    while time.time()<deadline and proc.poll() is None:
+        try:
+            if any(want in line.split()[1] for f in ('/proc/net/udp','/proc/net/udp6') for line in open(f).read().splitlines()[1:]): return
+        except OSError: return
+        time.sleep(.2)
+
 def ask(port,host,qt):
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
         s.settimeout(3);s.sendto(dns_query(host,qt),('127.0.0.1',port));data=s.recv(4096)
@@ -47,7 +57,7 @@ def trial(label,rules,queries,env_extra=None,expect_start_error=None,rule_sets=N
         env=dict(os.environ);env.update(env_extra or {})
         proc=subprocess.Popen([BIN,'srun','-c',str(p/'config.json')],stdout=log,stderr=log,env=env)
         try:
-            time.sleep(float(os.environ.get('HP_CORE_STARTUP_WAIT', '.6')))
+            wait_ready(proc,port)
             if proc.poll() is not None:
                 log.flush(); msg=(p/'log').read_text()
                 if expect_start_error and expect_start_error in msg:

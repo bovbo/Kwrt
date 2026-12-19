@@ -1,5 +1,57 @@
 # 更新说明
 
+## lee-20261219.7（2026-12-19）
+
+在 .6 基础上审查并修复。
+
+**国内 IPv4/IPv6 直连（不进核心）**
+
+- 修复 IPv6 库为空时防火墙整份加载失败。china_ip6.txt 缺失或为空时，.6 的模板会生成 `elements = { }`，这是 nft 语法错误，导致 fw4 重载失败，HomeProxy 的全部规则都加载不上。现在列表为空时不写 elements，集合照常建立，IPv6 国内 return 规则也保留（HP_CN_SET_SAFE_V2）。
+- 国内列表在进入 nft 前逐行校验：地址族必须对应、前缀在范围内、主机位清零。手工列表 IPv4 </8、IPv6 </16 跳过；生成的列表 IPv4 </8、IPv6 </12 跳过。一行坏数据不会再让整个防火墙事务失败。
+- 规则顺序补强（HP_NFT_ORDER_V3），覆盖 Redirect、TProxy、TUN 和路由器 OUTPUT 四种模式：
+  - 发往路由器自身地址的流量一律不进核心（`fib daddr type local`）。IPv6 中继/PD 模式下路由器的公网 IPv6 也包括在内。
+  - 回程方向的包不进核心（`ct direction reply`）。这修复了端口转发到 LAN 主机时，回包被送进核心的问题。
+- IPv6 更新失败时，保留上一份有效集合；更新器发现运行中的集合已被清空（例如防火墙重载时列表文件为空），即使列表没变也会整份重新写入，不会一直空着等下次变化（HP_CN_LIVE_GUARD_V1）。
+- 核心兜底（HP_CN_CORE_FALLBACK_V1）：防火墙国内直连开启时，如果 nft 集合为空或过期，国内 IP 仍可能进入核心。现在核心在 sniff 之后、在 Muse/直连/代理列表等纯域名规则之后、在所有规则集类应用规则之前，按 geoip-cn 和手工列表把国内 IP 直连。代理列表域名（dnsmasq 会把它们放进 wan_proxy 集合）和访问控制里的强制代理目的地址不受影响。geoip-cn 原本就为 DNS 分流加载，不新增下载。
+- 新命令 `homeproxy-ui-layer.sh cn-status`，`status` 里也有这一段：按运行中的 nft 集合分别报告 IPv4/IPv6 是否真正生效；集合为空或不存在都报告为「未保护」，不按规则文本判断。
+- 风险 4 复核（IPv6 中继）：LAN 转发只在监听接口上接管；WAN 回程、从 WAN 主动进来的连接、ICMPv6/ND 都不进核心；路由器自身流量走 OUTPUT 链，同样国内先 return。
+
+**fail-closed 黑洞**
+
+- `/etc/nftables.d/*.nft` 会被 fw4 include 到自己的 `table inet fw4 { }` 内部。.6 及更早版本的黑洞文件自己又写了一层 `table`，HomeProxy 停止后任何一次防火墙重载都会失败。现在改为表内格式（HP_BLACKHOLE_FW4_V2），文件改为原子写入；界面层在 install 和开机时会把旧格式文件改写或删除。
+- 放行列表补上 127/8、100.64/10，以及回程方向（IPv6 中继模式下 LAN 主机是公网地址，只按目的地址放行会挡掉国内 IPv6 服务器的回包）。
+
+**Muse AI / 通用 AI**
+
+- 修复 Muse 域名被拆错。ucode（musl）正则方括号里的 `\s` 是字母 s，`/[\s,;]+/` 会把 `skiv.com` 拆成 `kiv.com`，把 `muse.ai` 拆成 `mu` 和 `e.ai`，Muse 专用分流因此匹配错误。已改为 `/[ \t\r\n,;]+/`（HP_MUSE_SPLIT_V2）。
+- 自定义域名规则改为按任意空白切分（HP_CUSTOM_DOMAINS_WS_V1）。ensure-muse 之前写的是空格分隔的一整行，被当成一个带空格的关键词。现在 ensure-muse 改为一行一个（与 LuCI 和默认规则一致），旧格式也能正确识别。22 个去重域名不变。
+- 修复 AI/Muse 自动测速实际没有生效的问题。.23 的零额度测速（HP_NO_QUOTA_PROBE）会把主节点组以外的 URLTest 组都改成 selector，Gemini+Arena(+Muse) 双地址测速和 Muse 的 muse.ai 测速因此被删掉。新增 `homeproxy.config.hp_ai_core_probe`（HP_AI_CORE_PROBE_V1）：
+  - 未设置或为 1 时，这两组保留核心 URLTest，经节点实测。如果节点走 Worker，会消耗少量额度。
+  - 设为 0 时，这两组回到零额度 selector。
+  - 不写入 UCI，只在读取时按缺省值处理。
+- Muse 独立 URLTest 节点池、规则优先级不变。
+
+**测试与编译**
+
+- 新增 tests/test-nft-order.py，已接入 build.sh 的 stage 测试。它在固件 ARM utpl 上渲染 72 种组合（Redirect/TProxy/TUN/OUTPUT × IPv6 × 国内直连开关 × 3 种访问控制 × Tailscale），检查以下内容，有主机 nft 时还会把每份结果真实加载：
+  - 每条进核心的规则之前都有国内 v4/v6 return；
+  - 本机地址和回程方向不进核心；
+  - IPv6 库为空或缺失时仍能加载；
+  - 黑洞文件可以放进 fw4 表内。
+- test-muse-rule：
+  - 新增回归：22 个域名以换行、空格、CRLF 分隔都完整保留；
+  - 新增 hp_ai_core_probe 开关测试；
+  - 去掉写死的作者本机路径。
+- test-installed-generator：
+  - 路由比较改为比较「应用规则顺序和出口、final、出站、规则集标签」，不再要求整份路由与上游一致（界面层本来就会加网络质量入站、细化列表规则和国内兜底）；
+  - 加核心兜底的位置断言。
+- 核心 DNS loopback 测试改为等核心真正监听端口后再发查询（qemu 下 0.6 秒不够）。
+- 国内 IP 更新器测试加「集合被清空后补写」：真实 nft 和 BusyBox 版本各一项。
+- test-cn-ip-firewall 和 test-cn-direct-order 同步到新的代码形态与标记；build.sh 安装校验加上新标记。
+- 内核校验值 EXPECTED_KERNEL 改为 6.12.122：Kwrt 25.12 ImageBuilder 已滚动到 6.12.122（kmod 由同一 IB 和在线源提供），不改的话编译在 ImageBuilder 阶段就会停止。SDK、hiddify-core、仪表盘版本都没变。
+- build.sh 传给 BusyBox 测试的 qemu-arm-static 改为绝对路径（测试只把 BusyBox applet 放进 PATH，.6 的写法在 CI 里会找不到 qemu）。
+- 本地已通过：主机预检 8 项，以及 CI 等价的 stage 测试 8 项（qemu ARM ucode/utpl/busybox/hiddify-core + 真实 nft 1.1.3 加载）；本地完整编译（HIDDIFY_BUILDS=slim，同 CI）BUILD_EXIT=0，镜像 25780 KiB。尚未真机验证。
+
 ## lee-20261219.6（2026-12-19）
 
 - 修复编译阻断：e1d093f 改 generate_client.uc 内嵌 diff 注释时手工重算的清单目标 sha256（ab0cc257…）与 diff 实际生成结果不符，CI 在界面层应用阶段以「生成结果 sha256 不符」停止。已用上游原版（HP_REF a1705dd，sha256 1ee880be…）+ 内嵌 diff 按 layer 同款 awk 重演核对，清单改为实际生成哈希 2c48172f…；全清单重演（14 个 patch、32 个 new）除 5 个 LuCI 构建期压缩的 JS 外全部一致。diff 内容本身未改，分流/测速逻辑不变。

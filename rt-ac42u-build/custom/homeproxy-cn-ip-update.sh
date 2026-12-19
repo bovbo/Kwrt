@@ -1,5 +1,5 @@
 #!/bin/sh
-# HP_CN_IP_MERGE_V1 HP_RESFIX11 HP_RESFIX12 HP_RESFIX13 HP_CN_IP_MERGE_V3 HP_CN_IP_MANUAL_V3
+# HP_CN_IP_MERGE_V1 HP_RESFIX11 HP_RESFIX12 HP_RESFIX13 HP_CN_IP_MERGE_V3 HP_CN_IP_MANUAL_V3 HP_CN_LIVE_GUARD_V1
 # Rebuild the China IPv4/IPv6 lists from fresh IPCIDR-CHINA and Sukka sources.
 # SukkaW/Surge source is CC BY-SA 2.0. Never use yesterday's merged file as input.
 # HP_CN_IP_LIVE_V1: optional china_ip{4,6}_custom.txt is merged in, no
@@ -426,6 +426,27 @@ if [ "$hp_set_ok" = 1 ]; then
       hp_del="$(wc -l < "$tmpdir/live.del" | tr -d ' ')"
       hp_add="$(wc -l < "$tmpdir/live.add" | tr -d ' ')"
       if [ "$hp_del" = 0 ] && [ "$hp_add" = 0 ]; then hp_mode=skip; else hp_mode=diff; fi
+    fi
+    # HP_CN_LIVE_GUARD_V1: skip/diff trust the cached base only if the live set really
+    # holds it (a firewall reload while the list file was empty, or a flushed set,
+    # would otherwise stay empty until the next real change). Probe the first and
+    # last element that the base and the new list share; a miss forces a full refresh.
+    if [ "$hp_mode" != full ]; then
+      # elements kept from the applied base = new list minus additions
+      # (an empty first file would break awk's NR == FNR idiom, hence the -s test)
+      if [ -s "$tmpdir/live.add" ]; then
+        awk 'NR == FNR { a[$0] = 1; next } !($0 in a)' "$tmpdir/live.add" "$tmpdir/live.final" > "$tmpdir/live.keep" 2>/dev/null || : > "$tmpdir/live.keep"
+      else
+        cp "$tmpdir/live.final" "$tmpdir/live.keep"
+      fi
+      if [ -s "$tmpdir/live.keep" ]; then
+        hp_first="$(head -n 1 "$tmpdir/live.keep")"; hp_last="$(tail -n 1 "$tmpdir/live.keep")"
+        if ! { "$NFT" get element inet fw4 "$nftset" "{ $hp_first }" >/dev/null 2>&1 &&
+               "$NFT" get element inet fw4 "$nftset" "{ $hp_last }" >/dev/null 2>&1; }; then
+          log_msg "IPv$family live nft set $nftset does not hold the applied list; full refresh."
+          hp_mode=full
+        fi
+      fi
     fi
     hp_ok=0
     if [ "$hp_mode" = skip ]; then

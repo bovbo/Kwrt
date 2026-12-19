@@ -3,7 +3,8 @@
 #
 # 用法：homeproxy-ui-layer.sh [命令]
 #   install（默认）  安装或修复全部界面层文件，可重复运行
-#   status           查看校验结果、计划任务和 Clash API 状态
+#   status           查看校验结果、计划任务、Clash API 和国内直连集合状态
+#   cn-status        只看国内 IPv4/IPv6 直连集合是否真正生效（集合为空即未保护）
 #   verify           只做文件校验，全部一致时返回 0
 #   boot             开机自检，由 /etc/init.d/homeproxy-ui-layer 调用
 #   seed-rules       补全默认分流规则模板，导入 16 条规则，补 Muse AI
@@ -21,7 +22,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261219.6'
+HP_LAYER_VERSION='lee-20261219.7'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
 HP_SCRIPT="$R/etc/homeproxy/scripts"
@@ -175,6 +176,23 @@ hp_cache_bust() {
   return 0
 }
 
+# HP_BLACKHOLE_FW4_V2 migration: the fail-closed file written by .6 and earlier
+# wrapped its rules in "table inet hp_blackhole { }". fw4 includes
+# /etc/nftables.d/*.nft inside its own table, so that file makes every fw4 reload
+# fail. Rewrite it in the table-scoped format (or drop it if the generator is gone).
+hp_blackhole_migrate() {
+  local _f="$R/etc/nftables.d/hp-blackhole.nft"
+  [ -f "$_f" ] && grep -q '^[[:space:]]*table[[:space:]]' "$_f" || return 0
+  if [ -x "$HP_SCRIPT/hp_blackhole.sh" ] && grep -q HP_BLACKHOLE_FW4_V2 "$HP_SCRIPT/hp_blackhole.sh"; then
+    sh "$HP_SCRIPT/hp_blackhole.sh" >/dev/null 2>&1 || :
+    ! grep -q '^[[:space:]]*table[[:space:]]' "$_f" 2>/dev/null || rm -f "$_f"
+  else
+    rm -f "$_f"
+  fi
+  say '已把旧格式的 fail-closed 黑洞文件改成 fw4 表内格式（旧格式会让防火墙重载失败）'
+  command -v fw4 >/dev/null 2>&1 && fw4 reload >/dev/null 2>&1 || :
+}
+
 install() {
   if live; then
     for _bin in curl timeout ucode uci sha256sum; do
@@ -190,6 +208,7 @@ install() {
     hp_seed_exported_apps || say '默认规则未自动导入；已有配置或稍后可重试。'
     hp_ensure_muse_rule || say 'Muse AI 规则检查失败；请检查 HomeProxy UCI 配置。'
     hp_ensure_cron
+    hp_blackhole_migrate
     "$SCHED_INIT" enable >/dev/null 2>&1 || :
     "$UI_INIT" enable >/dev/null 2>&1 || :
     "$HP_SCRIPT/update_subscription_schedule.sh" || fail '订阅定时任务生成失败'
@@ -218,6 +237,7 @@ boot() {
     say "界面层 $HP_LAYER_VERSION 文件校验一致，跳过重装"
     hp_ensure_muse_rule --boot-once || :
     hp_ensure_cron
+    hp_blackhole_migrate
     hp_session_regrant
   else
     say "文件与本版本不一致，重新安装：$HP_BAD"
@@ -242,6 +262,37 @@ status() {
   echo '-- 上游原版备份 --'
   ls "$BACKUP" 2>/dev/null || echo '（无）'
   hp_clash_api_report
+  hp_cn_report
+}
+
+# HP_CN_STATUS_V1: China direct protection per family, judged from the live nft set,
+# not from the rule text. An empty or missing set is reported as NOT protected.
+hp_cn_report() {
+  local _v6 _fam _file _n _set _state _out
+  _v6=$(uci -q get homeproxy.config.ipv6_support 2>/dev/null || true)
+  echo '-- 国内 IP 直连（防火墙集合） --'
+  if [ "$(uci -q get homeproxy.config.bypass_china_ip 2>/dev/null || true)" = 0 ] ||
+     [ "$(uci -q get homeproxy.config.routing_mode 2>/dev/null || echo bypass_mainland_china)" != bypass_mainland_china ]; then
+    echo '防火墙国内直连：未开启（国内 IP 由核心分流）'
+    return 0
+  fi
+  for _fam in 4 6; do
+    _file="$R/etc/homeproxy/resources/china_ip$_fam.txt"
+    _n=$(grep -c '/' "$_file" 2>/dev/null || true)
+    _set="homeproxy_mainland_addr_v$_fam"
+    if [ "$_fam" = 6 ] && [ "$_v6" != 1 ]; then
+      _state='IPv6 代理未开启，IPv6 不进核心（直连）'
+    elif ! command -v nft >/dev/null 2>&1; then
+      _state='无法检查（没有 nft）'
+    elif ! _out=$(nft list set inet fw4 "$_set" 2>/dev/null); then
+      _state='[未保护] 集合不存在（HomeProxy 未运行或防火墙未加载）'
+    elif printf '%s\n' "$_out" | grep -q 'elements = {'; then
+      _state='[已保护] 集合已加载'
+    else
+      _state="[未保护] 集合为空，国内 IPv$_fam 会进入核心（核心按 geoip-cn 兜底直连）；请在「资源管理」更新 IPv$_fam 库"
+    fi
+    echo "IPv$_fam：库文件 ${_n:-0} 条；$_state"
+  done
 }
 
 off() {
@@ -341,7 +392,7 @@ hp_ensure_muse_rule() {
   command -v uci >/dev/null 2>&1 || return 0
   uci -q get homeproxy.config >/dev/null 2>&1 || return 0
   local _hp_mode="${1:-full}" _hp_muse_changed=0 _hp_main_mode _hp_id _hp_count=0
-  local _hp_ai_sec _hp_ai_pos _hp_rule_node _hp_pool_seeded _hp_muse_pos _hp_migrated _hp_candidates
+  local _hp_ai_sec _hp_ai_pos _hp_rule_node _hp_pool_seeded _hp_muse_pos _hp_migrated _hp_candidates _muse_domains
 
   _hp_migrated=$(uci -q get homeproxy.config.hp_muse_migrated_v1 || true)
   if ! uci -q get homeproxy.hp_muse >/dev/null 2>&1; then
@@ -356,7 +407,11 @@ hp_ensure_muse_rule() {
     uci -q set 'homeproxy.hp_muse.source=custom'
     uci -q set 'homeproxy.hp_muse.custom_service_name=Muse AI'
     uci -q set 'homeproxy.hp_muse.custom_mode=domains'
-    uci -q set 'homeproxy.hp_muse.custom_domains=skiv.com mus.ai meta.com muse.ai museai.com meta.ai metaaivm.com metaaiusercontent.com ecto1usercontent.com ecto1.ai hatch.ecto1.ai hatch-api.meta.ai auth.meta.com meta.graph.meta.com atmeta.com meta-agents-apps.workers.dev ai.meta.com node.hatch.one meta.privacy-gateway.cloudflare.com meta.hpke-keys.privacy-gateway.cloudflare.com meta-ohttp-relay-prod.fastly-edge.com meta-ohttp-config-prod.fastly-edge.com'
+    # One domain per line: the format of the LuCI textarea and of default-app-rules.
+    # Muse AI: 22 deduplicated domains (same list as custom/homeproxy-default-app-rules),
+    # one per line like the LuCI textarea.
+    _muse_domains='skiv.com mus.ai meta.com muse.ai museai.com meta.ai metaaivm.com metaaiusercontent.com ecto1usercontent.com ecto1.ai hatch.ecto1.ai hatch-api.meta.ai auth.meta.com meta.graph.meta.com atmeta.com meta-agents-apps.workers.dev ai.meta.com node.hatch.one meta.privacy-gateway.cloudflare.com meta.hpke-keys.privacy-gateway.cloudflare.com meta-ohttp-relay-prod.fastly-edge.com meta-ohttp-config-prod.fastly-edge.com'
+    uci -q set "homeproxy.hp_muse.custom_domains=$(printf '%s\n' $_muse_domains)"
     uci -q set 'homeproxy.hp_muse.node=urltest'
     uci -q set 'homeproxy.hp_muse.label=Muse AI'
     uci -q set 'homeproxy.hp_muse.urltest_interval=1800'
@@ -482,8 +537,8 @@ seed 0644 /etc/homeproxy/resources/direct_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_ipv4_domain_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_list.txt - -
 new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
-patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 73754afc77fcdd8e3a24f2f54a0fcf851ee613cb927279a9d911dba5fa3c43ba
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 2c48172fb9136176445c33ee8dd4ed0fb51d525ff041cee2b8afd067ecb642c7
+patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 434debe7a685c55e8e4f798c505cbb5cc735e95506b26973e3bae1e606676ca1
+patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 1f8fa68d8085c7c4ce8fd10a43c7dd59f0e3694750ada5b9ab20f8e6616412f2
 patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 0755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -492,7 +547,7 @@ new 0755 /etc/homeproxy/scripts/hp-netq.uc - 2bb61f0c3413c72f6668fe2188dd913b68d
 new 0755 /etc/homeproxy/scripts/hp-res-async.sh - acdbb196b48eb640c29709ee2000b276c7b80fd6905d3ebed84c6a41c14a7d28
 new 0755 /etc/homeproxy/scripts/hp-score.sh - 0178a09cb9907e6f2c07b14b1ac274efe4b6248e9c6314559ad5d987cf27fbbf
 new 0755 /etc/homeproxy/scripts/hp-score.uc - 028fd1310e4d938b755c16f972153f13505fb7d3eb1aa1c861f40cb6e5f4e6d0
-new 0755 /etc/homeproxy/scripts/hp_blackhole.sh - 8df13bb72cbaf7d6eed8a04c04573900a01eb529c53e740e0892c9f501698123
+new 0755 /etc/homeproxy/scripts/hp_blackhole.sh - f4377ea7d82544d220c30fb1f73a06f8187592d80749b80e069fd66406436c77
 new 0755 /etc/homeproxy/scripts/hp_chain_sub.uc - 9f3a5120cf57e76913c3367c3f1b44a785b5e14d3bfef3ffa1ecebf62016c855
 new 0755 /etc/homeproxy/scripts/hp_deferred_restart.sh - d6d6b44c3fac9ae7a929f0b54bbb9fafb8379bb8f8652f649279d887a9711ac2
 new 0755 /etc/homeproxy/scripts/hp_guard.sh - 2b7b9c8db17342594fd05475f2dfc4f07f92602115747cec0810779a849edc27
@@ -520,7 +575,7 @@ new 0644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2
 new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - c311f65bb889ea24bb65fb52ad27c51ed2b3cc9da7defe1295f5b462f5cc597e
+new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - ed9b7e04a22c5914a5c6b56500e43396b520e2dafcda0a461264488ff9af1a22
 new 0644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 link - /www/luci-static/resources/homeproxy-cards.js ../custom-layer/homeproxy-cards.js -
 link - /www/luci-static/resources/homeproxy-fastdeps.js ../custom-layer/homeproxy-fastdeps.js -
@@ -3027,6 +3082,9 @@ hp_put /etc/homeproxy/scripts/hp_blackhole.sh <<'__HP_EOF__'
 # HP_FAILCLOSED: generate /etc/nftables.d/hp-blackhole.nft — while HomeProxy is stopped,
 # forwarded traffic may only reach domestic/private addresses; everything else is dropped.
 # The file is removed automatically when HomeProxy starts again.
+# HP_BLACKHOLE_FW4_V2: fw4 includes /etc/nftables.d/*.nft inside "table inet fw4 { }",
+# so the file holds only sets and a base chain (a nested "table" would make the whole
+# fw4 reload fail and leave the router without its firewall).
 D=/etc/nftables.d
 F=$D/hp-blackhole.nft
 R=/etc/homeproxy/resources
@@ -3038,26 +3096,28 @@ for f in "$R"/*.txt; do
   # HP_CN_MANUAL_WIDTH_V1: skip over-broad CIDRs (IPv4 </8, IPv6 </16); a stray
   # 0.0.0.0/0 or ::/0 must never turn the fail-closed blackhole into accept-all.
   L4="$L4 $(awk -F/ '$0 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/ && $2+0>=8 && $2+0<=32' "$f" 2>/dev/null | tr '\n' ' ')"
-  L6="$L6 $(awk -F/ '$0 ~ /^[0-9a-fA-F:]+\/[0-9]+$/ && $2+0>=16 && $2+0<=128' "$f" 2>/dev/null | tr '\n' ' ')"
+  L6="$L6 $(awk -F/ '$0 ~ /^[0-9a-fA-F:]+\/[0-9]+$/ && $0 ~ /:/ && $2+0>=16 && $2+0<=128' "$f" 2>/dev/null | tr '\n' ' ')"
+done
 L4=$(echo $L4 | tr ' ' '\n' | sort -u | tr '\n' ' ')
 L6=$(echo $L6 | tr ' ' '\n' | sort -u | tr '\n' ' ')
-done
 N4=$(echo $L4 | wc -w); N6=$(echo $L6 | wc -w)
 {
   echo "# HP_FAILCLOSED blackhole (cn4=$N4 cn6=$N6); removed automatically when HomeProxy starts"
-  echo "table inet hp_blackhole {"
-  [ "$N4" -gt 0 ] && echo "  set cn4 { type ipv4_addr; flags interval; elements = { $(echo $L4 | sed 's/ /, /g') } }"
-  [ "$N6" -gt 0 ] && echo "  set cn6 { type ipv6_addr; flags interval; elements = { $(echo $L6 | sed 's/ /, /g') } }"
-  echo "  chain fwd {"
-  echo "    type filter hook forward priority -10; policy accept;"
-  echo "    ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4 } accept"
-  [ "$N4" -gt 0 ] && echo "    ip daddr @cn4 accept"
-  echo "    ip6 daddr { ::1/128, fe80::/10, fc00::/7, ff00::/8 } accept"
-  [ "$N6" -gt 0 ] && echo "    ip6 daddr @cn6 accept"
-  echo "    drop"
-  echo "  }"
+  [ "$N4" -gt 0 ] && echo "set hp_blackhole_cn4 { type ipv4_addr; flags interval; auto-merge; elements = { $(echo $L4 | sed 's/ /, /g') } }"
+  [ "$N6" -gt 0 ] && echo "set hp_blackhole_cn6 { type ipv6_addr; flags interval; auto-merge; elements = { $(echo $L6 | sed 's/ /, /g') } }"
+  echo "chain hp_blackhole_fwd {"
+  echo "  type filter hook forward priority -10; policy accept;"
+  # Replies belong to connections whose first packet was already allowed (in IPv6
+  # relay mode LAN hosts have public addresses, so a daddr allowlist alone would
+  # drop the answers of domestic IPv6 servers).
+  echo "  ct direction reply accept"
+  echo "  ip daddr { 127.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4 } accept"
+  [ "$N4" -gt 0 ] && echo "  ip daddr @hp_blackhole_cn4 accept"
+  echo "  ip6 daddr { ::1/128, fe80::/10, fc00::/7, ff00::/8 } accept"
+  [ "$N6" -gt 0 ] && echo "  ip6 daddr @hp_blackhole_cn6 accept"
+  echo "  drop"
   echo "}"
-} > "$F"
+} > "$F.tmp.$$" && mv -f "$F.tmp.$$" "$F" || { rm -f "$F.tmp.$$"; echo "hp-blackhole: cannot write $F" >&2; exit 1; }
 echo "hp-blackhole: $F written (cn4=$N4 cn6=$N6)"
 __HP_EOF__
 hp_put /etc/homeproxy/scripts/hp_chain_sub.uc <<'__HP_EOF__'
@@ -8376,7 +8436,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261219.6';
+const HP_LAYER_VERSION='lee-20261219.7';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -10125,67 +10185,87 @@ __HP_EOF__
 
 hp_patches() {
 hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
-@@ -53,0 +54,39 @@
-+/* HP_CN_IP_MANUAL_V1 HP_CN_IP_MANUAL_V2 HP_CN_IP_MANUAL_V3 HP_CN_MANUAL_WIDTH_V1: parse once; over-broad manual CIDRs (IPv4 </8, IPv6 </16) skipped. */
-+const hp_cn_manual = { v4: [], v6: [] };
-+for (let hp_line in split(readfile(resources_dir + '/china_ip_manual.txt') || '', /[\r\n]+/)) {
-+	hp_line = trim(hp_line);
-+	if (!length(hp_line) || substr(hp_line, 0, 1) === '#' || !match(hp_line, /^[0-9A-Fa-f:.]+\/[0-9]+$/))
-+		continue;
-+	let hp_parts = split(hp_line, '/'), hp_addr = iptoarr(hp_parts[0]), hp_bits = int(hp_parts[1]);
-+	if (!hp_addr || length(hp_parts) !== 2)
-+		continue;
-+	let hp_v6 = (length(hp_addr) === 16);
-+	/* never let a typo such as 0.0.0.0/0 bypass the proxy for everything */
-+	/* HP_CN_MANUAL_WIDTH_V1: over-broad prefixes (IPv4 </8, IPv6 </16) are skipped, never bypass-all. */
-+	if (hp_bits < (hp_v6 ? 16 : 8) || hp_bits > (hp_v6 ? 128 : 32))
-+		continue;
-+	for (let hp_i = 0; hp_i < length(hp_addr); hp_i++) {
-+		let hp_rem = hp_bits - hp_i * 8;
-+		hp_addr[hp_i] &= (hp_rem >= 8) ? 255 : ((hp_rem <= 0) ? 0 : ((255 << (8 - hp_rem)) & 255));
+@@ -53,0 +54,51 @@
++/* HP_CN_IP_MANUAL_V1 HP_CN_IP_MANUAL_V2 HP_CN_IP_MANUAL_V3 HP_CN_MANUAL_WIDTH_V1 HP_CN_SET_SAFE_V2
++ * China lists are validated before they reach nft: one bad row would make the
++ * whole fw4 transaction fail. Each row must be a real address of the wanted
++ * family with a prefix in range; host bits are cleared. Over-broad prefixes are
++ * skipped (manual list: IPv4 </8, IPv6 </16; generated lists: IPv4 </8,
++ * IPv6 </12), so 0.0.0.0/0 or ::/0 can never bypass the proxy for everything.
++ * A missing or empty china_ip6.txt gives an empty set, never a broken reload. */
++function hp_cidr(line, fam, minbits) {
++	line = trim(line);
++	if (!length(line) || substr(line, 0, 1) === '#' || !match(line, /^[0-9A-Fa-f:.]+\/[0-9]+$/))
++		return null;
++	let parts = split(line, '/'), addr = iptoarr(parts[0]), bits = int(parts[1]);
++	if (!addr || length(addr) !== ((fam === 6) ? 16 : 4))
++		return null;
++	if (bits < minbits || bits > ((fam === 6) ? 128 : 32))
++		return null;
++	for (let i = 0; i < length(addr); i++) {
++		let rem = bits - i * 8;
++		addr[i] &= (rem >= 8) ? 255 : ((rem <= 0) ? 0 : ((255 << (8 - rem)) & 255));
 +	}
-+	let hp_cidr = arrtoip(hp_addr) + '/' + hp_bits, hp_list = hp_v6 ? hp_cn_manual.v6 : hp_cn_manual.v4;
-+	if (index(hp_list, hp_cidr) < 0)
-+		push(hp_list, hp_cidr);
++	return arrtoip(addr) + '/' + bits;
 +}
 +
-+/* HP_CN_SET_SAFE_V1: generated China lists parsed defensively. Missing/empty
-+   china_ip6.txt yields an empty set (never a broken nft reload, never a
-+   false 'IPv6 protected' claim); over-broad rows are skipped. */
-+const hp_cn_lists = { v4: [], v6: [] };
-+for (let hp_fam in [4, 6]) {
-+	let hp_txt = '';
-+	try { hp_txt = readfile(resources_dir + '/china_ip' + hp_fam + '.txt') || ''; } catch (e) {}
-+	for (let hp_line in split(hp_txt, /[\r\n]+/)) {
-+		hp_line = trim(hp_line);
-+		if (!match(hp_line, /^[0-9A-Fa-f:.]+\/[0-9]+$/)) continue;
-+		let hp_bits = int(split(hp_line, '/')[1]);
-+		if (hp_bits < (hp_fam === 6 ? 12 : 8) || hp_bits > (hp_fam === 6 ? 128 : 32)) continue; /* generated lists: keep legit /12 v6 aggregates, block absurd */
-+		push(hp_fam === 6 ? hp_cn_lists.v6 : hp_cn_lists.v4, hp_line);
-+	}
++function hp_read(path) {
++	let txt = null;
++	try { txt = readfile(path); } catch (e) {}
++	return txt || '';
 +}
 +
-@@ -71,0 +111,1 @@
++function hp_cidr_list(txt, fam, minbits) {
++	let res = [], seen = {};
++	for (let line in split(txt, /[\r\n]+/)) {
++		let cidr = hp_cidr(line, fam, minbits);
++		if (cidr && !seen[cidr]) {
++			seen[cidr] = true;
++			push(res, cidr);
++		}
++	}
++	return res;
++}
++
++const hp_manual_txt = hp_read(resources_dir + '/china_ip_manual.txt');
++const hp_cn_manual = {
++	v4: hp_cidr_list(hp_manual_txt, 4, 8),
++	v6: hp_cidr_list(hp_manual_txt, 6, 16)
++};
++const hp_cn_lists = {
++	v4: hp_cidr_list(hp_read(resources_dir + '/china_ip4.txt'), 4, 8),
++	v6: hp_cidr_list(hp_read(resources_dir + '/china_ip6.txt'), 6, 12)
++};
++
+@@ -71,0 +123 @@
 +/* HP_CN_IP_RULE_PRIORITY_V2: China destination return precedes forced-proxy source rules. */
-@@ -179,1 +219,1 @@
+@@ -177,0 +230 @@
++	{% if (length(hp_cn_lists.v4) || length(hp_cn_manual.v4)): /* HP_CN_SET_SAFE_V2: an empty "elements = { }" is an nft syntax error */ %}
+@@ -179 +232 @@
 -		{% for (let cnip4 in split(trim(readfile(resources_dir + '/china_ip4.txt')), /[\r\n]/)): %}
 +		{% for (let cnip4 in hp_cn_lists.v4): %}
-@@ -180,0 +221,3 @@
-+		{% endfor %}
+@@ -181,0 +235,3 @@
 +		{% for (let hp_cidr in hp_cn_manual.v4): /* HP_CN_IP_MANUAL_V2 china_ip_manual.txt */ %}
 +		{{ hp_cidr }},
-@@ -190,1 +233,1 @@
++		{% endfor %}
+@@ -182,0 +239 @@
++	{% endif %}
+@@ -188,0 +246 @@
++	{% if (length(hp_cn_lists.v6) || length(hp_cn_manual.v6)): /* HP_CN_SET_SAFE_V2: an empty "elements = { }" is an nft syntax error */ %}
+@@ -190 +248 @@
 -		{% for (let cnip6 in split(trim(readfile(resources_dir + '/china_ip6.txt')), /[\r\n]/)): %}
 +		{% for (let cnip6 in hp_cn_lists.v6): %}
-@@ -191,0 +235,3 @@
-+		{% endfor %}
+@@ -192,0 +251,3 @@
 +		{% for (let hp_cidr in hp_cn_manual.v6): /* HP_CN_IP_MANUAL_V2 china_ip_manual.txt */ %}
 +		{{ hp_cidr }},
-@@ -250,1 +296,2 @@
++		{% endfor %}
+@@ -193,0 +255 @@
++	{% endif %}
+@@ -250 +312,2 @@
 -{% if ((dns_redirect === '1') && (dns_hijacked !== '1')): %}
 +{% if (dns_redirect === '1'): %}
 +{# HP_IPV6_DNS_V1: IPv6 DNS always hijacked; IPv4 only if fw4 dns_redirect is off #}
-@@ -254,2 +301,5 @@
+@@ -254,2 +317,5 @@
 -	meta nfproto { ipv4, ipv6 } meta l4proto { tcp, udp } th dport 53 counter redirect to :{{ dns_port }} comment "!{{ cfgname }}: DNS hijack"
 -{% endif /* dns_hijacked */ %}
 +	meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 counter redirect to :{{ dns_port }} comment "!{{ cfgname }}: IPv6 DNS hijack"
@@ -10193,7 +10273,10 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 counter redirect to :{{ dns_port }} comment "!{{ cfgname }}: DNS hijack"
 +	{% endif /* dns_hijacked ipv4 */ %}
 +{% endif /* HP_IPV6_DNS_V1 */ %}
-@@ -326,0 +377,11 @@
+@@ -321,0 +388,2 @@
++	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
++	fib daddr type local counter return
+@@ -326,0 +395,11 @@
 +{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
 +	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 +	{% if (ipv6_support === '1'): %}
@@ -10205,19 +10288,25 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 +	{% endif /* ipv6_support */ %}
 +	{% endif /* bypass_cn_ip */ %}
-@@ -337,4 +397,0 @@
+@@ -337,4 +415,0 @@
 -	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
-@@ -342,6 +398,0 @@
+@@ -342,6 +416,0 @@
 -	{% if (bypass_cn_ip): %}
 -	ip daddr @homeproxy_mainland_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
 -	{% endif /* bypass_cn_ip */ %}
-@@ -442,0 +494,11 @@
+@@ -391,0 +461,2 @@
++	{# HP_NFT_ORDER_V3: reply packets of connections the router/LAN accepted (router DNS/WireGuard replies, IPv6 relay inbound) are never diverted #}
++	ct direction reply counter return
+@@ -437,0 +509,2 @@
++	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
++	fib daddr type local counter return
+@@ -442,0 +516,11 @@
 +{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
 +	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 +	{% if (ipv6_support === '1'): %}
@@ -10229,54 +10318,64 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 +	{% endif /* ipv6_support */ %}
 +	{% endif /* bypass_cn_ip */ %}
-@@ -453,4 +514,0 @@
+@@ -453,4 +536,0 @@
 -	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
-@@ -458,6 +515,0 @@
+@@ -458,6 +537,0 @@
 -	{% if (bypass_cn_ip): %}
 -	ip daddr @homeproxy_mainland_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
 -	{% endif /* bypass_cn_ip */ %}
-@@ -601,0 +654,13 @@
+@@ -488,0 +563,2 @@
++	{# HP_NFT_ORDER_V3: reply packets of connections the router/LAN accepted (router DNS/WireGuard replies, IPv6 relay inbound) are never diverted #}
++	ct direction reply counter return
+@@ -502,0 +579,2 @@
++	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
++	fib daddr type local counter return
+@@ -580,0 +659,2 @@
++	{# HP_NFT_ORDER_V3: reply packets of connections the router/LAN accepted (router DNS/WireGuard replies, IPv6 relay inbound) are never diverted #}
++	ct direction reply counter return
+@@ -596,0 +677,2 @@
++	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
++	fib daddr type local counter return
+@@ -602,10 +684 @@
+-	{% if (!isEmpty(control_info.lan_global_proxy_ipv4_ips)): %}
+-	ip saddr {{ array_to_nftarr(control_info.lan_global_proxy_ipv4_ips) }} counter goto homeproxy_mangle_tun_mark
+-	{% endif /* lan_global_proxy_ipv4_ips */ %}
+-	{% for (let ipv6 in control_info.lan_global_proxy_ipv6_ips): %}
+-	ip6 saddr {{ resolve_ipv6(ipv6) }} counter goto homeproxy_mangle_tun_mark
+-	{% endfor /* lan_global_proxy_ipv6_ips */ %}
+-	{% if (!isEmpty(control_info.lan_global_proxy_mac_addrs)): %}
+-	ether saddr {{ array_to_nftarr(control_info.lan_global_proxy_mac_addrs) }} counter goto homeproxy_mangle_tun_mark
+-	{% endif /* lan_global_proxy_mac_addrs */ %}
+-
 +{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
-+	{% if (control_info.wan_direct_ipv4_ips): %}
-+	ip daddr {{ array_to_nftarr(control_info.wan_direct_ipv4_ips) }} counter return
-+	{% endif /* wan_direct_ipv4_ips */ %}
-+	{% if (control_info.wan_direct_ipv6_ips): %}
-+	ip6 daddr {{ array_to_nftarr(control_info.wan_direct_ipv6_ips) }} counter return
-+	{% endif /* wan_direct_ipv6_ips */ %}
-+	{% if (bypass_cn_ip): %}
-+	ip daddr @homeproxy_mainland_addr_v4 counter return
-+	{% if (ipv6_support === '1'): %}
-+	ip6 daddr @homeproxy_mainland_addr_v6 counter return
-+	{% endif /* ipv6_support */ %}
-+	{% endif /* bypass_cn_ip */ %}
-@@ -612,6 +676,0 @@
--	{% if (control_info.wan_direct_ipv4_ips): %}
--	ip daddr {{ array_to_nftarr(control_info.wan_direct_ipv4_ips) }} counter return
--	{% endif /* wan_direct_ipv4_ips */ %}
--	{% if (control_info.wan_direct_ipv6_ips): %}
--	ip6 daddr {{ array_to_nftarr(control_info.wan_direct_ipv6_ips) }} counter return
--	{% endif /* wan_direct_ipv6_ips */ %}
-@@ -619,6 +677,0 @@
--	{% if (bypass_cn_ip): %}
--	ip daddr @homeproxy_mainland_addr_v4 counter return
--	{% if (ipv6_support === '1'): %}
--	ip6 daddr @homeproxy_mainland_addr_v6 counter return
--	{% endif /* ipv6_support */ %}
--	{% endif /* bypass_cn_ip */ %}
+@@ -618 +690,0 @@
+-
+@@ -624,0 +697,11 @@
++	{% if (!isEmpty(control_info.lan_global_proxy_ipv4_ips)): %}
++	ip saddr {{ array_to_nftarr(control_info.lan_global_proxy_ipv4_ips) }} counter goto homeproxy_mangle_tun_mark
++	{% endif /* lan_global_proxy_ipv4_ips */ %}
++	{% for (let ipv6 in control_info.lan_global_proxy_ipv6_ips): %}
++	ip6 saddr {{ resolve_ipv6(ipv6) }} counter goto homeproxy_mangle_tun_mark
++	{% endfor /* lan_global_proxy_ipv6_ips */ %}
++	{% if (!isEmpty(control_info.lan_global_proxy_mac_addrs)): %}
++	ether saddr {{ array_to_nftarr(control_info.lan_global_proxy_mac_addrs) }} counter goto homeproxy_mangle_tun_mark
++	{% endif /* lan_global_proxy_mac_addrs */ %}
++
++
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
-@@ -8,0 +9,1 @@
+@@ -8,0 +9 @@
 +import { md5 } from 'digest';
-@@ -122,1 +123,1 @@
+@@ -122 +123 @@
 -    dns_default_strategy, direct_domain_list, proxy_domain_list;
 +    dns_default_strategy, direct_domain_list, proxy_domain_list, direct_ipv4_domain_list, proxy_ipv4_domain_list;
-@@ -131,1 +132,58 @@
+@@ -131 +132,58 @@
 -const main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));
 +let main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));
 +const hp_selector_enabled = uci.get(uciconfig, ucimain, 'hp_urltest_selector_enabled') === '1';
@@ -10336,13 +10435,13 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  }
 +  main_urltest_nodes = hp_effective_nodes;
 +}
-@@ -137,1 +195,1 @@
+@@ -137 +195 @@
 -const main_fallback_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_fallback_nodes'));
 +let main_fallback_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_fallback_nodes'));
-@@ -142,1 +200,1 @@
+@@ -142 +200 @@
 -const main_balancer_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_balancer_nodes'));
 +let main_balancer_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_balancer_nodes'));
-@@ -160,0 +219,1 @@
+@@ -160,0 +219 @@
 +if (type(direct_domain_list) === 'array') direct_domain_list = filter(map(direct_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
 @@ -164,0 +224,12 @@
 +if (type(proxy_domain_list) === 'array') proxy_domain_list = filter(map(proxy_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
@@ -10683,7 +10782,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	/* HP MASQUE hook */
 +	if (type(node) === 'object' && node.type === 'masque')
 +		return hp_masque_node(node, node_out_tag(node['.name']));
-@@ -732,0 +1127,1 @@
+@@ -732,0 +1127 @@
 +let hp_app_dns_rules = [];
 @@ -825,0 +1221,26 @@
 +  /* HP_PROXY_IPV4_DNS_V3 仅IPv4域名：必须在兜底 evaluate/respond 之前，否则 AAAA 先被回答、reject 轮不到。 */
@@ -10712,7 +10811,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +    });
 +  }
 +  /* HP_PROXY_IPV4_DNS_V3_END */
-@@ -841,0 +1263,1 @@
+@@ -841,0 +1263 @@
 +	push(config.dns.rules, { _hp_app_dns_anchor: true });
 @@ -1008,0 +1431,154 @@
 +/* HP_EP_PICK2：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
@@ -10869,16 +10968,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
 +/* HP_EP_PICK2 end */
 +
-@@ -1053,1 +1629,1 @@
+@@ -1053 +1629 @@
 -		if (main_node_cfg.type === 'wireguard') {
 +		if (hp_node_is_endpoint(main_node_cfg)) {
-@@ -1069,1 +1645,1 @@
+@@ -1069 +1645 @@
 -		if (group_node.type === 'wireguard') {
 +		if (hp_node_is_endpoint(group_node)) {
-@@ -1127,1 +1703,1 @@
+@@ -1127 +1703 @@
 -	if (cfg.type === 'wireguard')
 +	if (hp_node_is_endpoint(cfg))
-@@ -1133,1 +1709,1 @@
+@@ -1133 +1709 @@
 -function valid_node_list(list) {
 +function hp_vnl_raw(list) {
 @@ -1145,0 +1722,324 @@
@@ -11210,7 +11309,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	if (hp_rule_sel_want(cfg)) return hp_rule_sel_outbound(cfg, app_rule_outbound({ ...cfg, hp_rule_sel_skip: true })); /* HP_RULE_SEL_HOOK */
 +	if (match(cfg.node || '', /^hp-ovpn-auto-[0-9]$/)) return hp_ovpn_grp_outbound(cfg); /* HP_OVPN_GRP_HOOK */
 +	if (cfg.node === 'hp-ovpn-auto') return hp_ovpn_auto_outbound(cfg); /* HP_OVPN_AUTO_HOOK */
-@@ -1303,0 +2207,26 @@
+@@ -1303,0 +2207,58 @@
 +  /* HP_PROXY_IPV4_ROUTE_V3 四个域名列表：用户显式列入，优先于分流规则与 CF 直连。
 +     直连_仅IPv4/代理_仅IPv4/代理域名列表在此统一出口；直连域名列表由上游紧随其后
 +     （direct-domain → direct-out，同样在分流规则之前）。
@@ -11237,7 +11336,39 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      outbound: main_out_tag
 +    });
 +  /* HP_PROXY_IPV4_ROUTE_V3_END */
-@@ -1341,1 +2270,17 @@
++/* HP_CN_IP_MANUAL_V3 HP_CN_MANUAL_WIDTH_V1: china_ip_manual.txt for the core; same
++   guard as the firewall (IPv4 </8, IPv6 </16 and malformed rows skipped). */
++let hp_cn_manual_cache = null;
++function hp_cn_manual_cidr_list() {
++	if (hp_cn_manual_cache !== null)
++		return hp_cn_manual_cache;
++	let txt = '', res = [];
++	try {
++		txt = readfile(HP_DIR + '/resources/china_ip_manual.txt') || '';
++	} catch (e) {}
++	for (let raw in split(txt, /[\r\n]+/)) {
++		const line = trim(raw), parts = split(line, '/');
++		if (isEmpty(line) || match(line, /^#/))
++			continue;
++		if (length(parts) !== 2 || !match(parts[1], /^[0-9]+$/) ||
++		    !match(parts[0], /^[0-9A-Fa-f:.]+$/) ||
++		    !(validation('cidr4', line) || validation('cidr6', line))) {
++			warn(`homeproxy: ignoring invalid manual China CIDR "${line}".\n`);
++			continue;
++		}
++		const bits = int(parts[1]), v6 = index(parts[0], ':') >= 0;
++		if (bits < (v6 ? 16 : 8) || bits > (v6 ? 128 : 32)) {
++			warn(`homeproxy: ignoring over-broad manual China CIDR "${line}" (IPv4 </8, IPv6 </16 skipped).\n`);
++			continue;
++		}
++		if (index(res, line) < 0)
++			push(res, line);
++	}
++	hp_cn_manual_cache = res;
++	return res;
++}
++
+@@ -1341 +2302,17 @@
 -	/* Application based routing rules */
 +	
 +
@@ -11256,11 +11387,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      rules: [ { domain_keyword: direct_ipv4_domain_list } ]
 +    });
 +/* Application based routing rules */
-@@ -1358,1 +2303,2 @@
+@@ -1358 +2335,2 @@
 -				url
 +				url,
 +				update_interval: '1d' /* HP_RULESET_UPDATE_1D 每日更新 */
-@@ -1431,1 +2377,17 @@
+@@ -1368 +2346,3 @@
+-				for (let d in split(trim(cfg.custom_domains || ''), /\r?\n/)) {
++				/* HP_CUSTOM_DOMAINS_WS_V1: one per line, but any whitespace separates (older
++				   ensure-muse wrote one space-separated line; a domain never contains blanks) */
++				for (let d in split(trim(cfg.custom_domains || ''), /[ \t\r\n]+/)) {
+@@ -1431 +2411,17 @@
 -		if (!length(all_tags))
 +		
 +		/* HP_RULESET_V2 merge-enhance: QuixoticHeart srs attached to an existing
@@ -11279,16 +11415,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			}
 +		}
 +if (!length(all_tags))
-@@ -1440,0 +2403,2 @@
+@@ -1440,0 +2437,2 @@
 +		if (cfg.source === 'custom' && (cfg.custom_mode || 'url_domain') === 'domains' && index(domain_tags, base_tag) < 0)
 +			push(domain_tags, base_tag);
-@@ -1445,1 +2409,1 @@
+@@ -1445 +2443 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
-@@ -1450,1 +2414,1 @@
+@@ -1450 +2448 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
-@@ -1483,0 +2448,56 @@
+@@ -1483,0 +2482,29 @@
 +  /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
 +  if (!rule_set_defined('fzxb-cn4'))
 +    push(config.route.rule_set, {
@@ -11308,34 +11444,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +    });
 +
 +  const hp_cn_direct_rule_sets = [ 'geosite-cn', 'geoip-cn', 'fzxb-cn4', 'fzxb-cn6' ];
-+  let hp_cn_manual_text = '';
-+  try {
-+    hp_cn_manual_text = readfile(HP_DIR + '/resources/china_ip_manual.txt') || '';
-+  } catch (e) {}
-+  const hp_cn_manual_lines = filter(split(hp_cn_manual_text, /[\r\n]+/), (v) => {
-+    const value = trim(v);
-+    return !isEmpty(value) && !match(value, /^#/);
-+  });
-+  /* HP_CN_IP_MANUAL_V3 HP_CN_MANUAL_WIDTH_V1: over-broad manual CIDRs (IPv4 </8, IPv6 </16) skipped. */
-+  const hp_cn_manual_cidrs = [];
-+  for (let hp_raw in hp_cn_manual_lines) {
-+    const hp_line = trim(hp_raw), hp_parts = split(hp_line, '/');
-+    if (length(hp_parts) !== 2 || !match(hp_parts[1], /^[0-9]+$/) ||
-+        !match(hp_parts[0], /^[0-9A-Fa-f:.]+$/) ||
-+        !(validation('cidr4', hp_line) || validation('cidr6', hp_line))) {
-+      warn(`homeproxy: ignoring invalid manual China CIDR "${hp_line}".\n`);
-+      continue;
-+    }
-+    const hp_bits = int(hp_parts[1]), hp_v6 = index(hp_parts[0], ':') >= 0;
-+    if (hp_bits < (hp_v6 ? 16 : 8) || hp_bits > (hp_v6 ? 128 : 32)) {
-+      warn(`homeproxy: ignoring over-broad manual China CIDR "${hp_line}" (IPv4 </8, IPv6 </16 skipped).\n`);
-+      continue;
-+    }
-+    /* HP_CN_MANUAL_WIDTH_V1: generator entry enforces the same width guard as the firewall. */
-+    if (hp_bits < (hp_v6 ? 16 : 8)) continue;
-+    if (index(hp_cn_manual_cidrs, hp_line) < 0)
-+      push(hp_cn_manual_cidrs, hp_line);
-+  }
++  const hp_cn_manual_cidrs = hp_cn_manual_cidr_list();
 +  if (length(hp_cn_manual_cidrs)) {
 +    if (!rule_set_defined('manual-cn-ip'))
 +      push(config.route.rule_set, {
@@ -11345,14 +11454,14 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      });
 +    push(hp_cn_direct_rule_sets, 'manual-cn-ip');
 +  }
-@@ -1496,0 +2517,6 @@
+@@ -1496,0 +2524,6 @@
 +			/* HP_CN_ROUTE_ORDER_V2: keep proxy endpoints above; China IP direct before forced source-MAC/IP proxy. */
 +			push(config.route.rules, {
 +				rule_set: hp_cn_direct_rule_sets,
 +				action: 'route',
 +				outbound: 'direct-out'
 +			});
-@@ -1522,7 +2547,0 @@
+@@ -1522,7 +2554,0 @@
 -			/* the proxy domain list wins over the China rule sets */
 -			if (length(proxy_domain_list))
 -				push(config.route.rules, {
@@ -11360,13 +11469,13 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 -					action: 'route',
 -					outbound: main_out_tag
 -				});
-@@ -1530,5 +2548,0 @@
+@@ -1530,5 +2555,0 @@
 -			push(config.route.rules, {
 -				rule_set: [ 'geosite-cn', 'geoip-cn' ],
 -				action: 'route',
 -				outbound: 'direct-out'
 -			});
-@@ -1541,0 +2556,249 @@
+@@ -1541,0 +2563,256 @@
 +/* HP_AI_DOMAINS_V4: muse.ai via hp_muse dedicated egress FIRST (dual-stack DNS+route,
 +   before proxy-ipv4-domain/proxy-domain/direct lists & ai_noncn); arena.ai via AI
 +   service group; huaren.live / huavod.com via foreign-video rule; no clone group. */
@@ -11379,7 +11488,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		let hp_cd = cfg.custom_domains;
 +		if (type(hp_cd) === 'array') hp_cd = join(' ', hp_cd);
 +		if (type(hp_cd) === 'string')
-+			for (let d in split(hp_cd, /[\s,;]+/)) {
++			for (let d in split(hp_cd, /[ \t\r\n,;]+/)) { /* HP_MUSE_SPLIT_V2: musl regcomp has no \s inside [] (it split on the letter s) */
 +				d = lc(trim(d));
 +				if (!isEmpty(d) && index(hp_muse_domains, d) < 0)
 +					push(hp_muse_domains, d);
@@ -11461,6 +11570,12 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 + * A node blocked by every configured probe URL fails this round and is re-tested on the next interval.
 + * Muse is allowed in generic AI probes; the Muse-only outbound stays restricted to muse.ai.
 + */
++/* HP_AI_CORE_PROBE_V1: tags of the AI / Muse URLTest groups. With
++   homeproxy.config.hp_ai_core_probe unset or '1' they keep the core URLTest
++   (probe through the node: Gemini + Arena + Muse / muse.ai) and are left out of
++   the zero-quota selector conversion below; '0' puts them back under it. */
++let hp_core_probe_tags = {};
++const hp_ai_core_probe = (uci.get(uciconfig, ucimain, 'hp_ai_core_probe') !== '0');
 +;(function () {
 +	if (!config.outbounds) return;
 +	const AI_PROBE_PRIMARY = 'https://gemini.google.com/app';
@@ -11471,10 +11586,11 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		const is_ai = (index(t, 'ai_noncn') >= 0) || (index(t, 'AI服务') >= 0) ||
 +			(index(t, 'AI 服务') >= 0) || (index(t, 'AI_仅IPV4') >= 0) ||
 +			(index(t, 'app-rule-AI') >= 0) || (index(t, 'app-rule-ai') >= 0);
-+		if (index(t, 'Muse AI') >= 0 || (hp_muse_out && t === hp_muse_out)) { delete o.urls; o.url = 'https://muse.ai/'; continue; } /* HP_MUSE_PROBE_V1: Muse independent pool probes muse.ai */
++		if (index(t, 'Muse AI') >= 0 || (hp_muse_out && t === hp_muse_out)) { delete o.urls; o.url = 'https://muse.ai/'; hp_core_probe_tags[t] = true; continue; } /* HP_MUSE_PROBE_V1: Muse independent pool probes muse.ai */
 +		if (!is_ai) continue;
 +		o.url = AI_PROBE_PRIMARY;
 +		o.urls = [ AI_PROBE_SECONDARY, 'https://muse.ai/' ]; /* HP_AI_MUSE_PROBE_V1: generic AI may also probe Muse */
++		hp_core_probe_tags[t] = true;
 +		try {
 +			hp_ep_cap_log(sprintf('AI 多 URL 并行测速：%s → %s + %s + Muse', t, AI_PROBE_PRIMARY, AI_PROBE_SECONDARY));
 +		} catch (e) {}
@@ -11616,7 +11732,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2890,349 @@
+@@ -1626,0 +2904,416 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +if (length(keys(hp_chain_meta))) {
 +	config.outbounds = config.outbounds || [];
@@ -11921,6 +12037,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  try { hp_main_manual = (uci.get(uciconfig, ucimain, 'hp_main_manual') == '1'); } catch (e) { }
 +  if (t == 'main-out' && !hp_main_manual) continue;
 +  if (hp_sp_safe(t, {})) continue; /* 纯隧道组：经它测速不进 Worker，保留原测速 */
++  if (hp_ai_core_probe && hp_core_probe_tags[t]) continue; /* HP_AI_CORE_PROBE_V1：AI/Muse 组保留核心 URLTest（hp_ai_core_probe=0 改回零额度） */
 +  let leaves = [], set = {};
 +  hp_sp_flat_list(t, leaves, set, 0, {});
 +  let real = filter(leaves, function(m) { return m != 'direct-out' && m != 'block-out' && m != 'reject-out'; });
@@ -11966,6 +12083,72 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 + }
 +}
 +/* HP_SHARED_PROBE_V1 end */
++/* HP_CN_CORE_FALLBACK_V1: with the firewall China bypass on, China IPv4/IPv6
++   destinations normally never reach the core. If one does anyway (empty or stale
++   nft set, e.g. china_ip6.txt failed to download), send it direct instead of to
++   the proxy: right after sniff, before any domain/app/source rule, exactly where
++   the firewall would have returned it. Forced proxy destinations (access control
++   wan_proxy_*) are excluded so they keep their normal routing. geoip-cn is already
++   loaded for the DNS split, so this adds no new download. */
++if (routing_mode === 'bypass_mainland_china' && bypass_china_ip && rule_set_defined('geoip-cn') &&
++    type(config.route?.rules) === 'array') {
++	let hp_fb_sets = [ 'geoip-cn' ];
++	const hp_fb_manual = hp_cn_manual_cidr_list();
++	if (length(hp_fb_manual)) {
++		if (!rule_set_defined('manual-cn-ip'))
++			push(config.route.rule_set, { type: 'inline', tag: 'manual-cn-ip', rules: [ { ip_cidr: hp_fb_manual } ] });
++		push(hp_fb_sets, 'manual-cn-ip');
++	}
++	const hp_fb_force = valid_ip_list([
++		...normalizeList(uci.get(uciconfig, ucicontrol, 'wan_proxy_ipv4_ips')),
++		...normalizeList(uci.get(uciconfig, ucicontrol, 'wan_proxy_ipv6_ips'))
++	]);
++	const hp_fb_rule = length(hp_fb_force) ?
++		{ type: 'logical', mode: 'and', rules: [ { rule_set: hp_fb_sets }, { ip_cidr: hp_fb_force, invert: true } ],
++		  action: 'route', outbound: 'direct-out' } :
++		{ rule_set: hp_fb_sets, action: 'route', outbound: 'direct-out' };
++	/* Position: after sniff/DNS/inbound rules and after the leading domain-only rules
++	   (Muse AI, proxy/direct lists). proxy_list domains are put into the firewall's
++	   wan_proxy set by dnsmasq and reach the core even on a China IP, so they must keep
++	   matching first; everything after (app rules, geosite, source rules) sees China
++	   IPs go direct, as with a healthy firewall set. */
++	const hp_fb_dom_keys = { domain: 1, domain_suffix: 1, domain_keyword: 1, domain_regex: 1 };
++	let hp_fb_inline = {};
++	for (let hp_rs in config.route.rule_set || [])
++		if (hp_rs.type === 'inline') {
++			let hp_ok = length(hp_rs.rules) > 0;
++			for (let hp_x in hp_rs.rules)
++				for (let hp_k in keys(hp_x))
++					if (!hp_fb_dom_keys[hp_k]) hp_ok = false;
++			hp_fb_inline[hp_rs.tag] = hp_ok;
++		}
++	function hp_fb_domain_only(r) {
++		let hp_m = 0;
++		for (let hp_k in keys(r)) {
++			if (hp_k === 'action' || hp_k === 'outbound')
++				continue;
++			if (hp_k === 'rule_set') {
++				for (let hp_t in (type(r.rule_set) === 'array' ? r.rule_set : [ r.rule_set ]))
++					if (!hp_fb_inline[hp_t]) return false;
++			} else if (!hp_fb_dom_keys[hp_k])
++				return false;
++			hp_m++;
++		}
++		return hp_m > 0 && r.action === 'route';
++	}
++	let hp_fb_at = 0, hp_i = 0;
++	for (; hp_i < length(config.route.rules); hp_i++) {
++		const hp_r = config.route.rules[hp_i];
++		if (hp_r.action === 'sniff' || hp_r.action === 'hijack-dns' || hp_r.inbound)
++			hp_fb_at = hp_i + 1;
++		else
++			break;
++	}
++	for (; hp_i < length(config.route.rules) && hp_fb_domain_only(config.route.rules[hp_i]); hp_i++)
++		hp_fb_at = hp_i + 1;
++	splice(config.route.rules, hp_fb_at, 0, hp_fb_rule);
++}
++/* HP_CN_CORE_FALLBACK_V1 end */
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/homeproxy.uc <<'__HP_EOF__'
 @@ -76 +76 @@
@@ -14678,11 +14861,12 @@ case "${1:-install}" in
   boot) boot ;;
   verify) hp_verify || { say "不一致：$HP_BAD"; exit 1; } ;;
   status|check) status ;;
+  cn-status) hp_cn_report ;;
   seed-rules) hp_seed_files; hp_seed_exported_apps; hp_ensure_muse_rule; rm -rf "$WORK" ;;
   seed-lists) hp_seed_files; rm -rf "$WORK" ;;
   ensure-muse) shift; hp_ensure_muse_rule "${1:-full}" ;;
   ensure-muse-pool) hp_ensure_muse_rule --pool-only ;;
   regrant) hp_session_regrant ;;
   off|uninstall) off ;;
-  *) echo '用法：homeproxy-ui-layer.sh [install|status|verify|boot|seed-rules|seed-lists|ensure-muse|ensure-muse-pool|regrant|off]'; exit 2 ;;
+  *) echo '用法：homeproxy-ui-layer.sh [install|status|cn-status|verify|boot|seed-rules|seed-lists|ensure-muse|ensure-muse-pool|regrant|off]'; exit 2 ;;
 esac

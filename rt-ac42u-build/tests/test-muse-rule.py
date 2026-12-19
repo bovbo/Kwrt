@@ -41,7 +41,7 @@ assert "o.urls = [ AI_PROBE_SECONDARY, 'https://muse.ai/' ];" in ui_text
 assert "HP_AI_DUAL_PROBE_V1" in ui_text and "HP_AI_MUSE_PROBE_V1" in ui_text
 assert "HP_MUSE_PROBE_V1" in ui_text, "missing dedicated Muse URLTest probe marker"
 muse_probe_at = ui_text.find(
-    "if (index(t, 'Muse AI') >= 0 || (hp_muse_out && t === hp_muse_out)) { delete o.urls; o.url = 'https://muse.ai/'; continue; }"
+    "if (index(t, 'Muse AI') >= 0 || (hp_muse_out && t === hp_muse_out)) { delete o.urls; o.url = 'https://muse.ai/'; hp_core_probe_tags[t] = true; continue; }"
 )
 assert muse_probe_at >= 0, "Muse-only pool must use muse.ai and clear generic secondary probes"
 ai_gate_at = ui_text.find("if (!is_ai) continue;", muse_probe_at)
@@ -237,9 +237,12 @@ with tempfile.TemporaryDirectory(prefix='hp-muse-uci-') as tmp:
     print('PASS Muse UCI migration: upgrade creation, order idempotency, manual node/pool protection, deferred clone, boot-once')
 
 # 3. If host ucode + staged scripts are available, verify actual generated sing-box route/DNS rules!
-stage = Path(os.environ.get('HP_STAGE_DIR', '/home/user/hp-audit-lab/full-install/stage')) / 'etc/homeproxy/scripts'
-uc = Path(os.environ.get('UCODE', '/tmp/hp-ucode-build/ucode'))
-ul = os.environ.get('UCODE_LIB', '/tmp/hp-ucode-build')
+# Only with an explicit stage (build.sh stage tests); no author-local default paths.
+stage = Path(os.environ.get('HP_STAGE_DIR') or '/nonexistent') / 'etc/homeproxy/scripts'
+uc = Path(os.environ.get('UCODE') or '/nonexistent')
+ul = os.environ.get('UCODE_LIB', '')
+if not (stage.exists() and uc.exists()):
+    print('SKIP Muse generator checks (set HP_STAGE_DIR + UCODE + UCODE_LIB; run as build.sh stage test)')
 if stage.exists() and uc.exists():
     with tempfile.TemporaryDirectory(prefix='hp-muse-gen-') as root:
         r = Path(root); m = r / 'modules'; (m / 'luci').mkdir(parents=True); (r / 'resources').mkdir(); (r / 'run').mkdir()
@@ -268,13 +271,13 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
             'hp_ai_noncn': {'.type': 'app_rule', '.name': 'hp_ai_noncn', 'enabled': '1', 'source': 'ai_noncn', 'node': 'n_ai', 'label': 'AI服务'}
         }
         (r / 'uci.json').write_text(json.dumps(db))
-        proc = subprocess.run([str(uc), '-L', ul, '-L', str(m), str(stage / 'generate_client.uc')], capture_output=True, text=True)
+        proc = subprocess.run([str(uc), '-L', str(m), '-L', ul, str(stage / 'generate_client.uc')], capture_output=True, text=True)
         assert proc.returncode == 0, proc.stderr
         cfg = json.loads((r / 'run/hiddify-core-c.json').read_text())
         # Global IPv6 untouched
         assert cfg['route'].get('ipv6_fallback') is True
         rs_map = {rs['tag']: rs for rs in cfg['route']['rule_set']}
-        assert rs_map['muse-domains-route']['rules'] == [{'domain_suffix': ['muse.ai']}]
+        assert rs_map['muse-domains-route']['rules'] == [{'domain_suffix': ['muse.ai']}], rs_map['muse-domains-route']
         rr = cfg['route']['rules']
         muse_idx = next(i for i, x in enumerate(rr) if x.get('rule_set') == 'muse-domains-route')
         ranked_muse_idx = next(i for i, x in enumerate(rr) if 'muse.ai' in (x.get('domain_suffix') or []))
@@ -283,6 +286,25 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
         assert rr[muse_idx]['outbound'] == 'Muse Dedicated US'
         assert 'ip_version' not in rr[muse_idx]
         print('PASS Muse actual generator: dedicated fixed node precedes proxy_ipv4_domain_list and ai_noncn; global IPv6 untouched')
+
+        # HP_MUSE_SPLIT_V2 / HP_CUSTOM_DOMAINS_WS_V1 regression: ucode/musl regex has no \s
+        # inside [], the old /[\s,;]+/ split "skiv.com" into "kiv.com" and "muse.ai" into
+        # "mu" + "e.ai". Both the one-per-line (LuCI, default-app-rules) and the older
+        # space-separated (ensure-muse <= .6) format must give exactly the 22 domains.
+        want = muse_match.group(1).split()
+        for sep in ('\n', ' ', ' \r\n'):
+            sdb = json.loads(json.dumps(db)); sdb['hp_muse']['custom_domains'] = sep.join(want)
+            (r / 'uci.json').write_text(json.dumps(sdb))
+            sp = subprocess.run([str(uc), '-L', str(m), '-L', ul, str(stage / 'generate_client.uc')], capture_output=True, text=True)
+            assert sp.returncode == 0, sp.stderr
+            scfg = json.loads((r / 'run/hiddify-core-c.json').read_text())
+            smap = {rs['tag']: rs for rs in scfg['route']['rule_set']}
+            route_dom = smap['muse-domains-route']['rules'][0]['domain_suffix']
+            assert sorted(route_dom) == sorted(want) and len(route_dom) == 22, (repr(sep), route_dom)
+            kw = smap['app-rule-custom-hp_muse']['rules'][0]['domain_keyword'] if 'app-rule-custom-hp_muse' in smap else \
+                 next(rs for t, rs in smap.items() if 'hp_muse' in t)['rules'][0]['domain_keyword']
+            assert sorted(kw) == sorted(want), (repr(sep), kw)
+        print('PASS Muse 22 domains survive newline/space/CRLF separated custom_domains (no split on the letter s)')
 
         # Muse-only URLTest must use only muse.ai; generic AI may reuse Muse alongside Gemini + Arena.
         probe_db = json.loads(json.dumps(db))
@@ -294,7 +316,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
         probe_db['hp_ai_noncn']['urltest_interval'] = '1800'
         probe_db['hp_ai_noncn']['urltest_tolerance'] = '100'
         (r / 'uci.json').write_text(json.dumps(probe_db))
-        probe_proc = subprocess.run([str(uc), '-L', ul, '-L', str(m), str(stage / 'generate_client.uc')],
+        probe_proc = subprocess.run([str(uc), '-L', str(m), '-L', ul, str(stage / 'generate_client.uc')],
                                     capture_output=True, text=True)
         assert probe_proc.returncode == 0, probe_proc.stderr
         probe_cfg = json.loads((r / 'run/hiddify-core-c.json').read_text())
@@ -308,6 +330,17 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
         assert probe_group is not None, probe_cfg['outbounds']
         assert probe_group.get('url') == 'https://gemini.google.com/app', probe_group
         assert probe_group.get('urls') == ['https://arena.ai/', 'https://muse.ai/'], probe_group
+        # HP_AI_CORE_PROBE_V1: default keeps both groups as core URLTest (not turned into
+        # zero-quota selectors); hp_ai_core_probe='0' hands them back to the selector path.
+        off_db = json.loads(json.dumps(probe_db)); off_db['config']['hp_ai_core_probe'] = '0'
+        (r / 'uci.json').write_text(json.dumps(off_db))
+        off_proc = subprocess.run([str(uc), '-L', str(m), '-L', ul, str(stage / 'generate_client.uc')], capture_output=True, text=True)
+        assert off_proc.returncode == 0, off_proc.stderr
+        off_cfg = json.loads((r / 'run/hiddify-core-c.json').read_text())
+        assert not any(o.get('type') == 'urltest' and ('Muse AI' in o.get('tag', '') or 'ai_noncn' in o.get('tag', ''))
+                       for o in off_cfg['outbounds']), off_cfg['outbounds']
+        assert any(o.get('type') == 'selector' and 'Muse AI' in o.get('tag', '') for o in off_cfg['outbounds'])
+        print('PASS hp_ai_core_probe: unset keeps AI/Muse core URLTest; 0 returns them to zero-quota selectors')
         print('PASS actual generator: Muse-only URLTest uses muse.ai only; generic AI uses Gemini + Arena + Muse')
 
         hbin = os.environ.get('HIDDIFY_CORE')

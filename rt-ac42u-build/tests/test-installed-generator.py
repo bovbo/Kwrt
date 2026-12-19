@@ -28,7 +28,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
  def run(db,direct='',proxy='',p4='',d4='',cs='', scripts=stage):
   (r/'uci.json').write_text(json.dumps(db))
   for name,data in [('direct_list.txt',direct),('proxy_list.txt',proxy),('proxy_ipv4_domain_list.txt',p4),('direct_ipv4_domain_list.txt',d4),('customsite.txt',cs)]: (r/'resources'/name).write_text(data)
-  p=subprocess.run([UC,'-L',LIB,'-L',str(m),str(scripts/'generate_client.uc')],capture_output=True,text=True)
+  p=subprocess.run([UC,'-L',str(m),'-L',LIB,str(scripts/'generate_client.uc')],capture_output=True,text=True)
   if p.returncode: raise RuntimeError('generator failed: '+p.stderr+'\n'+p.stdout)
   return json.loads((r/'run/hiddify-core-c.json').read_text())
  baseline=Path(os.environ['HP_BASELINE_STAGE_DIR'])/'etc/homeproxy/scripts'
@@ -38,7 +38,28 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
    args=('direct.test\n','proxy.test\n','ipv4.test\n','','') if lists else ('','','','','')
    old=run(db,*args,scripts=baseline); c=run(db,*args)
    rules=c['dns']['rules']; rr=c['route']['rules']
-   assert c['route']==old['route'] and c['outbounds']==old['outbounds']
+   # Route vs pristine: the layer adds its own rules on purpose (net-quality inbounds,
+   # ranked direct/proxy list rules, China fallback, rule-set update_interval), so
+   # compare what must not change: app-rule order/outbounds, final, outbounds, rule-set tags.
+   def app_rules(rr): return [(x.get('rule_set'),x.get('outbound'),x.get('action')) for x in rr if 'app-rule-' in json.dumps(x.get('rule_set'))]
+   assert app_rules(c['route']['rules'])==app_rules(old['route']['rules']),(app_rules(c['route']['rules']),app_rules(old['route']['rules']))
+   assert c['route'].get('final')==old['route'].get('final') and c['outbounds']==old['outbounds']
+   assert {x['tag'] for x in old['route'].get('rule_set') or []} <= {x['tag'] for x in c['route'].get('rule_set') or []}
+   # HP_CN_CORE_FALLBACK_V1: firewall China bypass on -> core safety net sends China IPs
+   # direct before any rule-set based app rule; only domain-only rules (Muse, lists,
+   # custom domains) may precede it (empty/stale nft set must not proxy China traffic).
+   fb=[i for i,x in enumerate(c['route']['rules']) if x.get('outbound')=='direct-out' and 'geoip-cn' in json.dumps(x)]
+   if mode=='bypass_mainland_china':
+    remote={x['tag'] for x in c['route'].get('rule_set') or [] if x.get('type')=='remote'}
+    def tags(x): v=x.get('rule_set'); return v if isinstance(v,list) else ([v] if v else [])
+    first_app=next(i for i,x in enumerate(c['route']['rules']) if any(t in remote for t in tags(x)) and 'geoip-cn' not in tags(x))
+    sniff=next(i for i,x in enumerate(c['route']['rules']) if x.get('action')=='sniff')
+    assert len(fb)==1 and sniff<fb[0]<first_app,(fb,sniff,first_app)
+    if lists:
+     px=next(i for i,x in enumerate(c['route']['rules']) if 'proxy.test' in json.dumps(x))
+     assert px<fb[0],'proxy_list domains (dnsmasq wan_proxy set) must keep matching before the China fallback'
+   else:
+    assert not fb,fb
    assert c['dns']['servers']==old['dns']['servers'] and c['dns'].get('strategy')==old['dns'].get('strategy')
    def pos(seq,tag):return next(i for i,x in enumerate(seq) if tag in (x.get('rule_set') if isinstance(x.get('rule_set'),list) else [x.get('rule_set')]))
    ad=pos(rules,'app-rule-ads-ad');g=pos(rules,'app-rule-google-domain');y=pos(rules,'app-rule-youtube-domain')
@@ -75,7 +96,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
  # Run the ENTIRE generated DNS rule list, with loopback DNS servers and inline
  # fixture replacements for remote SRS. Network/outbounds are not production.
  import socket,threading,time
- from hp_loopback_dns import serve,udp_port,ask,BIN
+ from hp_loopback_dns import serve,udp_port,ask,BIN,wait_ready
  def core_generated(label,generated):
   sockets=[]; stops=[];threads=[];seen={}
   servers=[]
@@ -95,7 +116,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
   with logpath.open('w+') as log:
    proc=subprocess.Popen([BIN,'srun','-c',str(cfgpath)],stdout=log,stderr=log)
    try:
-    time.sleep(float(os.environ.get('HP_CORE_STARTUP_WAIT', '.6')))
+    wait_ready(proc,port)
     if proc.poll() is not None:log.flush();raise RuntimeError(logpath.read_text())
     answers=[ask(port,h,q) for h,q in [('ads.google.test',28),('www.google.test',1),('www.google.test',28),('www.youtube.test',28)]]
     return answers,{k:list(v) for k,v in seen.items()}

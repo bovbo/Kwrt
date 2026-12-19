@@ -95,7 +95,7 @@ def main():
             'echo "$url" >> "$LOG/urls"\n'
             'f="${url##*/}"; [ -f "$SRC/$f" ] || exit 22; /bin/cp "$SRC/$f" "$out"\n')
         (b / 'nft').write_text(
-            '#!/bin/sh\ncase "$1" in list) exit 0;; -c) /bin/cat >/dev/null; exit 0;; '
+            '#!/bin/sh\ncase "$1" in list) exit 0;; get) [ -e "$LOG/live-empty" ] && exit 1; exit 0;; -c) /bin/cat >/dev/null; exit 0;; '
             '-f) n=$(/bin/ls "$LOG" | /bin/grep -c batch); /bin/cp "$2" "$LOG/batch$n"; exit 0;; esac\nexit 1\n')
         (b / 'uci').write_text('#!/bin/sh\nexit 1\n')
         for x in ('curl', 'nft', 'uci'):
@@ -132,6 +132,14 @@ def main():
         # 2) unchanged -> skip (no nft batch); changed source -> diff batch (awk diff, no comm)
         r, _ = update(4)
         assert r.returncode == 0 and len([p for p in log.iterdir() if p.name.startswith('batch')]) == 2
+        # HP_CN_LIVE_GUARD_V1: unchanged list but the live set lost its elements -> full refill
+        (log / 'live-empty').write_text('')
+        r, _ = update(4)
+        (log / 'live-empty').unlink()
+        assert r.returncode == 0, r.stderr
+        refill = sorted((p for p in log.iterdir() if p.name.startswith('batch')), key=lambda p: int(p.name[5:]))
+        assert len(refill) == 3 and refill[-1].read_text().startswith('flush set inet fw4 homeproxy_mainland_addr_v4'), refill
+        assert 'does not hold the applied list; full refresh' in (run / 'homeproxy.log').read_text()
         lines = (src / 'ipv4.txt').read_text().splitlines()
         (src / 'ipv4.txt').write_text('\n'.join(lines + ['198.18.0.0/15']) + '\n')
         r, _ = update(4)

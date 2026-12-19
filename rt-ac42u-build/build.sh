@@ -12,7 +12,7 @@
 #                 → 编译 luci-app-homeproxy，构建时把 custom/homeproxy-ui-layer.sh
 #                   （界面美化 + URLTest 抽样 + 单订阅更新 + Clash API 修复）直接打进 IPK
 #                 → 手工打包成 opkg IPK（25.12 SDK 默认出 APK，Kwrt 用 opkg）
-#   阶段 2  ib  ：Kwrt 官方 ImageBuilder（内核 6.12.121，kmod 与 Kwrt 在线源一致）
+#   阶段 2  ib  ：Kwrt 官方 ImageBuilder（内核 6.12.122，kmod 与 Kwrt 在线源一致）
 #                 → 出厂软件包 + HomeProxy + Vantage + custom/ 里的自定义；默认不带 hiddify-core（HIDDIFY_EMBED=none）
 #                   原因：固件只读区是 xz 大块压缩，83MB 的核心放在里面每次启动要读一两分钟（内存紧时反复解压），
 #                   装在可写区（UBIFS）只要几秒；不内置还让固件小 20MB、可写区多 20MB
@@ -45,7 +45,7 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 : "${PROFILE:=asus_rt-ac42u}"
 : "${TARGET:=ipq40xx/generic}"
 : "${ARCH_PKG:=arm_cortex-a7_neon-vfpv4}"
-: "${EXPECTED_KERNEL:=6.12.121}"
+: "${EXPECTED_KERNEL:=6.12.122}"
 
 # Kwrt ImageBuilder（滚动更新的文件，同目录 sha256sums 校验完整性）
 : "${KWRT_BASE:=https://dl.openwrt.ai/releases/25.12}"
@@ -506,7 +506,10 @@ apply_ui_layer() { # stage_dir
   grep -Fq 'HP_RANKED_DOMAINS_V1_END' "$s/generate_client.uc"        || { echo "generate_client.uc 未接入域名细化优先级"; fail=1; }
   grep -Fq 'HP_APP_DNS_ORDER_V1_END' "$s/generate_client.uc"          || { echo "generate_client.uc 未接入应用 DNS 优先级修正"; fail=1; }
   grep -Fq 'muse-domains-route' "$s/generate_client.uc"               || { echo "generate_client.uc 未接入 Muse 独立分流规则"; fail=1; }
-  grep -Fq 'HP_CN_IP_MANUAL_V3' "$s/firewall_post.ut" && grep -Fq "readfile(resources_dir + '/china_ip_manual.txt')" "$s/firewall_post.ut" || { echo "firewall_post.ut 手工国内 IP V3 解析缺失"; fail=1; }
+  grep -Fq 'HP_CN_IP_MANUAL_V3' "$s/firewall_post.ut" && grep -Fq "resources_dir + '/china_ip_manual.txt'" "$s/firewall_post.ut" || { echo "firewall_post.ut 手工国内 IP V3 解析缺失"; fail=1; }
+  grep -Fq 'HP_CN_SET_SAFE_V2' "$s/firewall_post.ut" && grep -Fq 'HP_NFT_ORDER_V3' "$s/firewall_post.ut" || { echo "firewall_post.ut 国内集合校验/规则顺序 V3 缺失"; fail=1; }
+  grep -Fq 'HP_CN_CORE_FALLBACK_V1' "$s/generate_client.uc" && grep -Fq 'HP_MUSE_SPLIT_V2' "$s/generate_client.uc" || { echo "generate_client.uc 核心国内兜底/Muse 域名切分修复缺失"; fail=1; }
+  grep -Fq 'HP_BLACKHOLE_FW4_V2' "$s/hp_blackhole.sh" || { echo "hp_blackhole.sh 不是 fw4 表内格式"; fail=1; }
   grep -Fq 'HP_CN_IP_RULE_PRIORITY_V2' "$s/firewall_post.ut" || { echo "防火墙中国目的地址直连优先级 V2 缺失"; fail=1; }
   grep -Fq 'HP_CN_ROUTE_ORDER_V2' "$s/generate_client.uc" || { echo "核心路由中国目的地址优先级 V2 缺失"; fail=1; }
   [ "$(grep -Fc 'HP_FETCH_WGET_V1' "$s/update_resources.sh")" = 1 ] || { echo "资源下载 wget 兼容修复缺失"; fail=1; }
@@ -971,10 +974,14 @@ stage_verify() {
       python3 "$ROOT_DIR/tests/test-muse-rule.py" || die "Muse AI 独立出口 stage 测试失败"
     HP_STAGE_DIR="$r" HP_BASELINE_STAGE_DIR="$WORKDIR/hp-baseline-stage" UCODE="$tw/ucode" UCODE_LIB="$r/usr/lib/ucode" HIDDIFY_CORE="$tw/hiddify-core" \
       python3 "$ROOT_DIR/tests/test-installed-generator.py" || die "安装后生成器/DNS loopback stage 测试失败"
-    HP_TEST_BUSYBOX="qemu-arm-static -cpu cortex-a7 -L $r $r/bin/busybox" \
+    # 4 种代理模式（Redirect/TProxy/TUN/路由器 OUTPUT）实际渲染的 nft 顺序；有主机 nft 时整份加载
+    HP_STAGE_DIR="$r" UTPL="$tw/utpl" UCODE_LIB="$r/usr/lib/ucode" HP_TEST_NFT="${HP_TEST_NFT:-$(command -v nft 2>/dev/null || true)}" \
+      python3 "$ROOT_DIR/tests/test-nft-order.py" || die "国内 IPv4/IPv6 直连 nft 规则顺序（全模式渲染）stage 测试失败"
+    # 测试只把 BusyBox applet 放进 PATH，qemu 必须写绝对路径
+    HP_TEST_BUSYBOX="$(command -v qemu-arm-static) -cpu cortex-a7 -L $r $r/bin/busybox" \
       python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）stage 测试失败"
     HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" python3 "$ROOT_DIR/tests/hiddify6-arm-smoke.py" || die "hiddify-core ARM 冒烟 stage 测试失败"
-    echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / Muse / installed-generator / cn-ip-busybox / hiddify6-arm-smoke"
+    echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / Muse / installed-generator / nft-order / cn-ip-busybox / hiddify6-arm-smoke"
   elif [ "${HP_REQUIRE_STAGE_TESTS:-0}" = 1 ]; then
     die "HP_REQUIRE_STAGE_TESTS=1 但主机没有 qemu-arm-static（workflow 需安装 qemu-user-static）"
   else

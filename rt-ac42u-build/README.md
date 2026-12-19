@@ -6,7 +6,7 @@
 |---|---|
 | 设备 | ASUS RT-AC42U / RT-ACRH17 / RT-AC2200（`asus_rt-ac42u`） |
 | Target / 架构 | `ipq40xx/generic` / `arm_cortex-a7_neon-vfpv4`（GOARCH=arm GOARM=7） |
-| 内核 | 6.12.121（Kwrt 官方 ImageBuilder 自带，构建时校验 kmod 版本） |
+| 内核 | 6.12.122（Kwrt 官方 ImageBuilder 自带，构建时校验 kmod 版本） |
 | 包格式 | opkg IPK（OpenWrt 25.12.6 SDK 编译，手工打包） |
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout + ucode-mod-uci |
 | HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 固定提交 `a1705ddf`（`build.sh` 的 `HP_REF`），构建时集成界面层 `lee-20261218.23` 和 Dashboard 中文显示层 1.0.4 |
@@ -48,7 +48,7 @@ GitHub Actions 工作流在仓库的 `.github/workflows/rt-ac42u-kwrt-homeproxy.
   custom/homeproxy-ui-layer.sh install ───────┬──▶ HomeProxy 界面层（sha256 校验后打进 IPK）
   custom/homeproxy-dashboard-zh.sh ────────────┴──▶ Dashboard 中文脚本 + START=99 开机服务
 
-阶段 2：Kwrt ImageBuilder（6.12.121）
+阶段 2：Kwrt ImageBuilder（6.12.122）
   出厂软件包 + HomeProxy（不含 hiddify-core）+ Vantage + custom/router-defaults + 永久在线
   + CF 优选 IP（从 cfip-install.sh 解出插件）+ /usr/bin/mcis
   make image PROFILE=asus_rt-ac42u
@@ -194,7 +194,7 @@ opkg install --force-reinstall /tmp/hiddify-core_*_full.ipk
 | `HIDDIFY_EMBED` | `none` | 固件内置哪一个：`none`（刷机后装 IPK，启动快）/`full`/`slim`（内置，开机即用但启动要两分钟） |
 | `HP_DASHBOARD` | `full` | `full`/`slim`（去掉 5.7 MB emoji 字体）/`none` |
 | `HP_REF` / `PACKAGES_GOLANG_REF` | 固定提交 | 升级 HomeProxy / Go 时修改 |
-| `EXPECTED_KERNEL` | `6.12.121` | Kwrt 升级内核后确认并修改 |
+| `EXPECTED_KERNEL` | `6.12.122` | Kwrt 升级内核后确认并修改 |
 | `MAX_IMAGE_KIB` | `81920` | 镜像上限 |
 
 ## 注意
