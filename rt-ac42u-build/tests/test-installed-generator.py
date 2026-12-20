@@ -45,14 +45,16 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
    assert app_rules(c['route']['rules'])==app_rules(old['route']['rules']),(app_rules(c['route']['rules']),app_rules(old['route']['rules']))
    assert c['route'].get('final')==old['route'].get('final') and c['outbounds']==old['outbounds']
    assert {x['tag'] for x in old['route'].get('rule_set') or []} <= {x['tag'] for x in c['route'].get('rule_set') or []}
-   # HP_CN_CORE_FALLBACK_V1: firewall China bypass on -> core safety net sends China IPs
-   # direct before any rule-set based app rule; only domain-only rules (Muse, lists,
-   # custom domains) may precede it (empty/stale nft set must not proxy China traffic).
-   fb=[i for i,x in enumerate(c['route']['rules']) if x.get('outbound')=='direct-out' and 'geoip-cn' in json.dumps(x)]
+   # HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2: firewall China bypass on ->
+   # core safety net sends only leaked mainland IPv4 direct (fzxb-cn4 + manual
+   # IPv4); leaked mainland IPv6 must go to the main proxy, never direct-out.
+   fb=[i for i,x in enumerate(c['route']['rules']) if x.get('outbound')=='direct-out' and 'fzxb-cn4' in json.dumps(x)]
+   fb_tags={'fzxb-cn4','manual-cn-ip-v4'}
+   assert not [x for x in c['route']['rules'] if x.get('outbound')=='direct-out' and 'geoip-cn' in json.dumps(x)], 'IPv6 China direct fallback must be gone'
    if mode=='bypass_mainland_china':
     remote={x['tag'] for x in c['route'].get('rule_set') or [] if x.get('type')=='remote'}
     def tags(x): v=x.get('rule_set'); return v if isinstance(v,list) else ([v] if v else [])
-    first_app=next(i for i,x in enumerate(c['route']['rules']) if any(t in remote for t in tags(x)) and 'geoip-cn' not in tags(x))
+    first_app=next(i for i,x in enumerate(c['route']['rules']) if any(t in remote for t in tags(x)) and not any(t in fb_tags for t in tags(x)))
     sniff=next(i for i,x in enumerate(c['route']['rules']) if x.get('action')=='sniff')
     assert len(fb)==1 and sniff<fb[0]<first_app,(fb,sniff,first_app)
     if lists:

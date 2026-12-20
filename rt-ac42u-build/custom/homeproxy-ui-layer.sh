@@ -8,7 +8,8 @@
 #   verify           只做文件校验，全部一致时返回 0
 #   boot             开机自检，由 /etc/init.d/homeproxy-ui-layer 调用
 #   seed-rules       补全默认分流规则模板，导入 16 条规则，补 Muse AI
-#   seed-lists       补全缺失的规则列表文件（已有文件不覆盖）
+#   seed-lists       补全并刷新默认规则列表（版本升级时刷新；用户新增条目保留）
+#   device-check     真机自检：国内 IPv4/IPv6 不进核心、防火墙集合与界面说明
 #   ensure-muse [--boot-once|--pool-only]、ensure-muse-pool、regrant
 #   off              还原 HomeProxy 原版文件，卸载界面层
 #
@@ -22,11 +23,14 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261219.8'
+HP_LAYER_VERSION='lee-20261220.2'
+HP_LIST_SEED_VERSION='2026-12-20.1'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
 HP_SCRIPT="$R/etc/homeproxy/scripts"
 PERSIST="$R/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"
+SEED_STATE="$R/etc/homeproxy/custom-layer/seed-lists.state"
+SEED_COPY="$R/etc/homeproxy/custom-layer/seed-lists"
 SCHED_INIT="$R/etc/init.d/homeproxy-subscription-scheduler"
 UI_INIT="$R/etc/init.d/homeproxy-ui-layer"
 HP_CRONTAB="$R/etc/crontabs/root"
@@ -98,7 +102,113 @@ hp_stage_all() {
   done < "$WORK/manifest"
 }
 
-# 写入：先备份上游原版，再只替换内容有变化的文件（原子 mv）；种子文件只在缺失时创建。
+# HP_LIST_SEED_REFRESH_V1: default list seeds are refreshed on version upgrade.
+# Unmodified seeds are replaced; user-added lines are kept (3-way merge against
+# the copy of the last seed written by the layer).
+hp_seed_state_sha() {
+  [ -f "$SEED_STATE" ] || return 0
+  grep -v '^#' "$SEED_STATE" 2>/dev/null | awk -v p="$1" '$2 == p { s = $1 } END { if (s != "") print s }'
+}
+hp_seed_state_current() {
+  [ -f "$SEED_STATE" ] && [ "$(sed -n '1p' "$SEED_STATE")" = "# HP_LIST_SEED_VERSION=$HP_LIST_SEED_VERSION" ]
+}
+hp_seed_state_set() { # path sha
+  if hp_seed_state_current && [ "$(hp_seed_state_sha "$1")" = "$2" ]; then return 0; fi
+  mkdir -p "${SEED_STATE%/*}"
+  _st="$SEED_STATE.hp-new.$$"
+  {
+    printf '# HP_LIST_SEED_VERSION=%s\n' "$HP_LIST_SEED_VERSION"
+    [ -f "$SEED_STATE" ] && grep -v '^#' "$SEED_STATE" | awk -v p="$1" '$2 != p' || :
+    printf '%s %s\n' "$2" "$1"
+  } > "$_st" && mv -f "$_st" "$SEED_STATE"
+}
+# Shipped seed hashes before the 2026-12-20 list cleanup (unmodified old routers).
+hp_seed_legacy_sha() {
+  case "$1" in
+    /etc/homeproxy/resources/customsite.txt) echo 33b914c33538525e0a541dd59be48ce36708a26844784d039b8bf05ac3d4844d ;;
+    /etc/homeproxy/resources/default-app-rules.uci) echo a1592c53fdf137bc37d949b486e3664e34d9da913a469706d5465a6f1219ea76 ;;
+    /etc/homeproxy/resources/direct_ipv4_domain_list.txt) echo 331253c66cd3dbd328191acf1883618db4e6dc150efa64db3ece4f4b8b976e68 ;;
+    /etc/homeproxy/resources/proxy_ipv4_domain_list.txt) echo ae0691a8b5235af0a3b92eda8b925a32ff7d63d387342d42fa39d7d1d758c1aa ;;
+  esac
+}
+# Print new seed lines, then lines that exist only in the current user file.
+hp_seed_merge() { # current old new
+  awk '
+    FILENAME == ARGV[1] { cur[++nc] = $0; next }
+    FILENAME == ARGV[2] { oc[$0]++; next }
+    FILENAME == ARGV[3] { seed[++ns] = $0; innew[$0] = 1; next }
+    END {
+      for (i = 1; i <= ns; i++) if (!seen[seed[i]]++) print seed[i]
+      for (i = 1; i <= nc; i++) {
+        l = cur[i]
+        if (innew[l]) continue
+        if (oc[l] > 0) { oc[l]--; continue }
+        if (seen[l]++) continue
+        print l
+      }
+    }' "$1" "$2" "$3"
+}
+# Keep current file, append seed lines that are missing (conservative fallback).
+hp_seed_append() { # current new
+  awk 'FILENAME == ARGV[1] { cur[++n] = $0; have[$0] = 1; next }
+    FILENAME == ARGV[2] { if (!have[$0] && !seen[$0]++) add[++m] = $0; next }
+    END { for (i = 1; i <= n; i++) print cur[i]; for (i = 1; i <= m; i++) print add[i] }' "$1" "$2"
+}
+hp_seed_apply() { # mode path dest newseed
+  _smode="$1"; _spath="$2"; _sdest="$3"; _ssrc="$4"
+  _cur_sha=$(hp_sha "$_sdest" || :)
+  # Staging (build) / test root: old behaviour, create missing seeds only.
+  if ! live; then
+    if [ -z "$_cur_sha" ]; then
+      mkdir -p "${_sdest%/*}"; cp "$_ssrc" "$_sdest" && chmod "$_smode" "$_sdest" || fail "创建失败：$_spath"
+      say "已初始化 ${_spath##*/}"
+      echo "$_spath" >> "$WORK/changed"
+    fi
+    return 0
+  fi
+  _new_sha=$(hp_sha "$_ssrc")
+  _old_sha=$(hp_seed_state_sha "$_spath")
+  _copy="$SEED_COPY/${_spath##*/}"
+  if [ -z "$_cur_sha" ]; then
+    mkdir -p "${_sdest%/*}"; cp "$_ssrc" "$_sdest" && chmod "$_smode" "$_sdest" || fail "创建失败：$_spath"
+    say "已初始化 ${_spath##*/}"
+    echo "$_spath" >> "$WORK/changed"
+  elif [ "$_cur_sha" != "$_new_sha" ]; then
+    _user_bak="$SEED_COPY/${_spath##*/}.user.bak"
+    if [ -n "$_old_sha" ] && [ "$_cur_sha" = "$_old_sha" ]; then
+      cp "$_ssrc" "$_sdest.hp-new.$$" && chmod "$_smode" "$_sdest.hp-new.$$" && mv -f "$_sdest.hp-new.$$" "$_sdest" || fail "写入失败：$_spath"
+      say "已更新默认列表 ${_spath##*/}（未修改过）"
+      echo "$_spath" >> "$WORK/changed"
+    elif [ "$_cur_sha" = "$(hp_seed_legacy_sha "$_spath")" ]; then
+      cp "$_ssrc" "$_sdest.hp-new.$$" && chmod "$_smode" "$_sdest.hp-new.$$" && mv -f "$_sdest.hp-new.$$" "$_sdest" || fail "写入失败：$_spath"
+      say "已更新默认列表 ${_spath##*/}（旧版默认内容）"
+      echo "$_spath" >> "$WORK/changed"
+    else
+      mkdir -p "$SEED_COPY"
+      cp -p "$_sdest" "$_user_bak" 2>/dev/null || :
+      if [ -f "$_copy" ]; then
+        hp_seed_merge "$_sdest" "$_copy" "$_ssrc" > "$_sdest.hp-new.$$" || fail "合并列表失败：$_spath"
+        say "已刷新默认列表 ${_spath##*/}（现有条目按旧版默认合并，用户新增条目保留；备份在 ${_user_bak##*/}）"
+      else
+        hp_seed_append "$_sdest" "$_ssrc" > "$_sdest.hp-new.$$" || fail "合并列表失败：$_spath"
+        say "已补充默认列表 ${_spath##*/} 的新增条目（现有条目全部保留；备份在 ${_user_bak##*/}）"
+      fi
+      if ! cmp -s "$_sdest.hp-new.$$" "$_sdest"; then
+        chmod "$_smode" "$_sdest.hp-new.$$" && mv -f "$_sdest.hp-new.$$" "$_sdest" || fail "写入失败：$_spath"
+        echo "$_spath" >> "$WORK/changed"
+      else
+        rm -f "$_sdest.hp-new.$$"
+      fi
+    fi
+  fi
+  if [ -f "$_sdest" ]; then
+    mkdir -p "$SEED_COPY"
+    cp -f "$_ssrc" "$_copy" || fail "保存默认列表副本失败：$_spath"
+    hp_seed_state_set "$_spath" "$_new_sha"
+  fi
+}
+
+# 写入：先备份上游原版，再只替换内容有变化的文件（原子 mv）；种子文件按版本刷新。
 hp_commit_all() {
   : > "$WORK/changed"
   while read -r _k _m _p _a _b; do
@@ -109,10 +219,8 @@ hp_commit_all() {
         mkdir -p "${_d%/*}"; ln -sfn "$_a" "$_d" || fail "链接失败：$_p"
         echo "$_p" >> "$WORK/changed"; continue ;;
       seed)
-        if [ ! -e "$_d" ] && [ ! -L "$_d" ]; then
-          mkdir -p "${_d%/*}"; cp "$WORK/new$_p" "$_d" && chmod "$_m" "$_d" || fail "创建失败：$_p"
-          say "已初始化 ${_p##*/}"
-        fi
+        if [ -L "$_d" ]; then rm -f "$_d"; fi
+        hp_seed_apply "$_m" "$_p" "$_d" "$WORK/new$_p"
         continue ;;
       patch)
         if [ ! -f "$BACKUP/${_p##*/}" ] && _src=$(hp_pristine "$_p" "$_a"); then
@@ -253,7 +361,7 @@ install() {
 }
 
 boot() {
-  if hp_verify; then
+  if hp_verify && hp_seed_state_current; then
     say "界面层 $HP_LAYER_VERSION 文件校验一致，跳过重装"
     hp_ensure_muse_rule --boot-once || :
     hp_ensure_cron
@@ -291,9 +399,8 @@ hp_cn_report() {
   local _v6 _fam _file _n _set _state _out
   _v6=$(uci -q get homeproxy.config.ipv6_support 2>/dev/null || true)
   echo '-- 国内 IP 直连（防火墙集合） --'
-  if [ "$(uci -q get homeproxy.config.bypass_china_ip 2>/dev/null || true)" = 0 ] ||
-     [ "$(uci -q get homeproxy.config.routing_mode 2>/dev/null || echo bypass_mainland_china)" != bypass_mainland_china ]; then
-    echo '防火墙国内直连：未开启（国内 IP 由核心分流）'
+  if [ "$(uci -q get homeproxy.config.routing_mode 2>/dev/null || echo bypass_mainland_china)" != bypass_mainland_china ]; then
+    echo '防火墙国内直连：未开启（非 bypass_mainland_china 模式）'
     return 0
   fi
   for _fam in 4 6; do
@@ -306,13 +413,72 @@ hp_cn_report() {
       _state='无法检查（没有 nft）'
     elif ! _out=$(nft list set inet fw4 "$_set" 2>/dev/null); then
       _state='[未保护] 集合不存在（HomeProxy 未运行或防火墙未加载）'
-    elif printf '%s\n' "$_out" | grep -q 'elements = {'; then
+    elif printf '%s\n' "$_out" | grep -Eq 'elements = \{[[:space:]]*[^[:space:]}]'; then
       _state='[已保护] 集合已加载'
+    elif [ "$_fam" = 6 ]; then
+      _state="[未保护] 集合为空，国内 IPv6 会进入核心并走代理（核心不再直连 IPv6）；请在「资源管理」更新 IPv6 库"
     else
-      _state="[未保护] 集合为空，国内 IPv$_fam 会进入核心（核心按 geoip-cn 兜底直连）；请在「资源管理」更新 IPv$_fam 库"
+      _state="[未保护] 集合为空，国内 IPv4 会进入核心（核心按 fzxb-cn4 兜底直连）；请在「资源管理」更新 IPv4 库"
     fi
     echo "IPv$_fam：库文件 ${_n:-0} 条；$_state"
   done
+}
+
+# HP_DEVICE_CHECK_V1: on-router self-check for mainland IPv4/IPv6 direct bypass.
+device_check() {
+  local _fail=0 _v6 _mode _s _theme _set _out _fam _run
+  _mode=$(uci -q get homeproxy.config.routing_mode 2>/dev/null || echo bypass_mainland_china)
+  _v6=$(uci -q get homeproxy.config.ipv6_support 2>/dev/null || :)
+  _s="$R/etc/homeproxy/scripts"
+  _theme="$R/www/luci-static/custom-layer/homeproxy-theme.js"
+  _run="$R/var/run/homeproxy/hiddify-core-c.json"
+  echo '========== HomeProxy 真机自检（国内直连不进核心） =========='
+  if [ "$_mode" = bypass_mainland_china ]; then
+    echo '[通过] routing_mode=bypass_mainland_china'
+  else
+    echo "[提示] routing_mode=$_mode（非绕过大陆模式，国内直连规则不适用）"
+  fi
+  if grep -Fq 'HP_CN_NEVER_CORE_V1' "$_s/firewall_post.ut" 2>/dev/null; then
+    echo '[通过] 防火墙模板：国内 IPv4/IPv6 固定直连'
+  else
+    echo '[失败] 防火墙模板缺少 HP_CN_NEVER_CORE_V1'; _fail=1
+  fi
+  if grep -Fq 'HP_CN_CORE_FALLBACK_V2' "$_s/generate_client.uc" 2>/dev/null; then
+    echo '[通过] 核心生成器：国内 IPv6 无直连兜底'
+  else
+    echo '[失败] 核心生成器缺少 HP_CN_CORE_FALLBACK_V2'; _fail=1
+  fi
+  if [ -f "$_theme" ] && grep -Fq 'HP_CN_NEVER_CORE_UI_V1' "$_theme" && grep -Fq 'function hpBypassText' "$_theme"; then
+    echo '[通过] LuCI 主题包含绕过中国流量锁定逻辑（请在浏览器打开页面确认开关已禁用）'
+  else
+    echo '[失败] LuCI 主题缺少绕过中国流量锁定逻辑'; _fail=1
+  fi
+  for _fam in 4 6; do
+    _set="homeproxy_mainland_addr_v$_fam"
+    if [ "$_fam" = 6 ] && [ "$_v6" != 1 ]; then
+      echo "IPv$_fam：IPv6 代理未开启，不进核心"; continue
+    fi
+    if ! command -v nft >/dev/null 2>&1; then
+      echo "[失败] 没有 nft，无法检查集合 $_set"; _fail=1; continue
+    fi
+    if _out=$(nft list set inet fw4 "$_set" 2>/dev/null) && printf '%s\n' "$_out" | grep -Eq 'elements = \{[[:space:]]*[^[:space:]}]'; then
+      echo "[通过] 防火墙集合 $_set 已加载且非空"
+    else
+      echo "[失败] 防火墙集合 $_set 不存在或为空（HomeProxy 未运行或防火墙未加载）"; _fail=1
+    fi
+  done
+  if [ -s "$_run" ]; then
+    _chk=$(ucode -e 'import { readfile } from "fs"; let c = null; try { c = json(readfile(ARGV[0])); } catch (e) {} if (type(c) != "object") { print("bad"); exit(0); } let rules = (type(c.route) == "object" && type(c.route.rules) == "array") ? c.route.rules : []; let has4 = 0, bad = 0; for (let r in rules) { let t = r.rule_set; if (type(t) != "array") continue; if (r.outbound == "direct-out" && index(t, "fzxb-cn4") >= 0) has4 = 1; if (r.outbound == "direct-out" && (index(t, "geoip-cn") >= 0 || index(t, "geoip-cn6") >= 0 || index(t, "fzxb-cn6") >= 0)) bad = 1; } if (has4 && !bad) print("ok"); else print(bad ? "bad" : "missing");' "$_run" 2>/dev/null || :)
+    if [ "$_chk" = ok ]; then
+      echo '[通过] 运行配置直连路由只用 IPv4-only 国内兜底，不含 geoip-cn/geoip-cn6/fzxb-cn6 直连'
+    else
+      echo '[失败] 运行配置中的核心兜底不是 IPv4-only（请重新应用 HomeProxy 配置）'; _fail=1
+    fi
+  else
+    echo '[提示] 未找到运行配置 /var/run/homeproxy/hiddify-core-c.json（可先应用配置）'
+  fi
+  if [ "$_fail" = 0 ]; then echo '自检结果：全部通过'; return 0; fi
+  echo '自检结果：有失败项，请查看上面的 [失败] 行'; return 1
 }
 
 off() {
@@ -557,8 +723,8 @@ seed 0644 /etc/homeproxy/resources/direct_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_ipv4_domain_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_list.txt - -
 new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
-patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 434debe7a685c55e8e4f798c505cbb5cc735e95506b26973e3bae1e606676ca1
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 1f8fa68d8085c7c4ce8fd10a43c7dd59f0e3694750ada5b9ab20f8e6616412f2
+patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 09e4a8ffdef771f4edcbbcd4bef2ad9446d481d4d7777071e9e5ecbd423661f8
+patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 7005f61b2f70649ca8537656bf9bba7d45e6ea3817fc5b8387c7f352a7eea45e
 patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 0755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -566,7 +732,7 @@ new 0755 /etc/homeproxy/scripts/hp-netq.sh - 72dee5da2c84bfa39c263c9f441a3f92343
 new 0755 /etc/homeproxy/scripts/hp-netq.uc - 2bb61f0c3413c72f6668fe2188dd913b68d55687008b2139f5e2666c5a1f96a7
 new 0755 /etc/homeproxy/scripts/hp-res-async.sh - acdbb196b48eb640c29709ee2000b276c7b80fd6905d3ebed84c6a41c14a7d28
 new 0755 /etc/homeproxy/scripts/hp-score.sh - 0178a09cb9907e6f2c07b14b1ac274efe4b6248e9c6314559ad5d987cf27fbbf
-new 0755 /etc/homeproxy/scripts/hp-score.uc - 028fd1310e4d938b755c16f972153f13505fb7d3eb1aa1c861f40cb6e5f4e6d0
+new 0755 /etc/homeproxy/scripts/hp-score.uc - eef54a46b2868c1ee2b11a6d70f2a413b7212d82c3706a82d50109788ca4f147
 new 0755 /etc/homeproxy/scripts/hp_blackhole.sh - d59c4abacc0248696e032c84de7891a5bb5abf6ad527d3374fb6a04801454301
 new 0755 /etc/homeproxy/scripts/hp_chain_sub.uc - 9f3a5120cf57e76913c3367c3f1b44a785b5e14d3bfef3ffa1ecebf62016c855
 new 0755 /etc/homeproxy/scripts/hp_deferred_restart.sh - d6d6b44c3fac9ae7a929f0b54bbb9fafb8379bb8f8652f649279d887a9711ac2
@@ -595,7 +761,7 @@ new 0644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2
 new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - ed9b7e04a22c5914a5c6b56500e43396b520e2dafcda0a461264488ff9af1a22
+new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 3bae0878a91d36f27ad86c9608a80364c7c66ac6deca211d00f0d54bade86056
 new 0644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 link - /www/luci-static/resources/homeproxy-cards.js ../custom-layer/homeproxy-cards.js -
 link - /www/luci-static/resources/homeproxy-fastdeps.js ../custom-layer/homeproxy-fastdeps.js -
@@ -614,63 +780,19 @@ __HP_MANIFEST__
 
 hp_payloads() {
 hp_put /etc/homeproxy/resources/customsite.txt <<'__HP_EOF__'
-domain=zzzb1253.app
-domain=www.zzzb1253.app
 domain=mslqic.com
 domain=msstgr.com
 domain=www.mslqic.com
-domain=tb.netassist.ua
 domain=jigys.com
 domain=bb41d095.jigys.com.cname.scname.com
-domain=sportsteam368.com
 domain=yoozb.live
 domain=zszb5.com
-domain=serpclix.com
-domain=speedtest.net
-domain=ookla.com
-domain=openspeedtest.com
-domain=outingman.com
-domain=wxapp.tc.qq.com
-domain=weixinsxy.com
-domain=m88myr.com
-domain=m882u.com
-domain=818520128.com
-domain=hellociqryx6e.com
-domain=hbottv.com
-domain=sciencedirect.com
-domain=elsevier.com
-domain=clarivate.cn
-domain=youku.com
-domain=cnki.net
-domain=webofknowledge.com
-domain=163.com
-domain=263.com
-domain=yanyue.cn
-domain=steamcontent.com
-domain=epicgames-download1-1251447533.file.myqcloud.com
-domain=bungie.com
-domain=modigiti.com
-domain=carrasmedia.com
-domain=www.bungie.net
-domain=bungie.net
-domain=www.dushe02.com
-domain=www.dushe03.com
-domain=www.dushe04.com
-domain=location.services.mozilla.com
-domain=amobile.music.tc.qq.com
 domain=api-jooxtt.sanook.com
 domain=api.joox.com
-domain=aqqmusic.tc.qq.com
-domain=dl.stream.qqmusic.qq.com
 domain=ff.dorado.sdo.com
 domain=heartbeat.belkin.com
-domain=isure.stream.qqmusic.qq.com
 domain=joox.com
 domain=lens.l.google.com
-domain=localhost.ptlogin2.qq.com
-domain=localhost.sec.qq.com
-domain=mesu.apple.com
-domain=mobileoc.music.tc.qq.com
 domain=music.taihe.com
 domain=musicapi.taihe.com
 domain=na.b.g-tun.com
@@ -679,49 +801,30 @@ domain=ps.res.netease.com
 domain=shark007.net
 domain=songsearch.kugou.com
 domain=static.adtidy.org
-domain=streamoc.music.tc.qq.com
-domain=swcdn.apple.com
-domain=swdist.apple.com
-domain=swdownload.apple.com
-domain=swquery.apple.com
-domain=swscan.apple.com
 domain=turn.cloudflare.com
 domain=trackercdn.kugou.com
 domain=xnotify.xboxlive.com
-domain_suffix=zzzb1253.app
 domain_suffix=fast.com
-domain_suffix=speedtest.net
-domain_suffix=ookla.com
-domain_suffix=openspeedtest.com
 domain_suffix=test-ipv6.com
 domain_suffix=weixinsxy.com
-domain_suffix=wxapp.tc.qq.com
 domain_suffix=sciencedirect.com
 domain_suffix=elsevier.com
-domain_suffix=clarivate.cn
 domain_suffix=youku.com
 domain_suffix=cnki.net
 domain_suffix=sportsteam368.com
 domain_suffix=webofknowledge.com
 domain_suffix=hbottv.com
 domain_suffix=outingman.com
-domain_suffix=serpclix.com
 domain_suffix=zo8nax.bdpuq.cc
-domain_suffix=tb.netassist.ua
 domain_suffix=m88myr.com
 domain_suffix=m882u.com
 domain_suffix=818520128.com
 domain_suffix=hellociqryx6e.com
 domain_suffix=163.com
 domain_suffix=263.com
-domain_suffix=yanyue.cn
 domain_suffix=steamcontent.com
-domain_suffix=epicgames-download1-1251447533.file.myqcloud.com
-domain_suffix=bungie.com
 domain_suffix=modigiti.com
 domain_suffix=carrasmedia.com
-domain_suffix=www.bungie.net
-domain_suffix=bungie.net
 domain_suffix=dushe02.com
 domain_suffix=dushe03.com
 domain_suffix=dushe04.com
@@ -729,7 +832,6 @@ domain_suffix=location.services.mozilla.com
 domain_suffix=126.net
 domain_suffix=3gppnetwork.org
 domain_suffix=battle.net
-domain_suffix=battlenet.com.cn
 domain_suffix=cdn.nintendo.net
 domain_suffix=cmbchina.com
 domain_suffix=cmbimg.com
@@ -739,7 +841,6 @@ domain_suffix=finalfantasyxiv.com
 domain_suffix=gcloudcs.com
 domain_suffix=home.arpa
 domain_suffix=invalid
-domain_suffix=kuwo.cn
 domain_suffix=lan
 domain_suffix=linksys.com
 domain_suffix=linksyssmartwifi.com
@@ -747,12 +848,9 @@ domain_suffix=local
 domain_suffix=localdomain
 domain_suffix=localhost
 domain_suffix=market.xiaomi.com
-domain_suffix=mcdn.bilivideo.cn
 domain_suffix=media.dssott.com
 domain_suffix=msftconnecttest.com
 domain_suffix=msftncsi.com
-domain_suffix=music.163.com
-domain_suffix=music.migu.cn
 domain_suffix=n0808.com
 domain_suffix=nflxvideo.net
 domain_suffix=oray.com
@@ -761,36 +859,20 @@ domain_suffix=router.asus.com
 domain_suffix=sandai.net
 domain_suffix=square-enix.com
 domain_suffix=srv.nintendo.net
-domain_suffix=uu.163.com
 domain_suffix=wargaming.net
-domain_suffix=wggames.cn
-domain_suffix=wotgame.cn
-domain_suffix=wowsgame.cn
 domain_suffix=xiami.com
-domain_suffix=y.qq.com
 domain_suffix=alidns.com
 domain_suffix=doh.pub
 domain_suffix=dot.pub
-domain_suffix=360.cn
 domain_suffix=onedns.net
-domain_suffix=.sciencedirect.com
-domain_suffix=.elsevier.com
-domain_suffix=.clarivate.cn
-domain_suffix=.youku.com
-domain_suffix=.cnki.net
-domain_suffix=.webofknowledge.com
 domain_suffix=live.com
 domain_suffix=msn.com
-domain_suffix=ntp.org
 domain_suffix=office.com
-domain_suffix=qlogo.cn
 domain_suffix=qq.com
 domain_suffix=redhat.com
 domain_suffix=apple.com
 domain_suffix=microsoft.com
 domain_suffix=dyndns.com
-domain_suffix=douyucdn.cn
-domain_suffix=douyucdn2.cn
 domain_suffix=gh.cooluc.com
 domain_suffix=dl.steam.clngaa.com
 domain_suffix=dl.steam.ksyna.com
@@ -801,17 +883,6 @@ domain_suffix=cdn.mileweb.cs.steampowered.com.8686c.com
 domain_suffix=cdn-ws.content.steamchina.com
 domain_suffix=cdn-qc.content.steamchina.com
 domain_suffix=cdn-ali.content.steamchina.com
-domain_suffix=epicgames.com
-domain_suffix=www.epicgames.com
-domain_suffix=launcher.store.epicgames.com
-domain_suffix=account-public-service-prod03.ol.epicgames.com
-domain_suffix=catalog-public-service-prod06.ol.epicgames.com
-domain_suffix=entitlement-public-service-prod08.ol.epicgames.com
-domain_suffix=priceengine-public-service-ecomprod01.ol.epicgames.com
-domain_suffix=lightswitch-public-service-prod06.ol.epicgames.com
-domain_suffix=eulatracking-public-service-prod06.ol.epicgames.com
-domain_suffix=friends-public-service-prod06.ol.epicgames.com
-domain_suffix=ue-launcher-website-prod.ol.epicgames.com
 domain_suffix=account.synology.com
 domain_suffix=checkip.dyndns.org
 domain_suffix=checkip.synology.com
@@ -819,44 +890,25 @@ domain_suffix=checkipv6.dyndns.org
 domain_suffix=checkipv6.synology.com
 domain_suffix=checkport.synology.com
 domain_suffix=ddns.synology.com
-domain_suffix=dns.alidns.com
 domain_suffix=accounts.livechatinc.com
 domain_suffix=mozhatu.com
 domain_suffix=4ltv.com
-domain_suffix=www.m88myr.com
 domain_suffix=m88help.com
 domain_suffix=xiphematchuoc.com
 domain_suffix=msb88va.com
 domain_suffix=thsports.net
-domain_suffix=www.speedtest.net
-domain_suffix=ooklaserver.net
 domain_suffix=52bdys.com
-domain_suffix=www.m88ord.com
 domain_suffix=m88ord.com
 domain_suffix=m88tbv.com
-domain_suffix=www.m88tbv.com
-domain_suffix=www.m88help.com
-domain_suffix=www.qq.com
-domain_suffix=www.baidu.com
 domain_suffix=baidu.com
 domain_suffix=cokemv.me
 domain_suffix=nstool.netease.com
-domain_suffix=www.818520128.com
-domain_suffix=www.mscnvb.com
 domain_suffix=mscnvb.com
 domain_suffix=ip.flares.cloud
-domain_suffix=www.taobao.com
 domain_suffix=taobao.com
-domain_suffix=doh.360.cn
-domain_suffix=dot.360.cn
 domain_suffix=1080zyk6.com
-domain_suffix=www.m882u.com
 domain_suffix=myip.ipip.net
 domain_suffix=ip.3322.net
-domain_suffix=6.ipw.cn
-domain_suffix=4.ipw.cn
-domain_suffix=v4.yinghualuo.cn
-domain_suffix=v6.yinghualuo.cn
 domain_suffix=v6.ident.me
 domain_suffix=v4.ident.me
 domain_suffix=ipv6.wtfismyip.com
@@ -864,19 +916,9 @@ domain_suffix=ipv6.tc.edu.tw
 domain_suffix=ipv4.wtfismyip.com
 domain_suffix=xxo0oxx.duckdns.org
 domain_suffix=oo0oo.duckdns.org
-domain_suffix=lootup.me
-domain_suffix=pixelpoint.tv
-domain_suffix=douyin.com
-domain_suffix=hideout.net
-domain_suffix=cherrytv.net
-domain_suffix=cherr.net
-domain_suffix=gitee.com
-domain_suffix=api.gitee.com
-domain_suffix=assets.gitee.com
 domain_suffix=tunnelbroker.net
 domain_suffix=le.liee.ccwu.cc
 domain_suffix=dash.hidencloud.com
-domain_suffix=www.ms0543.com
 domain_suffix=ms0543.com
 domain_suffix=v1.mk
 domain_suffix=sub.timogroup.xyz
@@ -884,7 +926,6 @@ domain_suffix=pasted.live
 domain_suffix=worker.521521.xyz
 domain_suffix=pastebin.com
 domain_suffix=paste.ubuntu.com
-domain_suffix=gitee.io
 domain_suffix=www.yoozb.live
 domain_suffix=miguvideo.com
 domain_suffix=www.4kcz.com
@@ -894,7 +935,6 @@ domain_suffix=cn
 domain_suffix=gh-proxy.com
 domain_suffix=gh-proxy.org
 domain_keyword=zzzb1253
-domain_keyword=fast
 domain_keyword=serpclix
 domain_keyword=speedtest
 domain_keyword=ookla
@@ -908,7 +948,7 @@ domain_keyword=epicgames
 domain_keyword=bungie
 domain_keyword=ntp
 domain_keyword=stun
-domain_keyword=time
+domain_regex=^time[.-]
 domain_keyword=cherr
 domain_keyword=gitee
 domain_keyword=douyin
@@ -921,18 +961,9 @@ domain_regex=^xbox\.[^.]+\.[^.]+\.microsoft\.com$
 ip_cidr=129.226.3.47/32
 ip_cidr=162.62.163.63/32
 ip_cidr=172.97.56.0/22
-ip_cidr=172.97.57.0/24
-ip_cidr=172.97.59.0/24
 ip_cidr=199.166.207.0/24
 ip_cidr=199.38.212.0/22
 ip_cidr=205.209.16.0/21
-ip_cidr=205.209.16.0/24
-ip_cidr=205.209.19.0/24
-ip_cidr=205.209.20.0/24
-ip_cidr=205.209.21.0/24
-ip_cidr=205.209.22.0/24
-ip_cidr=205.209.23.0/24
-ip_cidr=199.38.213.97/32
 ip_cidr=154.86.26.50/32
 ip_cidr=154.86.26.54/32
 ip_cidr=154.86.26.146/32
@@ -1232,7 +1263,6 @@ yoozb.live
 818520128.com
 857zbw29.vip
 aapi20.xbncs.com
-account-public-service-prod03.ol.epicgames.com
 account.synology.com
 accounts.livechatinc.com
 agentscope.cn
@@ -1241,9 +1271,7 @@ alibaba.com
 apc.fs1xbf88dbfhiogd.com
 api-jooxtt.sanook.com
 api.ipapi.is
-api.joox.com
 api.livechatinc.com
-api.olelive.com
 api.userscript.zone
 axa.cn
 battle.net
@@ -1251,7 +1279,6 @@ battlenet.com.cn
 bb41d095.jigys.com.cname.scname.com
 bbs.mxfast.com
 c.amazon-adsystem.com
-catalog-public-service-prod06.ol.epicgames.com
 cdn-ali.content.steamchina.com
 cdn-qc.content.steamchina.com
 cdn-ws.content.steamchina.com
@@ -1282,17 +1309,14 @@ dushe03.com
 dushe04.com
 dyndns.com
 elsevier.com
-entitlement-public-service-prod08.ol.epicgames.com
 epicgames-download1-1251447533.file.myqcloud.com
 epicgames.com
-eulatracking-public-service-prod06.ol.epicgames.com
 ff.dorado.sdo.com
 ff14.sdo.com
 ffxiv.com
 finalfantasyxiv.com
 fn.130519.xyz
 fqzb7.com
-friends-public-service-prod06.ol.epicgames.com
 gh-proxy.com
 gh-proxy.org
 gh.cooluc.com
@@ -1309,8 +1333,6 @@ jigys.com
 jk.jqjkox.cc
 joox.com
 kqt8.gsx15.com
-launcher.store.epicgames.com
-lightswitch-public-service-prod06.ol.epicgames.com
 linksyssmartwifi.com
 localhost.ptlogin2.qq.com
 localhost.sec.qq.com
@@ -1323,7 +1345,6 @@ m88.com
 m882u.com
 m88help.com
 m88myr.com
-market.xiaomi.com
 match.adsrvr.org
 media.jxf881.net
 modelscope.cn
@@ -1348,10 +1369,8 @@ pic3.yzzyimg.online
 ping.pe
 pixelpoint.tv
 play.jgdhds.com
-play.sportsteam368.com
 play.sportsteam7777.com
 pp-assets.ms0105.com
-priceengine-public-service-ecomprod01.ol.epicgames.com
 proxy.incolumitas.com
 psbc.com
 pub.mxfast.net
@@ -1377,7 +1396,6 @@ tb.netassist.ua
 test-ipv6.com
 tongyi.aliyun.com
 tyyswimg.com
-ue-launcher-website-prod.ol.epicgames.com
 uu.163.com
 v4.yinghualuo.cn
 vip.yzzy-player.vip
@@ -1393,13 +1411,8 @@ wtmdjxkq.com
 www.4adh.com
 www.4kcz.com
 www.4kvm.me
-www.818520128.com
 www.cz4k.com
 www.djge.com
-www.dushe02.com
-www.dushe03.com
-www.dushe04.com
-www.epicgames.com
 www.fqzb162.com
 www.freecloud.ltd
 www.fszb672.com
@@ -1408,12 +1421,7 @@ www.jq5oe.vip
 www.jrs16.com
 www.jrs80.com
 www.jushenpu.com
-www.m882u.com
-www.m88help.com
-www.m88myr.com
 www.mdzypic.com
-www.ms0543.com
-www.mslqic.com
 www.mst1739.com
 www.naver.com
 www.ningmengzhibo.tv
@@ -1423,7 +1431,6 @@ www.tampermonkey.net
 www.userscript.zone
 www.wetest.vip
 www.xiangchang.com
-www.yoozb.live
 xiami.com
 xiaomi.com
 xnotify.xboxlive.com
@@ -1443,6 +1450,17 @@ arena.ai
 huaren.live
 muse.ai
 huavod.com
+huarenyingshi.com
+huarenyingyuan.net
+huarenlivewebsite.top
+okokserver.com
+hhmage.com
+iyf.pro
+olehdtv.com
+oulehdtv.com
+olelive.com
+olevod.com
+carnicpokily.com
 2github.com
 alvin9999.com
 apinebula.ai
@@ -1579,7 +1597,6 @@ github.io
 githubcopilot.com
 grammarly.com
 grazie.ai
-grok.x.com
 groq.com
 h2o.ai
 hcaptcha.com
@@ -1607,7 +1624,6 @@ manus.im
 modelcontextprotocol.io
 modelcontextprotocol.net
 modelcontextprotocol.org
-new.olevod.com
 nousresearch.com
 novita.ai
 ocul.us
@@ -1667,7 +1683,6 @@ whatsapp.info
 whoer.net
 windsurf.build
 windsurf.com
-www.olevod.com
 x.com
 __HP_EOF__
 hp_put /etc/homeproxy/resources/proxy_list.txt <<'__HP_EOF__'
@@ -2588,6 +2603,7 @@ const RUNCFG = '/var/run/homeproxy/hiddify-core-c.json';
 const PUBLIC_PROBE_HOST = 'cp.cloudflare.com';
 const PROBE_LABEL = '零边缘脚本：优选域名源IP测公共generate_204 + 实际SNI TLS/trace校验（不发WS/代理请求，扣额度0）';
 const BATCH = 16, CONC = 8;
+const CORE_PROBE_URL = 'https://www.google.com/generate_204', CORE_PROBE_TIMEOUT = 5000;
 function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
 /* ucode 无 Math 对象：对数曲线查表插值（每翻倍 +0.188，等价 log(d/50)/log(40)），半衰期手写 */
 function lat_cost(d) {
@@ -2726,7 +2742,7 @@ function ze_node_info(items, name) {
  const ty = '' + (it.type || '');
  const tunnel = { warp:1, masque:1, 'masque-client':1, wireguard:1, awg:1, amneziawg:1,
   'openvpn-client':1, 'openvpn-server':1, direct:1, block:1, reject:1, dns:1, selector:1,
-  urltest:1, fallback:1, balancer:1 };
+  urltest:1, fallback:1, balancer:1, hysteria2:1, hysteria:1, tuic:1 };
  if (tunnel[ty]) return null;
  if (length(it.detour || '') && it.detour != 'direct-out') return null;
  const domain = ze_lower(it.server || '');
@@ -2900,6 +2916,41 @@ function zero_edge_probe(items, names) {
   mapped_nodes: mapped, skipped_nodes: skipped, domain_stats: domain_stats
  } };
 }
+function core_probe(h, proxies, names) {
+ /* 零边缘脚本不覆盖的节点（纯 IP、Hysteria2/TUIC 等 UDP、WireGuard 和
+    其他非域名/TLS 传输节点）改由核心 Clash API 逐节点测延迟：请求直达
+    节点服务器，不经过优选域名 Worker，同样不扣额度。 */
+ let lines = [ '#!/bin/sh', 'umask 077' ], todo = [], res = {}, idx = 0;
+ for (let name in names) {
+  const p = proxies[name];
+  if (!p || !p.type) { res[name] = null; continue; }
+  push(todo, name);
+ }
+ for (let name in todo) {
+  let cmd = 'curl -s -m 7 --noproxy ' + sq('*');
+  if (length(h.secret)) cmd += ' -H ' + sq('Authorization: Bearer ' + h.secret);
+  cmd += ' ' + sq('http://' + h.host + '/proxies/' + ue(name) +
+   '/delay?url=' + ue(CORE_PROBE_URL) + '&timeout=' + CORE_PROBE_TIMEOUT) +
+   ' > /tmp/hp-cp-' + idx + '.json 2>/dev/null &';
+  push(lines, cmd); idx++;
+  if (idx % CONC == 0) push(lines, 'wait');
+ }
+ if (idx % CONC != 0) push(lines, 'wait');
+ if (length(todo)) {
+  writefile('/tmp/hp-cp-batch.sh', join('\n', lines) + '\n');
+  system('sh /tmp/hp-cp-batch.sh', 60000);
+  unlink('/tmp/hp-cp-batch.sh');
+ }
+ let tested = 0, failed = 0, i = 0;
+ for (let name in todo) {
+  let j = null;
+  try { j = json(ze_trim(readfile('/tmp/hp-cp-' + i + '.json') || '') || 'null'); } catch (e) { j = null; }
+  unlink('/tmp/hp-cp-' + i + '.json'); i++;
+  const d = (j && j.delay != null) ? int(j.delay) : 0;
+  if (d > 0) { res[name] = d; tested++; } else { res[name] = 0; failed++; }
+ }
+ return { delays: res, tested: tested, failed: failed, total: length(todo) };
+}
 function shared_groups() {
  /* 生成器把共用测速的大组改成 selector 并登记在 hp-shared-probe-groups；
     这里读生成配置拿每组全部节点（额外节点不丢），从多到少排好 */
@@ -2971,23 +3022,30 @@ function run(mode) {
     公共 generate_204；每个域名/SNI 再做一次实际 SNI TLS + trace 校验。
     节点分数由所属域名源延迟中位数映射，WS/自建探针/自定义下载全禁用。 */
  const ze = zero_edge_probe(items, names);
+ const cp_names = [];
+ for (let name in names) if (ze.delays[name] < 0) push(cp_names, name);
+ const cp = length(cp_names) ? core_probe(h, proxies, cp_names) : { delays: {}, tested: 0, failed: 0, total: 0 };
  const bnow = time();
  for (let name in names) {
-  const d = ze.delays[name];
+  let d = ze.delays[name];
+  if (d < 0) d = (cp.delays[name] != null) ? cp.delays[name] : -1;
   if (d < 0) {
    skipped++;
    if (!st.nodes[name]) st.nodes[name] = { delay: 0, score: null };
-   st.nodes[name].unmeasured = '非优选域名/隧道/链式节点未测（零边缘脚本不逐节点发代理请求，不扣额度）';
+   st.nodes[name].unmeasured = '核心未提供该节点测速接口，暂未测（零边缘脚本不逐节点发代理请求，不扣额度）';
   } else {
-   st.nodes[name] = upd(st.nodes[name] || {}, d, bnow);
+   let prev = st.nodes[name];
+   if (prev && prev.unmeasured) prev = null; /* 之前未测节点的旧失败记录清零，按本轮实测重新评分 */
+   st.nodes[name] = upd(prev || {}, d, bnow);
    delete st.nodes[name].unmeasured;
   }
  }
  probed = length(names);
- batches = int((ze.stats.total_probes + CONC - 1) / CONC);
+ batches = int((ze.stats.total_probes + CONC - 1) / CONC) + int((cp.total + CONC - 1) / CONC);
  st.zero_edge = ze.stats;
- url = sprintf('零边缘脚本：%d个优选域名、%d个源IP公共generate_204 + %d次SNI TLS/trace，一轮探针%d次，扣额度0',
-  ze.stats.domains, ze.stats.sources, ze.stats.trace_probes, ze.stats.total_probes);
+ st.core_probe = { nodes: cp.total, tested: cp.tested, failed: cp.failed, url: CORE_PROBE_URL };
+ url = sprintf('零边缘脚本：%d个优选域名、%d个源IP generate_204 + %d次SNI TLS/trace；纯IP/Hysteria2/WireGuard等%d个节点核心API测速（成功%d/失败%d），扣额度0',
+  ze.stats.domains, ze.stats.sources, ze.stats.trace_probes, cp.total, cp.tested, cp.failed);
  st.cursor = 0; st.running = false;
  const now2 = time();
  let ranking = [];
@@ -2997,7 +3055,7 @@ function run(mode) {
  }
  sort(ranking, function(a, b) { const d = (a.cost ?? 1) - (b.cost ?? 1); return d != 0 ? d : (a.name < b.name ? -1 : 1); });
  st.ranking = slice(ranking, 0, 20);
- st.ts = now2; st.probed = probed; st.total = length(names); st.url = url; st.batches = batches; st.skipped = skipped; st.probe_mode = 'zero-edge-public-generate204-trace'; st.quota_requests = 0;
+ st.ts = now2; st.probed = probed; st.total = length(names); st.url = url; st.batches = batches; st.skipped = skipped; st.probe_mode = 'zero-edge-public-generate204-trace+core-delay'; st.quota_requests = 0;
  const grp = proxies['hp-score-out'];
  const main_grp = proxies['main-out'];
  st.group_ready = !!grp;
@@ -8501,7 +8559,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261219.7';
+const HP_LAYER_VERSION='lee-20261220.2';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -9232,7 +9290,36 @@ function hpMainMode(root){
  b.addEventListener('click',()=>{manual=!manual;paint();hpUciSet('homeproxy','config',{hp_main_manual:manual?'1':'0'}).then(()=>hpUciCommit('homeproxy')).then(()=>{b.title='已保存，点「保存并应用」后生效';}).catch(()=>{manual=!manual;paint();b.title='保存失败，请重试'})});
  (row.querySelector('.cbi-value-field')||row).appendChild(b);
 }
-function hpRefresh(root){if(!root||!root.querySelectorAll)return;hpVersionBadge(root);hpTranslate(root);hpMarkInfo(root);hpMarkNodeCapsules(root);hpMarkLatency(root);hpMarkStatus(root);hpLogButtons(root);hpMainMode(root);hpBuildToggle()}
+/* HP_CN_NEVER_CORE_UI_V1: bypass_china_ip is fixed on in bypass_mainland_china mode;
+   replace the old description and lock the checkbox so the UI does not mislead. */
+/* HP_CN_NEVER_CORE_UI_V1: bypass_china_ip is fixed on in bypass_mainland_china mode;
+ * lock the checkbox and explain why on both Chinese and English pages.
+ * HP_BYPASS_LOCK_CHECK_V1: mark the row data-hp-bypass-lock=locked|missing for self-check. */
+function hpBypassText(root){
+ if(!root||!root.querySelector)return;
+ let row=root.querySelector('.cbi-value[data-name="bypass_china_ip"],#cbi-homeproxy-config-bypass_china_ip')
+   ||root.querySelector('[data-name="bypass_china_ip"]');
+ let inp=root.querySelector('input[id$="bypass_china_ip"],input[name="cbid.homeproxy.config.bypass_china_ip"]');
+ if(!row&&inp&&inp.closest)row=inp.closest('.cbi-value');
+ if(!inp&&row)inp=row.querySelector('input[type=checkbox],input[id*="bypass_china_ip"]');
+ if(!row&&!inp)return;
+ if(row)row.setAttribute('data-hp-bypass-lock',inp?'locked':'missing');
+ if(!inp){
+  if(window.console&&console.warn)console.warn('[homeproxy-theme] bypass_china_ip row found but checkbox missing; lock not applied');
+  return;
+ }
+ if(inp.type!=='checkbox'&&inp.tagName!=='INPUT')return;
+ if(!inp.checked)inp.checked=true;
+ if(!inp.disabled)inp.disabled=true;
+ if(!row&&inp.closest)row=inp.closest('.cbi-value');
+ if(!row)return;
+ const zh=/[\u4e00-\u9fff]/.test((row.textContent||'')+(document.documentElement&&document.documentElement.lang||''))||/^zh/i.test(document.documentElement&&document.documentElement.lang||'');
+ const t=zh?'绕过中国大陆模式下固定开启：防火墙始终直连国内 IPv4/IPv6，此开关不能再关闭。':'Fixed on in Bypass mainland China mode: the firewall always bypasses mainland IPv4/IPv6 traffic; this switch can no longer be turned off.';
+ let desc=row.querySelector('.cbi-value-description');
+ if(!desc){desc=document.createElement('div');desc.className='cbi-value-description';(row.querySelector('.cbi-value-field')||row).appendChild(desc);}
+ if(desc.textContent!==t)desc.textContent=t;
+}
+function hpRefresh(root){if(!root||!root.querySelectorAll)return;hpVersionBadge(root);hpTranslate(root);hpBypassText(root);hpMarkInfo(root);hpMarkNodeCapsules(root);hpMarkLatency(root);hpMarkStatus(root);hpLogButtons(root);hpMainMode(root);hpBuildToggle()}
 function hpInstall(){
  if(!window.__hpRuleDisplayChange){window.__hpRuleDisplayChange=true;document.addEventListener('cbi-dropdown-change',ev=>{if(ev.target && ev.target.closest && ev.target.closest('.hp-rule-table'))requestAnimationFrame(()=>hpMarkNodeCapsules(document.getElementById('view')));});}
  document.documentElement.classList.add('hp-homeproxy-page');if(!document.getElementById('hp-theme-css')){const s=document.createElement('style');s.id='hp-theme-css';s.textContent=HP_THEME_CSS;document.head.appendChild(s)}let mode='teal';try{const saved=localStorage.getItem(HP_MODE_KEY);if(saved==='blue'||saved==='teal')mode=saved}catch(e){}document.documentElement.dataset.hpMode=mode;
@@ -10302,8 +10389,20 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	v6: hp_cidr_list(hp_read(resources_dir + '/china_ip6.txt'), 6, 12)
 +};
 +
+@@ -66,3 +118,3 @@
+- * bypass_china_ip: the firewall returns mainland China IPs before the core sees
+- * them. When off, all traffic enters the core, which splits China traffic with
+- * its rule sets.
++ * HP_CN_NEVER_CORE_V1: in bypass_mainland_china mode the firewall always returns
++ * mainland IPv4/IPv6 before the core. Mainland IPv6 direct traffic must never
++ * enter the core (core direct-out would use the router's own address).
 @@ -71,0 +123 @@
 +/* HP_CN_IP_RULE_PRIORITY_V2: China destination return precedes forced-proxy source rules. */
+@@ -72,2 +126,2 @@
+-const bypass_cn_ip = (routing_mode === 'bypass_mainland_china') &&
+-      (uci.get(cfgname, 'config', 'bypass_china_ip') !== '0');
++/* HP_CN_NEVER_CORE_V1: ignore the legacy bypass_china_ip switch in bypass mode. */
++const bypass_cn_ip = (routing_mode === 'bypass_mainland_china');
 @@ -177,0 +230 @@
 +	{% if (length(hp_cn_lists.v4) || length(hp_cn_manual.v4)): /* HP_CN_SET_SAFE_V2: an empty "elements = { }" is an nft syntax error */ %}
 @@ -179 +232 @@
@@ -10437,6 +10536,18 @@ __HP_EOF__
 hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 @@ -8,0 +9 @@
 +import { md5 } from 'digest';
+@@ -76,3 +77,4 @@
+- * When on, the firewall returns mainland China IPs before the core sees them.
+- * When off, all traffic enters the core, which sends the China domains and
+- * China IPs (geosite-cn / geoip-cn) direct on its own.
++ * HP_CN_NEVER_CORE_V1: in bypass_mainland_china mode the firewall always returns
++ * mainland IPv4/IPv6 before the core. Mainland IPv6 direct traffic must never
++ * enter the core; the legacy bypass_china_ip switch is ignored.
+@@ -80,2 +82,2 @@
+-const bypass_china_ip = (routing_mode === 'bypass_mainland_china') &&
+-	(uci.get(uciconfig, ucimain, 'bypass_china_ip') !== '0');
++/* HP_CN_NEVER_CORE_V1: ignore the legacy bypass_china_ip switch in bypass mode. */
++const bypass_china_ip = (routing_mode === 'bypass_mainland_china');
 @@ -122 +123 @@
 -    dns_default_strategy, direct_domain_list, proxy_domain_list;
 +    dns_default_strategy, direct_domain_list, proxy_domain_list, direct_ipv4_domain_list, proxy_ipv4_domain_list;
@@ -11489,7 +11600,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 @@ -1450 +2448 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
-@@ -1483,0 +2482,29 @@
+@@ -1482,0 +2481,29 @@
 +  /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
 +  if (!rule_set_defined('fzxb-cn4'))
 +    push(config.route.rule_set, {
@@ -11561,7 +11672,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	}
 +	if (!hp_ai_domains_out && cfg.enabled === '1' && cfg.source === 'ai_noncn')
 +		hp_ai_domains_out = app_rule_outbound(cfg);
-+	if (!hp_video_domains_out && cfg.enabled === '1' && type(cfg.custom_service_name) === 'string' && index(cfg.custom_service_name, '国外视频') >= 0)
++	if (!hp_video_domains_out && cfg.enabled === '1' && type(cfg.custom_service_name) === 'string' && (index(cfg.custom_service_name, '国外视频') >= 0 || index(cfg.custom_service_name, '海外视频') >= 0))
 +		hp_video_domains_out = app_rule_outbound(cfg);
 +});
 +let hp_domains_new = [];
@@ -11604,7 +11715,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +if (hp_video_domains_out && hp_video_domains_out !== 'direct-out' && hp_video_domains_out !== 'block-out' && outbound_tag_defined(hp_video_domains_out)) {
 +	if (!config.route.rule_set) config.route.rule_set = [];
 +	if (!rule_set_defined('video-domains-proxy'))
-+		push(config.route.rule_set, { type: 'inline', tag: 'video-domains-proxy', rules: [ { domain: [ 'huaren.live', 'huavod.com' ] } ] });
++		push(config.route.rule_set, { type: 'inline', tag: 'video-domains-proxy', rules: [ { domain_suffix: [ 'huaren.live', 'huavod.com', 'huarenyingshi.com', 'huarenyingyuan.net', 'huarenlivewebsite.top', 'okokserver.com', 'hhmage.com', 'iyf.pro', 'olehdtv.com', 'oulehdtv.com', 'olelive.com', 'olevod.com', 'carnicpokily.com' ] } ] });
 +	push(hp_domains_new, { rule_set: 'video-domains-proxy', ip_version: 4, action: 'route', outbound: hp_video_domains_out });
 +}
 +if (length(hp_domains_new)) {
@@ -12148,21 +12259,24 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 + }
 +}
 +/* HP_SHARED_PROBE_V1 end */
-+/* HP_CN_CORE_FALLBACK_V1: with the firewall China bypass on, China IPv4/IPv6
-+   destinations normally never reach the core. If one does anyway (empty or stale
-+   nft set, e.g. china_ip6.txt failed to download), send it direct instead of to
-+   the proxy: right after sniff, before any domain/app/source rule, exactly where
-+   the firewall would have returned it. Forced proxy destinations (access control
-+   wan_proxy_*) are excluded so they keep their normal routing. geoip-cn is already
-+   loaded for the DNS split, so this adds no new download. */
-+if (routing_mode === 'bypass_mainland_china' && bypass_china_ip && rule_set_defined('geoip-cn') &&
++/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2: with the firewall China bypass
++   on, mainland IPv4/IPv6 destinations normally never reach the core. If a mainland
++   IPv4 still does (empty or stale nft set), send it direct right after sniff, before
++   any domain/app/source rule. Mainland IPv6 is intentionally NOT matched here: a
++   core direct-out would use the router's own IPv6 address and break the page, so a
++   leaked IPv6 instead goes to the main proxy. Forced proxy destinations (access
++   control wan_proxy_*) are excluded so they keep their normal routing. fzxb-cn4 is
++   IPv4-only and already loaded for the bypass-off split, so this adds no download. */
++if (routing_mode === 'bypass_mainland_china' && bypass_china_ip &&
 +    type(config.route?.rules) === 'array') {
-+	let hp_fb_sets = [ 'geoip-cn' ];
-+	const hp_fb_manual = hp_cn_manual_cidr_list();
++	let hp_fb_sets = [];
++	if (rule_set_defined('fzxb-cn4'))
++		push(hp_fb_sets, 'fzxb-cn4');
++	const hp_fb_manual = filter(hp_cn_manual_cidr_list(), (c) => index(c, ':') < 0);
 +	if (length(hp_fb_manual)) {
-+		if (!rule_set_defined('manual-cn-ip'))
-+			push(config.route.rule_set, { type: 'inline', tag: 'manual-cn-ip', rules: [ { ip_cidr: hp_fb_manual } ] });
-+		push(hp_fb_sets, 'manual-cn-ip');
++		if (!rule_set_defined('manual-cn-ip-v4'))
++			push(config.route.rule_set, { type: 'inline', tag: 'manual-cn-ip-v4', rules: [ { ip_cidr: hp_fb_manual } ] });
++		push(hp_fb_sets, 'manual-cn-ip-v4');
 +	}
 +	const hp_fb_force = valid_ip_list([
 +		...normalizeList(uci.get(uciconfig, ucicontrol, 'wan_proxy_ipv4_ips')),
@@ -12190,7 +12304,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	function hp_fb_domain_only(r) {
 +		let hp_m = 0;
 +		for (let hp_k in keys(r)) {
-+			if (hp_k === 'action' || hp_k === 'outbound')
++			if (hp_k === 'action' || hp_k === 'outbound' || hp_k === 'ip_version')
 +				continue;
 +			if (hp_k === 'rule_set') {
 +				for (let hp_t in (type(r.rule_set) === 'array' ? r.rule_set : [ r.rule_set ]))
@@ -12211,9 +12325,10 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	}
 +	for (; hp_i < length(config.route.rules) && hp_fb_domain_only(config.route.rules[hp_i]); hp_i++)
 +		hp_fb_at = hp_i + 1;
-+	splice(config.route.rules, hp_fb_at, 0, hp_fb_rule);
++	if (length(hp_fb_sets))
++		splice(config.route.rules, hp_fb_at, 0, hp_fb_rule);
 +}
-+/* HP_CN_CORE_FALLBACK_V1 end */
++/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 end */
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/homeproxy.uc <<'__HP_EOF__'
 @@ -76 +76 @@
@@ -14927,11 +15042,12 @@ case "${1:-install}" in
   verify) hp_verify || { say "不一致：$HP_BAD"; exit 1; } ;;
   status|check) status ;;
   cn-status) hp_cn_report ;;
+  device-check) device_check ;;
   seed-rules) hp_seed_files; hp_seed_exported_apps; hp_ensure_muse_rule; rm -rf "$WORK" ;;
   seed-lists) hp_seed_files; rm -rf "$WORK" ;;
   ensure-muse) shift; hp_ensure_muse_rule "${1:-full}" ;;
   ensure-muse-pool) hp_ensure_muse_rule --pool-only ;;
   regrant) hp_session_regrant ;;
   off|uninstall) off ;;
-  *) echo '用法：homeproxy-ui-layer.sh [install|status|cn-status|verify|boot|seed-rules|seed-lists|ensure-muse|ensure-muse-pool|regrant|off]'; exit 2 ;;
+  *) echo '用法：homeproxy-ui-layer.sh [install|status|cn-status|device-check|verify|boot|seed-rules|seed-lists|ensure-muse|ensure-muse-pool|regrant|off]'; exit 2 ;;
 esac

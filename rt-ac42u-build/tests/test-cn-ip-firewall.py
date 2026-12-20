@@ -19,8 +19,11 @@ assert "v4: hp_cidr_list(hp_manual_txt, 4, 8)" in src and "v6: hp_cidr_list(hp_m
 assert "hp_cidr_list(hp_read(resources_dir + '/china_ip4.txt'), 4, 8)" in src and "hp_cidr_list(hp_read(resources_dir + '/china_ip6.txt'), 6, 12)" in src
 assert "hp_bits < 1" not in src, "firewall template must not fall back to /0-only rejection"
 assert "Broad prefixes (/1-/7 IPv4, /1-/15 IPv6) are valid here" not in src
-assert "const bypass_cn_ip = (routing_mode === 'bypass_mainland_china')" in src
-assert "uci.get(cfgname, 'config', 'bypass_china_ip') !== '0'" in src
+# HP_CN_NEVER_CORE_V1: in bypass mode mainland IPv4/IPv6 always return at the
+# firewall; the legacy bypass_china_ip UCI switch no longer disables it.
+assert "HP_CN_NEVER_CORE_V1" in src
+assert "const bypass_cn_ip = (routing_mode === 'bypass_mainland_china');" in src
+assert "const bypass_cn_ip" in src and "bypass_china_ip" not in src.split("const bypass_cn_ip", 1)[1].split("\n", 1)[0]
 assert "set homeproxy_mainland_addr_v4" in src
 assert "set homeproxy_mainland_addr_v6" in src
 assert "hp_cn_lists.v4" in src and "hp_cn_lists.v6" in src, "dual-stack China lists must load via the safe parser"
@@ -91,8 +94,16 @@ manual_block = gsrc[gsrc.index("function hp_cn_manual_cidr_list()"):gsrc.index("
 assert "if (bits < (v6 ? 16 : 8) || bits > (v6 ? 128 : 32))" in manual_block, "generator manual-cn-ip must skip over-broad CIDRs (IPv4 </8, IPv6 </16)"
 assert manual_block.index("bits < (v6 ? 16 : 8)") < manual_block.index("push(res, line)"), "width guard must run before manual CIDRs are collected"
 assert gsrc.index("function hp_cn_manual_cidr_list()") < gsrc.index("const hp_cn_manual_cidrs = hp_cn_manual_cidr_list();"), "ucode functions are not hoisted"
-# HP_CN_CORE_FALLBACK_V1: firewall bypass on -> core still sends China IPs direct
-assert "HP_CN_CORE_FALLBACK_V1" in gsrc and "routing_mode === 'bypass_mainland_china' && bypass_china_ip && rule_set_defined('geoip-cn')" in gsrc
+# HP_CN_NEVER_CORE_V1: the core generator also ignores the legacy switch.
+assert "HP_CN_NEVER_CORE_V1" in gsrc
+assert "const bypass_china_ip = (routing_mode === 'bypass_mainland_china');" in gsrc
+# HP_CN_CORE_FALLBACK_V2: leaked mainland IPv4 goes direct via the IPv4-only
+# fzxb-cn4/manual-v4 sets; mainland IPv6 is never direct-out from the core.
+assert "HP_CN_CORE_FALLBACK_V1" in gsrc and "HP_CN_CORE_FALLBACK_V2" in gsrc
+assert "rule_set_defined('geoip-cn')" not in gsrc
+fb = gsrc[gsrc.index("HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2:"):gsrc.index("HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 end")]
+assert "'fzxb-cn4'" in fb and "manual-cn-ip-v4" in fb and "geoip-cn" not in fb, "IPv6 China CIDRs must not be sent direct-out by the core fallback"
+assert "filter(hp_cn_manual_cidr_list(), (c) => index(c, ':') < 0)" in fb, "core fallback manual CIDRs must be IPv4-only"
 assert "accepted and bypasses" not in gsrc, "generator must not accept over-broad manual CIDRs"
 assert "bits < 1" not in manual_block, "generator must not fall back to /0-only rejection"
 

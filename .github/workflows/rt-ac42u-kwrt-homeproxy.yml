@@ -21,21 +21,17 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  # HP_FAST_PRECHECK_V1: fast checks run before the 15-minute firmware build.
+  precheck:
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install host dependencies
+      - name: Install fast check dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq build-essential clang flex bison g++ gawk gettext git \
-            libncurses-dev libssl-dev python3 python3-setuptools rsync swig unzip zlib1g-dev \
-            file wget curl zstd xz-utils jq binutils perl busybox-static squashfs-tools qemu-user-static
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
-          df -h /
-          free -g
+          sudo apt-get install -y -qq python3 busybox-static diffutils gawk wget curl ca-certificates unzip
 
       - uses: actions/setup-node@v4
         with:
@@ -81,13 +77,45 @@ jobs:
           node --check "$tmp/dashboard-display-zh.js"
           npm install --prefix rt-ac42u-build/tests --no-audit --no-fund
           npm --prefix rt-ac42u-build/tests test
+          node rt-ac42u-build/tests/theme-bypass.test.cjs
 
-      - name: Validate dual-stack China CIDR merger
+      - name: Fast rule-list and shell/Python checks
         run: |
           set -euo pipefail
+          busybox ash -n rt-ac42u-build/custom/homeproxy-ui-layer.sh
           busybox ash -n rt-ac42u-build/custom/homeproxy-cn-ip-update.sh
+          busybox ash -n rt-ac42u-build/custom/homeproxy-cn-schedule.sh
+          node rt-ac42u-build/tools/check-rule-lists.mjs
           python3 rt-ac42u-build/tests/test-cn-ip-merge.py
-          echo "Dashboard zh-Hans / apply / idempotence / JS syntax / jsdom regression checks passed"
+          python3 rt-ac42u-build/tests/test-cn-ip-busybox.py
+          python3 rt-ac42u-build/tests/test-cn-ip-update-live.py
+          python3 rt-ac42u-build/tests/test-resource-fetch.py
+          python3 rt-ac42u-build/tests/test-cn-schedule.py
+          python3 rt-ac42u-build/tests/test-ui-layer.py
+          python3 rt-ac42u-build/tests/test-muse-rule.py
+          python3 rt-ac42u-build/tests/test-cn-direct-order.py
+          echo "Fast precheck passed: rule lists / UI layer / China CIDR / dashboard"
+
+  build:
+    needs: precheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential clang flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev python3 python3-setuptools rsync swig unzip zlib1g-dev \
+            file wget curl zstd xz-utils jq binutils perl busybox-static squashfs-tools qemu-user-static
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h /
+          free -g
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Cache downloads and Go module cache
         uses: actions/cache@v4

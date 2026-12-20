@@ -84,22 +84,22 @@ def check_decision_chain(name, rules, v6, bypass, ctx):
     cn6 = first(rules, lambda r: r.startswith('ip6 daddr @homeproxy_mainland_addr_v6') and r.endswith('return'))
     loc = first(rules, lambda r: r == 'fib daddr type local counter return')
     assert loc is not None, (ctx, name, 'router-local return missing')
-    if bypass:
-        assert cn4 is not None, (ctx, name, 'China IPv4 return missing')
-        if v6:
-            assert cn6 is not None, (ctx, name, 'China IPv6 return missing (HP_CN_IP_RULE_PRIORITY_V2 regression)')
-        else:
-            assert cn6 is None, (ctx, name, 'IPv6 rule rendered while ipv6_support=0')
+    # HP_CN_NEVER_CORE_V1: bypass mode always returns mainland IPv4/IPv6 at the
+    # firewall, even when the legacy bypass_china_ip UCI switch is '0'.
+    assert cn4 is not None, (ctx, name, 'China IPv4 return missing')
+    if v6:
+        assert cn6 is not None, (ctx, name, 'China IPv6 return missing (HP_CN_IP_RULE_PRIORITY_V2 regression)')
+    else:
+        assert cn6 is None, (ctx, name, 'IPv6 rule rendered while ipv6_support=0')
     for i, r in enumerate(rules):
         if not DIVERT.search(r):
             continue
         if any(a in r for a in ALLOWED_BEFORE_CN):
             continue
         assert loc < i, (ctx, name, 'router-local return after divert', r)
-        if bypass:
-            assert cn4 < i, (ctx, name, 'China IPv4 return after divert', r)
-            if v6:
-                assert cn6 < i, (ctx, name, 'China IPv6 return after divert', r)
+        assert cn4 < i, (ctx, name, 'China IPv4 return after divert', r)
+        if v6:
+            assert cn6 < i, (ctx, name, 'China IPv6 return after divert', r)
 
 
 def check(out, mode, v6, bypass, ctx):
@@ -107,7 +107,7 @@ def check(out, mode, v6, bypass, ctx):
     first_chain = out.index('\nchain ')
     for fam in ('v4', 'v6'):
         nm = 'homeproxy_mainland_addr_' + fam
-        if bypass and (fam == 'v4' or v6):
+        if fam == 'v4' or v6:
             pos = out.find('set ' + nm + ' {')
             assert 0 <= pos < first_chain, (ctx, nm, 'set must be declared before the chains using it')
     decision = []
