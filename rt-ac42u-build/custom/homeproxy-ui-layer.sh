@@ -829,7 +829,7 @@ new 0755 /etc/homeproxy/scripts/hp_chain_sub.uc - 9f3a5120cf57e76913c3367c3f1b44
 new 0755 /etc/homeproxy/scripts/hp_deferred_restart.sh - d6d6b44c3fac9ae7a929f0b54bbb9fafb8379bb8f8652f649279d887a9711ac2
 new 0755 /etc/homeproxy/scripts/hp_guard.sh - 2b7b9c8db17342594fd05475f2dfc4f07f92602115747cec0810779a849edc27
 new 0755 /etc/homeproxy/scripts/hp_tunnel_health.uc - 69757dc83da2b8b8218421657187194c1a372bf4451039d58b849ef4cbd5a507
-new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.sh - e8d38f9ab9a78f026005b7595a7c41d3605bfa74a60a5ecfd05222bc2a5b6c47
+new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.sh - 82fbb5076dd761617524551a5639edf7d2f04c8a4a008b3b4dc1ea7b62f0073e
 new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.uc - 2c98e386ea882948c3b76200d97859fa1c15eea51de636e0ba86155048564e00
 new 0755 /etc/homeproxy/scripts/start_subscription_update.sh - 76911577b177484cfa2d31b4cff4100aa4380ea7fd9f6cc1722fd81bebd7b98c
 new 0755 /etc/homeproxy/scripts/subscription_update_status.sh - cd1f4ba8efb8acae8940a03a5350f7f0ae26e9b1d86a0e8f06cfc9ed0f4a575b
@@ -5500,7 +5500,7 @@ T0=$(date +%s)
 : > "$W/results"
 # 起一个临时核心测一份配置（几个节点各占一个本地端口，同时测）；核心起不来返回 1
 test_cfg() {
-	GOMEMLIMIT=48MiB GOGC=50 "$PROG" srun --config "$1.json" > "$W/core.log" 2>&1 &
+	GOMEMLIMIT=64MiB GOGC=50 "$PROG" srun --config "$1.json" > "$W/core.log" 2>&1 &
 	CORE=$!
 	# 看着内存：可用内存掉到 15MB 以下立刻杀掉测速核心，保护正在跑的 HomeProxy
 	( c=$CORE; while kill -0 "$c" 2>/dev/null; do

@@ -858,9 +858,9 @@ chmod 700 /etc/rpcd /etc/rpcd/sessions
 touch /etc/sysupgrade.conf
 grep -qxF '/etc/rpcd/sessions/' /etc/sysupgrade.conf || echo '/etc/rpcd/sessions/' >> /etc/sysupgrade.conf
 
-# HomeProxy 低内存保护：240MB 设备把核心软内存上限设为 48MiB（32MiB 过紧导致卡顿；默认 45% 仍会被 OOM 杀掉）
+# HomeProxy 低内存保护：240MB 设备把核心软内存上限设为 64MiB（48MiB 过紧导致卡顿；默认 45% 仍会被 OOM 杀掉）
 if [ -z "$(uci -q get homeproxy.config.hp_core_memlimit)" ]; then
-	uci -q set homeproxy.config.hp_core_memlimit='48'
+	uci -q set homeproxy.config.hp_core_memlimit='64'
 	uci -q commit homeproxy
 fi
 # 低闪存设备 opkg 空间不足时强制安装
