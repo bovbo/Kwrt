@@ -1,5 +1,33 @@
 # 更新说明
 
+## lee-20261221.2（2026-12-21，界面层 lee-20261221.2）
+
+**真机反馈：装了 lee-20261221.1，ECH 防护却没生效**
+
+- 根因：安装只更新了生成器，没有重新生成核心配置。提示里让用户「在 HomeProxy 中保存并应用」，但 UCI 没改时 LuCI 根本不会触发 reload，核心继续用装 layer 之前的旧配置。用户手动删 `/etc/homeproxy/cache-gen` 并重启后，`why` 显示 ECH 外层名出口从 CN 变成 JP，huavod.com trace 变为 `loc=JP sni=plaintext`。
+- 修复（`HP_INSTALL_RELOAD_V1`）：安装时如果 `generate_client.uc`、`homeproxy.uc` 或 `/etc/init.d/homeproxy` 有变化且核心在运行，自动执行一次 `/etc/init.d/homeproxy reload`。生成器的 md5 在缓存 key 里，会重新生成；运行配置没变时不重启。
+- `why` 新增两项：生成器比运行配置新时提示执行 reload；显示 `hp_proxy_ipv4_only`。AAAA 为空时说明「走代理的域名只给 IPv4，属正常」。
+
+**gemini.google.com、muse.ai 经路由器打不开（面板显示命中正确的组，但连接 0 B 后消失）**
+
+- 根因：透明代理时，核心交给节点的是浏览器连接的 IP，不是 sniff 到的域名（hiddify-core 6.1.0 实测，旧的 `sniff_override_destination` 已被移除）。双栈电脑优先用 IPv6，而用户自建的 Cloudflare Worker VLESS 节点连不上 IPv6 目标。真机 curl 对照：经 mixed 入口交域名 200，交 IPv4 200，交 IPv6 `TLS handshake failure`。v2rayN 走系统代理，交的是域名，所以正常。
+- 修复（`HP_PROXY_V4_ONLY_V1`，`generate_client.uc`）：凡是 DNS 规则会经代理服务器解析的名字（服务器 detour 不是 `direct-out`：main-dns 相关规则、分流规则自带的 DNS、非国内结果的兜底 evaluate/respond、走代理的 final），AAAA 查询都返回空的 NOERROR。客户端改用 IPv4，节点拿到的就是 IPv4 目标。国内和直连域名照旧走 china-dns / default-dns，AAAA 不受影响；全局 IPv6、防火墙国内 IPv6 直连都不变。
+  - `homeproxy.config.hp_proxy_ipv4_only='0'` 关闭；未设置或为 `1` 时开启；`ipv6_support` 不为 1 时本来就只有 IPv4，不生成。
+- `HP_DNS_STRIP_NODROP_V1`：只去掉某些记录类型的 DNS 规则（query_type 都在 AAAA/SVCB/HTTPS 内，包括 ECH 防护和两个仅 IPv4 名单）从 `reject` 改为 `predefined` 空 NOERROR。sing-box 的 DNS reject 在 30 秒内触发 50 次后会改成静默丢弃，而这些规则每次打开网页都会命中，客户端会卡在等 DNS 超时。广告拦截的 reject（不带 query_type）不变。
+
+**其他**
+
+- huavod.com 首页 Cloudflare 显示 "you have been blocked"、trace 却是 `loc=JP`：站点屏蔽了「海外视频组」当前节点的出口 IP（151.145.78.30），与路由器分流无关，要在该组换节点。
+
+**CI**
+
+- `tests/test-installed-generator.py`：
+  - 默认开启时，所有 `route → main-dns` 规则前都有 AAAA 置空规则，末尾有兜底置空。
+  - 真实核心里：代理域名的 AAAA 为空、A 正常；国内和直连域名的 AAAA 保留；非国内兜底结果的 AAAA 为空。
+  - `hp_proxy_ipv4_only=0` 时 AAAA 全部保留；`ipv6_support=0` 时不生成。
+  - 不再有只去记录类型的 `reject`，广告 reject 保留；HTTPS 查询返回空 NOERROR，不再是 REFUSED。
+- `tests/test-ech-route-core.py` 改用 `predefined` 规则验证核心能加载。build.sh 静态检查新增 `HP_PROXY_V4_ONLY_V1`、`HP_DNS_STRIP_NODROP_V1`。
+
 ## lee-20261221.1（2026-12-21，界面层 lee-20261221.1）
 
 **海外视频站被判成直连（huavod.com / huaren.live 显示中国国旗、视频加载失败）**
@@ -22,7 +50,7 @@
 - 修复 Actions precheck 失败：`proxy_ipv4_domain_list.txt` 第 183 行 `olevod.com` 与第 14 行重复（规则列表检查报 ERROR）。内嵌 seed 同步修改。
 - 新增 stage 测试 `tests/test-ech-route-core.py`：QEMU 实跑 ARM 核心，ClientHello 外层名为 `cloudflare-ech.com` 的连接必须按域名走主代理，同一 IP 上其他 SNI 的连接走 IP 规则；同时验证 HTTPS/SVCB 拒答规则能被核心加载。build.sh 已接入。
 - `tests/test-installed-generator.py`：生成的完整 DNS 规则在真实核心里对 HTTPS 查询返回 REFUSED（基线版本照常转发）；ECH 路由规则位于 sniff 之后、所有直连规则之前；`hp_ech_guard=0` 时两条规则都不生成；海外视频集合包含 `okhuaren.com`。
-- 本地验证：规则列表检查、8 项快速预检、dashboard 测试 5/5、theme-bypass，以及 stage 测试（cn-ip-firewall、ranked、fw-manual、Muse、installed-generator、nft-order、busybox、ech-route-core、smoke）全部通过。未做完整固件编译，未真机验证。
+- 本地验证：规则列表检查、8 项快速预检、dashboard 测试 5/5、theme-bypass，以及 stage 测试（cn-ip-firewall、ranked、fw-manual、Muse、installed-generator、nft-order、busybox、ech-route-core、smoke）全部通过；完整固件编译通过。真机结果见 lee-20261221.2。
 
 ## 清理后续优化（2026-12-20，未发布，界面层 lee-20261220.2）
 

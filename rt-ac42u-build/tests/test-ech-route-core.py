@@ -2,7 +2,7 @@
 """HP_ECH_GUARD_V1 core check (QEMU user mode, no router/network access).
 
 Runs the built hiddify-core with the two rules the generator adds:
-  * DNS  { query_type: [64, 65], action: reject }   (must be accepted at startup)
+  * DNS  { query_type: [64, 65], action: predefined, rcode: NOERROR }   (must be accepted at startup)
   * route { domain: cloudflare-ech.com } -> main proxy, right after sniff
 and opens a TLS connection whose ClientHello carries the ECH outer name
 cloudflare-ech.com to an address that an IP rule would send direct (stand-in for
@@ -37,7 +37,7 @@ conf = {
     'log': {'level': 'error'},
     'dns': {
         'servers': [{'type': 'local', 'tag': 'local-dns'}],
-        'rules': [{'query_type': [64, 65], 'action': 'reject'}],
+        'rules': [{'query_type': [64, 65], 'action': 'predefined', 'rcode': 'NOERROR'}],
     },
     'inbounds': [{'type': 'mixed', 'tag': 'mixed-in', 'listen': '127.0.0.1', 'listen_port': mixed}],
     'outbounds': [

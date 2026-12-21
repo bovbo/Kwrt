@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261221.1'
+HP_LAYER_VERSION='lee-20261221.2'
 HP_LIST_SEED_VERSION='2026-12-21.1'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -345,6 +345,10 @@ install() {
       [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd restart >/dev/null 2>&1 || say '警告：rpcd 重载失败，请执行 /etc/init.d/rpcd restart'
     fi
     hp_session_regrant
+    # HP_INSTALL_RELOAD_V1: LuCI「保存并应用」在 UCI 没改时根本不重载，生成器变了要在这里重新应用一次
+    _hp_regen=''
+    if grep -Eq '^/etc/homeproxy/scripts/(generate_client|homeproxy)\.uc$|^/etc/init\.d/homeproxy$' "$WORK/changed" && \
+       pidof hiddify-core >/dev/null 2>&1; then _hp_regen=1; fi
     rm -f /tmp/homeproxy-netq/result.json 2>/dev/null || :
     "$HP_SCRIPT/core_version_cached.sh" >/dev/null 2>&1 &
     [ "$_n" = 0 ] || hp_cache_bust
@@ -356,8 +360,15 @@ install() {
   hp_verify || fail "安装后校验失败：$HP_BAD"
   rm -rf "$WORK"
   say "界面层 $HP_LAYER_VERSION 已就绪（本次更新 $_n 个文件）"
-  if live && [ "$_n" != 0 ]; then
-    say '未重启 HomeProxy/Hiddify-Core；重新打开 LuCI 页面即可加载新界面。生成器有变化时，需在 HomeProxy 中保存并应用一次。'
+  if live && [ -n "${_hp_regen:-}" ]; then
+    say '生成器有变化，正在重新应用 HomeProxy（运行配置变了核心会重启，期间全屋直连十几秒）…'
+    if timeout 150 /etc/init.d/homeproxy reload >/dev/null 2>&1; then
+      say '已重新应用；可执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh why 查看'
+    else
+      say '警告：自动重新应用失败，请执行 /etc/init.d/homeproxy restart'
+    fi
+  elif live && [ "$_n" != 0 ]; then
+    say '未重启 HomeProxy/Hiddify-Core；重新打开 LuCI 页面即可加载新界面。'
   fi
 }
 
@@ -489,7 +500,7 @@ hp_why() {
   [ $# -gt 0 ] || set -- huavod.com huaren.live cdn2.okhuaren.com
   echo '========== HomeProxy 分流诊断（只读，不改配置） =========='
   echo "本脚本界面层：$HP_LAYER_VERSION；已安装：$(sed -n "s/^HP_LAYER_VERSION='\(.*\)'\$/\1/p" "$PERSIST" 2>/dev/null | head -n 1)"
-  for _k in routing_mode proxy_mode ipv6_support main_node hp_fail_mode hp_ech_guard; do
+  for _k in routing_mode proxy_mode ipv6_support main_node hp_fail_mode hp_ech_guard hp_proxy_ipv4_only; do
     printf '  %s=%s\n' "$_k" "$(uci -q get "homeproxy.config.$_k" 2>/dev/null || echo '（未设置）')"
   done
   if pidof hiddify-core >/dev/null 2>&1; then echo '[正常] hiddify-core 在运行'
@@ -505,9 +516,12 @@ hp_why() {
   echo "  已加载的 HomeProxy nft 规则：${_n:-0} 条"
   grep '\[GUARD\]' "$_run/homeproxy.log" 2>/dev/null | tail -n 3 | sed 's/^/  /' || :
   if grep -q 'cloudflare-ech.com' "$_run/hiddify-core-c.json" 2>/dev/null; then
-    echo '[正常] 运行配置含 ECH 防护（HTTPS 记录拒答 + cloudflare-ech.com 走主代理）'
+    echo '[正常] 运行配置含 ECH 防护（HTTPS 记录置空 + cloudflare-ech.com 走主代理）'
   else
     echo '[提示] 运行配置没有 ECH 防护：浏览器对 Cloudflare 站点用 ECH 时，核心只看到 cloudflare-ech.com，会落到「奈飞与CF网络」直连'
+  fi
+  if [ -s "$_run/hiddify-core-c.json" ] && [ "$R/etc/homeproxy/scripts/generate_client.uc" -nt "$_run/hiddify-core-c.json" ]; then
+    echo '[提示] 生成器比运行配置新：执行 /etc/init.d/homeproxy reload 让新规则生效（LuCI 不改设置点保存并应用不会重载）'
   fi
   _port=$(uci -q get homeproxy.infra.dns_port 2>/dev/null || echo 5333)
   _mx=$(uci -q get homeproxy.infra.mixed_port 2>/dev/null || echo 5330)
@@ -515,7 +529,7 @@ hp_why() {
     echo "---------- $_d ----------"
     for _t in a aaaa; do
       _ips=$(nslookup -type=$_t "$_d" "127.0.0.1:$_port" 2>/dev/null | awk '/^Name:/ { n = 1; next } n && /^Address/ { print $NF }' || :)
-      [ -n "$_ips" ] || { echo "  $_t：核心 DNS 无记录或拒答"; continue; }
+      [ -n "$_ips" ] || { [ "$_t" = aaaa ] && echo "  aaaa：无（走代理的域名只给 IPv4，或在仅 IPv4 名单里，属正常）" || echo "  $_t：核心 DNS 无记录或拒答"; continue; }
       for _ip in $_ips; do
         _fam=4; case "$_ip" in *:*) _fam=6 ;; esac
         _hit=''
@@ -801,7 +815,7 @@ seed 0644 /etc/homeproxy/resources/proxy_ipv4_domain_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_list.txt - -
 new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 09e4a8ffdef771f4edcbbcd4bef2ad9446d481d4d7777071e9e5ecbd423661f8
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 1a38562e9a162a0b14a5770ed5be1debcbd73c8cfa3c42d59b4300955d418c96
+patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 70eb9b05c61e5dda1b772e0ec03704bd118d4bcec20d70d3efcf898903f87bdc
 patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 0755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -838,7 +852,7 @@ new 0644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2
 new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 1911031c0096daab4a72bb5dde065319c5d40e3a9b584b9bfa234c946591cadc
+new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 4a3387fe04ec95af87c73dd6146dee008f96277918fdd9fecdbaaa5cd551f30b
 new 0644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 link - /www/luci-static/resources/homeproxy-cards.js ../custom-layer/homeproxy-cards.js -
 link - /www/luci-static/resources/homeproxy-fastdeps.js ../custom-layer/homeproxy-fastdeps.js -
@@ -8636,7 +8650,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261221.1';
+const HP_LAYER_VERSION='lee-20261221.2';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -11984,7 +11998,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2904,451 @@
+@@ -1626,0 +2904,532 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +if (length(keys(hp_chain_meta))) {
 +	config.outbounds = config.outbounds || [];
@@ -12410,8 +12424,10 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +   e.g. huavod.com; no domain rule matches and the connection falls through to the
 +   Cloudflare app rule (geosite cloudflare lists cloudflare-ech.com, geoip cloudflare
 +   covers the IP), which is often direct-out: the site sees a mainland IP.
-+   1) DNS: HTTPS/SVCB (type 65/64) answers are refused for every name, so browsers
-+      that use the router DNS never get an ECH config and send the real SNI.
++   1) DNS: HTTPS/SVCB (type 65/64) queries get an empty NOERROR answer for every
++      name, so browsers that use the router DNS never get an ECH config and send the
++      real SNI. predefined, not reject: reject turns into a silent drop after 50 hits
++      in 30 s, and every page load asks type 65, so clients would wait for timeouts.
 +   2) Route: browsers with their own DoH can still use ECH; cloudflare-ech.com goes
 +      to the main proxy right after sniff, never direct.
 +   homeproxy.config.hp_ech_guard='0' turns both off (unset or '1' = on). */
@@ -12432,10 +12448,89 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		let hp_ech_dns_at = 0;
 +		for (let hp_i = 0; hp_i < length(config.dns.rules); hp_i++)
 +			if (config.dns.rules[hp_i].inbound) hp_ech_dns_at = hp_i + 1; else break;
-+		splice(config.dns.rules, hp_ech_dns_at, 0, { query_type: [ 64, 65 ], action: 'reject' });
++		splice(config.dns.rules, hp_ech_dns_at, 0, { query_type: [ 64, 65 ], action: 'predefined', rcode: 'NOERROR' });
 +	}
 +}
 +/* HP_ECH_GUARD_V1 end */
++/* HP_PROXY_V4_ONLY_V1: proxied foreign names resolve to IPv4 only.
++   With transparent proxy the core forwards the IP the client connected to, not the
++   sniffed name; a dual-stack client prefers IPv6, and many proxy nodes (Cloudflare
++   Worker VLESS among them) cannot reach IPv6 targets: the connection stays at 0 B.
++   Every AAAA query that the DNS rules would answer through a proxied server (detour
++   is not direct-out: main-dns, per-rule group DNS, the non-China fallback and the
++   proxied final) gets an empty NOERROR answer instead, so the client uses IPv4 and
++   the node gets an IPv4 target. China and direct names keep AAAA: their rules route
++   to china-dns / default-dns and stay untouched; global IPv6 and the firewall China
++   IPv6 bypass are unchanged.
++   homeproxy.config.hp_proxy_ipv4_only='0' turns it off (unset or '1' = on). */
++if (!isEmpty(main_node) && ipv6_support === '1' && type(config.dns?.rules) === 'array' &&
++    uci.get(uciconfig, ucimain, 'hp_proxy_ipv4_only') !== '0') {
++	const hp_v4_srv = {};
++	for (let hp_s in (config.dns.servers || []))
++		if (hp_s?.tag) hp_v4_srv[hp_s.tag] = hp_s;
++	let hp_v4_px = null;
++	hp_v4_px = (tag, depth) => {
++		const hp_s = hp_v4_srv[tag];
++		if (!hp_s || depth > 3)
++			return false;
++		if (hp_s.type === 'group') {
++			for (let hp_m in (hp_s.servers || []))
++				if (hp_v4_px(hp_m, depth + 1))
++					return true;
++			return false;
++		}
++		return !!hp_s.detour && hp_s.detour !== 'direct-out';
++	};
++	const hp_v4_has28 = (r) => (type(r.query_type) !== 'array') || (index(r.query_type, 28) >= 0) || (index(r.query_type, 'AAAA') >= 0);
++	const hp_v4_blank = (r) => {
++		const hp_o = {};
++		for (let hp_k in r)
++			if (!(hp_k in [ 'action', 'server', 'strategy', 'disable_cache', 'disable_optimistic_cache',
++			                'rewrite_ttl', 'timeout', 'client_subnet', 'remove_client_subnet',
++			                'speculative', 'race', 'query_type', 'tag' ]))
++				hp_o[hp_k] = r[hp_k];
++		hp_o.query_type = [ 28 ];
++		hp_o.action = 'predefined';
++		hp_o.rcode = 'NOERROR';
++		return hp_o;
++	};
++	const hp_v4_eval = {};
++	const hp_v4_out = [];
++	for (let hp_r in config.dns.rules) {
++		if (hp_r?.action === 'evaluate' && hp_r.tag)
++			hp_v4_eval[hp_r.tag] = hp_v4_px(hp_r.server, 0);
++		const hp_route = (!hp_r?.action || hp_r.action === 'route') && hp_r?.server && hp_v4_px(hp_r.server, 0);
++		const hp_resp = hp_r?.action === 'respond' && type(hp_r.match_response) === 'string' && hp_v4_eval[hp_r.match_response];
++		if ((hp_route || hp_resp) && !hp_r.invert && hp_v4_has28(hp_r))
++			push(hp_v4_out, hp_v4_blank(hp_r));
++		push(hp_v4_out, hp_r);
++	}
++	if (hp_v4_px(config.dns.final, 0))
++		push(hp_v4_out, { query_type: [ 28 ], action: 'predefined', rcode: 'NOERROR' });
++	config.dns.rules = hp_v4_out;
++}
++/* HP_PROXY_V4_ONLY_V1 end */
++/* HP_DNS_STRIP_NODROP_V1: rules that only strip record types (query_type within
++   AAAA / SVCB / HTTPS, e.g. the IPv4-only lists) answer empty NOERROR instead of
++   reject. A DNS reject silently drops queries after 50 hits in 30 s, and these
++   rules are hit on every page load, so clients would wait for DNS timeouts.
++   Ad-block rejects (no query_type) are left alone. */
++if (type(config.dns?.rules) === 'array')
++	for (let hp_r in config.dns.rules) {
++		if (hp_r?.action !== 'reject' || hp_r.invert || type(hp_r.query_type) !== 'array' || !length(hp_r.query_type))
++			continue;
++		let hp_strip = true;
++		for (let hp_q in hp_r.query_type)
++			if (!(hp_q in [ 28, 64, 65, 'AAAA', 'SVCB', 'HTTPS' ]))
++				hp_strip = false;
++		if (hp_strip) {
++			delete hp_r.method;
++			delete hp_r.no_drop;
++			hp_r.action = 'predefined';
++			hp_r.rcode = 'NOERROR';
++		}
++	}
++/* HP_DNS_STRIP_NODROP_V1 end */
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/homeproxy.uc <<'__HP_EOF__'
 @@ -76 +76 @@

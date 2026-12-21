@@ -528,6 +528,8 @@ apply_ui_layer() { # stage_dir
   grep -Fq 'HP_CN_CORE_FALLBACK_V1' "$s/generate_client.uc" && grep -Fq 'HP_CN_CORE_FALLBACK_V2' "$s/generate_client.uc" && grep -Fq 'HP_MUSE_SPLIT_V2' "$s/generate_client.uc" || { echo "generate_client.uc 核心国内兜底/Muse 域名切分修复缺失"; fail=1; }
   grep -Fq 'HP_CN_NEVER_CORE_V1' "$s/generate_client.uc" || { echo "generate_client.uc 国内 IPv6 不进核心缺失"; fail=1; }
   grep -Fq 'HP_ECH_GUARD_V1' "$s/generate_client.uc" || { echo "generate_client.uc 缺少 ECH 防护（Cloudflare ECH 会被判成直连）"; fail=1; }
+  grep -Fq 'HP_PROXY_V4_ONLY_V1' "$s/generate_client.uc" || { echo "generate_client.uc 缺少代理域名仅 IPv4（Worker 节点连 IPv6 目标 0 B）"; fail=1; }
+  grep -Fq 'HP_DNS_STRIP_NODROP_V1' "$s/generate_client.uc" || { echo "generate_client.uc 缺少 DNS 置空不丢包（reject 50 次后静默丢弃）"; fail=1; }
   grep -Fq 'HP_BLACKHOLE_FW4_V2' "$s/hp_blackhole.sh" || { echo "hp_blackhole.sh 不是 fw4 表内格式"; fail=1; }
   grep -Fq 'HP_CN_IP_RULE_PRIORITY_V2' "$s/firewall_post.ut" || { echo "防火墙中国目的地址直连优先级 V2 缺失"; fail=1; }
   grep -Fq 'HP_CN_ROUTE_ORDER_V2' "$s/generate_client.uc" || { echo "核心路由中国目的地址优先级 V2 缺失"; fail=1; }
