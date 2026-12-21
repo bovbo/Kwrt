@@ -25,7 +25,7 @@
 set -eu
 
 HP_LAYER_VERSION='lee-20261221.3'
-HP_LIST_SEED_VERSION='2026-12-21.1'
+HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
 HP_SCRIPT="$R/etc/homeproxy/scripts"
@@ -1775,6 +1775,7 @@ whoer.net
 windsurf.build
 windsurf.com
 x.com
+huobi.com
 __HP_EOF__
 hp_put /etc/homeproxy/resources/proxy_list.txt <<'__HP_EOF__'
 luna-tv-three-ashy.vercel.app

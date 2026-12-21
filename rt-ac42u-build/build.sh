@@ -859,6 +859,16 @@ chmod 700 /etc/rpcd /etc/rpcd/sessions
 touch /etc/sysupgrade.conf
 grep -qxF '/etc/rpcd/sessions/' /etc/sysupgrade.conf || echo '/etc/rpcd/sessions/' >> /etc/sysupgrade.conf
 
+# HomeProxy 低内存保护：240MB 设备把核心软内存上限设为 32MiB（默认 45% 仍会被 OOM 杀掉）
+if [ -z "$(uci -q get homeproxy.config.hp_core_memlimit)" ]; then
+	uci -q set homeproxy.config.hp_core_memlimit='32'
+	uci -q commit homeproxy
+fi
+# 低闪存设备 opkg 空间不足时强制安装
+if [ -f /etc/opkg.conf ] && ! grep -q '^option force_space' /etc/opkg.conf; then
+	echo 'option force_space' >> /etc/opkg.conf
+fi
+
 exit 0
 EOF
 
