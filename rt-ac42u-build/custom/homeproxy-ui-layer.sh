@@ -5500,7 +5500,7 @@ T0=$(date +%s)
 : > "$W/results"
 # 起一个临时核心测一份配置（几个节点各占一个本地端口，同时测）；核心起不来返回 1
 test_cfg() {
-	GOMEMLIMIT=32MiB GOGC=50 "$PROG" srun --config "$1.json" > "$W/core.log" 2>&1 &
+	GOMEMLIMIT=48MiB GOGC=50 "$PROG" srun --config "$1.json" > "$W/core.log" 2>&1 &
 	CORE=$!
 	# 看着内存：可用内存掉到 15MB 以下立刻杀掉测速核心，保护正在跑的 HomeProxy
 	( c=$CORE; while kill -0 "$c" 2>/dev/null; do

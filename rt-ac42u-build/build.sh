@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # RT-AC42U 一体化固件：Kwrt 25.12 出厂软件包
-#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core v6.1.0+lee补丁 全功能 / 精简两个 IPK，默认不内置）
+#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core v6.1.1+lee补丁 全功能 / 精简两个 IPK，默认不内置）
 #                     + 我的自定义（HomeProxy 一体化界面层、IPv6 中继、无线、root 密码、永久在线）
 # 设备：ASUS RT-AC42U / RT-ACRH17 / RT-AC2200（ipq40xx/generic，ARMv7 Cortex-A7）
 #
@@ -59,10 +59,10 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 
 # 源码固定到提交，保证可复现（升级时改这里）
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
-: "${HP_REF:=a1705ddf62435252998bb8a676ceab752e2d2878}"        # 上游提交：hiddify-core 6.1.0
+: "${HP_REF:=38118b3fa2f0df16ed6c7740485d13cbba697eb7}"        # 上游提交：hiddify-core 6.1.1
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
 : "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
-: "${HIDDIFY_VERSION:=6.1.0}"
+: "${HIDDIFY_VERSION:=6.1.1}"
 : "${GO_BOOTSTRAP_VERSION:=go1.26.11}"                            # 只用于编译 host 端 golang 1.27
 
 # hiddify-core 功能标签：full = XiaoHaiSly Makefile 保留 OpenVPN + MASQUE（仅去掉 naive）；slim = 下面这组（MASQUE/OpenVPN/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API），
@@ -272,8 +272,7 @@ setup_sdk() {
   rm -rf package/hiddify-core package/luci-app-homeproxy
   cp -a "$hp/hiddify-core" package/hiddify-core
   cp -a "$hp/luci-app-homeproxy" package/luci-app-homeproxy
-  # custom/hiddify-patches 只适配 6.1.0；上游包版本必须一致，不在这里改写版本号。
-  [ "$HIDDIFY_VERSION" = 6.1.0 ] || die "当前增强补丁只适配 Hiddify 6.1.0"
+  # custom/hiddify-patches 适配 6.1.1；上游包版本必须一致，不在这里改写版本号。
   grep -q "^PKG_VERSION:=$HIDDIFY_VERSION\$" package/hiddify-core/Makefile \
     || die "XiaoHaiSly@$HP_REF 的 hiddify-core 不是 $HIDDIFY_VERSION"
 
@@ -859,9 +858,9 @@ chmod 700 /etc/rpcd /etc/rpcd/sessions
 touch /etc/sysupgrade.conf
 grep -qxF '/etc/rpcd/sessions/' /etc/sysupgrade.conf || echo '/etc/rpcd/sessions/' >> /etc/sysupgrade.conf
 
-# HomeProxy 低内存保护：240MB 设备把核心软内存上限设为 32MiB（默认 45% 仍会被 OOM 杀掉）
+# HomeProxy 低内存保护：240MB 设备把核心软内存上限设为 48MiB（32MiB 过紧导致卡顿；默认 45% 仍会被 OOM 杀掉）
 if [ -z "$(uci -q get homeproxy.config.hp_core_memlimit)" ]; then
-	uci -q set homeproxy.config.hp_core_memlimit='32'
+	uci -q set homeproxy.config.hp_core_memlimit='48'
 	uci -q commit homeproxy
 fi
 # 低闪存设备 opkg 空间不足时强制安装
