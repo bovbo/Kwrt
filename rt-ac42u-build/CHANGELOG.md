@@ -1,5 +1,102 @@
 # 更新说明
 
+## lee-20261221.3（2026-12-21，界面层 lee-20261221.3）
+
+- LuCI 侧边栏清理（`HP_SIDEBAR_CLEAN_V1`）：Vantage 主题会把节点页的表单标签（节点 / 订阅(...) 列表）画在侧边栏形成下拉项；HomeProxy 页面隐藏侧边栏里的 `.vt-nav-tabs` 和展开箭头，页内标签照常使用。
+- ImageBuilder：去掉上游 IB Makefile 对不存在的 `luci-i18n-base-zh-cn` 的强制安装，消除 opkg 警告；overlay 剩余空间估算改为按 sysupgrade tar 的 kernel/root 实际大小和 RT-AC42U UBI/UBIFS 布局（963 可用 LEB，kernel 存两份）计算，默认固件约 77 MiB。
+
+## lee-20261221.2（2026-12-21，界面层 lee-20261221.2）
+
+**真机反馈：装了 lee-20261221.1，ECH 防护却没生效**
+
+- 根因：安装只更新了生成器，没有重新生成核心配置。提示里让用户「在 HomeProxy 中保存并应用」，但 UCI 没改时 LuCI 根本不会触发 reload，核心继续用装 layer 之前的旧配置。用户手动删 `/etc/homeproxy/cache-gen` 并重启后，`why` 显示 ECH 外层名出口从 CN 变成 JP，huavod.com trace 变为 `loc=JP sni=plaintext`。
+- 修复（`HP_INSTALL_RELOAD_V1`）：安装时如果 `generate_client.uc`、`homeproxy.uc` 或 `/etc/init.d/homeproxy` 有变化且核心在运行，自动执行一次 `/etc/init.d/homeproxy reload`。生成器的 md5 在缓存 key 里，会重新生成；运行配置没变时不重启。
+- `why` 新增两项：生成器比运行配置新时提示执行 reload；显示 `hp_proxy_ipv4_only`。AAAA 为空时说明「走代理的域名只给 IPv4，属正常」。
+
+**gemini.google.com、muse.ai 经路由器打不开（面板显示命中正确的组，但连接 0 B 后消失）**
+
+- 根因：透明代理时，核心交给节点的是浏览器连接的 IP，不是 sniff 到的域名（hiddify-core 6.1.0 实测，旧的 `sniff_override_destination` 已被移除）。双栈电脑优先用 IPv6，而用户自建的 Cloudflare Worker VLESS 节点连不上 IPv6 目标。真机 curl 对照：经 mixed 入口交域名 200，交 IPv4 200，交 IPv6 `TLS handshake failure`。v2rayN 走系统代理，交的是域名，所以正常。
+- 修复（`HP_PROXY_V4_ONLY_V1`，`generate_client.uc`）：凡是 DNS 规则会经代理服务器解析的名字（服务器 detour 不是 `direct-out`：main-dns 相关规则、分流规则自带的 DNS、非国内结果的兜底 evaluate/respond、走代理的 final），AAAA 查询都返回空的 NOERROR。客户端改用 IPv4，节点拿到的就是 IPv4 目标。国内和直连域名照旧走 china-dns / default-dns，AAAA 不受影响；全局 IPv6、防火墙国内 IPv6 直连都不变。
+  - `homeproxy.config.hp_proxy_ipv4_only='0'` 关闭；未设置或为 `1` 时开启；`ipv6_support` 不为 1 时本来就只有 IPv4，不生成。
+- `HP_DNS_STRIP_NODROP_V1`：只去掉某些记录类型的 DNS 规则（query_type 都在 AAAA/SVCB/HTTPS 内，包括 ECH 防护和两个仅 IPv4 名单）从 `reject` 改为 `predefined` 空 NOERROR。sing-box 的 DNS reject 在 30 秒内触发 50 次后会改成静默丢弃，而这些规则每次打开网页都会命中，客户端会卡在等 DNS 超时。广告拦截的 reject（不带 query_type）不变。
+
+**其他**
+
+- huavod.com 首页 Cloudflare 显示 "you have been blocked"、trace 却是 `loc=JP`：站点屏蔽了「海外视频组」当前节点的出口 IP（151.145.78.30），与路由器分流无关，要在该组换节点。
+
+**CI**
+
+- `tests/test-installed-generator.py`：
+  - 默认开启时，所有 `route → main-dns` 规则前都有 AAAA 置空规则，末尾有兜底置空。
+  - 真实核心里：代理域名的 AAAA 为空、A 正常；国内和直连域名的 AAAA 保留；非国内兜底结果的 AAAA 为空。
+  - `hp_proxy_ipv4_only=0` 时 AAAA 全部保留；`ipv6_support=0` 时不生成。
+  - 不再有只去记录类型的 `reject`，广告 reject 保留；HTTPS 查询返回空 NOERROR，不再是 REFUSED。
+- `tests/test-ech-route-core.py` 改用 `predefined` 规则验证核心能加载。build.sh 静态检查新增 `HP_PROXY_V4_ONLY_V1`、`HP_DNS_STRIP_NODROP_V1`。
+
+## lee-20261221.1（2026-12-21，界面层 lee-20261221.1）
+
+**海外视频站被判成直连（huavod.com / huaren.live 显示中国国旗、视频加载失败）**
+
+- 根因：这两个站在 Cloudflare 上，DNS 发布了 HTTPS 记录，其中带 ECH 配置（外层名 `cloudflare-ech.com`）。浏览器开启安全 DNS 或内置解析器拿到 HTTPS 记录后，会用 ECH 发起 TLS，ClientHello 里只有外层名 `cloudflare-ech.com`。核心 sniff 看到的就是这个名字，「海外视频」等域名规则都匹配不上；而默认模板的「奈飞与CF网络」规则是直连，geosite cloudflare 本身包含 `cloudflare-ech.com`，geoip cloudflare 也覆盖这些 IP，于是连接从国内直连出去，网站看到中国 IP。v2rayN 走系统 HTTP 代理，浏览器把真实域名交给代理，不经过 sniff，所以分流正常。
+- 修复（`HP_ECH_GUARD_V1`，`generate_client.uc`）：
+  - DNS：所有域名的 HTTPS/SVCB 记录（类型 65/64）一律拒答。使用路由器 DNS 的设备拿不到 ECH 配置，TLS 会带真实 SNI，域名规则照常生效。
+  - 路由：sniff 之后紧接一条 `cloudflare-ech.com` → 主节点（「保持与主节点一致」的出口），排在所有直连规则之前（CF 直连、国内兜底、customsite）。浏览器自带 DoH 时仍可能用 ECH，这类连接改走主代理，不会再直连。
+  - `homeproxy.config.hp_ech_guard='0'` 关闭以上两项；未设置或为 `1` 时开启。
+- `okhuaren.com`（华人直播的视频 CDN，`cdn2.okhuaren.com`）加入代理仅 IPv4 名单和海外视频域名集合。
+- 默认列表版本 `HP_LIST_SEED_VERSION` 升到 `2026-12-21.1`：未改过的 `proxy_ipv4_domain_list.txt` 直接换新；改过的按三方合并，用户新增的条目保留。
+
+**新增诊断命令 `why`（`HP_WHY_V1`，只读）**
+
+- `sh homeproxy-ui-layer.sh why [域名...]`（默认查 huavod.com、huaren.live、cdn2.okhuaren.com）。会列出：核心是否在运行，是否处于直连保护（failopen）或断网保护（failclosed），fw4_post.nft 是否为空，已加载的 HomeProxy nft 规则数，运行配置是否已带 ECH 防护；每个域名在核心 DNS 的 A/AAAA 记录，以及每个 IP 命中哪个 nft 集合（强制代理 / 国内 / 直连）。对 Cloudflare 站点还会经本机 mixed 入口访问 `/cdn-cgi/trace`，看核心规则下的出口 `loc=`；最后从 Clash API 列出与这些域名或 `cloudflare-ech.com` 匹配的当前连接，显示实际出口和命中的规则。
+- 不用先安装：把新的 `homeproxy-ui-layer.sh` 放到 `/tmp` 直接运行 `why`，也能诊断当前固件。
+
+**CI**
+
+- 修复 Actions precheck 失败：`proxy_ipv4_domain_list.txt` 第 183 行 `olevod.com` 与第 14 行重复（规则列表检查报 ERROR）。内嵌 seed 同步修改。
+- 新增 stage 测试 `tests/test-ech-route-core.py`：QEMU 实跑 ARM 核心，ClientHello 外层名为 `cloudflare-ech.com` 的连接必须按域名走主代理，同一 IP 上其他 SNI 的连接走 IP 规则；同时验证 HTTPS/SVCB 拒答规则能被核心加载。build.sh 已接入。
+- `tests/test-installed-generator.py`：生成的完整 DNS 规则在真实核心里对 HTTPS 查询返回 REFUSED（基线版本照常转发）；ECH 路由规则位于 sniff 之后、所有直连规则之前；`hp_ech_guard=0` 时两条规则都不生成；海外视频集合包含 `okhuaren.com`。
+- 本地验证：规则列表检查、8 项快速预检、dashboard 测试 5/5、theme-bypass，以及 stage 测试（cn-ip-firewall、ranked、fw-manual、Muse、installed-generator、nft-order、busybox、ech-route-core、smoke）全部通过；完整固件编译通过。真机结果见 lee-20261221.2。
+
+## 清理后续优化（2026-12-20，未发布，界面层 lee-20261220.2）
+
+- 四核分流补全：`network.globals.steering_flows` 128 → 2048，`/etc/sysctl.conf` 增加 `net.core.rps_sock_flow_entries=8192`。eth0 的 4 个 rx 队列由 `packet_steering=2` 分别绑定到 CPU0–3（rps_cpus 1/2/4/8），但 RFS 流表原来为 0、每队列只有 128 个流；补全后每队列 2048 个流。不需要额外脚本，直接把 rps_cpus 写成 `f` 会让 4 个队列都跑到 4 个核上，反而互相争抢。
+- CF 优选 IP 固化进固件：`custom/cfip-user-config` 更新为路由器当前全部参数（API Token 全部留空），新增 `custom/cfip-seed-pool.json` 预置优选池，构建时安装到 `/etc/config/cfip` 和 `/etc/cfip/pool.json`。扫描时间 `run_hours` 从 `8,20` 改为 `4,16,20`：晚高峰按路由器本地时间 19–23 点统计，4:17、16:17 落在非高峰，20:17 落在晚高峰内，这样晚高峰、非高峰两个分段才能都积累样本（原 `8,20` 的 8:17 落在非高峰、20:17 落在晚高峰，改动后仍保留这两个时段的数据）；`/etc/cfip/pool.json` 合并旧备份优选池（63 个历史 IP + 2 个新 IP，共 65 个）。网络档案改为真实可选值：运营商（默认中国电信）、地区（默认广西）、接入方式（默认固定宽带），优先按中国电信广西学习采样；解包校验确认无 `cfat_` Token。
+- CF 优选 IP 设置页配色修正（`HP_CFIP_COMBO_V1`，内嵌插件包 `cfip.tgz` 重打包，安装脚本 sha256 更新）：网络档案下拉框是 LuCI Combobox（`div.cbi-dropdown` + `ul.dropdown` + `li`），深色主题下弹出列表成黑块（旧规则 `#1e1e1e` 底）、选中行发白、黄色字看不清。根因有两个：① 末尾追加的样式注入代码 `HP_CFIP_V78` / `HP_CFIP_COMBO_V1` 写在 `return view.extend({...})` 之后，模块加载时永远不执行；已移到 `return` 之前。② 旧规则给下拉框设了 `#1e1e1e` 黑底和 `-webkit-text-fill-color:#ffe08a` 黄色字，已改为主题变量并同步覆盖 `-webkit-text-fill-color`。下拉字段、弹出列表、悬停行、选中行、自定义输入框现在都使用当前主题变量（深色：深蓝底 + 浅色字，选中行琥珀底深色字；青碧：深绿底 + 浅青字，选中行青色底深色字）。
+- Actions run 50617109697（`80abb0f`）已成功。
+
+- 固件默认转发优化（`router-defaults/firewall`、`router-defaults/sysctl.conf`、首次开机脚本标记 `ac42u_optv=1`）：
+  - 防火墙默认开启软件流量卸载（`flow_offloading=1`），保留 `flow_offloading_hw=0`（ipq40xx 没有硬件卸载驱动）、`fullcone=1`、`fullcone6=0`、`tcpcca=bbr`。真机验证：开启后已转发的直连连接在 nft flowtable 中卸载，代理连接仍走核心；8 线程 DeepSeek 下载由约 535 Mbps 回到约 850 Mbps，与最佳 908 Mbps 同一水平。
+  - 内核参数（`/etc/sysctl.conf`）：`rmem_max/wmem_max` 从 2 MB 提到 8 MB，`tcp_rmem` 上限 6 MB、`tcp_wmem` 上限 4 MB，`netdev_max_backlog=4096`，`tcp_slow_start_after_idle=0`；保留 `conntrack_max=65536`、`swappiness=10`、`tcp_fastopen=3` 和 BBR。原 2 MB 缓冲在 1 Gbps、约 20 ms RTT 下接近 BDP 上限。
+  - 首次开机脚本对旧路由器补写上述设置一次（`system.@system[0].ac42u_optv=1`），之后保留用户修改；新刷固件直接带优化后的防火墙和 `/etc/sysctl.conf`。
+  - 审计结果：packet_steering=2、steering_flows=128、CPU performance、BBR + fq_codel、IPv4/IPv6 转发、conntrack 65536 均已合理；`fullcone=1` 只开 IPv4（IPv6 不需要 NAT）；`dhcp` 里的 `min_ttl=3600` 不是 dnsmasq 识别的选项名（实际是 `min_cache_ttl`），无效果，未改。
+
+- 默认列表升级刷新（`HP_LIST_SEED_REFRESH_V1`，`HP_LIST_SEED_VERSION=2026-12-20.1`）：
+  - 界面层记录每个默认列表的上次种子 sha256 和种子副本；版本变化时，未修改过的列表（含旧版默认内容）直接换成新默认列表；用户改过的列表按旧种子做三方合并，清理掉的条目会被去掉，用户自己新增的条目保留，改前文件备份为 `seed-lists/<文件名>.user.bak`。
+  - 只剩缺失文件才创建的旧行为只用于构建暂存目录；真机 `boot` 会检查种子版本，版本不符时自动重新执行安装刷新。
+  - 旧版默认应用分流模板（sha256 `a1592c53…`）也按「未修改的旧默认」直接替换为新版 16 条模板，不按用户改过文件追加合并。
+- 规则列表自动检查（`tools/check-rule-lists.mjs`）：检查重复条目、被同文件父后缀/关键字/更大 CIDR 覆盖的条目、带前导点、非法域名/正则/CIDR、主机位未清零；短关键字给出警告。构建预检和 Actions 快速预检都会运行。`customsite.txt` 顺手删除 18 条已被同文件 `domain_suffix` 或 `domain_keyword` 覆盖的条目（`www.dushe0{2,3,4}.com`、QQ/Apple 子域、`www.bungie.net`；分流结果不变），252 行。
+- 真机自检命令 `homeproxy-ui-layer.sh device-check`（`HP_DEVICE_CHECK_V1`）：逐项报告并返回结果，包括防火墙模板/核心生成器标记、nft 国内 IPv4/IPv6 集合是否已加载且非空、运行配置的直连路由是否只用 IPv4-only 兜底（不含 `geoip-cn`/`geoip-cn6`/`fzxb-cn6` 直连）、LuCI 主题是否带绕过中国流量锁定逻辑。
+- LuCI 绕过中国流量锁定更稳：`hpBypassText` 同时支持 `data-name`、复选框 id 后缀、`name` 多种选择器；锁定成功后给所在行标记 `data-hp-bypass-lock="locked"`，找不到复选框但找到行时标记 `missing` 并在控制台警告。新增 `tests/theme-bypass.test.cjs` 覆盖中英文、两种选择器和缺失复选框。
+- CI 拆分快速预检任务 `precheck`：先运行语法检查、规则列表检查、界面层/合并器/定时/Muse 等快速测试和 Dashboard 测试，通过后才启动约 15 分钟的 SDK/ImageBuilder 构建，失败时能更早看到原因。
+
+## 分流规则清理（2026-12-20，未发布）
+
+- 国内 IPv6 强制不进核心（`HP_CN_NEVER_CORE_V1`，`HP_CN_CORE_FALLBACK_V2`）：
+  - 防火墙模板：`bypass_mainland_china` 模式下国内 IPv4/IPv6 的 nft `return` 与集合定义改为固定生效，不再被旧的 `bypass_china_ip` 开关关闭。国内 IPv6 直连流量在防火墙直接返回，不再进入核心走核心的 `direct-out`（会用路由器自己的 IPv6 地址，导致网页打不开）。
+  - 核心生成器：同样忽略旧开关（不再生成核心内国内直连规则，避免核心再直连 IPv6）；只有在 nft 集合失效、国内 IPv4 仍漏进核心时，才按 `fzxb-cn4` 和手写 IPv4 网段（新的 `manual-cn-ip-v4`）直连兜底。核心兜底不再匹配 IPv6，漏进核心的国内 IPv6 走主代理，不会被核心直连弄坏。
+  - `homeproxy-ui-layer.sh cn-status`：`bypass_china_ip=0` 不再算未保护；集合为空时提示 IPv4 由 `fzxb-cn4` 兜底、IPv6 进核心走代理。
+  - 同步更新 `firewall_post.ut` / `generate_client.uc` 的清单目标 sha256，更新 `tests/test-cn-ip-firewall.py`、`tests/test-nft-order.py`、`tests/test-installed-generator.py` 的断言。未真机验证。
+  - LuCI 说明同步（`HP_CN_NEVER_CORE_UI_V1`，`homeproxy-theme.js` 运行时修正，不改上游压缩后的 `client.js`）：客户端设置 → 路由设置 → 「绕过中国流量」的说明改为「绕过中国大陆模式下固定开启：防火墙始终直连国内 IPv4/IPv6，此开关不能再关闭。」（英文界面同步英文说明），开关固定勾选并禁用，避免界面误导；同步更新清单中 `homeproxy-theme.js` 的 sha256。
+- `custom/homeproxy-default-lists/customsite.txt`（并同步内嵌 seed）：
+  - 删除过宽的 `domain_keyword=fast`（会让所有含 `fast` 的域名直连，如 fastly.net）；`fast.com` 已由 `domain_suffix=fast.com` 覆盖。
+  - `domain_keyword=time` 改为 `domain_regex=^time[.-]`（只匹配 time.windows.com、time.apple.com、time.nist.gov、time-*-g.nist.gov 等 NTP 主机）；原关键字会让 nytimes.com、times.com、runtime 等所有含 `time` 的域名直连。
+  - 删除 6 条带前导点的重复 `domain_suffix=.xxx`（已有不带点的同名条目），以及 32 条与 `domain_suffix` 完全重复的 `domain=` 条目。
+- `custom/homeproxy-default-lists/proxy_ipv4_domain_list.txt`（并同步内嵌 seed）：删除 3 条已被父后缀覆盖的子域（`grok.x.com` < `x.com`；`new.olevod.com`、`www.olevod.com` < `olevod.com`），分流结果不变。
+- 第二轮清理（同日）：
+  - `customsite.txt` 再删 78 行：删除 19 条被 `domain_suffix=cn` 覆盖的 `.cn` 子后缀（如 `360.cn`、`doh.360.cn`、`music.migu.cn`）；删除 16 条被同文件父后缀覆盖的子后缀（如 `www.qq.com` < `qq.com`、`music.163.com` < `163.com`、`api.gitee.com` < `gitee.com`）；删除 33 条已由 `domain_keyword` 覆盖的后缀（如 `epicgames.com` 及 Epic 各服务域由 `epicgames` 覆盖、`speedtest.net` 由 `speedtest` 覆盖、`gitee.io` 由 `gitee` 覆盖），以及 1 条被关键字覆盖的精确域名 `www.zzzb1253.app`；删除 9 个被更大网段覆盖的 `ip_cidr`（`172.97.57.0/24`、`172.97.59.0/24` < `172.97.56.0/22`；6 个 `205.209.x.0/24` < `205.209.16.0/21`；`199.38.213.97/32` < `199.38.212.0/22`）。全部仍由同一文件里更宽或等价的规则命中直连，分流结果不变；`www.bungie.net` 特意保留（`proxy_ipv4_domain_list.txt` 有 `bungie.net`，需要更具体的直连后缀覆盖它）。
+  - `direct_ipv4_domain_list.txt`（并同步内嵌 seed）删除 23 条被本列表父后缀覆盖的子域（Epic 各服务域、`api.joox.com`、`market.xiaomi.com`、`play.sportsteam368.com`、各 `www.` 前缀条目），这些列表按 `domain_suffix` 生成规则，分流结果不变。
+- 只改规则列表种子数据，未改界面层引擎、默认分流模板、DNS/防火墙代码；`HP_LAYER_VERSION` 未变。seed 只在文件缺失时写入，已有路由器需要手工同步列表或在 LuCI 里删掉这些条目才会生效。
+
 ## Run #76 后续修复（2026-12-19）
 
 - 修复黑洞生成器对 CIDR 列表的规范化：在去重排序前剔除空白 token，统一形成无前导/尾随空格的列表，避免产生 nft 非法的 `elements = { , ... , }`。

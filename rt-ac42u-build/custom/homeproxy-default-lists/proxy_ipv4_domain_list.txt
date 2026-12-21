@@ -2,6 +2,18 @@ arena.ai
 huaren.live
 muse.ai
 huavod.com
+huarenyingshi.com
+huarenyingyuan.net
+huarenlivewebsite.top
+okokserver.com
+hhmage.com
+iyf.pro
+olehdtv.com
+oulehdtv.com
+olelive.com
+olevod.com
+carnicpokily.com
+okhuaren.com
 2github.com
 alvin9999.com
 apinebula.ai
@@ -138,7 +150,6 @@ github.io
 githubcopilot.com
 grammarly.com
 grazie.ai
-grok.x.com
 groq.com
 h2o.ai
 hcaptcha.com
@@ -166,12 +177,10 @@ manus.im
 modelcontextprotocol.io
 modelcontextprotocol.net
 modelcontextprotocol.org
-new.olevod.com
 nousresearch.com
 novita.ai
 ocul.us
 oculus3d.com
-olevod.com
 ollama.com
 openaiassets.blob.core.windows.net
 openaicomproductionae4b.blob.core.windows.net
@@ -226,5 +235,4 @@ whatsapp.info
 whoer.net
 windsurf.build
 windsurf.com
-www.olevod.com
 x.com

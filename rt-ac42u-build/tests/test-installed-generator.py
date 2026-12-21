@@ -45,14 +45,16 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
    assert app_rules(c['route']['rules'])==app_rules(old['route']['rules']),(app_rules(c['route']['rules']),app_rules(old['route']['rules']))
    assert c['route'].get('final')==old['route'].get('final') and c['outbounds']==old['outbounds']
    assert {x['tag'] for x in old['route'].get('rule_set') or []} <= {x['tag'] for x in c['route'].get('rule_set') or []}
-   # HP_CN_CORE_FALLBACK_V1: firewall China bypass on -> core safety net sends China IPs
-   # direct before any rule-set based app rule; only domain-only rules (Muse, lists,
-   # custom domains) may precede it (empty/stale nft set must not proxy China traffic).
-   fb=[i for i,x in enumerate(c['route']['rules']) if x.get('outbound')=='direct-out' and 'geoip-cn' in json.dumps(x)]
+   # HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2: firewall China bypass on ->
+   # core safety net sends only leaked mainland IPv4 direct (fzxb-cn4 + manual
+   # IPv4); leaked mainland IPv6 must go to the main proxy, never direct-out.
+   fb=[i for i,x in enumerate(c['route']['rules']) if x.get('outbound')=='direct-out' and 'fzxb-cn4' in json.dumps(x)]
+   fb_tags={'fzxb-cn4','manual-cn-ip-v4'}
+   assert not [x for x in c['route']['rules'] if x.get('outbound')=='direct-out' and 'geoip-cn' in json.dumps(x)], 'IPv6 China direct fallback must be gone'
    if mode=='bypass_mainland_china':
     remote={x['tag'] for x in c['route'].get('rule_set') or [] if x.get('type')=='remote'}
     def tags(x): v=x.get('rule_set'); return v if isinstance(v,list) else ([v] if v else [])
-    first_app=next(i for i,x in enumerate(c['route']['rules']) if any(t in remote for t in tags(x)) and 'geoip-cn' not in tags(x))
+    first_app=next(i for i,x in enumerate(c['route']['rules']) if any(t in remote for t in tags(x)) and not any(t in fb_tags for t in tags(x)))
     sniff=next(i for i,x in enumerate(c['route']['rules']) if x.get('action')=='sniff')
     assert len(fb)==1 and sniff<fb[0]<first_app,(fb,sniff,first_app)
     if lists:
@@ -61,7 +63,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
    else:
     assert not fb,fb
    assert c['dns']['servers']==old['dns']['servers'] and c['dns'].get('strategy')==old['dns'].get('strategy')
-   def pos(seq,tag):return next(i for i,x in enumerate(seq) if tag in (x.get('rule_set') if isinstance(x.get('rule_set'),list) else [x.get('rule_set')]))
+   def pos(seq,tag):return next(i for i,x in enumerate(seq) if x.get('action')!='predefined' and tag in (x.get('rule_set') if isinstance(x.get('rule_set'),list) else [x.get('rule_set')]))  # skip HP_PROXY_V4_ONLY_V1 AAAA blanks
    ad=pos(rules,'app-rule-ads-ad');g=pos(rules,'app-rule-google-domain');y=pos(rules,'app-rule-youtube-domain')
    rg=pos(rr,'app-rule-google-domain');ry=pos(rr,'app-rule-youtube-domain')
    assert pos(rr,'app-rule-ads-ad')<rg<ry and ad<g<y
@@ -88,7 +90,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
  from hp_loopback_dns import trial,route
  db=copy.deepcopy(base);c=run(db);rules=c['dns']['rules']
  ad=next(x for x in rules if x.get('rule_set')==['app-rule-ads-ad'])
- google=next(x for x in rules if x.get('rule_set')==['app-rule-google-domain'])
+ google=next(x for x in rules if x.get('rule_set')==['app-rule-google-domain'] and x.get('action')=='route')
  rs=[{'tag':'app-rule-ads-ad','type':'inline','rules':[{'domain_keyword':['ads.google.test']}]}, {'tag':'app-rule-google-domain','type':'inline','rules':[{'domain_suffix':['google.test']}]}]
  result,_=trial('real-installed-generator-prefix-core',[ad,dict(google,server='test-dns'),route()],[('ads.google.test',28),('www.google.test',28),('outside.test',28)],rule_sets=rs)
  assert [x[2]['rcode'] for x in result]==[5,0,0] and [x[2]['answer_count'] for x in result]==[0,1,1]
@@ -97,7 +99,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
  # fixture replacements for remote SRS. Network/outbounds are not production.
  import socket,threading,time
  from hp_loopback_dns import serve,udp_port,ask,BIN,wait_ready
- def core_generated(label,generated):
+ def core_generated(label,generated,queries=None,cn=('192.0.2.0/24','2001:db8::/32')):
   sockets=[]; stops=[];threads=[];seen={}
   servers=[]
   for tag in ('china-dns','main-dns','default-dns'):
@@ -110,7 +112,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
         {'tag':'app-rule-youtube-domain','type':'inline','rules':[{'domain_suffix':['youtube.test']}]},
         {'tag':'geosite-cn','type':'inline','rules':[{'domain_suffix':['google.test','youtube.test']}]},
         {'tag':'geosite-noncn','type':'inline','rules':[{'domain_suffix':['foreign.test']}]},
-        {'tag':'geoip-cn','type':'inline','rules':[{'ip_cidr':['192.0.2.0/24','2001:db8::/32']}]}]
+        {'tag':'geoip-cn','type':'inline','rules':[{'ip_cidr':list(cn)}]}]
   cfg={'log':{'level':'error'},'dns':{'servers':servers,'rules':generated['dns']['rules'],'final':'main-dns','disable_cache':True},'inbounds':[{'type':'direct','tag':'dns-in','listen':'127.0.0.1','listen_port':port}],'outbounds':[{'type':'direct','tag':'direct-out'}],'route':{'rules':[{'inbound':'dns-in','action':'hijack-dns'}],'final':'direct-out','default_domain_resolver':{'server':'default-dns'},'rule_set':sets}}
   cfgpath=r/(label+'.json');cfgpath.write_text(json.dumps(cfg));logpath=r/(label+'.log')
   with logpath.open('w+') as log:
@@ -118,7 +120,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
    try:
     wait_ready(proc,port)
     if proc.poll() is not None:log.flush();raise RuntimeError(logpath.read_text())
-    answers=[ask(port,h,q) for h,q in [('ads.google.test',28),('www.google.test',1),('www.google.test',28),('www.youtube.test',28)]]
+    answers=[ask(port,h,q) for h,q in (queries or [('ads.google.test',28),('www.google.test',1),('www.google.test',28),('www.youtube.test',28),('www.foreign.test',65)])]
     return answers,{k:list(v) for k,v in seen.items()}
    finally:
     proc.terminate();proc.wait(timeout=5)
@@ -126,10 +128,64 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
     for sock in sockets:sock.close()
     for t in threads:t.join(timeout=.5)
  db=copy.deepcopy(base);db['config']['routing_mode']='bypass_mainland_china'
- before=run(db,scripts=baseline);after=run(db)
+ before=run(db,scripts=baseline);db['config']['hp_proxy_ipv4_only']='0';after=run(db);del db['config']['hp_proxy_ipv4_only']
  old_ans,old_seen=core_generated('before',before);new_ans,new_seen=core_generated('after',after)
  assert ('www.google.test',28) in old_seen['china-dns'] and ('www.google.test',28) in new_seen['main-dns'],(old_seen,new_seen)
  assert old_ans[0]['rcode']==0 and new_ans[0]['rcode']==5,(old_ans,new_ans)
  assert new_ans[1]['answer_count']==new_ans[2]['answer_count']==new_ans[3]['answer_count']==1,new_ans
  assert ('www.youtube.test',28) in new_seen['china-dns'],new_seen
  print('PASS full generated DNS rule list in real test Core: baseline overlap reproduced, app reject/main/direct policies correct; A and AAAA retained')
+ # HP_ECH_GUARD_V1: HTTPS/SVCB answered empty for every name (no ECH config reaches
+ # LAN clients that use the router DNS); the baseline still forwarded them.
+ # HP_DNS_STRIP_NODROP_V1: empty NOERROR (predefined), not REFUSED (reject drops after 50 hits/30 s).
+ assert old_ans[4]['answer_count']==1 and new_ans[4]['rcode']==0 and new_ans[4]['answer_count']==0,(old_ans[4],new_ans[4])
+ assert ('www.foreign.test',65) not in new_seen['main-dns'] and ('www.foreign.test',65) not in new_seen['china-dns'],new_seen
+ print('PASS HTTPS/SVCB (type 65) answered empty (NOERROR, no upstream query) by the generated DNS rules in real test Core')
+ # HP_ECH_GUARD_V1 route side: ECH outer name -> main proxy right after sniff, before any
+ # direct-out rule (Cloudflare app rule, China fallback, customsite); '0' turns it off.
+ db=copy.deepcopy(base);db['cf']={'.type':'app_rule','.name':'cf','enabled':'1','source':'cloudflare','node':'direct-out'}
+ db['hv']={'.type':'app_rule','.name':'hv','enabled':'1','source':'custom','custom_mode':'domains','custom_domains':'huavod.com\nhuaren.live','custom_service_name':'海外视频_仅IPV4','node':'main-out'}
+ c=run(db,cs='domain_suffix=direct.test\n');rr=c['route']['rules'];dr=c['dns']['rules']
+ ech=[i for i,x in enumerate(rr) if x.get('domain')==['cloudflare-ech.com']]
+ sniff=next(i for i,x in enumerate(rr) if x.get('action')=='sniff')
+ first_direct=next(i for i,x in enumerate(rr) if x.get('outbound')=='direct-out' and not x.get('inbound'))
+ assert len(ech)==1 and ech[0]==sniff+1 and ech[0]<first_direct,(ech,sniff,first_direct)
+ assert rr[ech[0]]['outbound']==c['route']['final'],(rr[ech[0]],c['route']['final'])
+ cf=next(i for i,x in enumerate(rr) if 'app-rule-cloudflare-ip' in json.dumps(x.get('rule_set')))
+ assert ech[0]<cf
+ strip=[i for i,x in enumerate(dr) if x.get('query_type')==[64,65] and x.get('action')=='predefined' and x.get('rcode')=='NOERROR' and len(x)==3]
+ assert len(strip)==1 and all(x.get('inbound') for x in dr[:strip[0]]),(strip,dr[:strip[0]+1])
+ vid=next(x for x in c['route']['rule_set'] if x['tag']=='video-domains-proxy')
+ assert 'okhuaren.com' in vid['rules'][0]['domain_suffix'],vid
+ db['config']['hp_ech_guard']='0';c0=run(db,cs='domain_suffix=direct.test\n')
+ assert 'cloudflare-ech.com' not in json.dumps(c0['route']['rules']) and not [x for x in c0['dns']['rules'] if x.get('query_type')==[64,65] and len(x)==2]
+ db['config']['hp_ech_guard']='0';db['config']['main_node']='nil';assert 'cloudflare-ech' not in json.dumps(run(db))
+ print('PASS ECH guard: cloudflare-ech.com -> main proxy right after sniff, before Cloudflare/China/customsite direct; HTTPS/SVCB strip first; hp_ech_guard=0 off; okhuaren.com in video set')
+ # HP_PROXY_V4_ONLY_V1: AAAA answered empty for every name that resolves through a
+ # proxied DNS server (main-dns rules, non-China fallback, proxied final); China /
+ # direct names keep AAAA; A untouched; hp_proxy_ipv4_only=0 or ipv6_support!=1 off.
+ # HP_DNS_STRIP_NODROP_V1: no strip rule (query_type within 28/64/65) keeps action reject.
+ db=copy.deepcopy(base);db['config']['main_node']='urltest';db['config']['main_urltest_nodes']=['n1','n2']
+ db['n2']={'.type':'node','.name':'n2','type':'socks','address':'127.0.0.2','port':'1080'}
+ c=run(db,'direct.test\n','proxy.test\n','ipv4.test\n','','');dr=c['dns']['rules']
+ assert not [x for x in dr if x.get('action')=='reject' and x.get('query_type') and set(x['query_type'])<={28,64,65}],dr
+ assert [x for x in dr if x.get('rule_set')==['app-rule-ads-ad'] and x.get('action')=='reject'],'ad-block reject must stay'
+ blank=lambda x: x.get('query_type')==[28] and x.get('action')=='predefined' and x.get('rcode')=='NOERROR'
+ for i,x in enumerate(dr):
+  if x.get('action')=='route' and x.get('server')=='main-dns' and not x.get('inbound'):
+   assert blank(dr[i-1]) or (dr[i-1].get('action')=='predefined' and 28 in dr[i-1].get('query_type',[])),(i,dr[i-1],x)
+  if i and x.get('action')=='route' and x.get('server') in ('china-dns','default-dns'):
+   assert not blank(dr[i-1]) or dr[i-1].get('rule_set')!=x.get('rule_set'),(i,dr[i-1],x)
+ assert blank(dr[-1]) and len(dr[-1])==3,dr[-1]
+ q=[('www.google.test',1),('www.google.test',28),('www.youtube.test',28),('www.foreign.test',28),('www.foreign.test',1),('unknown.test',28),('direct.test',28)]
+ ans,seen=core_generated('v4only-cn',c,q)
+ assert [a['answer_count'] for a in ans]==[1,0,1,0,1,1,1] and all(a['rcode']==0 for a in ans),ans
+ assert ('www.google.test',28) not in seen['main-dns'] and ('www.foreign.test',28) not in seen['main-dns'],seen
+ ans,seen=core_generated('v4only-noncn',c,[('unknown.test',28),('unknown.test',1)],cn=('198.51.100.0/24','2001:db9::/32'))
+ assert [a['answer_count'] for a in ans]==[0,1] and all(a['rcode']==0 for a in ans),ans
+ db['config']['hp_proxy_ipv4_only']='0';c0=run(db,'direct.test\n','proxy.test\n','ipv4.test\n','','')
+ assert not [x for x in c0['dns']['rules'] if blank(x) and x.get('rule_set')=='geosite-noncn'] and not blank(c0['dns']['rules'][-1])
+ ans,_=core_generated('v4only-off',c0,[('www.google.test',28),('www.foreign.test',28)]);assert [a['answer_count'] for a in ans]==[1,1],ans
+ db['config']['hp_proxy_ipv4_only']='1';db['config']['ipv6_support']='0';c6=run(db,'direct.test\n','proxy.test\n','ipv4.test\n','','')
+ assert not blank(c6['dns']['rules'][-1])
+ print('PASS proxy IPv4-only DNS: proxied AAAA empty (main-dns rules, non-CN fallback, final), China/direct AAAA kept, A kept, off by hp_proxy_ipv4_only=0; strip rules never reject')

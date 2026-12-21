@@ -9,7 +9,6 @@ yoozb.live
 818520128.com
 857zbw29.vip
 aapi20.xbncs.com
-account-public-service-prod03.ol.epicgames.com
 account.synology.com
 accounts.livechatinc.com
 agentscope.cn
@@ -18,9 +17,7 @@ alibaba.com
 apc.fs1xbf88dbfhiogd.com
 api-jooxtt.sanook.com
 api.ipapi.is
-api.joox.com
 api.livechatinc.com
-api.olelive.com
 api.userscript.zone
 axa.cn
 battle.net
@@ -28,7 +25,6 @@ battlenet.com.cn
 bb41d095.jigys.com.cname.scname.com
 bbs.mxfast.com
 c.amazon-adsystem.com
-catalog-public-service-prod06.ol.epicgames.com
 cdn-ali.content.steamchina.com
 cdn-qc.content.steamchina.com
 cdn-ws.content.steamchina.com
@@ -59,17 +55,14 @@ dushe03.com
 dushe04.com
 dyndns.com
 elsevier.com
-entitlement-public-service-prod08.ol.epicgames.com
 epicgames-download1-1251447533.file.myqcloud.com
 epicgames.com
-eulatracking-public-service-prod06.ol.epicgames.com
 ff.dorado.sdo.com
 ff14.sdo.com
 ffxiv.com
 finalfantasyxiv.com
 fn.130519.xyz
 fqzb7.com
-friends-public-service-prod06.ol.epicgames.com
 gh-proxy.com
 gh-proxy.org
 gh.cooluc.com
@@ -86,8 +79,6 @@ jigys.com
 jk.jqjkox.cc
 joox.com
 kqt8.gsx15.com
-launcher.store.epicgames.com
-lightswitch-public-service-prod06.ol.epicgames.com
 linksyssmartwifi.com
 localhost.ptlogin2.qq.com
 localhost.sec.qq.com
@@ -100,7 +91,6 @@ m88.com
 m882u.com
 m88help.com
 m88myr.com
-market.xiaomi.com
 match.adsrvr.org
 media.jxf881.net
 modelscope.cn
@@ -125,10 +115,8 @@ pic3.yzzyimg.online
 ping.pe
 pixelpoint.tv
 play.jgdhds.com
-play.sportsteam368.com
 play.sportsteam7777.com
 pp-assets.ms0105.com
-priceengine-public-service-ecomprod01.ol.epicgames.com
 proxy.incolumitas.com
 psbc.com
 pub.mxfast.net
@@ -154,7 +142,6 @@ tb.netassist.ua
 test-ipv6.com
 tongyi.aliyun.com
 tyyswimg.com
-ue-launcher-website-prod.ol.epicgames.com
 uu.163.com
 v4.yinghualuo.cn
 vip.yzzy-player.vip
@@ -170,13 +157,8 @@ wtmdjxkq.com
 www.4adh.com
 www.4kcz.com
 www.4kvm.me
-www.818520128.com
 www.cz4k.com
 www.djge.com
-www.dushe02.com
-www.dushe03.com
-www.dushe04.com
-www.epicgames.com
 www.fqzb162.com
 www.freecloud.ltd
 www.fszb672.com
@@ -185,12 +167,7 @@ www.jq5oe.vip
 www.jrs16.com
 www.jrs80.com
 www.jushenpu.com
-www.m882u.com
-www.m88help.com
-www.m88myr.com
 www.mdzypic.com
-www.ms0543.com
-www.mslqic.com
 www.mst1739.com
 www.naver.com
 www.ningmengzhibo.tv
@@ -200,7 +177,6 @@ www.tampermonkey.net
 www.userscript.zone
 www.wetest.vip
 www.xiangchang.com
-www.yoozb.live
 xiami.com
 xiaomi.com
 xnotify.xboxlive.com

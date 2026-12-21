@@ -27,10 +27,11 @@ rt-ac42u-build/
 │   ├── homeproxy-default-app-rules  # 全新安装导入的 16 条分流规则（不含节点 ID）
 │   ├── homeproxy-default-lists/     # 五个规则列表 + 手工国内 CIDR（conffiles）
 │   ├── hiddify-patches/             # hiddify-core 源码补丁（只适配 6.1.0）
-│   ├── cfip-install-v11.18.78.sh    # CF 优选 IP 一键安装脚本（原样，构建时从里面取插件包）
-│   ├── cfip-user-config             # CF 优选 IP 预置参数
+│   ├── cfip-install-v11.18.78.sh    # CF 优选 IP 一键安装脚本（内嵌插件包已加网络档案预设，构建时从里面取插件包）
+│   ├── cfip-user-config             # CF 优选 IP 预置参数（API Token 留空）
+│   ├── cfip-seed-pool.json          # CF 优选 IP 预置优选池
 │   ├── mcis-armv7.gz                # mcis 0.2.4-cfip5 ARMv7 程序（sha256 固定在 build.sh）
-│   └── router-defaults/             # network（IPv6 中继）/ dhcp / wireless
+│   └── router-defaults/             # network（IPv6 中继）/ dhcp / wireless / firewall（软件流量卸载等）/ sysctl.conf（内核参数优化）
 ├── docs/本地双跳订阅-使用说明.md
 ├── tests/                           # 构建预检与回归测试（见 tests/README.md）
 └── tools/
@@ -68,11 +69,12 @@ GitHub Actions 工作流在仓库的 `.github/workflows/rt-ac42u-kwrt-homeproxy.
 | 应用分流 DNS 优先级 | 应用分流规则的域名 DNS 解析排在通用代理域名列表之前（`HP_APP_DNS_ORDER_V1`），保持 A/AAAA 双栈行为。 |
 | IPv6 中继 | `custom/router-defaults/network`、`dhcp` 首次开机写入 `/etc/config/` |
 | 内置无线 | `custom/router-defaults/wireless` 首次开机写入 |
+| 转发与内核优化 | `custom/router-defaults/firewall`（软件流量卸载、FullCone、BBR）首次开机写入；`custom/router-defaults/sysctl.conf` 作为镜像的 `/etc/sysctl.conf`（8MB 收发缓冲、TCP 优化），旧路由器升级时首次开机脚本自动补上（标记 `ac42u_optv=1`，只做一次） |
 | 默认密码 root | 首次开机 `passwd root`（Kwrt 自己的默认设置也是 root） |
 | 永久在线 | `luci.sauth.sessiontime=2147483`（rpcd 计时器上限约 24.8 天，每次打开 LuCI 都会重新计时）；Kwrt 的 LuCI 本身就发持久 Cookie；`/etc/init.d/ac42u-rpcd-sessions` 让 rpcd 把会话存到闪存上的 `/etc/rpcd/sessions`。重启、rpcd 重载、保留配置升级之后都不用重新登录。不需要改 rpcd 源码。 |
 | 默认主题 Vantage | 每次开机确认 `luci.main.mediaurlbase=/luci-static/vantage` |
 | HomeProxy 界面按理想图例 | 内嵌主题 v25：冰川蓝 = 淡蓝磨砂卡片 + 深色字（默认），极光青 = 深祖母绿 + 青色光晕，页面右侧开关一键切换（浏览器记住选择）。状态胶囊只包住“HomeProxy (hiddify-core v6.1.0) 运行中”，当前节点在下一行；分区标签是分段胶囊组；订阅组卡片是厚玻璃块（选中发蓝光）；全部加入 = 青色、全部移除 = 玻璃、清空已选 = 鲑红。版本号按核心自带的 `v` 前缀显示，描述为中文。 |
-| CF 优选 IP 插件 | 构建时从 `custom/cfip-install-v11.18.78.sh` 解出内嵌的插件包放进固件（和在路由器上执行安装脚本得到的文件一样）；`/etc/config/cfip` 来自 `config.default`；`/usr/bin/mcis` 来自 `custom/mcis-armv7.gz`；服务开机自启（定时守护 + 20 秒后补 HomeProxy 放行规则，防火墙重载时 hotplug 自动补回）；首次开机脚本 `zzzz-cfip` 预填 6 个外部优选源（和安装脚本一样，只做一次）。依赖 ucode / ucode-mod-fs / curl / ca-bundle / coreutils-base64 都在固件里。 |
+| CF 优选 IP 插件 | 构建时从 `custom/cfip-install-v11.18.78.sh` 解出内嵌的插件包放进固件（和在路由器上执行安装脚本得到的文件一样）；`/etc/config/cfip` 来自 `custom/cfip-user-config`（全部参数，API Token 留空），`/etc/cfip/pool.json` 来自 `custom/cfip-seed-pool.json`（合并旧备份优选池，共 65 个 IP）；网络档案（运营商/地区/接入方式）为下拉选项，默认中国电信 / 广西 / 固定宽带，下拉列表配色跟随页面主题（`HP_CFIP_COMBO_V1`）；扫描时间为 `4,16,20`（路由器本地时间 20:17 在 19–23 点晚高峰内）；`/usr/bin/mcis` 来自 `custom/mcis-armv7.gz`；服务开机自启（定时守护 + 20 秒后补 HomeProxy 放行规则，防火墙重载时 hotplug 自动补回）；首次开机脚本 `zzzz-cfip` 预填 6 个外部优选源（和安装脚本一样，只做一次）。依赖 ucode / ucode-mod-fs / curl / ca-bundle / coreutils-base64 都在固件里。 |
 
 “首次开机”的意思：第一次刷这个固件时写入（标记 `system.@system[0].ac42u_custom=1`）。之后保留配置升级，**不会**再覆盖你在 LuCI 里改过的网络、无线和密码。
 如果想重新套用 custom 里的配置：
@@ -157,7 +159,7 @@ df -h /overlay; free -m
 ```
 
 ## 空间
-NAND 上的 `ubi` 分区有 124 MiB。sysupgrade 时 rootfs 卷按 squashfs 的实际大小建立，剩下的全部给 `rootfs_data`。`generic.mk` 里的 `IMAGE_SIZE`（19,960 KiB）不限制 NAND sysupgrade 镜像，脚本的上限是 `MAX_IMAGE_KIB=81920`。
+NAND 上的 `ubi` 分区有 124 MiB（992 PEB，LEB 126,976 B）。sysupgrade 时内核存两份（linux/linux2），rootfs 卷按 squashfs 的实际 LEB 数建立，剩下的 LEB 全部给 `rootfs_data`，UBIFS 可用空间约为 `rootfs_data` 原始大小的 90%。`generic.mk` 里的 `IMAGE_SIZE`（19,960 KiB）不限制 NAND sysupgrade 镜像，脚本的上限是 `MAX_IMAGE_KIB=81920`。
 ### 为什么 hiddify-core 默认不内置
 放在 squashfs（xz 压缩）里虽然只占一半闪存，但 xz 是大块压缩：读一页也要解压一整块，内存紧时读过的页被挤掉又要重新解压。
 RT-AC42U 只有 234 MB 内存，核心 83 MB，同一个精简版程序的实测：
@@ -174,7 +176,7 @@ RT-AC42U 只有 234 MB 内存，核心 83 MB，同一个精简版程序的实测
 | full 标签（官方同配置） | 101.6 MB | 26.8 MiB | 53.8 MiB |
 | slim | 83.0 MB | 20.3 MiB | 42.5 MiB |
 
-full 标签 + 原版 Dashboard + CF 优选 IP 的固件大约 52 MB，overlay 估计剩约 60 MiB。
+默认固件（`HIDDIFY_EMBED=none`，镜像约 25 MiB）刷机后 overlay 实测约 77.8 MiB（`df -k /overlay` 总量 79,704 KiB）。构建脚本按上面的 UBI/UBIFS 公式估算，结果与实测基本一致。squashfs 里的固件每增加 1 MiB，overlay 约减少 1 MiB。
 
 ## 刷机后安装核心
 产物 `ipk/` 里有两个核心：`hiddify-core_6.1.0-r2_arm_cortex-a7_neon-vfpv4_slim.ipk`（推荐，节点类型 vless / vmess / ss / anytls / MASQUE / WARP / WireGuard / Hysteria2 / TUIC / Reality 都支持）和 `_full.ipk`（全功能）。

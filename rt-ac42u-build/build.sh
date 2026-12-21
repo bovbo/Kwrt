@@ -23,6 +23,8 @@
 #   custom/router-defaults/network      IPv6 中继网络配置
 #   custom/router-defaults/dhcp         IPv6 中继 DHCP/DNS 配置
 #   custom/router-defaults/wireless     无线配置
+#   custom/router-defaults/firewall     防火墙默认配置（软件流量卸载 + FullCone + BBR）
+#   custom/router-defaults/sysctl.conf  内核网络参数优化（8MB 缓冲、TCP 优化等）
 #   custom/homeproxy-default-lists/      用户提供的五个原始规则文件；打包为 conffiles
 #                                       全新安装使用，升级时以包管理器行为为准
 #
@@ -102,7 +104,7 @@ PKGS_EXTRA=(
 # 永远不从默认包里去掉的
 PKGS_KEEP=(libc)
 
-# 镜像大小上限：ubi 分区 124 MiB，扣掉 UBI 开销和 ASUS 的 Factory/nvram 卷，给 overlay 留 30 MiB 以上
+# 镜像大小上限：ubi 分区 124 MiB，扣掉 UBI 开销和 ASUS 的 Factory/nvram 卷，给 overlay 留 20 MiB 以上
 : "${MAX_IMAGE_KIB:=81920}"
 : "${ALLOW_OVERSIZE:=0}"
 
@@ -116,7 +118,8 @@ DASH_ZH_LAYER="$CUSTOM_DIR/homeproxy-dashboard-zh.sh"
 DASH_ZH_VERSION="1.0.4"
 # CF 优选 IP 插件（v11.18.78：说明与填写框分清 + 链接胶囊全宽 + 外部源先筛机房再测速 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ 配套 mcis ARMv7 程序（gzip，原样保存）
 CFIP_INSTALLER="$CUSTOM_DIR/cfip-install-v11.18.78.sh"
-CFIP_INSTALLER_SHA256="34bc34d528ee8964d2acdf273f3404b3a064aef201c8495592830278d1a7552f"
+CFIP_SEED_POOL="$CUSTOM_DIR/cfip-seed-pool.json"
+CFIP_INSTALLER_SHA256="db96566507b92c6a842d420c98b1526e4ee9db8019948cd6ad20ba95c61953b3"
 MCIS_GZ="$CUSTOM_DIR/mcis-armv7.gz"
 MCIS_GZ_SHA256="647177c9b07ce18969162de24e795732c44f607fd13de39975e5c043a55dce88"
 MCIS_VERSION="0.2.4-cfip5"
@@ -185,7 +188,7 @@ preflight() {
   case "$HIDDIFY_EMBED" in none) ;; *) in_list "$HIDDIFY_EMBED" $HIDDIFY_BUILDS || die "HIDDIFY_EMBED=$HIDDIFY_EMBED 不在 HIDDIFY_BUILDS（$HIDDIFY_BUILDS）里";; esac
   case "$HP_DASHBOARD" in full|slim|none) ;; *) die "HP_DASHBOARD 只能是 full|slim|none";; esac
   local f
-  for f in "$UI_LAYER" "$DASH_ZH_LAYER" "$CUSTOM_DIR/homeproxy-cn-schedule.sh" "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless}; do
+  for f in "$UI_LAYER" "$DASH_ZH_LAYER" "$CUSTOM_DIR/homeproxy-cn-schedule.sh" "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" "$CUSTOM_DIR/cfip-user-config" "$CFIP_SEED_POOL" "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless,firewall,sysctl.conf}; do
     [ -s "$f" ] || die "缺少自定义文件：$f"
   done
   if grep -q $'\r' "$UI_LAYER" "$CUSTOM_DIR"/router-defaults/*; then
@@ -204,6 +207,16 @@ preflight() {
   python3 "$ROOT_DIR/tests/test-ui-layer.py" || die "界面层清单与文件引擎预检失败"
   python3 "$ROOT_DIR/tests/test-muse-rule.py" || die "Muse AI 独立出口预检失败"
   python3 "$ROOT_DIR/tests/test-cn-direct-order.py" || die "国内直连顺序/手工CIDR宽度预检失败"
+  if command -v node >/dev/null 2>&1; then
+    node "$ROOT_DIR/tools/check-rule-lists.mjs" || die "规则列表检查失败（重复/被覆盖/过宽条目）"
+  elif command -v bun >/dev/null 2>&1; then
+    bun "$ROOT_DIR/tools/check-rule-lists.mjs" || die "规则列表检查失败（重复/被覆盖/过宽条目）"
+  else
+    warn "没有 node/bun，跳过规则列表检查"
+  fi
+  if command -v node >/dev/null 2>&1; then
+    node "$ROOT_DIR/tests/theme-bypass.test.cjs" || die "LuCI 绕过中国流量锁定逻辑预检失败"
+  fi
 }
 
 # ----------------------------- 阶段 1：SDK 编译 IPK -----------------------------
@@ -500,6 +513,9 @@ apply_ui_layer() { # stage_dir
   # 校验（同脚本自己的 status 项目）
   local v="$stage/www/luci-static/resources/view/homeproxy" s="$stage/etc/homeproxy/scripts" p fail=0
   for p in client.js node.js server.js status.js; do grep -Fq "'require homeproxy-theme';" "$v/$p" || { echo "$p 未接入主题"; fail=1; }; done
+  grep -Fq 'HP_CN_NEVER_CORE_UI_V1' "$stage/www/luci-static/custom-layer/homeproxy-theme.js" || { echo "homeproxy-theme.js 缺少绕过中国流量锁定说明"; fail=1; }
+  grep -Fq 'HP_LIST_SEED_REFRESH_V1' "$stage/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh" || { echo "界面层缺少默认列表版本刷新"; fail=1; }
+  grep -Fq 'HP_DEVICE_CHECK_V1' "$stage/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh" || { echo "界面层缺少真机自检"; fail=1; }
   grep -Fq 'hpUrltestSelector.attach' "$v/client.js"                 || { echo "client.js 未接入节点选择器"; fail=1; }
   grep -Fq 'hpNodeExtras.addSubscriptionControls' "$v/node.js"       || { echo "node.js 未接入订阅控件"; fail=1; }
   grep -Fq 'hp_selector_enabled' "$s/generate_client.uc"             || { echo "generate_client.uc 未接入抽样"; fail=1; }
@@ -507,8 +523,13 @@ apply_ui_layer() { # stage_dir
   grep -Fq 'HP_APP_DNS_ORDER_V1_END' "$s/generate_client.uc"          || { echo "generate_client.uc 未接入应用 DNS 优先级修正"; fail=1; }
   grep -Fq 'muse-domains-route' "$s/generate_client.uc"               || { echo "generate_client.uc 未接入 Muse 独立分流规则"; fail=1; }
   grep -Fq 'HP_CN_IP_MANUAL_V3' "$s/firewall_post.ut" && grep -Fq "resources_dir + '/china_ip_manual.txt'" "$s/firewall_post.ut" || { echo "firewall_post.ut 手工国内 IP V3 解析缺失"; fail=1; }
+  grep -Fq 'HP_CN_NEVER_CORE_V1' "$s/firewall_post.ut" || { echo "firewall_post.ut 国内 IPv6 强制不进核心缺失"; fail=1; }
   grep -Fq 'HP_CN_SET_SAFE_V2' "$s/firewall_post.ut" && grep -Fq 'HP_NFT_ORDER_V3' "$s/firewall_post.ut" || { echo "firewall_post.ut 国内集合校验/规则顺序 V3 缺失"; fail=1; }
-  grep -Fq 'HP_CN_CORE_FALLBACK_V1' "$s/generate_client.uc" && grep -Fq 'HP_MUSE_SPLIT_V2' "$s/generate_client.uc" || { echo "generate_client.uc 核心国内兜底/Muse 域名切分修复缺失"; fail=1; }
+  grep -Fq 'HP_CN_CORE_FALLBACK_V1' "$s/generate_client.uc" && grep -Fq 'HP_CN_CORE_FALLBACK_V2' "$s/generate_client.uc" && grep -Fq 'HP_MUSE_SPLIT_V2' "$s/generate_client.uc" || { echo "generate_client.uc 核心国内兜底/Muse 域名切分修复缺失"; fail=1; }
+  grep -Fq 'HP_CN_NEVER_CORE_V1' "$s/generate_client.uc" || { echo "generate_client.uc 国内 IPv6 不进核心缺失"; fail=1; }
+  grep -Fq 'HP_ECH_GUARD_V1' "$s/generate_client.uc" || { echo "generate_client.uc 缺少 ECH 防护（Cloudflare ECH 会被判成直连）"; fail=1; }
+  grep -Fq 'HP_PROXY_V4_ONLY_V1' "$s/generate_client.uc" || { echo "generate_client.uc 缺少代理域名仅 IPv4（Worker 节点连 IPv6 目标 0 B）"; fail=1; }
+  grep -Fq 'HP_DNS_STRIP_NODROP_V1' "$s/generate_client.uc" || { echo "generate_client.uc 缺少 DNS 置空不丢包（reject 50 次后静默丢弃）"; fail=1; }
   grep -Fq 'HP_BLACKHOLE_FW4_V2' "$s/hp_blackhole.sh" || { echo "hp_blackhole.sh 不是 fw4 表内格式"; fail=1; }
   grep -Fq 'HP_CN_IP_RULE_PRIORITY_V2' "$s/firewall_post.ut" || { echo "防火墙中国目的地址直连优先级 V2 缺失"; fail=1; }
   grep -Fq 'HP_CN_ROUTE_ORDER_V2' "$s/generate_client.uc" || { echo "核心路由中国目的地址优先级 V2 缺失"; fail=1; }
@@ -717,6 +738,9 @@ install_cfip() { # files_dir
   local user_cfip="$CUSTOM_DIR/cfip-user-config"
   [ -s "$user_cfip" ] || die "缺少 custom/cfip-user-config"
   install -m 0600 "$user_cfip" "$d/etc/config/cfip"
+  # 预置优选池（IP 评分/状态），首次开机即可用；API Token 不进固件
+  [ -s "$CFIP_SEED_POOL" ] || die "缺少 custom/cfip-seed-pool.json"
+  install -m 0644 "$CFIP_SEED_POOL" "$d/etc/cfip/pool.json"
   : > "$d/etc/cfip/.user-defaults"
   gzip -dc "$MCIS_GZ" > "$tmp/mcis" || die "mcis-armv7.gz 解压失败"
   file "$tmp/mcis" | grep -q 'ELF 32-bit.*ARM' || die "mcis 不是 ARM 32 位程序"
@@ -759,10 +783,12 @@ make_files_overlay() { # dir
   mkdir -p "$d/etc/uci-defaults" "$d/etc/init.d" "$d/etc/ac42u-defaults" "$d/etc/rpcd/sessions"
   chmod 700 "$d/etc/rpcd" "$d/etc/rpcd/sessions"
 
-  # 你的网络（IPv6 中继）、DHCP、无线配置，原样放进固件
-  install -m 0644 "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless} "$d/etc/ac42u-defaults/"
+  # 你的网络（IPv6 中继）、DHCP、无线、防火墙默认配置，原样放进固件
+  install -m 0644 "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless,firewall} "$d/etc/ac42u-defaults/"
+  # 内核网络参数优化：8MB 收发缓冲、TCP 优化、BBR + fq_codel，每次开机由 /etc/init.d/sysctl 加载
+  install -m 0644 "$CUSTOM_DIR/router-defaults/sysctl.conf" "$d/etc/sysctl.conf"
 
-  # 首次开机：写入上面三份配置 + root 密码 root（只在第一次做，之后保留配置升级不会再覆盖你的修改）
+  # 首次开机：写入上面四份配置 + root 密码 root（只在第一次做，之后保留配置升级不会再覆盖你的修改）
   # 每次开机：Vantage 默认主题、永久在线
   # 文件名 zzzz- 保证排在 Kwrt 自己的 99-default-settings 之后执行，不会被它改回去
   cat > "$d/etc/uci-defaults/zzzz-ac42u-custom" <<'EOF'
@@ -770,11 +796,39 @@ make_files_overlay() { # dir
 D=/etc/ac42u-defaults
 
 if [ "$(uci -q get system.@system[0].ac42u_custom)" != "1" ]; then
-	for f in network dhcp wireless; do
+	for f in network dhcp wireless firewall; do
 		[ -s "$D/$f" ] && cp "$D/$f" "/etc/config/$f"
 	done
 	(echo root; sleep 1; echo root) | passwd root >/dev/null 2>&1
 	uci -q set system.@system[0].ac42u_custom='1'
+	uci -q commit system
+fi
+
+# 转发与内核参数优化：软件流量卸载 + FullCone + BBR，8MB 收发缓冲。
+# 只应用一次，之后保留用户在 LuCI 的修改；保留配置升级的旧路由器也会补上。
+if [ "$(uci -q get system.@system[0].ac42u_optv)" != "1" ]; then
+	uci -q set firewall.@defaults[0].tcpcca='bbr'
+	uci -q set firewall.@defaults[0].flow_offloading='1'
+	uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+	uci -q set firewall.@defaults[0].fullcone='1'
+	uci -q set firewall.@defaults[0].fullcone6='0'
+	uci -q commit firewall
+	if ! grep -q '^# ac42u-tuning-v1$' /etc/sysctl.conf 2>/dev/null; then
+		cat >> /etc/sysctl.conf <<'SYSCTL'
+# ac42u-tuning-v1
+net.netfilter.nf_conntrack_max=65536
+net.core.rmem_max=8388608
+net.core.wmem_max=8388608
+net.ipv4.tcp_rmem=4096 131072 6291456
+net.ipv4.tcp_wmem=4096 16384 4194304
+net.core.netdev_max_backlog=4096
+vm.swappiness=10
+net.ipv4.tcp_fastopen=3
+net.ipv4.tcp_slow_start_after_idle=0
+SYSCTL
+	fi
+	sysctl -e -p /etc/sysctl.conf >/dev/null 2>&1
+	uci -q set system.@system[0].ac42u_optv='1'
 	uci -q commit system
 fi
 
@@ -845,6 +899,15 @@ stage_ib() {
   grep -q 'file://www' repositories.conf && die "repositories.conf 仍有本地路径"
   cat repositories.conf
 
+  # Kwrt 的 IB 在 package_install 里无条件安装 luci-i18n-base-zh-cn，但 Kwrt 源里没有这个包
+  # （只有 zh-tw 等），每次 make image 都会报 Unknown package。去掉这个包名，其余安装不动。
+  [ -f Makefile ] || die "ImageBuilder 里没有 Makefile"
+  if grep -Eq '\$\(OPKG\) install.*luci-i18n-base-zh-cn' Makefile; then
+    sed -i -E 's/[[:space:]]+luci-i18n-base-zh-cn([[:space:]]*)\|\| true/\1|| true/' Makefile
+    echo "已去掉 ImageBuilder 对 luci-i18n-base-zh-cn 的强制安装"
+  fi
+  grep -Eq '\$\(OPKG\) install.*luci-i18n-base-zh-cn' Makefile && die "ImageBuilder Makefile 仍会安装 luci-i18n-base-zh-cn"
+
   local kver
   kver="$(ls packages/kernel_*.ipk 2>/dev/null | head -n1 | sed -E 's#.*/kernel_([0-9.]+)[~-].*#\1#')"
   if [ -z "$kver" ]; then
@@ -914,7 +977,27 @@ stage_verify() {
   [ -n "$img" ] || die "没有生成 sysupgrade 镜像，见 $LOG_DIR/imagebuilder.log"
   size=$(( $(stat -c %s "$img") / 1024 ))
   echo "镜像：$(basename "$img")  ${size} KiB（上限 MAX_IMAGE_KIB=${MAX_IMAGE_KIB}；generic.mk 的 IMAGE_SIZE=${limit_kib:-?} KiB 对 NAND sysupgrade 不生效）"
-  echo "估算 overlay 剩余：约 $(( (117*1024 - 4*1024 - size) / 1024 )) MiB（以刷机后的 df -h /overlay 为准）"
+  local ksize rsize
+  ksize="$(tar -tvf "$img" | awk '{n=$NF; sub(/.*\//,"",n); if(n=="kernel"){print $3; exit}}')"
+  rsize="$(tar -tvf "$img" | awk '{n=$NF; sub(/.*\//,"",n); if(n=="root"){print $3; exit}}')"
+  if [ -n "$ksize" ] && [ -n "$rsize" ] && [ "$ksize" -gt 0 ] && [ "$rsize" -gt 0 ]; then
+    # 按 RT-AC42U 实测的 UBI 布局估算：ubi 分区 124 MiB = 992 PEB，LEB = 126976 B。
+    # UBI 自身预留 24 LEB，ASUS 卷 nvram 3 + Factory 1 + Factory2 1 = 5 LEB，其余 963 LEB 给内核和文件系统。
+    # 内核存两份（linux/linux2），rootfs 存一份；剩下的 LEB 全部是 rootfs_data。
+    # UBIFS 可用空间约为原始大小的 90%（路由器实测 rootfs_data 713 LEB，df 总 79704 KiB，90.2%）。
+    local leb=126976 usable_lebs=963 k_lebs r_lebs data_lebs overlay_kib
+    k_lebs=$(( (ksize + leb - 1) / leb ))
+    r_lebs=$(( (rsize + leb - 1) / leb ))
+    data_lebs=$(( usable_lebs - 2 * k_lebs - r_lebs ))
+    if [ "$data_lebs" -gt 0 ]; then
+      overlay_kib=$(( data_lebs * leb * 9 / 10 / 1024 ))
+      echo "估算 overlay 剩余：约 $(( overlay_kib / 1024 )) MiB（${overlay_kib} KiB；kernel ${ksize} B = ${k_lebs} LEB ×2，root ${rsize} B = ${r_lebs} LEB，rootfs_data ${data_lebs} LEB；以刷机后的 df -h /overlay 为准）"
+    else
+      warn "内核/rootfs 占满 UBI，没有 rootfs_data 空间（kernel ${ksize} B，root ${rsize} B）"
+    fi
+  else
+    warn "无法从 sysupgrade 镜像读取 kernel/root 大小，跳过 overlay 估算"
+  fi
   if [ "$size" -gt "$MAX_IMAGE_KIB" ]; then
     if [ "$ALLOW_OVERSIZE" = 1 ]; then warn "超过 MAX_IMAGE_KIB，按 ALLOW_OVERSIZE=1 继续"
     else die "镜像 ${size} KiB 超过 MAX_IMAGE_KIB=${MAX_IMAGE_KIB}"; fi
@@ -981,7 +1064,9 @@ stage_verify() {
     HP_TEST_BUSYBOX="$(command -v qemu-arm-static) -cpu cortex-a7 -L $r $r/bin/busybox" \
       python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）stage 测试失败"
     HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" python3 "$ROOT_DIR/tests/hiddify6-arm-smoke.py" || die "hiddify-core ARM 冒烟 stage 测试失败"
-    echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / Muse / installed-generator / nft-order / cn-ip-busybox / hiddify6-arm-smoke"
+    # ECH 外层名 cloudflare-ech.com 必须走主代理（真实核心 sniff + 路由），HTTPS/SVCB 拒答规则核心能加载
+    HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" python3 "$ROOT_DIR/tests/test-ech-route-core.py" || die "ECH 防护（核心实跑）stage 测试失败"
+    echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / Muse / installed-generator / nft-order / cn-ip-busybox / hiddify6-arm-smoke / ech-route-core"
   elif [ "${HP_REQUIRE_STAGE_TESTS:-0}" = 1 ]; then
     die "HP_REQUIRE_STAGE_TESTS=1 但主机没有 qemu-arm-static（workflow 需安装 qemu-user-static）"
   else
@@ -1011,7 +1096,7 @@ stage_verify() {
   chk "不产出 UPX 压缩的 IPK（运行时整体解压占内存）" '! ls "$IPK_DIR"/*_upx.ipk >/dev/null 2>&1'
   chk "HomeProxy 一体化：页面已接入"             'grep -Fq hpUrltestSelector.attach "$r/www/luci-static/resources/view/homeproxy/client.js"'
   chk "HomeProxy 一体化：卡片排版与评分模块"     '[ -s "$r/www/luci-static/resources/homeproxy-cards.js" ] && [ -s "$r/www/luci-static/resources/homeproxy-score.js" ] && [ -x "$r/etc/homeproxy/scripts/hp-cards.sh" ] && [ -x "$r/etc/homeproxy/scripts/hp-score.sh" ] && grep -Fq hpCards.attach "$r/www/luci-static/resources/view/homeproxy/client.js" && grep -Fq hpScore.attach "$r/www/luci-static/resources/view/homeproxy/client.js"'
-  chk "HomeProxy 一体化：零边缘探针与无额度测速" '[ -s "$r/etc/homeproxy/scripts/hp-score.uc" ] && grep -Fq zero_edge_probe "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq generate_204 "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq /cdn-cgi/trace "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq HP_NO_QUOTA_PROBE "$r/usr/share/rpcd/ucode/luci.homeproxy"'
+  chk "HomeProxy 一体化：零边缘探针与无额度测速" '[ -s "$r/etc/homeproxy/scripts/hp-score.uc" ] && grep -Fq zero_edge_probe "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq core_probe "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq generate_204 "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq /cdn-cgi/trace "$r/etc/homeproxy/scripts/hp-score.uc" && grep -Fq HP_NO_QUOTA_PROBE "$r/usr/share/rpcd/ucode/luci.homeproxy"'
   chk "HomeProxy 一体化：customsite 直连规则"     '[ -e "$r/etc/homeproxy/resources/customsite.txt" ] && grep -Fq HP_CUSTOMSITE_V1 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq customsite "$r/usr/share/rpcd/ucode/luci.homeproxy"'
       chk "双栈国内 CIDR：Sukka/IPCIDR 合并器" '[ -s "$r/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk" ] && [ -x "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" ] && grep -Fq HP_CN_IP_MERGE_V2 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk" && grep -Fq HP_CN_IP_MERGE_V1 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq "homeproxy-cn-ip-update.sh 4" "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq "homeproxy-cn-ip-update.sh 6" "$r/etc/homeproxy/scripts/update_resources.sh"'
      chk "双栈国内 CIDR：BusyBox sort/comm 兼容（V3）" 'grep -Fq HP_CN_IP_MERGE_V3 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-merge.awk" && grep -Fq HP_CN_IP_MERGE_V3 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && ! grep -v "^[[:space:]]*#" "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" | grep -Eq "sort -t|comm -"'
@@ -1030,7 +1115,8 @@ stage_verify() {
   chk "HomeProxy 一体化：维护脚本与 custom/ 一致" 'cmp -s "$UI_LAYER" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"'
   chk "HomeProxy 一体化：界面层文件 sha256 全部一致" 'ui_layer_run "$r" verify >/dev/null'
   chk "base64 / timeout 命令"                  '[ "$(readlink "$r/bin/base64" || readlink "$r/usr/bin/base64")" = /usr/libexec/base64-coreutils ] && [ "$(readlink "$r/usr/bin/timeout" || readlink "$r/bin/timeout")" = /usr/libexec/timeout-coreutils ]'
-  chk "IPv6 中继 network/dhcp + 无线配置"         'cmp -s "$CUSTOM_DIR/router-defaults/network" "$r/etc/ac42u-defaults/network" && cmp -s "$CUSTOM_DIR/router-defaults/dhcp" "$r/etc/ac42u-defaults/dhcp" && cmp -s "$CUSTOM_DIR/router-defaults/wireless" "$r/etc/ac42u-defaults/wireless"'
+  chk "IPv6 中继 network/dhcp + 无线 + 防火墙默认配置" 'cmp -s "$CUSTOM_DIR/router-defaults/network" "$r/etc/ac42u-defaults/network" && cmp -s "$CUSTOM_DIR/router-defaults/dhcp" "$r/etc/ac42u-defaults/dhcp" && cmp -s "$CUSTOM_DIR/router-defaults/wireless" "$r/etc/ac42u-defaults/wireless" && cmp -s "$CUSTOM_DIR/router-defaults/firewall" "$r/etc/ac42u-defaults/firewall"'
+  chk "内核参数优化 + 软件流量卸载默认开启"     'cmp -s "$CUSTOM_DIR/router-defaults/sysctl.conf" "$r/etc/sysctl.conf" && grep -Fq "flow_offloading '\''1'\''" "$r/etc/ac42u-defaults/firewall" && grep -Fq "flow_offloading_hw '\''0'\''" "$r/etc/ac42u-defaults/firewall" && grep -Fq ac42u_optv "$r/etc/uci-defaults/zzzz-ac42u-custom"'
   chk "首次开机脚本（配置 + root 密码 + 永久在线）" '[ -x "$r/etc/uci-defaults/zzzz-ac42u-custom" ]'
   chk "永久在线：rpcd 会话持久化服务已启用"      'ls "$r"/etc/rc.d/S11ac42u-rpcd-sessions >/dev/null 2>&1'
   chk "永久在线：LuCI 持久 Cookie（Kwrt 自带）"  'grep -q "Max-Age=" "$r/usr/share/ucode/luci/dispatcher.uc"'
@@ -1038,6 +1124,8 @@ stage_verify() {
   chk "CF 优选 IP：mcis $MCIS_VERSION（ARM）"     'file -L "$r/usr/bin/mcis" | grep -q "ELF 32-bit.*ARM" && grep -aqF "$MCIS_VERSION" "$r/usr/bin/mcis"'
   chk "CF 优选 IP：服务已启用 + 首次开机脚本"      'ls "$r"/etc/rc.d/S*cfip >/dev/null 2>&1 && [ -x "$r/etc/uci-defaults/zzzz-cfip" ]'
   chk "CF 优选 IP：依赖 ucode/fs/curl/nft"         '[ -x "$r/usr/bin/ucode" ] && [ -e "$r/usr/lib/ucode/fs.so" ] && [ -x "$r/usr/bin/curl" ] && [ -x "$r/usr/sbin/nft" ]'
+  chk "CF 优选 IP：预置参数 + 旧备份优选池（无 Token）" 'cmp -s "$CUSTOM_DIR/cfip-user-config" "$r/etc/config/cfip" && cmp -s "$CFIP_SEED_POOL" "$r/etc/cfip/pool.json" && ! grep -q cfat_ "$r/etc/config/cfip" && grep -Fq run_hours "$r/etc/config/cfip" && grep -Fq "4,16,20" "$r/etc/config/cfip" && grep -Fq 中国电信 "$r/etc/config/cfip" && grep -Fq 广西 "$r/etc/config/cfip" && grep -Fq 104.18.40.91 "$r/etc/cfip/pool.json" && grep -Fq CFIP_PROFILE_PRESET_V1 "$r/www/luci-static/resources/view/cfip/main.js" && grep -Fq HP_CFIP_COMBO_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
+  chk "四核分流：steering_flows + rps_sock_flow_entries" 'grep -Fq "steering_flows '\''2048'\''" "$r/etc/ac42u-defaults/network" && grep -Fq "rps_sock_flow_entries=8192" "$r/etc/sysctl.conf"'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'
   [ $fail = 0 ] || die "固件校验失败（解包内容保留在 $x）"
@@ -1059,7 +1147,7 @@ stage_verify() {
     echo "homeproxy_dashboard_zh=$DASH_ZH_VERSION sha256=$(sha256sum "$DASH_ZH_LAYER" | cut -d' ' -f1) enabled=$([ "$HP_DASHBOARD" = none ] && echo no || echo yes)"
     echo "cfip_installer_sha256=$CFIP_INSTALLER_SHA256 (v11.18.78)"
     echo "mcis_gz_sha256=$MCIS_GZ_SHA256 ($MCIS_VERSION)"
-    echo "custom_router_defaults_sha256=$(cat "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless} | sha256sum | cut -d' ' -f1)"
+    echo "custom_router_defaults_sha256=$(cat "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless,firewall,sysctl.conf} | sha256sum | cut -d' ' -f1)"
     echo "image_kib=$size"
   } > "$OUTDIR/firmware/build-info.txt"
   ( cd "$OUTDIR/firmware" && sha256sum ./*.bin > SHA256SUMS )
