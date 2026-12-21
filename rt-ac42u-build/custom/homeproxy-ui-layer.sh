@@ -10,6 +10,7 @@
 #   seed-rules       补全默认分流规则模板，导入 16 条规则，补 Muse AI
 #   seed-lists       补全并刷新默认规则列表（版本升级时刷新；用户新增条目保留）
 #   device-check     真机自检：国内 IPv4/IPv6 不进核心、防火墙集合与界面说明
+#   why [域名...]    分流诊断：核心/直连保护状态、域名解析、nft 集合命中、核心出口和当前连接
 #   ensure-muse [--boot-once|--pool-only]、ensure-muse-pool、regrant
 #   off              还原 HomeProxy 原版文件，卸载界面层
 #
@@ -23,8 +24,8 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261220.2'
-HP_LIST_SEED_VERSION='2026-12-20.1'
+HP_LAYER_VERSION='lee-20261221.1'
+HP_LIST_SEED_VERSION='2026-12-21.1'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
 HP_SCRIPT="$R/etc/homeproxy/scripts"
@@ -481,6 +482,82 @@ device_check() {
   echo '自检结果：有失败项，请查看上面的 [失败] 行'; return 1
 }
 
+# HP_WHY_V1: 某个网站为什么走直连 / 走代理（只读诊断，不改任何配置）。
+# 例：sh homeproxy-ui-layer.sh why huavod.com cdn2.okhuaren.com
+hp_why() {
+  local _run=/var/run/homeproxy _d _t _ip _ips _fam _set _hit _v _k _port _mx _api _sec _since _tmp _n
+  [ $# -gt 0 ] || set -- huavod.com huaren.live cdn2.okhuaren.com
+  echo '========== HomeProxy 分流诊断（只读，不改配置） =========='
+  echo "本脚本界面层：$HP_LAYER_VERSION；已安装：$(sed -n "s/^HP_LAYER_VERSION='\(.*\)'\$/\1/p" "$PERSIST" 2>/dev/null | head -n 1)"
+  for _k in routing_mode proxy_mode ipv6_support main_node hp_fail_mode hp_ech_guard; do
+    printf '  %s=%s\n' "$_k" "$(uci -q get "homeproxy.config.$_k" 2>/dev/null || echo '（未设置）')"
+  done
+  if pidof hiddify-core >/dev/null 2>&1; then echo '[正常] hiddify-core 在运行'
+  else echo '[异常] hiddify-core 没在运行 → LAN 全部直连（看 /var/run/homeproxy/hiddify-core-c.log）'; fi
+  if [ -d "$_run/failopen" ]; then
+    _since=$(cat "$_run/failopen/since" 2>/dev/null || echo 0)
+    echo "[异常] 直连保护（failopen）已持续 $(( $(date +%s) - ${_since:-0} )) 秒：防火墙接管已撤，LAN 全部直连"
+  fi
+  [ -d "$_run/failclosed" ] && echo '[异常] 断网保护（failclosed）中：外网不通'
+  if [ -s "$_run/fw4_post.nft" ]; then echo '[正常] 防火墙接管文件 fw4_post.nft 非空'
+  else echo '[异常] fw4_post.nft 为空 → 防火墙没有接管，LAN 流量全部直连'; fi
+  _n=$(nft list ruleset 2>/dev/null | grep -c '!homeproxy' || :)
+  echo "  已加载的 HomeProxy nft 规则：${_n:-0} 条"
+  grep '\[GUARD\]' "$_run/homeproxy.log" 2>/dev/null | tail -n 3 | sed 's/^/  /' || :
+  if grep -q 'cloudflare-ech.com' "$_run/hiddify-core-c.json" 2>/dev/null; then
+    echo '[正常] 运行配置含 ECH 防护（HTTPS 记录拒答 + cloudflare-ech.com 走主代理）'
+  else
+    echo '[提示] 运行配置没有 ECH 防护：浏览器对 Cloudflare 站点用 ECH 时，核心只看到 cloudflare-ech.com，会落到「奈飞与CF网络」直连'
+  fi
+  _port=$(uci -q get homeproxy.infra.dns_port 2>/dev/null || echo 5333)
+  _mx=$(uci -q get homeproxy.infra.mixed_port 2>/dev/null || echo 5330)
+  for _d in "$@"; do
+    echo "---------- $_d ----------"
+    for _t in a aaaa; do
+      _ips=$(nslookup -type=$_t "$_d" "127.0.0.1:$_port" 2>/dev/null | awk '/^Name:/ { n = 1; next } n && /^Address/ { print $NF }' || :)
+      [ -n "$_ips" ] || { echo "  $_t：核心 DNS 无记录或拒答"; continue; }
+      for _ip in $_ips; do
+        _fam=4; case "$_ip" in *:*) _fam=6 ;; esac
+        _hit=''
+        for _set in wan_proxy mainland wan_direct; do
+          nft get element inet fw4 "homeproxy_${_set}_addr_v$_fam" "{ $_ip }" >/dev/null 2>&1 && _hit="$_hit $_set"
+        done
+        case "$_hit" in
+          *wan_proxy*) _v='强制代理集合 → 进核心' ;;
+          *mainland*) _v='国内集合 → 防火墙直接直连，不进核心' ;;
+          *wan_direct*) _v='直连集合 → 不进核心' ;;
+          *) _v='不在国内/直连集合 → 进核心按规则分流' ;;
+        esac
+        echo "  $_t $_ip：$_v"
+      done
+    done
+    if command -v curl >/dev/null 2>&1; then
+      _tmp=$(curl -s -m 10 -x "socks5h://127.0.0.1:$_mx" "https://$_d/cdn-cgi/trace" 2>/dev/null | grep -E '^(ip|loc)=' | tr '\n' ' ' || :)
+      [ -n "$_tmp" ] && echo "  经核心规则访问的出口：$_tmp（loc=CN 表示核心把它判成直连）"
+    fi
+  done
+  if command -v curl >/dev/null 2>&1; then
+    _tmp=$(curl -s -m 10 -x "socks5h://127.0.0.1:$_mx" https://cloudflare-ech.com/cdn-cgi/trace 2>/dev/null | grep -E '^(ip|loc)=' | tr '\n' ' ' || :)
+    [ -n "$_tmp" ] && echo "ECH 外层名 cloudflare-ech.com 的出口：$_tmp（loc=CN 表示 ECH 连接走直连）"
+  fi
+  _api=$(sed -n 's/.*"external_controller": *"[^"]*:\([0-9][0-9]*\)".*/\1/p' "$_run/hiddify-core-c.json" 2>/dev/null | head -n 1)
+  _sec=$(uci -q get homeproxy.config.dashboard_secret 2>/dev/null || :)
+  _tmp="/tmp/hp-why-conn.$$.json"
+  if [ -n "$_api" ] && wget -T 4 -qO "$_tmp" ${_sec:+--header="Authorization: Bearer $_sec"} "http://127.0.0.1:$_api/connections" >/dev/null 2>&1; then
+    echo '---------- 核心当前连接（匹配上面的域名 / cloudflare-ech.com） ----------'
+    ucode -e 'import { readfile } from "fs"; let c = json(readfile(ARGV[0])) || {}; let n = 0;
+      for (let x in c.connections || []) { let m = x.metadata || {}; let h = m.host || m.sniffHost || "";
+        let hit = (h == "cloudflare-ech.com"); for (let i = 1; i < length(ARGV); i++) if (index(h, ARGV[i]) >= 0) hit = true;
+        if (!hit) continue; n++;
+        print(sprintf("  %s %s:%s ← %s  出口 %s  规则 %s %s\n", h, m.destinationIP || "", m.destinationPort || "", m.sourceIP || "", join(" > ", x.chains || []), x.rule || "", x.rulePayload || "")); }
+      if (!n) print("  （没有匹配的连接：先在电脑上打开网页再运行）\n");' "$_tmp" "$@" 2>/dev/null || echo '  解析失败'
+  else
+    echo '[提示] Clash API 读取失败，跳过当前连接'
+  fi
+  rm -f "$_tmp"
+  echo '电脑上也可以直接打开 https://huavod.com/cdn-cgi/trace 看 loc=（CN = 直连）。'
+}
+
 off() {
   [ -d "$BACKUP" ] || fail '找不到 feature-original 备份目录，拒绝盲目回滚。'
   live && { "$UI_INIT" disable >/dev/null 2>&1 || :; "$SCHED_INIT" disable >/dev/null 2>&1 || :; }
@@ -724,7 +801,7 @@ seed 0644 /etc/homeproxy/resources/proxy_ipv4_domain_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_list.txt - -
 new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 09e4a8ffdef771f4edcbbcd4bef2ad9446d481d4d7777071e9e5ecbd423661f8
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 7005f61b2f70649ca8537656bf9bba7d45e6ea3817fc5b8387c7f352a7eea45e
+patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 1a38562e9a162a0b14a5770ed5be1debcbd73c8cfa3c42d59b4300955d418c96
 patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 0755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -761,7 +838,7 @@ new 0644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2
 new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 3bae0878a91d36f27ad86c9608a80364c7c66ac6deca211d00f0d54bade86056
+new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 1911031c0096daab4a72bb5dde065319c5d40e3a9b584b9bfa234c946591cadc
 new 0644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 link - /www/luci-static/resources/homeproxy-cards.js ../custom-layer/homeproxy-cards.js -
 link - /www/luci-static/resources/homeproxy-fastdeps.js ../custom-layer/homeproxy-fastdeps.js -
@@ -1461,6 +1538,7 @@ oulehdtv.com
 olelive.com
 olevod.com
 carnicpokily.com
+okhuaren.com
 2github.com
 alvin9999.com
 apinebula.ai
@@ -1628,7 +1706,6 @@ nousresearch.com
 novita.ai
 ocul.us
 oculus3d.com
-olevod.com
 ollama.com
 openaiassets.blob.core.windows.net
 openaicomproductionae4b.blob.core.windows.net
@@ -8559,7 +8636,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261220.2';
+const HP_LAYER_VERSION='lee-20261221.1';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -10389,18 +10466,17 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	v6: hp_cidr_list(hp_read(resources_dir + '/china_ip6.txt'), 6, 12)
 +};
 +
-@@ -66,3 +118,3 @@
+@@ -66,3 +117,3 @@
 - * bypass_china_ip: the firewall returns mainland China IPs before the core sees
 - * them. When off, all traffic enters the core, which splits China traffic with
 - * its rule sets.
 + * HP_CN_NEVER_CORE_V1: in bypass_mainland_china mode the firewall always returns
 + * mainland IPv4/IPv6 before the core. Mainland IPv6 direct traffic must never
 + * enter the core (core direct-out would use the router's own address).
-@@ -71,0 +123 @@
-+/* HP_CN_IP_RULE_PRIORITY_V2: China destination return precedes forced-proxy source rules. */
-@@ -72,2 +126,2 @@
+@@ -72,2 +123,3 @@
 -const bypass_cn_ip = (routing_mode === 'bypass_mainland_china') &&
 -      (uci.get(cfgname, 'config', 'bypass_china_ip') !== '0');
++/* HP_CN_IP_RULE_PRIORITY_V2: China destination return precedes forced-proxy source rules. */
 +/* HP_CN_NEVER_CORE_V1: ignore the legacy bypass_china_ip switch in bypass mode. */
 +const bypass_cn_ip = (routing_mode === 'bypass_mainland_china');
 @@ -177,0 +230 @@
@@ -10536,14 +10612,14 @@ __HP_EOF__
 hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 @@ -8,0 +9 @@
 +import { md5 } from 'digest';
-@@ -76,3 +77,4 @@
+@@ -76,3 +77,3 @@
 - * When on, the firewall returns mainland China IPs before the core sees them.
 - * When off, all traffic enters the core, which sends the China domains and
 - * China IPs (geosite-cn / geoip-cn) direct on its own.
 + * HP_CN_NEVER_CORE_V1: in bypass_mainland_china mode the firewall always returns
 + * mainland IPv4/IPv6 before the core. Mainland IPv6 direct traffic must never
 + * enter the core; the legacy bypass_china_ip switch is ignored.
-@@ -80,2 +82,2 @@
+@@ -80,2 +81,2 @@
 -const bypass_china_ip = (routing_mode === 'bypass_mainland_china') &&
 -	(uci.get(uciconfig, ucimain, 'bypass_china_ip') !== '0');
 +/* HP_CN_NEVER_CORE_V1: ignore the legacy bypass_china_ip switch in bypass mode. */
@@ -11715,7 +11791,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +if (hp_video_domains_out && hp_video_domains_out !== 'direct-out' && hp_video_domains_out !== 'block-out' && outbound_tag_defined(hp_video_domains_out)) {
 +	if (!config.route.rule_set) config.route.rule_set = [];
 +	if (!rule_set_defined('video-domains-proxy'))
-+		push(config.route.rule_set, { type: 'inline', tag: 'video-domains-proxy', rules: [ { domain_suffix: [ 'huaren.live', 'huavod.com', 'huarenyingshi.com', 'huarenyingyuan.net', 'huarenlivewebsite.top', 'okokserver.com', 'hhmage.com', 'iyf.pro', 'olehdtv.com', 'oulehdtv.com', 'olelive.com', 'olevod.com', 'carnicpokily.com' ] } ] });
++		push(config.route.rule_set, { type: 'inline', tag: 'video-domains-proxy', rules: [ { domain_suffix: [ 'huaren.live', 'huavod.com', 'huarenyingshi.com', 'huarenyingyuan.net', 'huarenlivewebsite.top', 'okokserver.com', 'hhmage.com', 'iyf.pro', 'olehdtv.com', 'oulehdtv.com', 'olelive.com', 'olevod.com', 'carnicpokily.com', 'okhuaren.com' ] } ] });
 +	push(hp_domains_new, { rule_set: 'video-domains-proxy', ip_version: 4, action: 'route', outbound: hp_video_domains_out });
 +}
 +if (length(hp_domains_new)) {
@@ -11908,7 +11984,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2904,416 @@
+@@ -1626,0 +2904,451 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +if (length(keys(hp_chain_meta))) {
 +	config.outbounds = config.outbounds || [];
@@ -12329,6 +12405,37 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		splice(config.route.rules, hp_fb_at, 0, hp_fb_rule);
 +}
 +/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 end */
++/* HP_ECH_GUARD_V1: Cloudflare ECH hides the real site name. The browser sends the
++   outer name cloudflare-ech.com in the ClientHello, so sniff sees that instead of
++   e.g. huavod.com; no domain rule matches and the connection falls through to the
++   Cloudflare app rule (geosite cloudflare lists cloudflare-ech.com, geoip cloudflare
++   covers the IP), which is often direct-out: the site sees a mainland IP.
++   1) DNS: HTTPS/SVCB (type 65/64) answers are refused for every name, so browsers
++      that use the router DNS never get an ECH config and send the real SNI.
++   2) Route: browsers with their own DoH can still use ECH; cloudflare-ech.com goes
++      to the main proxy right after sniff, never direct.
++   homeproxy.config.hp_ech_guard='0' turns both off (unset or '1' = on). */
++if (!isEmpty(main_node) && uci.get(uciconfig, ucimain, 'hp_ech_guard') !== '0') {
++	if (type(config.route?.rules) === 'array' && outbound_tag_defined(main_out_tag)) {
++		let hp_ech_at = 0;
++		for (let hp_i = 0; hp_i < length(config.route.rules); hp_i++) {
++			const hp_r = config.route.rules[hp_i];
++			if (hp_r.action === 'sniff' || hp_r.action === 'hijack-dns' || hp_r.inbound)
++				hp_ech_at = hp_i + 1;
++			else
++				break;
++		}
++		splice(config.route.rules, hp_ech_at, 0,
++			{ domain: [ 'cloudflare-ech.com' ], action: 'route', outbound: main_out_tag });
++	}
++	if (type(config.dns?.rules) === 'array') {
++		let hp_ech_dns_at = 0;
++		for (let hp_i = 0; hp_i < length(config.dns.rules); hp_i++)
++			if (config.dns.rules[hp_i].inbound) hp_ech_dns_at = hp_i + 1; else break;
++		splice(config.dns.rules, hp_ech_dns_at, 0, { query_type: [ 64, 65 ], action: 'reject' });
++	}
++}
++/* HP_ECH_GUARD_V1 end */
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/homeproxy.uc <<'__HP_EOF__'
 @@ -76 +76 @@
@@ -15043,11 +15150,12 @@ case "${1:-install}" in
   status|check) status ;;
   cn-status) hp_cn_report ;;
   device-check) device_check ;;
+  why) shift; hp_why "$@" ;;
   seed-rules) hp_seed_files; hp_seed_exported_apps; hp_ensure_muse_rule; rm -rf "$WORK" ;;
   seed-lists) hp_seed_files; rm -rf "$WORK" ;;
   ensure-muse) shift; hp_ensure_muse_rule "${1:-full}" ;;
   ensure-muse-pool) hp_ensure_muse_rule --pool-only ;;
   regrant) hp_session_regrant ;;
   off|uninstall) off ;;
-  *) echo '用法：homeproxy-ui-layer.sh [install|status|cn-status|device-check|verify|boot|seed-rules|seed-lists|ensure-muse|ensure-muse-pool|regrant|off]'; exit 2 ;;
+  *) echo '用法：homeproxy-ui-layer.sh [install|status|cn-status|device-check|why|verify|boot|seed-rules|seed-lists|ensure-muse|ensure-muse-pool|regrant|off]'; exit 2 ;;
 esac

@@ -120,7 +120,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
    try:
     wait_ready(proc,port)
     if proc.poll() is not None:log.flush();raise RuntimeError(logpath.read_text())
-    answers=[ask(port,h,q) for h,q in [('ads.google.test',28),('www.google.test',1),('www.google.test',28),('www.youtube.test',28)]]
+    answers=[ask(port,h,q) for h,q in [('ads.google.test',28),('www.google.test',1),('www.google.test',28),('www.youtube.test',28),('www.foreign.test',65)]]
     return answers,{k:list(v) for k,v in seen.items()}
    finally:
     proc.terminate();proc.wait(timeout=5)
@@ -135,3 +135,28 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
  assert new_ans[1]['answer_count']==new_ans[2]['answer_count']==new_ans[3]['answer_count']==1,new_ans
  assert ('www.youtube.test',28) in new_seen['china-dns'],new_seen
  print('PASS full generated DNS rule list in real test Core: baseline overlap reproduced, app reject/main/direct policies correct; A and AAAA retained')
+ # HP_ECH_GUARD_V1: HTTPS/SVCB answers refused for every name (no ECH config reaches
+ # LAN clients that use the router DNS); the baseline still forwarded them.
+ assert old_ans[4]['rcode']==0 and new_ans[4]['rcode']==5,(old_ans[4],new_ans[4])
+ assert ('www.foreign.test',65) not in new_seen['main-dns'] and ('www.foreign.test',65) not in new_seen['china-dns'],new_seen
+ print('PASS HTTPS/SVCB (type 65) refused by the generated DNS rules in real test Core')
+ # HP_ECH_GUARD_V1 route side: ECH outer name -> main proxy right after sniff, before any
+ # direct-out rule (Cloudflare app rule, China fallback, customsite); '0' turns it off.
+ db=copy.deepcopy(base);db['cf']={'.type':'app_rule','.name':'cf','enabled':'1','source':'cloudflare','node':'direct-out'}
+ db['hv']={'.type':'app_rule','.name':'hv','enabled':'1','source':'custom','custom_mode':'domains','custom_domains':'huavod.com\nhuaren.live','custom_service_name':'海外视频_仅IPV4','node':'main-out'}
+ c=run(db,cs='domain_suffix=direct.test\n');rr=c['route']['rules'];dr=c['dns']['rules']
+ ech=[i for i,x in enumerate(rr) if x.get('domain')==['cloudflare-ech.com']]
+ sniff=next(i for i,x in enumerate(rr) if x.get('action')=='sniff')
+ first_direct=next(i for i,x in enumerate(rr) if x.get('outbound')=='direct-out' and not x.get('inbound'))
+ assert len(ech)==1 and ech[0]==sniff+1 and ech[0]<first_direct,(ech,sniff,first_direct)
+ assert rr[ech[0]]['outbound']==c['route']['final'],(rr[ech[0]],c['route']['final'])
+ cf=next(i for i,x in enumerate(rr) if 'app-rule-cloudflare-ip' in json.dumps(x.get('rule_set')))
+ assert ech[0]<cf
+ strip=[i for i,x in enumerate(dr) if x.get('query_type')==[64,65] and x.get('action')=='reject' and len(x)==2]
+ assert len(strip)==1 and all(x.get('inbound') for x in dr[:strip[0]]),(strip,dr[:strip[0]+1])
+ vid=next(x for x in c['route']['rule_set'] if x['tag']=='video-domains-proxy')
+ assert 'okhuaren.com' in vid['rules'][0]['domain_suffix'],vid
+ db['config']['hp_ech_guard']='0';c0=run(db,cs='domain_suffix=direct.test\n')
+ assert 'cloudflare-ech.com' not in json.dumps(c0['route']['rules']) and not [x for x in c0['dns']['rules'] if x.get('query_type')==[64,65] and len(x)==2]
+ db['config']['hp_ech_guard']='0';db['config']['main_node']='nil';assert 'cloudflare-ech' not in json.dumps(run(db))
+ print('PASS ECH guard: cloudflare-ech.com -> main proxy right after sniff, before Cloudflare/China/customsite direct; HTTPS/SVCB strip first; hp_ech_guard=0 off; okhuaren.com in video set')

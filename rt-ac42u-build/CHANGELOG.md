@@ -1,5 +1,29 @@
 # 更新说明
 
+## lee-20261221.1（2026-12-21，界面层 lee-20261221.1）
+
+**海外视频站被判成直连（huavod.com / huaren.live 显示中国国旗、视频加载失败）**
+
+- 根因：这两个站在 Cloudflare 上，DNS 发布了 HTTPS 记录，其中带 ECH 配置（外层名 `cloudflare-ech.com`）。浏览器开启安全 DNS 或内置解析器拿到 HTTPS 记录后，会用 ECH 发起 TLS，ClientHello 里只有外层名 `cloudflare-ech.com`。核心 sniff 看到的就是这个名字，「海外视频」等域名规则都匹配不上；而默认模板的「奈飞与CF网络」规则是直连，geosite cloudflare 本身包含 `cloudflare-ech.com`，geoip cloudflare 也覆盖这些 IP，于是连接从国内直连出去，网站看到中国 IP。v2rayN 走系统 HTTP 代理，浏览器把真实域名交给代理，不经过 sniff，所以分流正常。
+- 修复（`HP_ECH_GUARD_V1`，`generate_client.uc`）：
+  - DNS：所有域名的 HTTPS/SVCB 记录（类型 65/64）一律拒答。使用路由器 DNS 的设备拿不到 ECH 配置，TLS 会带真实 SNI，域名规则照常生效。
+  - 路由：sniff 之后紧接一条 `cloudflare-ech.com` → 主节点（「保持与主节点一致」的出口），排在所有直连规则之前（CF 直连、国内兜底、customsite）。浏览器自带 DoH 时仍可能用 ECH，这类连接改走主代理，不会再直连。
+  - `homeproxy.config.hp_ech_guard='0'` 关闭以上两项；未设置或为 `1` 时开启。
+- `okhuaren.com`（华人直播的视频 CDN，`cdn2.okhuaren.com`）加入代理仅 IPv4 名单和海外视频域名集合。
+- 默认列表版本 `HP_LIST_SEED_VERSION` 升到 `2026-12-21.1`：未改过的 `proxy_ipv4_domain_list.txt` 直接换新；改过的按三方合并，用户新增的条目保留。
+
+**新增诊断命令 `why`（`HP_WHY_V1`，只读）**
+
+- `sh homeproxy-ui-layer.sh why [域名...]`（默认查 huavod.com、huaren.live、cdn2.okhuaren.com）。会列出：核心是否在运行，是否处于直连保护（failopen）或断网保护（failclosed），fw4_post.nft 是否为空，已加载的 HomeProxy nft 规则数，运行配置是否已带 ECH 防护；每个域名在核心 DNS 的 A/AAAA 记录，以及每个 IP 命中哪个 nft 集合（强制代理 / 国内 / 直连）。对 Cloudflare 站点还会经本机 mixed 入口访问 `/cdn-cgi/trace`，看核心规则下的出口 `loc=`；最后从 Clash API 列出与这些域名或 `cloudflare-ech.com` 匹配的当前连接，显示实际出口和命中的规则。
+- 不用先安装：把新的 `homeproxy-ui-layer.sh` 放到 `/tmp` 直接运行 `why`，也能诊断当前固件。
+
+**CI**
+
+- 修复 Actions precheck 失败：`proxy_ipv4_domain_list.txt` 第 183 行 `olevod.com` 与第 14 行重复（规则列表检查报 ERROR）。内嵌 seed 同步修改。
+- 新增 stage 测试 `tests/test-ech-route-core.py`：QEMU 实跑 ARM 核心，ClientHello 外层名为 `cloudflare-ech.com` 的连接必须按域名走主代理，同一 IP 上其他 SNI 的连接走 IP 规则；同时验证 HTTPS/SVCB 拒答规则能被核心加载。build.sh 已接入。
+- `tests/test-installed-generator.py`：生成的完整 DNS 规则在真实核心里对 HTTPS 查询返回 REFUSED（基线版本照常转发）；ECH 路由规则位于 sniff 之后、所有直连规则之前；`hp_ech_guard=0` 时两条规则都不生成；海外视频集合包含 `okhuaren.com`。
+- 本地验证：规则列表检查、8 项快速预检、dashboard 测试 5/5、theme-bypass，以及 stage 测试（cn-ip-firewall、ranked、fw-manual、Muse、installed-generator、nft-order、busybox、ech-route-core、smoke）全部通过。未做完整固件编译，未真机验证。
+
 ## 清理后续优化（2026-12-20，未发布，界面层 lee-20261220.2）
 
 - 四核分流补全：`network.globals.steering_flows` 128 → 2048，`/etc/sysctl.conf` 增加 `net.core.rps_sock_flow_entries=8192`。eth0 的 4 个 rx 队列由 `packet_steering=2` 分别绑定到 CPU0–3（rps_cpus 1/2/4/8），但 RFS 流表原来为 0、每队列只有 128 个流；补全后每队列 2048 个流。不需要额外脚本，直接把 rps_cpus 写成 `f` 会让 4 个队列都跑到 4 个核上，反而互相争抢。

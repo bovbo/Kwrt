@@ -527,6 +527,7 @@ apply_ui_layer() { # stage_dir
   grep -Fq 'HP_CN_SET_SAFE_V2' "$s/firewall_post.ut" && grep -Fq 'HP_NFT_ORDER_V3' "$s/firewall_post.ut" || { echo "firewall_post.ut 国内集合校验/规则顺序 V3 缺失"; fail=1; }
   grep -Fq 'HP_CN_CORE_FALLBACK_V1' "$s/generate_client.uc" && grep -Fq 'HP_CN_CORE_FALLBACK_V2' "$s/generate_client.uc" && grep -Fq 'HP_MUSE_SPLIT_V2' "$s/generate_client.uc" || { echo "generate_client.uc 核心国内兜底/Muse 域名切分修复缺失"; fail=1; }
   grep -Fq 'HP_CN_NEVER_CORE_V1' "$s/generate_client.uc" || { echo "generate_client.uc 国内 IPv6 不进核心缺失"; fail=1; }
+  grep -Fq 'HP_ECH_GUARD_V1' "$s/generate_client.uc" || { echo "generate_client.uc 缺少 ECH 防护（Cloudflare ECH 会被判成直连）"; fail=1; }
   grep -Fq 'HP_BLACKHOLE_FW4_V2' "$s/hp_blackhole.sh" || { echo "hp_blackhole.sh 不是 fw4 表内格式"; fail=1; }
   grep -Fq 'HP_CN_IP_RULE_PRIORITY_V2' "$s/firewall_post.ut" || { echo "防火墙中国目的地址直连优先级 V2 缺失"; fail=1; }
   grep -Fq 'HP_CN_ROUTE_ORDER_V2' "$s/generate_client.uc" || { echo "核心路由中国目的地址优先级 V2 缺失"; fail=1; }
@@ -1032,7 +1033,9 @@ stage_verify() {
     HP_TEST_BUSYBOX="$(command -v qemu-arm-static) -cpu cortex-a7 -L $r $r/bin/busybox" \
       python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）stage 测试失败"
     HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" python3 "$ROOT_DIR/tests/hiddify6-arm-smoke.py" || die "hiddify-core ARM 冒烟 stage 测试失败"
-    echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / Muse / installed-generator / nft-order / cn-ip-busybox / hiddify6-arm-smoke"
+    # ECH 外层名 cloudflare-ech.com 必须走主代理（真实核心 sniff + 路由），HTTPS/SVCB 拒答规则核心能加载
+    HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" python3 "$ROOT_DIR/tests/test-ech-route-core.py" || die "ECH 防护（核心实跑）stage 测试失败"
+    echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / Muse / installed-generator / nft-order / cn-ip-busybox / hiddify6-arm-smoke / ech-route-core"
   elif [ "${HP_REQUIRE_STAGE_TESTS:-0}" = 1 ]; then
     die "HP_REQUIRE_STAGE_TESTS=1 但主机没有 qemu-arm-static（workflow 需安装 qemu-user-static）"
   else
