@@ -829,7 +829,7 @@ new 0755 /etc/homeproxy/scripts/hp_chain_sub.uc - 9f3a5120cf57e76913c3367c3f1b44
 new 0755 /etc/homeproxy/scripts/hp_deferred_restart.sh - d6d6b44c3fac9ae7a929f0b54bbb9fafb8379bb8f8652f649279d887a9711ac2
 new 0755 /etc/homeproxy/scripts/hp_guard.sh - 2b7b9c8db17342594fd05475f2dfc4f07f92602115747cec0810779a849edc27
 new 0755 /etc/homeproxy/scripts/hp_tunnel_health.uc - 69757dc83da2b8b8218421657187194c1a372bf4451039d58b849ef4cbd5a507
-new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.sh - 1ff3f0338cc213245e97648694eff0247376a9ae0d567231099f7fb1d9c2dda6
+new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.sh - e8d38f9ab9a78f026005b7595a7c41d3605bfa74a60a5ecfd05222bc2a5b6c47
 new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.uc - 2c98e386ea882948c3b76200d97859fa1c15eea51de636e0ba86155048564e00
 new 0755 /etc/homeproxy/scripts/start_subscription_update.sh - 76911577b177484cfa2d31b4cff4100aa4380ea7fd9f6cc1722fd81bebd7b98c
 new 0755 /etc/homeproxy/scripts/subscription_update_status.sh - cd1f4ba8efb8acae8940a03a5350f7f0ae26e9b1d86a0e8f06cfc9ed0f4a575b
