@@ -35,7 +35,7 @@ muse_match = re.search(r"option custom_domains '([^']*)'", ext_text, re.S)
 assert muse_match, "missing Muse domains"
 muse_domains = muse_match.group(1).split()
 assert len(muse_domains) == 22 and len(muse_domains) == len(set(muse_domains)), muse_domains
-assert "https://gemini.google.com/app" in ui_text and "https://arena.ai/" in ui_text
+assert "https://gemini.google.com/app" in ui_text and "https://chatgpt.com/" in ui_text
 assert "o.url = AI_PROBE_PRIMARY;" in ui_text
 assert "o.urls = [ AI_PROBE_SECONDARY, 'https://muse.ai/' ];" in ui_text
 assert "HP_AI_DUAL_PROBE_V1" in ui_text and "HP_AI_MUSE_PROBE_V1" in ui_text
@@ -62,7 +62,7 @@ for generic_probe in ('AI_PROBE_PRIMARY', 'AI_PROBE_SECONDARY',
     assert generic_probe not in muse_guard_line, (generic_probe, muse_guard_line)
 primary_def = re.search(r"AI_PROBE_PRIMARY = '([^']+)'", ui_text).group(1)
 secondary_def = re.search(r"AI_PROBE_SECONDARY = '([^']+)'", ui_text).group(1)
-allowed_generic = {'https://gemini.google.com/app', 'https://arena.ai/', 'https://muse.ai/'}
+allowed_generic = {'https://gemini.google.com/app', 'https://chatgpt.com/', 'https://muse.ai/'}
 assert primary_def in allowed_generic and secondary_def in allowed_generic, (primary_def, secondary_def)
 assert primary_def != secondary_def
 print('PASS probe direction: Muse-only rejects Gemini/Arena; generic AI may test Muse alongside Gemini/Arena')
@@ -329,7 +329,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
         assert not muse_group.get('urls'), muse_group
         assert probe_group is not None, probe_cfg['outbounds']
         assert probe_group.get('url') == 'https://gemini.google.com/app', probe_group
-        assert probe_group.get('urls') == ['https://arena.ai/', 'https://muse.ai/'], probe_group
+        assert probe_group.get('urls') == ['https://chatgpt.com/', 'https://muse.ai/'], probe_group
         # HP_AI_CORE_PROBE_V1: default keeps both groups as core URLTest (not turned into
         # zero-quota selectors); hp_ai_core_probe='0' hands them back to the selector path.
         off_db = json.loads(json.dumps(probe_db)); off_db['config']['hp_ai_core_probe'] = '0'

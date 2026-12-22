@@ -815,7 +815,7 @@ seed 0644 /etc/homeproxy/resources/proxy_ipv4_domain_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_list.txt - -
 new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 09e4a8ffdef771f4edcbbcd4bef2ad9446d481d4d7777071e9e5ecbd423661f8
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 70eb9b05c61e5dda1b772e0ec03704bd118d4bcec20d70d3efcf898903f87bdc
+patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 49b92c1425c3414a581eaf4fc1579c1bc3d2ffcb8e8b3806355e044d44eba032
 patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 0755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -11841,14 +11841,14 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 + */
 +/* HP_AI_CORE_PROBE_V1: tags of the AI / Muse URLTest groups. With
 +   homeproxy.config.hp_ai_core_probe unset or '1' they keep the core URLTest
-+   (probe through the node: Gemini + Arena + Muse / muse.ai) and are left out of
++   (probe through the node: Gemini + ChatGPT + Muse / muse.ai) and are left out of
 +   the zero-quota selector conversion below; '0' puts them back under it. */
 +let hp_core_probe_tags = {};
 +const hp_ai_core_probe = (uci.get(uciconfig, ucimain, 'hp_ai_core_probe') !== '0');
 +;(function () {
 +	if (!config.outbounds) return;
 +	const AI_PROBE_PRIMARY = 'https://gemini.google.com/app';
-+	const AI_PROBE_SECONDARY = 'https://arena.ai/';
++	const AI_PROBE_SECONDARY = 'https://chatgpt.com/';
 +	for (let o in config.outbounds) {
 +		if (!o || o.type !== 'urltest' || type(o.tag) !== 'string') continue;
 +		const t = o.tag;
