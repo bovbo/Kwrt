@@ -2,7 +2,7 @@
   "name": "kwrt-homeproxy-dashboard-tests",
   "private": true,
   "scripts": {
-    "test": "node --test dashboard-zh.test.cjs && node theme-bypass.test.cjs"
+    "test": "node --test dashboard-zh.test.cjs && node theme-bypass.test.cjs && node theme-sidebar.test.cjs"
   },
   "devDependencies": {
     "jsdom": "26.1.0"

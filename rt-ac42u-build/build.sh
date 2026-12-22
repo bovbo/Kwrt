@@ -199,6 +199,7 @@ preflight() {
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-schedule.sh" || die "国内 IP 定时脚本语法错误"
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" || die "国内 IP 双源更新器语法错误"
   PYTHONPYCACHEPREFIX="$WORKDIR/pycache" python3 -m compileall -q "$ROOT_DIR/tests" || die "测试目录 Python 语法检查失败"
+  python3 "$ROOT_DIR/tests/test-pkg-version.py" || die "SDK 包版本定位预检失败"
   python3 "$ROOT_DIR/tests/test-cn-ip-merge.py" || die "国内 IP CIDR 合并器预检失败"
   python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）预检失败"
   python3 "$ROOT_DIR/tests/test-cn-ip-update-live.py" || die "国内 IP 更新器（备份/自定义合并/nft 原子刷新）预检失败"
@@ -383,9 +384,15 @@ PY
 }
 
 # 在 build_dir 找到某个包的安装目录（APK 或 IPK 模式都适用）
-find_pkg_root() { # pkg
-  find "$SDK_DIR/build_dir" -type d \
-    \( -path "*/.pkgdir/$1" -o -path "*/ipkg-*/$1" -o -path "*/apk-*/$1" \) 2>/dev/null | sort | head -n1
+find_pkg_root() { # pkg [version]：给了版本就只认 build_dir/<pkg>-<version>/，避免 SDK 里残留的旧版本目录按字母序排在前面被打包
+  local ver=()
+  [ -n "${2:-}" ] && ver=(-path "*/$1-$2/*")
+  find "$SDK_DIR/build_dir" -type d "${ver[@]}" \
+    \( -path "*/.pkgdir/$1" -o -path "*/ipkg-*/$1" -o -path "*/apk-*/$1" \) 2>/dev/null | sort | sed -n '1p'
+}
+
+hiddify_binary_version_matches() { # bin version；不用 grep -q：pipefail 下 strings 可能收到 SIGPIPE
+  strings -n 5 "$1" | grep -xF "$2" >/dev/null
 }
 
 # 手工打 opkg IPK（25.12 SDK 默认只出 APK）
@@ -460,33 +467,11 @@ verify_hiddify_patches() { # 编译日志
 pack_hiddify_built() { # profile
   local prof="$1"
   log "校验 hiddify-core（$prof）是 32 位 ARMv7 二进制"
-  local root bin hc_rel roots cand selected count
-  # SDK 目录里可能同时残留旧版本（如 6.1.0）的编译产物；必须按版本选择目录，
-  # 否则可能把旧核心打包进名为新版本的 IPK。
-  roots="$(find "$SDK_DIR/build_dir" -type d \( -path "*/.pkgdir/hiddify-core" -o -path "*/ipkg-*/hiddify-core" -o -path "*/apk-*/hiddify-core" \) 2>/dev/null | sort)"
-  selected=""
-  while IFS= read -r cand; do
-    [ -n "$cand" ] || continue
-    case "$cand" in
-      *"$HIDDIFY_VERSION"*) selected="$cand"; break ;;
-    esac
-  done <<< "$roots"
-  if [ -z "$selected" ]; then
-    count="$(echo "$roots" | grep -c . || true)"
-    if [ "${count:-0}" = "1" ]; then
-      selected="$(echo "$roots" | head -n1)"
-    else
-      die "找不到 hiddify-core $HIDDIFY_VERSION 的安装目录（build_dir 中存在 $count 个候选，请清理或重新编译）"
-    fi
-  fi
-  root="$selected"
-  # 版本检查：选中的目录路径必须包含目标版本号。
-  case "$root" in
-    *"$HIDDIFY_VERSION"*) ;;
-    *) die "hiddify-core 安装目录版本不是 $HIDDIFY_VERSION：$root" ;;
-  esac
-  [ -n "$root" ] && [ -x "$root/usr/bin/hiddify-core" ] || die "找不到 hiddify-core 安装目录"
+  local root bin hc_rel
+  root="$(find_pkg_root hiddify-core "$HIDDIFY_VERSION")"
+  [ -n "$root" ] && [ -x "$root/usr/bin/hiddify-core" ] || die "找不到 hiddify-core $HIDDIFY_VERSION 安装目录"
   bin="$root/usr/bin/hiddify-core"
+  hiddify_binary_version_matches "$bin" "$HIDDIFY_VERSION" || die "hiddify-core 二进制里没有版本号 $HIDDIFY_VERSION：$bin"
   file "$bin"
   readelf -h "$bin" | grep -Eq 'Class:[[:space:]]+ELF32' || die "不是 ELF32"
   readelf -h "$bin" | grep -Eq 'Machine:[[:space:]]+ARM$' || die "不是 ARM"
@@ -1080,6 +1065,9 @@ stage_verify() {
     done
     printf '#!/bin/sh\nexec qemu-arm-static -cpu cortex-a7 -L "%s" "%s" "$@"\n' "$r" "$core_bin" > "$tw/hiddify-core"
     chmod 0755 "$tw/hiddify-core"
+    "$tw/hiddify-core" version | grep -F "hiddify-core version $HIDDIFY_VERSION " >/dev/null \
+      || die "stage 核心运行版本不是 $HIDDIFY_VERSION"
+    echo "  [OK] stage 核心运行版本：$HIDDIFY_VERSION"
     [ -x "$r/bin/busybox" ] || die "stage 测试需要固件里的 /bin/busybox，rootfs 里缺失"
     HP_STAGE_DIR="$r" UCODE="$tw/ucode" UCODE_LIB="$r/usr/lib/ucode" \
       python3 "$ROOT_DIR/tests/test-ranked-domains.py" || die "排序域名（ranked domains）stage 测试失败"

@@ -86,6 +86,7 @@ jobs:
           busybox ash -n rt-ac42u-build/custom/homeproxy-cn-ip-update.sh
           busybox ash -n rt-ac42u-build/custom/homeproxy-cn-schedule.sh
           node rt-ac42u-build/tools/check-rule-lists.mjs
+          python3 rt-ac42u-build/tests/test-pkg-version.py
           python3 rt-ac42u-build/tests/test-cn-ip-merge.py
           python3 rt-ac42u-build/tests/test-cn-ip-busybox.py
           python3 rt-ac42u-build/tests/test-cn-ip-update-live.py
