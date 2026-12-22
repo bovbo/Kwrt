@@ -852,7 +852,7 @@ new 0644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2
 new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - bf98b767a6201df1db7c71cb37f0efd39f9c5f229a84a457a7fd078c9e815b79
+new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - cbf2cedcadd99c05f41bfd3bf1ffa254191760c4169451c7a7244172334a7ed3
 new 0644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 link - /www/luci-static/resources/homeproxy-cards.js ../custom-layer/homeproxy-cards.js -
 link - /www/luci-static/resources/homeproxy-fastdeps.js ../custom-layer/homeproxy-fastdeps.js -
@@ -9076,8 +9076,8 @@ html:not([data-hp-mode="teal"]) #maincontent #view :is(h1,.cbi-map-descr,.cbi-se
 #maincontent #view .hp-main-mode{display:inline-flex;align-items:center;gap:7px;margin:6px 0 0;padding:7px 16px;border:1.5px solid var(--hp-rainbow-1);border-radius:999px;background:var(--hp-wash);color:var(--hp-ink);font-weight:700;cursor:pointer;box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e}
 #maincontent #view .hp-main-mode::before{content:"●";font-size:.62em;color:var(--hp-rainbow-1)}
 #maincontent #view .hp-main-mode .hp-mm-on{background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400;border-radius:999px;padding:1px 10px}
-/* HP_SIDEBAR_CLEAN_V1: 侧边栏不显示节点页表单标签的下拉选项（节点/订阅(...) 列表） */
-html.hp-homeproxy-page .vt-nav-tabs,html.hp-homeproxy-page .vt-nav-expand{display:none!important}
+/* HP_SIDEBAR_CLEAN_V2: 侧边栏不显示节点页表单标签的下拉选项（节点/订阅(...) 列表）；仅隐藏 .vt-form-parent 内的子菜单与展开箭头，保留 Vantage 页面子菜单 */
+html.hp-homeproxy-page .vt-form-parent .vt-nav-tabs,html.hp-homeproxy-page .vt-form-parent .vt-nav-expand{display:none!important}
 `;
 const HP_I18N = {
 	'The modern ImmortalWrt proxy platform for ARM64/AMD64. Powered by Hiddify-Core': 'ImmortalWrt 代理平台，Powered by Hiddify-Core',

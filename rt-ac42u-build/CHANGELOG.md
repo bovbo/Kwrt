@@ -2,7 +2,8 @@
 
 ## lee-20261221.3（2026-12-21，界面层 lee-20261221.3）
 
-- LuCI 侧边栏清理（`HP_SIDEBAR_CLEAN_V1`）：Vantage 主题会把节点页的表单标签（节点 / 订阅(...) 列表）画在侧边栏形成下拉项；HomeProxy 页面隐藏侧边栏里的 `.vt-nav-tabs` 和展开箭头，页内标签照常使用。
+- 核心与内存：hiddify-core 升级到 6.1.1（HP_REF 38118b3f），删除已过时的 tailscale magicsock 补丁；HomeProxy 核心内存上限从默认 105 MiB 调整到 64 MiB（GOMEMLIMIT=64MiB），隧道测速脚本同步 64 MiB；列表种子版本升到 2026-12-21.2，`huobi.com` 加入代理 IPv4 域名列表。
+- LuCI 侧边栏清理（`HP_SIDEBAR_CLEAN_V2`）：Vantage 主题会把节点页的表单标签（节点 / 订阅(...) 列表）画在侧边栏形成下拉项；HomeProxy 页面仅隐藏 `.vt-form-parent` 内的 `.vt-nav-tabs` 和展开箭头，保留 Vantage 页面子菜单与展开箭头，页内标签照常使用。
 - ImageBuilder：去掉上游 IB Makefile 对不存在的 `luci-i18n-base-zh-cn` 的强制安装，消除 opkg 警告；overlay 剩余空间估算改为按 sysupgrade tar 的 kernel/root 实际大小和 RT-AC42U UBI/UBIFS 布局（963 可用 LEB，kernel 存两份）计算，默认固件约 77 MiB。
 
 ## lee-20261221.2（2026-12-21，界面层 lee-20261221.2）

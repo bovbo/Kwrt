@@ -279,7 +279,7 @@ setup_sdk() {
   # 我们自己的 hiddify-core 源码补丁（custom/hiddify-patches/*.patch，路径相对 hiddify-core 源码根目录，-p1）。
   # 放进 OpenWrt 包的 patches/，每次 compile 前的 prepare 自动打；上游升级后对不上会直接编译失败（下面还会逐个校验）。
   #   hiddify-openvpn-deadline.patch：hiddify-sing-box/protocol/openvpn/client.go —— OpenVPN 端点经 VLESS/WS 前置时
-  #   前置连接 SetReadDeadline 返回 invalid argument；6.1.0 继续应用补丁。
+  #   前置连接 SetReadDeadline 返回 invalid argument；6.1.1 继续应用补丁。
   #   Tailscale 6.1 已改用独立 32 位默认类型；注释补丁验证上游实现，不套用旧 6.0 字节比较。
   if ls "$CUSTOM_DIR"/hiddify-patches/*.patch >/dev/null 2>&1; then
     mkdir -p package/hiddify-core/patches
@@ -460,8 +460,31 @@ verify_hiddify_patches() { # 编译日志
 pack_hiddify_built() { # profile
   local prof="$1"
   log "校验 hiddify-core（$prof）是 32 位 ARMv7 二进制"
-  local root bin hc_rel
-  root="$(find_pkg_root hiddify-core)"
+  local root bin hc_rel roots cand selected count
+  # SDK 目录里可能同时残留旧版本（如 6.1.0）的编译产物；必须按版本选择目录，
+  # 否则可能把旧核心打包进名为新版本的 IPK。
+  roots="$(find "$SDK_DIR/build_dir" -type d \( -path "*/.pkgdir/hiddify-core" -o -path "*/ipkg-*/hiddify-core" -o -path "*/apk-*/hiddify-core" \) 2>/dev/null | sort)"
+  selected=""
+  while IFS= read -r cand; do
+    [ -n "$cand" ] || continue
+    case "$cand" in
+      *"$HIDDIFY_VERSION"*) selected="$cand"; break ;;
+    esac
+  done <<< "$roots"
+  if [ -z "$selected" ]; then
+    count="$(echo "$roots" | grep -c . || true)"
+    if [ "${count:-0}" = "1" ]; then
+      selected="$(echo "$roots" | head -n1)"
+    else
+      die "找不到 hiddify-core $HIDDIFY_VERSION 的安装目录（build_dir 中存在 $count 个候选，请清理或重新编译）"
+    fi
+  fi
+  root="$selected"
+  # 版本检查：选中的目录路径必须包含目标版本号。
+  case "$root" in
+    *"$HIDDIFY_VERSION"*) ;;
+    *) die "hiddify-core 安装目录版本不是 $HIDDIFY_VERSION：$root" ;;
+  esac
   [ -n "$root" ] && [ -x "$root/usr/bin/hiddify-core" ] || die "找不到 hiddify-core 安装目录"
   bin="$root/usr/bin/hiddify-core"
   file "$bin"

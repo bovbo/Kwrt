@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Loopback-only DNS behavioral test for Hiddify Core 6.1.0; no router or public DNS."""
+"""Loopback-only DNS behavioral test for Hiddify Core 6.1.1; no router or public DNS."""
 import json, os, pathlib, socket, struct, subprocess, tempfile, threading, time
 BIN=os.environ['HIDDIFY_CORE']
 
