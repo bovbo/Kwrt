@@ -131,11 +131,18 @@ die()  { printf '::error::%s\n' "$*" >&2; printf '\033[1;31mERROR: %s\033[0m\n' 
 trap 'printf "::error::build.sh 第 %s 行命令失败（退出码 %s）\n" "$LINENO" "$?" >&2' ERR
 in_list() { local x="$1"; shift; local y; for y in "$@"; do [ "$x" = "$y" ] && return 0; done; return 1; }
 
+# 下载文本（sha256sums、版本清单）：上游 dl.openwrt.ai 偶发 Cloudflare 520/521/522/523/524，
+# curl --retry 默认只重试 408/429/500/502/503/504，加 --retry-all-errors 让这些 5xx 也重试。
+fetch_text() { # url
+  curl -fsSL --connect-timeout 20 --max-time 120 \
+    --retry 6 --retry-delay 5 --retry-all-errors "$1"
+}
+
 # 下载并按 sha256sums 校验
 fetch_verified() { # url sumsurl dest
   local url="$1" sums="$2" dest="$3" name expected actual attempt
   name="$(basename "$url")"
-  expected="$(curl -fsSL --retry 3 "$sums" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1}')"
+  expected="$(fetch_text "$sums" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1}')"
   [ -n "$expected" ] || die "sha256sums 里没有 $name"
   if [ -s "$dest" ]; then
     actual="$(sha256sum "$dest" | cut -d' ' -f1)"
@@ -149,8 +156,8 @@ fetch_verified() { # url sumsurl dest
   # 上游滚动发布时，清单与下载文件可能在请求间更新；重新获取清单并最多重试一次。
   for attempt in 1 2; do
     rm -f "$dest.part"
-    curl -fL --retry 5 --retry-delay 5 -o "$dest.part" "$url" || { rm -f "$dest.part"; die "$name 下载失败"; }
-    expected="$(curl -fsSL --retry 3 "$sums" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1}')"
+    curl -fL --connect-timeout 20 --retry 6 --retry-delay 5 --retry-all-errors -o "$dest.part" "$url" || { rm -f "$dest.part"; die "$name 下载失败"; }
+    expected="$(fetch_text "$sums" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1}')"
     [ -n "$expected" ] || { rm -f "$dest.part"; die "sha256sums 里没有 $name"; }
     actual="$(sha256sum "$dest.part" | cut -d' ' -f1)"
     if [ "$expected" = "$actual" ]; then
@@ -227,9 +234,9 @@ setup_go_bootstrap() {
   fi
   log "下载 Go 引导编译器 $GO_BOOTSTRAP_VERSION"
   local f="$GO_BOOTSTRAP_VERSION.linux-amd64.tar.gz" sha
-  sha="$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' \
+  sha="$(curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors 'https://go.dev/dl/?mode=json&include=all' \
     | python3 -c 'import json,sys; f=sys.argv[1]; print(next(x["sha256"] for r in json.load(sys.stdin) for x in r["files"] if x["filename"]==f))' "$f")"
-  curl -fL --retry 5 -o "$WORKDIR/$f" "https://go.dev/dl/$f"
+  curl -fL --connect-timeout 20 --retry 6 --retry-delay 5 --retry-all-errors -o "$WORKDIR/$f" "https://go.dev/dl/$f"
   echo "$sha  $WORKDIR/$f" | sha256sum -c -
   rm -rf "$GO_BOOT"; mkdir -p "$GO_BOOT"
   tar -xzf "$WORKDIR/$f" -C "$GO_BOOT" --strip-components=1
