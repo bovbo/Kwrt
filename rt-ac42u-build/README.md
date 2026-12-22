@@ -1,4 +1,4 @@
-# RT-AC42U 一体化固件：Kwrt 25.12 + XiaoHaiSly HomeProxy + Hiddify Core 6.1.0 + 中文 Dashboard
+# RT-AC42U 一体化固件：Kwrt 25.12 + XiaoHaiSly HomeProxy + Hiddify Core 6.1.1 + 中文 Dashboard
 
 一次构建，一个固件，刷完即用。修改记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -9,8 +9,8 @@
 | 内核 | 6.12.122（Kwrt 官方 ImageBuilder 自带，构建时校验 kmod 版本） |
 | 包格式 | opkg IPK（OpenWrt 25.12.6 SDK 编译，手工打包） |
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout + ucode-mod-uci |
-| HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 固定提交 `a1705ddf`（`build.sh` 的 `HP_REF`），构建时集成界面层 `lee-20261218.23` 和 Dashboard 中文显示层 1.0.4 |
-| Hiddify Core | v6.1.0 + `custom/hiddify-patches`；用 XiaoHaiSly 仓库的 `hiddify-core/Makefile` 和 Go 1.27.4 编译，输出 `_full` / `_slim` 两个 IPK；默认不内置，刷机后按需安装 |
+| HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 固定提交 `38118b3f`（`build.sh` 的 `HP_REF`），构建时集成界面层 `lee-20261221.3` 和 Dashboard 中文显示层 1.0.4 |
+| Hiddify Core | v6.1.1 + `custom/hiddify-patches`；用 XiaoHaiSly 仓库的 `hiddify-core/Makefile` 和 Go 1.27.4 编译，输出 `_full` / `_slim` 两个 IPK；默认不内置，刷机后按需安装 |
 | CF 优选 IP | v11.18.78 插件（LuCI：服务 → CF 优选 IP）+ mcis 0.2.4-cfip5（ARMv7），开机即用 |
 | 其他自定义 | IPv6 中继、无线、root 密码 root、永久在线 |
 
@@ -26,7 +26,7 @@ rt-ac42u-build/
 │   ├── homeproxy-cn-schedule.sh     # 每天 04:23 更新国内 CIDR
 │   ├── homeproxy-default-app-rules  # 全新安装导入的 16 条分流规则（不含节点 ID）
 │   ├── homeproxy-default-lists/     # 五个规则列表 + 手工国内 CIDR（conffiles）
-│   ├── hiddify-patches/             # hiddify-core 源码补丁（只适配 6.1.0）
+│   ├── hiddify-patches/             # hiddify-core 源码补丁（只适配 6.1.1）
 │   ├── cfip-install-v11.18.78.sh    # CF 优选 IP 一键安装脚本（内嵌插件包已加网络档案预设，构建时从里面取插件包）
 │   ├── cfip-user-config             # CF 优选 IP 预置参数（API Token 留空）
 │   ├── cfip-seed-pool.json          # CF 优选 IP 预置优选池
@@ -44,7 +44,7 @@ GitHub Actions 工作流在仓库的 `.github/workflows/rt-ac42u-kwrt-homeproxy.
 ## 流程
 ```
 阶段 1：OpenWrt 25.12.6 SDK
-  XiaoHaiSly@a1705ddf ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_6.1.0_arm_cortex-a7_neon-vfpv4_{full,slim}.ipk
+  XiaoHaiSly@38118b3f ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_6.1.1_arm_cortex-a7_neon-vfpv4_{full,slim}.ipk
                       └─ luci-app-homeproxy ──┐
   custom/homeproxy-ui-layer.sh install ───────┬──▶ HomeProxy 界面层（sha256 校验后打进 IPK）
   custom/homeproxy-dashboard-zh.sh ────────────┴──▶ Dashboard 中文脚本 + START=99 开机服务
@@ -73,7 +73,7 @@ GitHub Actions 工作流在仓库的 `.github/workflows/rt-ac42u-kwrt-homeproxy.
 | 默认密码 root | 首次开机 `passwd root`（Kwrt 自己的默认设置也是 root） |
 | 永久在线 | `luci.sauth.sessiontime=2147483`（rpcd 计时器上限约 24.8 天，每次打开 LuCI 都会重新计时）；Kwrt 的 LuCI 本身就发持久 Cookie；`/etc/init.d/ac42u-rpcd-sessions` 让 rpcd 把会话存到闪存上的 `/etc/rpcd/sessions`。重启、rpcd 重载、保留配置升级之后都不用重新登录。不需要改 rpcd 源码。 |
 | 默认主题 Vantage | 每次开机确认 `luci.main.mediaurlbase=/luci-static/vantage` |
-| HomeProxy 界面按理想图例 | 内嵌主题 v25：冰川蓝 = 淡蓝磨砂卡片 + 深色字（默认），极光青 = 深祖母绿 + 青色光晕，页面右侧开关一键切换（浏览器记住选择）。状态胶囊只包住“HomeProxy (hiddify-core v6.1.0) 运行中”，当前节点在下一行；分区标签是分段胶囊组；订阅组卡片是厚玻璃块（选中发蓝光）；全部加入 = 青色、全部移除 = 玻璃、清空已选 = 鲑红。版本号按核心自带的 `v` 前缀显示，描述为中文。 |
+| HomeProxy 界面按理想图例 | 内嵌主题 v25：冰川蓝 = 淡蓝磨砂卡片 + 深色字（默认），极光青 = 深祖母绿 + 青色光晕，页面右侧开关一键切换（浏览器记住选择）。状态胶囊只包住“HomeProxy (hiddify-core v6.1.1) 运行中”，当前节点在下一行；分区标签是分段胶囊组；订阅组卡片是厚玻璃块（选中发蓝光）；全部加入 = 青色、全部移除 = 玻璃、清空已选 = 鲑红。版本号按核心自带的 `v` 前缀显示，描述为中文。 |
 | CF 优选 IP 插件 | 构建时从 `custom/cfip-install-v11.18.78.sh` 解出内嵌的插件包放进固件（和在路由器上执行安装脚本得到的文件一样）；`/etc/config/cfip` 来自 `custom/cfip-user-config`（全部参数，API Token 留空），`/etc/cfip/pool.json` 来自 `custom/cfip-seed-pool.json`（合并旧备份优选池，共 65 个 IP）；网络档案（运营商/地区/接入方式）为下拉选项，默认中国电信 / 广西 / 固定宽带，下拉列表配色跟随页面主题（`HP_CFIP_COMBO_V1`）；扫描时间为 `4,16,20`（路由器本地时间 20:17 在 19–23 点晚高峰内）；`/usr/bin/mcis` 来自 `custom/mcis-armv7.gz`；服务开机自启（定时守护 + 20 秒后补 HomeProxy 放行规则，防火墙重载时 hotplug 自动补回）；首次开机脚本 `zzzz-cfip` 预填 6 个外部优选源（和安装脚本一样，只做一次）。依赖 ucode / ucode-mod-fs / curl / ca-bundle / coreutils-base64 都在固件里。 |
 
 “首次开机”的意思：第一次刷这个固件时写入（标记 `system.@system[0].ac42u_custom=1`）。之后保留配置升级，**不会**再覆盖你在 LuCI 里改过的网络、无线和密码。
@@ -179,7 +179,7 @@ RT-AC42U 只有 234 MB 内存，核心 83 MB，同一个精简版程序的实测
 默认固件（`HIDDIFY_EMBED=none`，镜像约 25 MiB）刷机后 overlay 实测约 77.8 MiB（`df -k /overlay` 总量 79,704 KiB）。构建脚本按上面的 UBI/UBIFS 公式估算，结果与实测基本一致。squashfs 里的固件每增加 1 MiB，overlay 约减少 1 MiB。
 
 ## 刷机后安装核心
-产物 `ipk/` 里有两个核心：`hiddify-core_6.1.0-r2_arm_cortex-a7_neon-vfpv4_slim.ipk`（推荐，节点类型 vless / vmess / ss / anytls / MASQUE / WARP / WireGuard / Hysteria2 / TUIC / Reality 都支持）和 `_full.ipk`（全功能）。
+产物 `ipk/` 里有两个核心：`hiddify-core_6.1.1-r2_arm_cortex-a7_neon-vfpv4_slim.ipk`（推荐，节点类型 vless / vmess / ss / anytls / MASQUE / WARP / WireGuard / Hysteria2 / TUIC / Reality 都支持）和 `_full.ipk`（全功能）。
 ```sh
 # 传到 /tmp 后：
 opkg install /tmp/hiddify-core_*_slim.ipk && rm /tmp/hiddify-core_*.ipk
