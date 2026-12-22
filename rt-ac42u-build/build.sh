@@ -886,6 +886,23 @@ if [ -z "$(uci -q get homeproxy.config.hp_core_memlimit)" ]; then
 	uci -q set homeproxy.config.hp_core_memlimit='64'
 	uci -q commit homeproxy
 fi
+# 海外视频 DNS 修正：以下域名解析出两个 IP，其中一个不可用（证书不匹配或 Cloudflare 403）。
+# 固定到可用 IP；默认配置已含，保留配置升级的旧路由器在此补写。
+for hp_dns in \
+	'static.okokserver.com|172.67.176.162' \
+	'huavod.com www.huavod.com|104.21.16.1' \
+	'iyf.pro www.iyf.pro|104.21.40.15' \
+	'huarenyingyuan.net www.huarenyingyuan.net|172.67.155.221'; do
+	hp_names="${hp_dns%%|*}"
+	hp_ip="${hp_dns##*|}"
+	if ! grep -Fq "option name '$hp_names'" /etc/config/dhcp 2>/dev/null; then
+		uci -q add dhcp domain
+		uci -q set dhcp.@domain[-1].name="$hp_names"
+		uci -q set dhcp.@domain[-1].ip="$hp_ip"
+		uci -q commit dhcp
+	fi
+done
+
 # 低闪存设备 opkg 空间不足时强制安装
 if [ -f /etc/opkg.conf ] && ! grep -q '^option force_space' /etc/opkg.conf; then
 	echo 'option force_space' >> /etc/opkg.conf
@@ -1150,6 +1167,7 @@ stage_verify() {
   chk "IPv6 中继 network/dhcp + 无线 + 防火墙默认配置" 'cmp -s "$CUSTOM_DIR/router-defaults/network" "$r/etc/ac42u-defaults/network" && cmp -s "$CUSTOM_DIR/router-defaults/dhcp" "$r/etc/ac42u-defaults/dhcp" && cmp -s "$CUSTOM_DIR/router-defaults/wireless" "$r/etc/ac42u-defaults/wireless" && cmp -s "$CUSTOM_DIR/router-defaults/firewall" "$r/etc/ac42u-defaults/firewall"'
   chk "内核参数优化 + 软件流量卸载默认开启"     'cmp -s "$CUSTOM_DIR/router-defaults/sysctl.conf" "$r/etc/sysctl.conf" && grep -Fq "flow_offloading '\''1'\''" "$r/etc/ac42u-defaults/firewall" && grep -Fq "flow_offloading_hw '\''0'\''" "$r/etc/ac42u-defaults/firewall" && grep -Fq ac42u_optv "$r/etc/uci-defaults/zzzz-ac42u-custom"'
   chk "首次开机脚本（配置 + root 密码 + 永久在线）" '[ -x "$r/etc/uci-defaults/zzzz-ac42u-custom" ]'
+  chk "海外视频 DNS 修正（4 个域名本地解析）" 'for n in static.okokserver.com huavod.com iyf.pro huarenyingyuan.net; do grep -Fq "$n" "$r/etc/ac42u-defaults/dhcp" || exit 1; done && grep -Fq www.huarenyingyuan.net "$r/etc/uci-defaults/zzzz-ac42u-custom"'
   chk "永久在线：rpcd 会话持久化服务已启用"      'ls "$r"/etc/rc.d/S11ac42u-rpcd-sessions >/dev/null 2>&1'
   chk "永久在线：LuCI 持久 Cookie（Kwrt 自带）"  'grep -q "Max-Age=" "$r/usr/share/ucode/luci/dispatcher.uc"'
   chk "CF 优选 IP：插件文件 + LuCI 菜单"          '[ -x "$r/usr/bin/cfip" ] && [ -x "$r/usr/bin/cfip-bypass" ] && [ -s "$r/www/luci-static/resources/view/cfip/main.js" ] && [ -s "$r/usr/share/luci/menu.d/luci-app-cfip.json" ] && [ -s "$r/etc/config/cfip" ]'
