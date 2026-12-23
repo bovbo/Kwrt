@@ -120,6 +120,9 @@ config cfip 'main'
 	option notify_tg_token ''
 	option notify_tg_chat ''
 	option notify_pushplus_token ''
+	# DNS 记录模式：single=每个域名只写 1 条，multi=按 v4_count/v6_count 条数，受 max_records 上限约束
+	option dns_mode 'multi'
+	option max_records '4'
 	option api_token ''
 	option ext_on '1'
 

@@ -33,5 +33,6 @@ ck "base: zero-edge config" 'grep -Eq "^[[:space:]]*option ws_mode .off.[[:space
 ck "base: no custom dl_url/ws_path/probe_path" '! grep -Eq "^[[:space:]]*option (dl_url|ws_path|probe_path) .+[^[:space:]]" "$CFG"'
 ck "01 scoped token" 'grep -Eq "^[[:space:]]*option api_token_scoped " "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_SCOPED_TOKEN" "$CFIP"'
 ck "02 notify" 'grep -Eq "^[[:space:]]*option notify_on " "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_NOTIFY" "$CFIP"'
+ck "03 dns mode" 'grep -Eq "^[[:space:]]*option dns_mode .multi." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_DNS_MODE" "$CFIP"'
 # FEATURE_CHECKS
 [ "$fail" = 0 ]
