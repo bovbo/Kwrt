@@ -16,6 +16,7 @@
 - 第三梯队 11：Rill Shadow 候选学习（`11-rill.pl` + `rill_on '1'` / `rill_max '200'`）。每次成功后把入选 DNS 的 IP 写入 `/etc/cfip/rill.json`（按次数排序，上限 `rill_max`）；评分时只给历史入选过的 IP 最多 +5% 辅助加分，不改变任何安全校验与准入条件。
 - 第三梯队 12：ProxyIP / 媒体解锁探测（`12-unlock.pl` + `rootfs/usr/bin/cfip-unlock` + `unlock_on` / `unlock_targets`）。开启后优选结束用当前 DNS 在用 IP 对 YouTube / Netflix / Disney+ / TikTok / ChatGPT / Gemini 做真实 TLS 直连探测（`curl --resolve`），结果写 `/etc/cfip/unlock.json`；默认关闭，不增加常态请求。
 - 第三梯队 13：ASN CIDR 精准扫描（`13-cidr-scan.pl` + `scan_cidrs ''`）。`scan_cidrs` 填逗号/空格分隔的 IPv4/IPv6 CIDR（例如某运营商 ASN 的网段），`ranges_for` 会按地址族校验并追加到扫描范围；留空时保持官方网段范围不变。
+- 第三梯队 14：众测面板集成（`14-panel-upload.pl` + `panel_upload` / `panel_url` / `panel_token`）。开启后优选结束把结果摘要（网络档案、DNS 在用 IP、优选池、运行历史）POST 到指定面板，可选 Bearer token；默认关闭。
 <!-- CFIP_OVERLAY_CHANGELOG_END -->
 
 ## lee-20261223.4（2026-12-23，界面层 lee-20261223.3）
