@@ -137,7 +137,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p rt-ac42u-build/out/logs
-          bash rt-ac42u-build/build.sh 2>&1 | tee rt-ac42u-build/out/logs/build-console.log
+          HP_SKIP_UI_LAYER=1 bash rt-ac42u-build/build.sh 2>&1 | tee rt-ac42u-build/out/logs/build-console.log
 
       - name: Build failure diagnostics
         if: failure()

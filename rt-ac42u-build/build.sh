@@ -59,7 +59,8 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 
 # 源码固定到提交，保证可复现（升级时改这里）
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
-: "${HP_REF:=38118b3fa2f0df16ed6c7740485d13cbba697eb7}"        # 上游提交（HomeProxy/界面层与 hiddify-core Makefile）
+: "${HP_REF:=}"        # HomeProxy 上游引用；默认自动取最新发布标签，可显式覆盖
+: "${HP_SKIP_UI_LAYER:=0}"           # 仅用于生成上游基准包：1=跳过界面层
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
 : "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
 # hiddify-core 不固定版本：默认取 hiddify/hiddify-core 最新稳定标签；
@@ -143,6 +144,24 @@ fetch_text() { # url
 }
 
 # 解析 hiddify-core 目标版本：默认取上游最新稳定标签（GitHub latest release，失败时退回 git 标签排序）。
+# 解析 HomeProxy 上游引用：默认取 XiaoHaiSly/luci-app-homeproxy 最新 release 标签，失败时退回 git 标签排序。
+resolve_hp_version() {
+  if [ -z "$HP_REF" ]; then
+    local tag=""
+    tag="$(curl -fsSL --connect-timeout 15 --max-time 30 \
+      https://api.github.com/repos/XiaoHaiSly/luci-app-homeproxy/releases/latest 2>/dev/null \
+      | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1 || true)"
+    case "$tag" in homeproxy-*) ;; *) tag="" ;; esac
+    if [ -z "$tag" ]; then
+      tag="$(git ls-remote --tags --refs https://github.com/XiaoHaiSly/luci-app-homeproxy.git 2>/dev/null \
+        | sed 's#.*refs/tags/##' | grep -E '^homeproxy-[0-9]' | sort -V | tail -n1 || true)"
+    fi
+    [ -n "$tag" ] || die "无法获取 HomeProxy 最新 release 标签（可显式设置 HP_REF）"
+    HP_REF="$tag"
+  fi
+  log "HomeProxy 上游：$HP_REPO@$HP_REF（每次构建取最新发布，再打自定义补丁）"
+}
+
 resolve_hiddify_version() {
   if [ -z "$HIDDIFY_VERSION" ]; then
     local tag=""
@@ -716,7 +735,11 @@ stage_sdk() {
     none) rm -rf "$hp_stage/etc/homeproxy/dashboard" ;;
     full) ;;
   esac
-  apply_ui_layer "$hp_stage"
+  if [ "${HP_SKIP_UI_LAYER:-0}" = "1" ]; then
+    warn "HP_SKIP_UI_LAYER=1：跳过 HomeProxy 界面层（仅用于生成上游基准包）"
+  else
+    apply_ui_layer "$hp_stage"
+  fi
   install_cn_schedule "$hp_stage"
   [ -s "$CUSTOM_DIR/homeproxy-cn-ip-merge.awk" ] || die "缺少国内 IP CIDR 合并器"
   [ -s "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" ] || die "缺少国内 IP 双源更新器"
@@ -1307,6 +1330,7 @@ stage_verify() {
 
 # ----------------------------- main -----------------------------
 preflight
+resolve_hp_version
 resolve_hiddify_version
 for s in $STAGES; do
   case "$s" in
