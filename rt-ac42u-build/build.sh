@@ -799,7 +799,9 @@ PY_RULES
     grep -Fxq "/etc/homeproxy/resources/$rule" "$IPK_DIR/luci-app-homeproxy.conffiles" || printf '%s\n' "/etc/homeproxy/resources/$rule" >> "$IPK_DIR/luci-app-homeproxy.conffiles"
   done
 
-  ui_layer_run "$hp_stage" verify || die "打包前界面层文件校验失败（后续步骤改动了界面层文件）"
+  if [ "${HP_SKIP_UI_LAYER:-0}" != "1" ]; then
+    ui_layer_run "$hp_stage" verify || die "打包前界面层文件校验失败（后续步骤改动了界面层文件）"
+  fi
   pack_ipk "$hp_stage" "$IPK_DIR/luci-app-homeproxy_${hp_ver}-r${hp_rel}_all.ipk" \
     luci-app-homeproxy "${hp_ver}-r${hp_rel}" all "$(cat "$IPK_DIR/luci-app-homeproxy.depends")" \
     "$IPK_DIR/luci-app-homeproxy.conffiles" "HomeProxy LuCI (XiaoHaiSly, Hiddify Core) + custom UI layer" 1
