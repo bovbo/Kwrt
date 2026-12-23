@@ -6,6 +6,7 @@
 - 自定义补丁 `custom/hiddify-patches/`（OpenVPN 读超时修正、URLTest 一次性切换 `SelectOutbound`）已核对可干净应用到 v6.2.1 配套的 `hiddify-sing-box` 子模块；构建仍逐个校验补丁 `Applying` 与目标文件，上游改动不兼容时在编译阶段失败。
 - 修复上一提交引入的测试缩进错误：`tests/test-installed-generator.py` 的 customsite IP / 中国直连兜底断言原本落在 `for mode` 外层内，会在 `global` 模式也要求 `fzxb-cn4` 兜底规则（CI stage 测试 `StopIteration`）；现改为单独用 `bypass_mainland_china` 配置断言。
 - CF 优选 IP 叠加 15 项（CFPilot + Next_Kit 能力、零边缘脚本约束）、`mcis` ARMv7 扫描器与 HomeProxy 界面增强层均保持不变。
+- CI 构建日志写入 `out/logs/build-console.log` 并随 artifact 上传，失败时可看到完整 stage 校验输出。
 
 ## lee-20261223.7（2026-12-23，构建与路由器实测修复）
 
