@@ -828,7 +828,7 @@ new 0755 /etc/homeproxy/scripts/hp_blackhole.sh - d59c4abacc0248696e032c84de7891
 new 0755 /etc/homeproxy/scripts/hp_chain_sub.uc - 9f3a5120cf57e76913c3367c3f1b44a785b5e14d3bfef3ffa1ecebf62016c855
 new 0755 /etc/homeproxy/scripts/hp_deferred_restart.sh - d6d6b44c3fac9ae7a929f0b54bbb9fafb8379bb8f8652f649279d887a9711ac2
 new 0755 /etc/homeproxy/scripts/hp_guard.sh - 90582004305b60e515cdb3f7f825c2dfe018a7be23dbc054b241abf44be790d1
-new 0755 /etc/homeproxy/scripts/hp_node_sets.uc - 99da87ad3014fd99e6331946227c4ad0bb0ef61faf3522c2d32da7a26c6e02e9
+new 0755 /etc/homeproxy/scripts/hp_node_sets.uc - b547b609333fd226ce1d7d71b1f33bad2e4b2ab0b576f6e56ea12979170e1690
 new 0755 /etc/homeproxy/scripts/hp_tunnel_health.uc - 69757dc83da2b8b8218421657187194c1a372bf4451039d58b849ef4cbd5a507
 new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.sh - 82fbb5076dd761617524551a5639edf7d2f04c8a4a008b3b4dc1ea7b62f0073e
 new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.uc - 2c98e386ea882948c3b76200d97859fa1c15eea51de636e0ba86155048564e00
@@ -5290,7 +5290,7 @@ function hp_host(value) {
 		return null;
 	if (length(host) > 253 || index(host, '.') < 0)
 		return null;
-	if (!match(host, /^[a-z0-9_][a-z0-9_.-]*$/) || match(host, /^[.-]|\.\.|[-.]\.|\.-/))
+	if (!match(host, /^[a-z0-9][a-z0-9.-]*$/) || match(host, /^[.-]|\.\.|[-.]\.|\.-/))
 		return null;
 	return host;
 }

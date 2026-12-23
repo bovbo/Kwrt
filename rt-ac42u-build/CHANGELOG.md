@@ -9,6 +9,7 @@
 - CI 构建日志写入 `out/logs/build-console.log` 并随 artifact 上传，失败时可看到完整 stage 校验输出。
 - 修复 `tests/test-nft-order.py` 的 nft 集合解析：`elements = { 1.2.3.4, 103.192.212.176 }` 单行逗号写法原先被当成一个元素；ARM 冒烟测试现在打印实际 hiddify-core 版本。
 - 修复 `tests/test-node-sets.py` 的 uci 模拟模块：原先误把 JSON 当文件名传给 `readfile()`，改为直接注入对象字面量。
+- 收紧 `hp_node_sets.uc` 域名校验：域名不再允许下划线（`bad_host.example.com` 被跳过），同步更新界面层清单哈希。
 
 ## lee-20261223.7（2026-12-23，构建与路由器实测修复）
 
