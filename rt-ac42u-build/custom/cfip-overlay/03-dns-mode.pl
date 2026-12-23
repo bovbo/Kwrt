@@ -8,7 +8,7 @@ open my $r, '<:raw', $f or die "open $f: $!\n";
 my $s = <$r>;
 close $r;
 
-my $anchor = "let cmd = ARGV[0] || 'status';\n";
+my $anchor = "function ranges_for(C, fam) {\n";
 my $funcs = <<'UC';
 /* LEE_CFIP_OVERLAY_DNS_MODE: single record or top-N records, capped by max_records */
 function ov_dns_want(C, fam) {
@@ -28,6 +28,18 @@ my $old = "\t\tlet wantn = { v4: int(num(C.v4_count, 4)), v6: int(num(C.v6_count
 my $new = "\t\tlet wantn = { v4: ov_dns_want(C, 'v4'), v6: ov_dns_want(C, 'v6') };\n";
 my $nw = ($s =~ s/\Q$old\E/$new/);
 die "03-dns-mode: wantn anchor not found\n" unless $nw == 1;
+
+my $fams_old = "\tif (C.use_v4 == '1') push(fams, { name: 'v4', count: int(num(C.v4_count, 4)), ranges: ranges_for(C, 'v4') });\n"
+    . "\tif (C.use_v6 == '1') push(fams, { name: 'v6', count: int(num(C.v6_count, 4)), ranges: ranges_for(C, 'v6') });\n";
+my $fams_new = "\tif (C.use_v4 == '1') push(fams, { name: 'v4', count: ov_dns_want(C, 'v4'), ranges: ranges_for(C, 'v4') });\n"
+    . "\tif (C.use_v6 == '1') push(fams, { name: 'v6', count: ov_dns_want(C, 'v6'), ranges: ranges_for(C, 'v6') });\n";
+my $nf = ($s =~ s/\Q$fams_old\E/$fams_new/);
+die "03-dns-mode: fams count anchor not found\n" unless $nf == 1;
+
+my $log_old = "join('、', map(targets, (t) => t.name + (t.v4 && t.v6 ? '' : (t.v4 ? '[仅A]' : '[仅AAAA]')))), int(num(C.v4_count, 4))));\n";
+my $log_new = "join('、', map(targets, (t) => t.name + (t.v4 && t.v6 ? '' : (t.v4 ? '[仅A]' : '[仅AAAA]')))), ov_dns_want(C, 'v4')));\n";
+my $nl = ($s =~ s/\Q$log_old\E/$log_new/);
+die "03-dns-mode: summary count anchor not found\n" unless $nl == 1;
 
 open my $w, '>:raw', $f or die "write $f: $!\n";
 print $w $s;

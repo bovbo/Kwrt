@@ -8,15 +8,24 @@ open my $r, '<:raw', $f or die "open $f: $!\n";
 my $s = <$r>;
 close $r;
 
-my $anchor = "let cmd = ARGV[0] || 'status';\n";
+my $anchor = "function score_ent(C, e) {\n";
 my $funcs = <<'UC';
 /* LEE_CFIP_OVERLAY_RILL: learn candidates that reached DNS from past runs (shadow signal only) */
+let OV_RILL = null;
+function ov_rill_load() {
+	if (OV_RILL !== null) return OV_RILL;
+	OV_RILL = {};
+	try {
+		let j = json(readfile(DIR + '/rill.json') || '{}');
+		if (type(j) == 'object' && j) OV_RILL = j;
+	} catch (e) {}
+	return OV_RILL;
+}
 function ov_rill_learn(C, rc) {
 	if (!flag(C.rill_on, true) || rc != 0) return;
 	let j = {};
 	try { j = json(readfile(DIR + '/last.json') || '{}'); } catch (e) {}
-	let rj = {};
-	try { rj = json(readfile(DIR + '/rill.json') || '{}'); } catch (e) {}
+	let rj = ov_rill_load();
 	if (type(rj) != 'object' || !rj) rj = {};
 	let ips = {};
 	if (type(rj.ips) == 'object' && rj.ips) ips = rj.ips;
@@ -32,6 +41,7 @@ function ov_rill_learn(C, rc) {
 	for (let k = 0; k < length(keys_) && k < mx; k++) out[keys_[k]] = ips[keys_[k]];
 	rj.updated = time(); rj.ips = out; rj.count = length(keys(out));
 	writefile(DIR + '/rill.json', sprintf('%J', rj));
+	OV_RILL = rj;
 	if (n) log('Rill 候选学习：本轮记录 ' + n + ' 个在用 IP，累计 ' + rj.count + ' 个（只作排序辅助信号）');
 }
 
@@ -45,7 +55,7 @@ my $new = <<'UC';
 	/* LEE_CFIP_OVERLAY_RILL: bounded shadow learner bonus (max +5%), never bypasses safety */
 	let ov_rw = 0;
 	try {
-		let rj = json(readfile(DIR + '/rill.json') || '{}');
+		let rj = ov_rill_load();
 		if (rj && rj.ips && rj.ips[e.ip] != null) ov_rw = clamp01(int(rj.ips[e.ip]) / 10.0);
 	} catch (err) {}
 	return clamp01(ov_base * (1 + 0.05 * ov_rw));

@@ -8,7 +8,7 @@ open my $r, '<:raw', $f or die "open $f: $!\n";
 my $s = <$r>;
 close $r;
 
-my $anchor = "let cmd = ARGV[0] || 'status';\n";
+my $anchor = "function ranges_for(C, fam) {\n";
 my $funcs = <<'UC';
 /* LEE_CFIP_OVERLAY_UNLOCK: optional ProxyIP / media unlock probe after run */
 function ov_unlock_run(C, rc) {

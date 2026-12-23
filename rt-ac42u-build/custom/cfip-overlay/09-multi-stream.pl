@@ -8,7 +8,7 @@ open my $r, '<:raw', $f or die "open $f: $!\n";
 my $s = <$r>;
 close $r;
 
-my $anchor = "let cmd = ARGV[0] || 'status';\n";
+my $anchor = "function ranges_for(C, fam) {\n";
 my $funcs = <<'UC';
 /* LEE_CFIP_OVERLAY_STREAM: multi-stream download aggregation (1-16 streams) */
 function ov_stream_cap(C) {

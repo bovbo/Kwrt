@@ -30,6 +30,7 @@ rt-ac42u-build/
 │   ├── cfip-install-v11.18.78.sh    # CF 优选 IP 一键安装脚本（内嵌插件包已加网络档案预设，构建时从里面取插件包）
 │   ├── cfip-user-config             # CF 优选 IP 预置参数（API Token 留空）
 │   ├── cfip-seed-pool.json          # CF 优选 IP 预置优选池
+│   ├── cfip-overlay/                # CF 优选构建期叠加补丁（01-15 *.pl）与附加脚本 rootfs/
 │   ├── mcis-armv7.gz                # mcis 0.2.4-cfip5 ARMv7 程序（sha256 固定在 build.sh）
 │   └── router-defaults/             # network（IPv6 中继）/ dhcp / wireless / firewall（软件流量卸载等）/ sysctl.conf（内核参数优化）
 ├── docs/本地双跳订阅-使用说明.md
@@ -83,6 +84,15 @@ uci delete system.@system[0].ac42u_custom; uci commit system
 sh /rom/etc/uci-defaults/zzzz-ac42u-custom
 reboot
 ```
+
+### CF 优选叠加（`custom/cfip-overlay/`）
+
+构建时 `install_cfip` 解包内嵌插件后，按文件名顺序执行 `custom/cfip-overlay/*.pl` 做精确文本补丁（锚点不存在则构建失败），再复制 `rootfs/` 下的脚本。开关都在 `custom/cfip-user-config`，默认仍为零边缘脚本模式（不部署边缘脚本、不发 WebSocket）：
+- 第一梯队：Scoped API Token（`api_token_scoped`）、Telegram/Pushplus 通知（`notify_*`）、多 IP 模式（`dns_mode` / `max_records`）、GitHub REST 同步（`gh_*`）、TLS SNI 健康检查（`mon_tls_sni`）。
+- 第二梯队：探测/下载分离（`probe_separation`）、/24 展开（`expand24`）、1034 死 IP 过滤（`trace_reject_1034`，经 `cfip-mark-curl` 临时打标直连 `/cdn-cgi/trace`）、多流下载上限（`stream_cap`）、自适应测量（`adaptive_mode`）。
+- 第三梯队：Rill 候选学习（`rill_on` / `rill_max`）、媒体解锁探测（`unlock_on` / `unlock_targets`，`cfip-unlock`）、ASN CIDR 扫描（`scan_cidrs`）、面板上报（`panel_upload` / `panel_url` / `panel_token`）、cgroup v2 旁路（`bypass_mode`，`cfip-cgroup-bypass` + 防火墙 hotplug，回退 SO_MARK）。
+
+静态验证：`tests/test-cfip-overlay.sh`（解包、打补丁、检查配置与脚本标记）。
 
 ## 界面层（`custom/homeproxy-ui-layer.sh`）
 

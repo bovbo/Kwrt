@@ -1,6 +1,6 @@
 #!/bin/sh
 # cfip-unlock (LEE overlay 12): ProxyIP / media unlock probe for IPs currently in DNS.
-# Uses real TLS connections with --resolve against each candidate IP (direct, no proxy).
+# Uses real TLS connections with --resolve against each candidate IP (direct via SO_MARK helper).
 [ -x /usr/bin/curl ] || exit 0
 J=/etc/cfip/last.json
 [ -s "$J" ] || exit 0
@@ -9,11 +9,23 @@ IPS=$(jq -r '[.dns[]? | (.v4[]?, .v6[]?)] | unique | .[]' "$J" 2>/dev/null)
 [ -n "$IPS" ] || exit 0
 TARGETS=$(uci -q get cfip.main.unlock_targets)
 [ -n "$TARGETS" ] || TARGETS="youtube,netflix,disney,tiktok,chatgpt,gemini"
+MARK=$(uci -q get cfip.main.mark)
+[ -n "$MARK" ] || MARK=0x2024
+probe_code() {
+  d=$1; rip=$2; cand=$3
+  if [ -x /usr/bin/cfip-mark-curl ]; then
+    out=$(/usr/bin/cfip-mark-curl "$MARK" "$cand" -- -sS -m 6 -o /dev/null -w '%{http_code}' --resolve "$d:443:$rip" "https://$d/" 2>/dev/null)
+    rc=$?
+    if [ "$rc" != 3 ]; then printf '%s' "$out"; return 0; fi
+  fi
+  curl -sS -m 6 -o /dev/null -w '%{http_code}' --resolve "$d:443:$rip" "https://$d/" 2>/dev/null
+}
 TMP="$OUT.tmp"
 echo "{" > "$TMP"
 first=1
 for ip in $IPS; do
   [ -n "$ip" ] || continue
+  case "$ip" in ''|*[!0-9a-fA-F:.]*) continue ;; esac
   case "$ip" in
     *:*) rip="[$ip]" ;;
     *) rip="$ip" ;;
@@ -29,7 +41,7 @@ for ip in $IPS; do
       gemini) d=gemini.google.com ;;
       *) continue ;;
     esac
-    code=$(curl -sS -m 6 -o /dev/null -w '%{http_code}' --resolve "$d:443:$rip" "https://$d/" 2>/dev/null)
+    code=$(probe_code "$d" "$rip" "$ip")
     case "$code" in 2*) ok=1 ;; *) ok=0 ;; esac
     [ -z "$row" ] || row="$row,"
     row="$row\"$t\":$ok"

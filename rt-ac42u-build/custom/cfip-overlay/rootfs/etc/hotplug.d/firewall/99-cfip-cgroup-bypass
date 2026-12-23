@@ -1,0 +1,9 @@
+#!/bin/sh
+# 防火墙重载（HomeProxy 重启）后，重新安装 cgroup v2 + SO_MARK 放行规则（LEE overlay 15）
+[ -x /usr/bin/cfip-cgroup-bypass ] || exit 0
+BM="$(uci -q get cfip.main.bypass_mode)"
+[ "$BM" = "mark" ] && exit 0
+M="$(uci -q get cfip.main.mark)"
+[ -n "$M" ] || M=0x2024
+( sleep 3; /usr/bin/cfip-cgroup-bypass "$M" add >/dev/null 2>&1 ) &
+exit 0

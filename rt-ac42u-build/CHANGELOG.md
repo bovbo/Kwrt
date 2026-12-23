@@ -1,5 +1,15 @@
 # 更新说明
 
+## lee-20261223.6（2026-12-23，CF 优选叠加：ucode 验证与审查修复）
+
+- ucode 验证：在路由器 ucode 上对解包后的 base 与 01-15 每个累积补丁阶段执行 `ucode -c`，全部通过；进一步用真实 `ucode` 运行 `status` 与辅助函数测试时发现，ucode 按源码顺序解析顶层函数，原先插在文件末尾的 `ov_*` 辅助函数会被更早的函数调用时报未定义。已把全部 `ov_*` 辅助函数移到 `ranges_for` / `score_ent` 之前（依赖的 `flag` / `runhist_load` 已在其前定义），06 改为内联判断不再提前引用 `flag`；测试新增 `tests/check-cfip-ucode-order.pl` 防止回归。
+- 修复 03 多 IP 模式：分配阶段（`fams[].count` 与摘要日志）也改用 `ov_dns_want`，`dns_mode single` 或 `max_records` 上限真正作用于分配数量，不再只限制写 DNS 前的数量。
+- 修复 08 / 12 直连探测：`CFIP_MARK=... curl` 对 curl 无效，新增 `rootfs/usr/bin/cfip-mark-curl`，在临时 nftables 表里只对目标候选 IP 的 TCP/443 设置 `meta mark`，探测/解锁在 HomeProxy 重定向环境下也走直连；08 遇到旁路不可用时保留候选（不误删），12 回退普通 curl。
+- 修复 15 防火墙面重叠：新增 `rootfs/etc/hotplug.d/firewall/99-cfip-cgroup-bypass`，防火墙重载后重新安装 cgroup v2 放行规则（`bypass_mode=mark` 时跳过）；`cfip-cgroup-bypass` 增加标记格式校验、动作校验、`ip rule` 幂等检查，并继续以 SO_MARK 兜底。
+- 输入与注入加固：02 校验 Telegram token/chat 与 Pushplus token；04 校验 `gh_token` / `gh_repo` / `gh_branch` / `gh_path` 并拒绝 `..`；14 收紧 `panel_url` / `panel_token` 格式；13 校验 IPv4 每段 0-255、IPv6 字符与前后缀长度；12 过滤解锁结果里的 IP 字符；临时请求文件用后删除。
+- 性能：11 Rill 学习把 `/etc/cfip/rill.json` 改为每进程只读取解析一次（`OV_RILL` 缓存），避免 `score_ent` 重复读 Flash。
+- 测试与构建检查：`tests/test-cfip-overlay.sh` 与 `build.sh` 增加新脚本、hotplug、分配上限、直连 helper 与 shell 语法检查；preflight 检查新增 hotplug 脚本。
+
 ## lee-20261223.5（2026-12-23，CF 优选叠加：基础机制）
 
 - 新增构建期 CFIP 叠加机制：`install_cfip` 在内嵌插件解包后按文件名顺序执行 `custom/cfip-overlay/*.pl`（perl 精确替换，锚点找不到直接失败），并复制 `custom/cfip-overlay/rootfs/` 下的附加文件到固件；`preflight` 检查补丁与脚本语法。新增 `tests/test-cfip-overlay.sh`，在无 ucode 的主机上解包、打补丁并检查配置和源码标记。

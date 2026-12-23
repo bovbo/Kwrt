@@ -8,7 +8,7 @@ open my $r, '<:raw', $f or die "open $f: $!\n";
 my $s = <$r>;
 close $r;
 
-my $anchor = "let cmd = ARGV[0] || 'status';\n";
+my $anchor = "function ranges_for(C, fam) {\n";
 my $funcs = <<'UC';
 /* LEE_CFIP_OVERLAY_NOTIFY: Telegram / Pushplus summary after run or heal */
 function ov_notify_text(C, kind, rc) {
@@ -30,17 +30,26 @@ function ov_notify(C, kind, rc) {
 	let msg = ov_notify_text(C, kind, rc);
 	let tgt = trim('' + (C.notify_tg_token || '')), chat = trim('' + (C.notify_tg_chat || ''));
 	if (tgt != '' && chat != '') {
-		let out = sh('curl -fsS -m 10 --get ' + sq('https://api.telegram.org/bot' + tgt + '/sendMessage') +
-			' --data-urlencode ' + sq('chat_id=' + chat) + ' --data-urlencode ' + sq('text=' + msg) + ' >/dev/null 2>&1 && echo OK');
-		log('通知｜Telegram：' + (index(out, 'OK') >= 0 ? '已发送' : '发送失败'));
+		if (!match(tgt, /^[0-9]+:[A-Za-z0-9_-]+$/) || !match(chat, /^(-?[0-9]+|@[A-Za-z0-9_]+)$/)) {
+			log('通知｜Telegram 参数格式无效，已跳过');
+		} else {
+			let out = sh('curl -fsS -m 10 --get ' + sq('https://api.telegram.org/bot' + tgt + '/sendMessage') +
+				' --data-urlencode ' + sq('chat_id=' + chat) + ' --data-urlencode ' + sq('text=' + msg) + ' >/dev/null 2>&1 && echo OK');
+			log('通知｜Telegram：' + (index(out, 'OK') >= 0 ? '已发送' : '发送失败'));
+		}
 	}
 	let pp = trim('' + (C.notify_pushplus_token || ''));
 	if (pp != '') {
-		let body = sprintf('%J', { token: pp, title: 'cfip ' + kind, content: msg, template: 'txt' });
-		writefile(TMP + '/notify_pp.json', body);
-		let out = sh('curl -fsS -m 10 -X POST ' + sq('https://www.pushplus.plus/send') +
-			' -H ' + sq('Content-Type: application/json') + ' --data-binary @' + sq(TMP + '/notify_pp.json') + ' >/dev/null 2>&1 && echo OK');
-		log('通知｜Pushplus：' + (index(out, 'OK') >= 0 ? '已发送' : '发送失败'));
+		if (!match(pp, /^[A-Za-z0-9_-]+$/)) {
+			log('通知｜Pushplus token 格式无效，已跳过');
+		} else {
+			let body = sprintf('%J', { token: pp, title: 'cfip ' + kind, content: msg, template: 'txt' });
+			writefile(TMP + '/notify_pp.json', body);
+			let out = sh('curl -fsS -m 10 -X POST ' + sq('https://www.pushplus.plus/send') +
+				' -H ' + sq('Content-Type: application/json') + ' --data-binary @' + sq(TMP + '/notify_pp.json') + ' >/dev/null 2>&1 && echo OK');
+			unlink(TMP + '/notify_pp.json');
+			log('通知｜Pushplus：' + (index(out, 'OK') >= 0 ? '已发送' : '发送失败'));
+		}
 	}
 }
 

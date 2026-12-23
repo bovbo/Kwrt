@@ -3,9 +3,29 @@
 # Falls back to the existing SO_MARK cfip-bypass when cgroup v2 is unavailable.
 M="${1:-0x2024}"
 ACT="${2:-add}"
+case "$M" in
+  0x[0-9a-fA-F]*) ;;
+  [0-9]*) ;;
+  *) echo "标记格式不对：$M"; exit 1 ;;
+esac
+N=$(printf '%d' "$M" 2>/dev/null) || { echo "标记格式不对：$M"; exit 1; }
+if ! [ "$N" -gt 0 ] 2>/dev/null; then
+  echo "标记为 0，不需要放行"
+  exit 0
+fi
+H=$(printf '%x' "$N")
+X=$(printf '0x%08x' "$N")
+case "$ACT" in
+  add|remove|status) ;;
+  *) echo "用法：cfip-cgroup-bypass [标记] [add|remove|status]"; exit 2 ;;
+esac
 CG=/sys/fs/cgroup/cfip-bypass
 fallback() {
-  if [ -x /usr/bin/cfip-bypass ]; then /usr/bin/cfip-bypass "$M" "${1:-add}"; else echo "cfip-bypass 不可用"; return 1; fi
+  if [ -x /usr/bin/cfip-bypass ]; then /usr/bin/cfip-bypass "$X" "$1"; else echo "cfip-bypass 不可用"; return 1; fi
+}
+rule_add() {
+  ip rule show 2>/dev/null | grep -Eq "fwmark (0x0*${H}|${N}) .*lookup main" && return 0
+  ip rule add fwmark "$X" lookup main pref 100 2>/dev/null || true
 }
 if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
   echo "cgroup v2 不可用，回退 SO_MARK 放行"
@@ -19,10 +39,10 @@ case "$ACT" in
     else
       echo "cgroup 未就绪"
     fi
-    [ -x /usr/bin/cfip-bypass ] && /usr/bin/cfip-bypass "$M" status
+    [ -x /usr/bin/cfip-bypass ] && /usr/bin/cfip-bypass "$X" status
     ;;
   remove)
-    ip rule del fwmark "$M" lookup main pref 100 2>/dev/null || true
+    ip rule del fwmark "$X" lookup main pref 100 2>/dev/null || true
     if command -v nft >/dev/null 2>&1; then
       nft list ruleset 2>/dev/null | awk '
         /^table /{ fam=$2; tab=$3; next }
@@ -35,14 +55,14 @@ case "$ACT" in
         done
       done
     fi
-    [ -x /usr/bin/cfip-bypass ] && /usr/bin/cfip-bypass "$M" remove 2>/dev/null
+    [ -x /usr/bin/cfip-bypass ] && /usr/bin/cfip-bypass "$X" remove 2>/dev/null
     rmdir "$CG" 2>/dev/null
     echo "已移除 cgroup v2 放行（并清理 SO_MARK 放行）"
     ;;
   *)
     mkdir -p "$CG" 2>/dev/null || { fallback add; exit $?; }
     # cgroup membership is written by cfip itself when it starts (cgroup.procs)
-    ip rule add fwmark "$M" lookup main pref 100 2>/dev/null || true
+    rule_add
     if command -v nft >/dev/null 2>&1; then
       LST=/tmp/cfip-cgroup.$$
       nft list ruleset 2>/dev/null | awk '
@@ -60,7 +80,7 @@ case "$ACT" in
       rm -f "$LST"
     fi
     # keep SO_MARK as a safety net for tools that ignore cgroup inheritance
-    [ -x /usr/bin/cfip-bypass ] && /usr/bin/cfip-bypass "$M" add 2>/dev/null || true
+    [ -x /usr/bin/cfip-bypass ] && /usr/bin/cfip-bypass "$X" add 2>/dev/null || true
     echo "cgroup v2 放行已配置（目录 $CG；SO_MARK 继续兜底）"
     ;;
 esac

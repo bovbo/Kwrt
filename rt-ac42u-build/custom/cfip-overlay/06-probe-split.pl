@@ -11,7 +11,8 @@ close $r;
 my $old = "    c.strict_probe = '1';\n";
 my $new = $old
     . "    /* LEE_CFIP_OVERLAY_PROBE_SPLIT: probe host stays on the zero-download trace probe; download host stays separate */\n"
-    . "    if (flag(c.probe_separation, true)) {\n"
+    . "    let ov_ps = trim('' + (c.probe_separation == null ? '' : c.probe_separation));\n"
+    . "    if (ov_ps == '' || ov_ps == '1' || ov_ps == 'true' || ov_ps == 'on' || ov_ps == 'yes' || ov_ps == 'TRUE' || ov_ps == 'ON' || ov_ps == 'YES') {\n"
     . "        c.strict_probe = '1'; c.dl_guard = '1';\n"
     . "        if (!c.host || c.host == c.probe_host) c.host = 'speed.cloudflare.com';\n"
     . "    }\n";

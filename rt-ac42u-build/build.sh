@@ -216,6 +216,10 @@ preflight() {
       [ -e "$ov" ] || continue
       busybox ash -n "$ov" || die "cfip 叠加脚本语法错误：$ov"
     done
+    for ov in "$CFIP_OVERLAY_DIR"/rootfs/etc/hotplug.d/firewall/*; do
+      [ -e "$ov" ] || continue
+      busybox ash -n "$ov" || die "cfip 叠加 hotplug 语法错误：$ov"
+    done
   fi
   PYTHONPYCACHEPREFIX="$WORKDIR/pycache" python3 -m compileall -q "$ROOT_DIR/tests" || die "测试目录 Python 语法检查失败"
   python3 "$ROOT_DIR/tests/test-cn-ip-merge.py" || die "国内 IP CIDR 合并器预检失败"
@@ -784,6 +788,7 @@ install_cfip() { # files_dir
     if [ -d "$CFIP_OVERLAY_DIR/rootfs" ]; then
       cp -a "$CFIP_OVERLAY_DIR/rootfs/." "$d/"
       find "$d/usr/bin" -maxdepth 1 -name 'cfip-*' -type f -exec chmod 755 {} +
+      [ ! -f "$d/etc/hotplug.d/firewall/99-cfip-cgroup-bypass" ] || chmod 755 "$d/etc/hotplug.d/firewall/99-cfip-cgroup-bypass"
     fi
   fi
   mkdir -p "$d/etc/config"
@@ -1219,21 +1224,22 @@ stage_verify() {
   chk "CF 优选 IP：main.js 含 CFIP_PROFILE_PRESET_V1" 'grep -Fq CFIP_PROFILE_PRESET_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
   chk "CF 优选 IP：main.js 含 HP_CFIP_COMBO_V1" 'grep -Fq HP_CFIP_COMBO_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
   chk "CF 叠加：构建时补丁机制 + 静态测试脚本" 'grep -Fq "CFIP_OVERLAY_DIR" "$ROOT_DIR/build.sh" && [ -x "$ROOT_DIR/tests/test-cfip-overlay.sh" ]'
+  chk "CF 叠加：ucode 辅助函数定义顺序" 'perl "$ROOT_DIR/tests/check-cfip-ucode-order.pl" "$r/usr/bin/cfip" >/dev/null'
   chk "CF 叠加 01：Scoped API Token（优先，回退全局）" 'grep -Eq "^[[:space:]]*option api_token_scoped " "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_SCOPED_TOKEN" "$r/usr/bin/cfip"'
   chk "CF 叠加 02：Telegram / Pushplus 通知" 'grep -Eq "^[[:space:]]*option notify_on " "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_NOTIFY" "$r/usr/bin/cfip" && grep -Fq "ov_notify(loadcfg(), '\''run'\''" "$r/usr/bin/cfip"'
-  chk "CF 叠加 03：多 IP 模式（single/multi + 上限）" 'grep -Eq "^[[:space:]]*option dns_mode .multi." "$r/etc/config/cfip" && grep -Eq "^[[:space:]]*option max_records .[0-9]+." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_DNS_MODE" "$r/usr/bin/cfip" && grep -Fq "ov_dns_want(C, '\''v4'\'')" "$r/usr/bin/cfip"'
+  chk "CF 叠加 03：多 IP 模式（single/multi + 上限）" 'grep -Eq "^[[:space:]]*option dns_mode .multi." "$r/etc/config/cfip" && grep -Eq "^[[:space:]]*option max_records .[0-9]+." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_DNS_MODE" "$r/usr/bin/cfip" && grep -Fq "ov_dns_want(C, '\''v4'\'')" "$r/usr/bin/cfip" && grep -Fq "count: ov_dns_want(C, '\''v4'\'')" "$r/usr/bin/cfip"'
   chk "CF 叠加 04：GitHub REST API 同步" 'grep -Eq "^[[:space:]]*option gh_sync .0." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_GHSYNC" "$r/usr/bin/cfip" && grep -Fq "ov_ghsync(loadcfg(), rc)" "$r/usr/bin/cfip"'
   chk "CF 叠加 05：TLS 感知健康检查（SNI）" 'grep -Eq "^[[:space:]]*option mon_tls_sni .cloudflare.com.[[:space:]]*$" "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_TLS_MON" "$r/usr/bin/cfip"'
   chk "CF 叠加 06：探测/下载分离管道" 'grep -Eq "^[[:space:]]*option probe_separation .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_PROBE_SPLIT" "$r/usr/bin/cfip" && grep -Fq "/cdn-cgi/trace" "$r/usr/bin/cfip" && grep -Fq "speed.cloudflare.com" "$r/usr/libexec/cfip-steady-curl"'
   chk "CF 叠加 07：/24 网段展开（零边缘脚本）" 'grep -Eq "^[[:space:]]*option expand24 .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_EXPAND24" "$r/usr/bin/cfip" && ! grep -Eq "^[[:space:]]*option ws_mode .(enhanced|on)." "$r/etc/config/cfip"'
-  chk "CF 叠加 08：1034 死 IP 过滤" 'grep -Eq "^[[:space:]]*option trace_reject_1034 .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_TRACE1034" "$r/usr/bin/cfip" && grep -Fq "ov_trace_ok(C, ip)" "$r/usr/bin/cfip"'
+  chk "CF 叠加 08：1034 死 IP 过滤" 'grep -Eq "^[[:space:]]*option trace_reject_1034 .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_TRACE1034" "$r/usr/bin/cfip" && grep -Fq "ov_trace_ok(C, ip)" "$r/usr/bin/cfip" && [ -x "$r/usr/bin/cfip-mark-curl" ] && grep -Fq "cfip-mark-curl" "$r/usr/bin/cfip"'
   chk "CF 叠加 09：多流并行下载（1-16 流）" 'grep -Eq "^[[:space:]]*option stream_cap .16." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_STREAM" "$r/usr/bin/cfip" && grep -Fq "ov_stream_cap(C)" "$r/usr/bin/cfip"'
   chk "CF 叠加 10：自适应测量（shadow/guarded）" 'grep -Eq "^[[:space:]]*option adaptive_mode .guarded." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_ADAPTIVE" "$r/usr/bin/cfip"'
   chk "CF 叠加 11：Rill Shadow 候选学习" 'grep -Eq "^[[:space:]]*option rill_on .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_RILL" "$r/usr/bin/cfip" && grep -Fq "ov_rill_learn(loadcfg(), rc)" "$r/usr/bin/cfip"'
-  chk "CF 叠加 12：ProxyIP / 媒体解锁探测" 'grep -Eq "^[[:space:]]*option unlock_on " "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-unlock" ] && grep -Fq "LEE_CFIP_OVERLAY_UNLOCK" "$r/usr/bin/cfip" && grep -Fq "resolve" "$r/usr/bin/cfip-unlock"'
+  chk "CF 叠加 12：ProxyIP / 媒体解锁探测" 'grep -Eq "^[[:space:]]*option unlock_on " "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-unlock" ] && grep -Fq "LEE_CFIP_OVERLAY_UNLOCK" "$r/usr/bin/cfip" && grep -Fq "resolve" "$r/usr/bin/cfip-unlock" && grep -Fq "cfip-mark-curl" "$r/usr/bin/cfip-unlock"'
   chk "CF 叠加 13：ASN CIDR 精准扫描" 'grep -Eq "^[[:space:]]*option scan_cidrs " "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_CIDR" "$r/usr/bin/cfip" && grep -Fq "ov_custom_cidrs(C, fam" "$r/usr/bin/cfip"'
   chk "CF 叠加 14：众测面板上报" 'grep -Eq "^[[:space:]]*option panel_upload .0." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_PANEL" "$r/usr/bin/cfip" && grep -Fq "ov_panel_upload(loadcfg(), rc)" "$r/usr/bin/cfip"'
-  chk "CF 叠加 15：cgroup v2 强制直连旁路" 'grep -Eq "^[[:space:]]*option bypass_mode .auto." "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-cgroup-bypass" ] && grep -Fq "LEE_CFIP_OVERLAY_CGROUP" "$r/usr/bin/cfip" && grep -Fq "cfip-bypass" "$r/usr/bin/cfip-cgroup-bypass"'
+  chk "CF 叠加 15：cgroup v2 强制直连旁路" 'grep -Eq "^[[:space:]]*option bypass_mode .auto." "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-cgroup-bypass" ] && grep -Fq "LEE_CFIP_OVERLAY_CGROUP" "$r/usr/bin/cfip" && grep -Fq "cfip-bypass" "$r/usr/bin/cfip-cgroup-bypass" && [ -x "$r/etc/hotplug.d/firewall/99-cfip-cgroup-bypass" ]'
   chk "四核分流：steering_flows + rps_sock_flow_entries" 'grep -Fq "steering_flows '\''2048'\''" "$r/etc/ac42u-defaults/network" && grep -Fq "rps_sock_flow_entries=8192" "$r/etc/sysctl.conf"'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'

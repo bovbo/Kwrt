@@ -8,15 +8,21 @@ open my $r, '<:raw', $f or die "open $f: $!\n";
 my $s = <$r>;
 close $r;
 
-my $anchor = "let cmd = ARGV[0] || 'status';\n";
+my $anchor = "function ranges_for(C, fam) {\n";
 my $funcs = <<'UC';
 /* LEE_CFIP_OVERLAY_TRACE1034: direct trace check rejects error 1034 / dead candidates */
 function ov_trace_ok(C, ip) {
+	if (!stat('/usr/bin/cfip-mark-curl')) return true;
 	let host = C.probe_host || C.host || 'speed.cloudflare.com';
 	let port = '' + (C.probe_port || '443');
+	if (!match(port, /^[0-9]{1,5}$/)) port = '443';
 	let rip = index(ip, ':') >= 0 ? '[' + ip + ']' : ip;
-	let out = sh('CFIP_MARK=' + sq(C.mark) + ' curl -fsS -m 6 --resolve ' + sq(host + ':' + port + ':' + rip) +
-		' ' + sq('https://' + host + '/cdn-cgi/trace') + ' 2>/dev/null');
+	let cmd = sq('/usr/bin/cfip-mark-curl') + ' ' + sq(C.mark || '0x2024') + ' ' + sq(ip) + ' -- -fsS -m 6 --resolve ' +
+		sq(host + ':' + port + ':' + rip) + ' ' + sq('https://' + host + '/cdn-cgi/trace') + ' 2>/dev/null; echo "RC=$?"';
+	let raw = sh(cmd), m = match(raw, /\n?RC=([0-9]+)[ \t\r\n]*$/);
+	let rc = m ? int(m[1]) : 1;
+	let out = m ? replace(raw, /\n?RC=[0-9]+[ \t\r\n]*$/, '') : raw;
+	if (rc == 3) { log('  ! /cdn-cgi/trace 直连旁路不可用，保留 ' + ip + '（不做 1034 剔除）'); return true; }
 	if (index(lc(out), '1034') >= 0) return false;
 	return index(out, 'ip=') >= 0 && index(out, 'colo=') >= 0;
 }

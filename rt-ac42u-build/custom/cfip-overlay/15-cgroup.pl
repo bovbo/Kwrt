@@ -8,7 +8,7 @@ open my $r, '<:raw', $f or die "open $f: $!\n";
 my $s = <$r>;
 close $r;
 
-my $anchor = "let cmd = ARGV[0] || 'status';\n";
+my $anchor = "function ranges_for(C, fam) {\n";
 my $funcs = <<'UC';
 /* LEE_CFIP_OVERLAY_CGROUP: move the scan process into a dedicated cgroup v2 for direct bypass */
 function ov_cgroup_join(C, kind) {
