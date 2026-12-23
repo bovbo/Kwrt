@@ -7,6 +7,7 @@
 - 第一梯队 02：Telegram / Pushplus 通知（`02-notify.pl` + `notify_on` / `notify_tg_token` / `notify_tg_chat` / `notify_pushplus_token`）。优选和自动替换结束后通过 curl 发送域名与在用 IP 摘要；`notify_on '0'` 或 token 留空时不发送。
 - 第一梯队 03：多 IP 模式（`03-dns-mode.pl` + `dns_mode` / `max_records`）。`dns_mode single` 时每个域名只写 1 条记录；`multi` 时仍按 `v4_count` / `v6_count` 分配，但不超过 `max_records` 上限。
 - 第一梯队 04：GitHub REST API 同步（`04-gh-sync.pl` + `gh_sync` / `gh_token` / `gh_repo` / `gh_branch` / `gh_path`）。优选结束后把域名、优选池和运行历史摘要经 GitHub Contents API 提交（先读 sha 再 PUT，自动去重）；默认关闭。
+- 第一梯队 05：TLS 感知健康检查（`05-tls-monitor.pl` + `mon_tls_sni 'cloudflare.com'`）。监测阶段把指定 SNI 追加到待测主机列表，继续走 mcis `-strict` 的完整 TCP + TLS ClientHello 校验，替代纯 TCP 存活判断；不发起下载或 WebSocket。
 <!-- CFIP_OVERLAY_CHANGELOG_END -->
 
 ## lee-20261223.4（2026-12-23，界面层 lee-20261223.3）

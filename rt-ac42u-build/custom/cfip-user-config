@@ -102,6 +102,8 @@ config cfip 'main'
 	option mon_fail_n '30'
 	option mon_sni_src 'custom'
 	option mon_sni_max '4'
+	# TLS 感知健康检查：监测阶段追加的 TLS SNI（ClientHello，配合 mcis -strict）
+	option mon_tls_sni 'cloudflare.com'
 	option heal_on '0'
 	option heal_max_mb '400'
 	option heal_test_max '12'
