@@ -41,5 +41,6 @@ ck "07 expand24" 'grep -Eq "^[[:space:]]*option expand24 .1." "$CFG" && grep -Fq
 ck "08 trace 1034 filter" 'grep -Eq "^[[:space:]]*option trace_reject_1034 .1." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_TRACE1034" "$CFIP" && grep -Fq "ov_trace_ok(C, ip)" "$CFIP"'
 ck "09 multi-stream" 'grep -Eq "^[[:space:]]*option stream_cap .16." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_STREAM" "$CFIP"'
 ck "10 adaptive mode" 'grep -Eq "^[[:space:]]*option adaptive_mode .guarded." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_ADAPTIVE" "$CFIP"'
+ck "11 rill learner" 'grep -Eq "^[[:space:]]*option rill_on .1." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_RILL" "$CFIP"'
 # FEATURE_CHECKS
 [ "$fail" = 0 ]
