@@ -110,6 +110,8 @@ config cfip 'main'
 	option expand24 '1'
 	# 死 IP 过滤：写 DNS 前对候选做一次直连 /cdn-cgi/trace，剔除 error 1034/无效响应
 	option trace_reject_1034 '1'
+	# 多流并行下载：speed_connections 流，stream_cap 上限 1-16
+	option stream_cap '16'
 	option heal_on '0'
 	option heal_max_mb '400'
 	option heal_test_max '12'

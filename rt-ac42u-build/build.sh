@@ -1227,6 +1227,7 @@ stage_verify() {
   chk "CF 叠加 06：探测/下载分离管道" 'grep -Eq "^[[:space:]]*option probe_separation .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_PROBE_SPLIT" "$r/usr/bin/cfip" && grep -Fq "/cdn-cgi/trace" "$r/usr/bin/cfip" && grep -Fq "speed.cloudflare.com" "$r/usr/libexec/cfip-steady-curl"'
   chk "CF 叠加 07：/24 网段展开（零边缘脚本）" 'grep -Eq "^[[:space:]]*option expand24 .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_EXPAND24" "$r/usr/bin/cfip" && ! grep -Eq "^[[:space:]]*option ws_mode .(enhanced|on)." "$r/etc/config/cfip"'
   chk "CF 叠加 08：1034 死 IP 过滤" 'grep -Eq "^[[:space:]]*option trace_reject_1034 .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_TRACE1034" "$r/usr/bin/cfip" && grep -Fq "ov_trace_ok(C, ip)" "$r/usr/bin/cfip"'
+  chk "CF 叠加 09：多流并行下载（1-16 流）" 'grep -Eq "^[[:space:]]*option stream_cap .16." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_STREAM" "$r/usr/bin/cfip" && grep -Fq "ov_stream_cap(C)" "$r/usr/bin/cfip"'
   chk "四核分流：steering_flows + rps_sock_flow_entries" 'grep -Fq "steering_flows '\''2048'\''" "$r/etc/ac42u-defaults/network" && grep -Fq "rps_sock_flow_entries=8192" "$r/etc/sysctl.conf"'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'
