@@ -42,5 +42,6 @@ ck "08 trace 1034 filter" 'grep -Eq "^[[:space:]]*option trace_reject_1034 .1." 
 ck "09 multi-stream" 'grep -Eq "^[[:space:]]*option stream_cap .16." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_STREAM" "$CFIP"'
 ck "10 adaptive mode" 'grep -Eq "^[[:space:]]*option adaptive_mode .guarded." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_ADAPTIVE" "$CFIP"'
 ck "11 rill learner" 'grep -Eq "^[[:space:]]*option rill_on .1." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_RILL" "$CFIP"'
+ck "12 unlock probe" 'grep -Eq "^[[:space:]]*option unlock_on " "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_UNLOCK" "$CFIP" && [ -x "$TMP/r/usr/bin/cfip-unlock" ] && grep -Fq "resolve" "$TMP/r/usr/bin/cfip-unlock"'
 # FEATURE_CHECKS
 [ "$fail" = 0 ]

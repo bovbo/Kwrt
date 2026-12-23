@@ -1230,6 +1230,7 @@ stage_verify() {
   chk "CF 叠加 09：多流并行下载（1-16 流）" 'grep -Eq "^[[:space:]]*option stream_cap .16." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_STREAM" "$r/usr/bin/cfip" && grep -Fq "ov_stream_cap(C)" "$r/usr/bin/cfip"'
   chk "CF 叠加 10：自适应测量（shadow/guarded）" 'grep -Eq "^[[:space:]]*option adaptive_mode .guarded." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_ADAPTIVE" "$r/usr/bin/cfip"'
   chk "CF 叠加 11：Rill Shadow 候选学习" 'grep -Eq "^[[:space:]]*option rill_on .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_RILL" "$r/usr/bin/cfip" && grep -Fq "ov_rill_learn(loadcfg(), rc)" "$r/usr/bin/cfip"'
+  chk "CF 叠加 12：ProxyIP / 媒体解锁探测" 'grep -Eq "^[[:space:]]*option unlock_on " "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-unlock" ] && grep -Fq "LEE_CFIP_OVERLAY_UNLOCK" "$r/usr/bin/cfip" && grep -Fq "resolve" "$r/usr/bin/cfip-unlock"'
   chk "四核分流：steering_flows + rps_sock_flow_entries" 'grep -Fq "steering_flows '\''2048'\''" "$r/etc/ac42u-defaults/network" && grep -Fq "rps_sock_flow_entries=8192" "$r/etc/sysctl.conf"'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'

@@ -1,0 +1,44 @@
+#!/bin/sh
+# cfip-unlock (LEE overlay 12): ProxyIP / media unlock probe for IPs currently in DNS.
+# Uses real TLS connections with --resolve against each candidate IP (direct, no proxy).
+[ -x /usr/bin/curl ] || exit 0
+J=/etc/cfip/last.json
+[ -s "$J" ] || exit 0
+OUT=/etc/cfip/unlock.json
+IPS=$(jq -r '[.dns[]? | (.v4[]?, .v6[]?)] | unique | .[]' "$J" 2>/dev/null)
+[ -n "$IPS" ] || exit 0
+TARGETS=$(uci -q get cfip.main.unlock_targets)
+[ -n "$TARGETS" ] || TARGETS="youtube,netflix,disney,tiktok,chatgpt,gemini"
+TMP="$OUT.tmp"
+echo "{" > "$TMP"
+first=1
+for ip in $IPS; do
+  [ -n "$ip" ] || continue
+  case "$ip" in
+    *:*) rip="[$ip]" ;;
+    *) rip="$ip" ;;
+  esac
+  row=""
+  for t in $(echo "$TARGETS" | tr ',' ' '); do
+    case "$t" in
+      youtube) d=www.youtube.com ;;
+      netflix) d=www.netflix.com ;;
+      disney) d=www.disneyplus.com ;;
+      tiktok) d=www.tiktok.com ;;
+      chatgpt) d=chatgpt.com ;;
+      gemini) d=gemini.google.com ;;
+      *) continue ;;
+    esac
+    code=$(curl -sS -m 6 -o /dev/null -w '%{http_code}' --resolve "$d:443:$rip" "https://$d/" 2>/dev/null)
+    case "$code" in 2*) ok=1 ;; *) ok=0 ;; esac
+    [ -z "$row" ] || row="$row,"
+    row="$row\"$t\":$ok"
+  done
+  [ "$first" = 1 ] || echo "," >> "$TMP"
+  first=0
+  printf '  "%s": {%s}' "$ip" "$row" >> "$TMP"
+done
+echo "" >> "$TMP"
+echo "}" >> "$TMP"
+mv "$TMP" "$OUT"
+echo "已写入 $OUT（$(echo "$IPS" | wc -l) 个 IP）"

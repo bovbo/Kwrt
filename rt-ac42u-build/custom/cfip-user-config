@@ -117,6 +117,9 @@ config cfip 'main'
 	# Rill Shadow 候选学习：记录入选过 DNS 的 IP，作为排序的小幅辅助信号（最多 +5%，不绕过安全校验）
 	option rill_on '1'
 	option rill_max '200'
+	# ProxyIP / 媒体解锁探测：优选后用 DNS 在用 IP 直连探测 YouTube/Netflix 等（结果写 /etc/cfip/unlock.json）
+	option unlock_on '0'
+	option unlock_targets 'youtube,netflix,disney,tiktok,chatgpt,gemini'
 	option heal_on '0'
 	option heal_max_mb '400'
 	option heal_test_max '12'

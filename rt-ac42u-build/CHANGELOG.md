@@ -14,6 +14,7 @@
 - 第二梯队 09：多流并行下载（`09-multi-stream.pl` + `stream_cap '16'`）。稳态测速与确认测速的并行流数由 `speed_connections` 决定并限制在 1-16 与 `stream_cap` 以内，避免单流 BDP 瓶颈；仍由 cfip-steady-curl 统一记流量账本。
 - 第二梯队 10：自适应测量（`10-adaptive.pl` + `adaptive_mode 'guarded'`）。`shadow` 模式只用测速前字段（延迟/TLS/首字节/TCP/SNI），忽略速度与稳定性；`guarded` 模式缺 mbps 或延迟证据时该项得 0 分；`off` 保持原行为。
 - 第三梯队 11：Rill Shadow 候选学习（`11-rill.pl` + `rill_on '1'` / `rill_max '200'`）。每次成功后把入选 DNS 的 IP 写入 `/etc/cfip/rill.json`（按次数排序，上限 `rill_max`）；评分时只给历史入选过的 IP 最多 +5% 辅助加分，不改变任何安全校验与准入条件。
+- 第三梯队 12：ProxyIP / 媒体解锁探测（`12-unlock.pl` + `rootfs/usr/bin/cfip-unlock` + `unlock_on` / `unlock_targets`）。开启后优选结束用当前 DNS 在用 IP 对 YouTube / Netflix / Disney+ / TikTok / ChatGPT / Gemini 做真实 TLS 直连探测（`curl --resolve`），结果写 `/etc/cfip/unlock.json`；默认关闭，不增加常态请求。
 <!-- CFIP_OVERLAY_CHANGELOG_END -->
 
 ## lee-20261223.4（2026-12-23，界面层 lee-20261223.3）
