@@ -58,11 +58,9 @@ def render(nodes, v6):
     for i, n in enumerate(nodes):
         db['node%d' % i] = dict(n, **{'.type': 'node'})
     (m / 'uci.uc').write_text(
-        "import { readfile } from 'fs';\n"
-        "export function cursor() { const db = json(readfile('%s'));\n"
+        "export function cursor() { const db = " + json.dumps(db) + ";\n"
         " return { load: function() { return true; }, get: function(n, s, o) { return db[s]?.[o]; },\n"
-        "   foreach: function(n, t, cb) { for (let k in db) if (db[k] && db[k]['.type'] === t) cb(db[k], k); } }; }\n"
-        % json.dumps(db).replace('\\', '\\\\').replace("'", "\\'").replace('%', '%%'))
+        "   foreach: function(n, t, cb) { for (let k in db) if (db[k] && db[k]['.type'] === t) cb(db[k], k); } }; }\n")
     args = [UCODE, '-L', str(m)] + (['-L', LIB] if LIB else []) + [str(SCRIPT)]
     p = subprocess.run(args, capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
