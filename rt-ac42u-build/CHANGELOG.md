@@ -12,6 +12,7 @@
 - 第二梯队 07：WS 403 三轮 /24 展开的零边缘实现（`07-expand24.pl` + `expand24 '1'`）。不启用受控增强 WebSocket，改为把在用 IPv4 地址所在 /24 加入扫描网段，继续由 mcis `-strict` 的完整 TCP + TLS + 接入检测剔除 403/5xx 死 IP。
 - 第二梯队 08：1034 死 IP 过滤（`08-trace1034.pl` + `trace_reject_1034 '1'`）。写 DNS 前对候选做一次带 SO_MARK 的直连 `/cdn-cgi/trace` 校验，返回 error 1034 或缺少 `ip=` / `colo=` 的候选直接剔除，不写入 DNS。
 - 第二梯队 09：多流并行下载（`09-multi-stream.pl` + `stream_cap '16'`）。稳态测速与确认测速的并行流数由 `speed_connections` 决定并限制在 1-16 与 `stream_cap` 以内，避免单流 BDP 瓶颈；仍由 cfip-steady-curl 统一记流量账本。
+- 第二梯队 10：自适应测量（`10-adaptive.pl` + `adaptive_mode 'guarded'`）。`shadow` 模式只用测速前字段（延迟/TLS/首字节/TCP/SNI），忽略速度与稳定性；`guarded` 模式缺 mbps 或延迟证据时该项得 0 分；`off` 保持原行为。
 <!-- CFIP_OVERLAY_CHANGELOG_END -->
 
 ## lee-20261223.4（2026-12-23，界面层 lee-20261223.3）

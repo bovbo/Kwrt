@@ -112,6 +112,8 @@ config cfip 'main'
 	option trace_reject_1034 '1'
 	# 多流并行下载：speed_connections 流，stream_cap 上限 1-16
 	option stream_cap '16'
+	# 自适应测量：off=关闭，shadow=只用测速前字段（不计速度/稳定性），guarded=需完整证据才计分
+	option adaptive_mode 'guarded'
 	option heal_on '0'
 	option heal_max_mb '400'
 	option heal_test_max '12'
