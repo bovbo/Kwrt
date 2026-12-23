@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261223.2'
+HP_LAYER_VERSION='lee-20261223.3'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -814,8 +814,8 @@ seed 0644 /etc/homeproxy/resources/direct_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_ipv4_domain_list.txt - -
 seed 0644 /etc/homeproxy/resources/proxy_list.txt - -
 new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
-patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 81463e410d6213c3c139a7b51bde36dcb6381962653ccf36e71e0b0494f4cef6
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 8c85668ddffab005fd86ac6ac072c70397edc06a39225edfec3f1e92db5e3fea
+patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da f416c89245a3ec245ae5d1c61c55cd175c31df541050417844cdb5414330e42f
+patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f c533593981f715b9aa8f869b2de04d2718fb2c8b6a19a47b637e6558ce55fce3
 patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 0755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -853,7 +853,7 @@ new 0644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2
 new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 1737c9dd199d74cb9829ffcc15fee3c8a08cde2bf4a7885c8973f873edc299de
+new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 40c20deb19699446006cec686d0dfabfdcffc5f00a21c34d0ead3d819c49aedc
 new 0644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 link - /www/luci-static/resources/homeproxy-cards.js ../custom-layer/homeproxy-cards.js -
 link - /www/luci-static/resources/homeproxy-fastdeps.js ../custom-layer/homeproxy-fastdeps.js -
@@ -8731,7 +8731,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261223.2';
+const HP_LAYER_VERSION='lee-20261223.3';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -10683,17 +10683,17 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
 @@ -326,0 +453,11 @@
-+{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
++{# HP_NFT_FAMILY_ORDER_V1: explicit direct IPv4 is grouped before explicit direct IPv6. #}
 +	ip daddr @homeproxy_wan_direct_addr_v4 counter return
-+	{% if (ipv6_support === '1'): %}
-+	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
-+	{% endif /* ipv6_support */ %}
 +	{% if (bypass_cn_ip): %}
 +	ip daddr @homeproxy_mainland_addr_v4 counter return
-+	{% if (ipv6_support === '1'): %}
-+	ip6 daddr @homeproxy_mainland_addr_v6 counter return
-+	{% endif /* ipv6_support */ %}
 +	{% endif /* bypass_cn_ip */ %}
++	{% if (ipv6_support === '1'): %}
++	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
++	{% if (bypass_cn_ip): %}
++	ip6 daddr @homeproxy_mainland_addr_v6 counter return
++	{% endif /* bypass_cn_ip */ %}
++	{% endif /* ipv6_support */ %}
 @@ -337,4 +473,0 @@
 -	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
@@ -10713,17 +10713,17 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
 @@ -442,0 +574,11 @@
-+{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
++{# HP_NFT_FAMILY_ORDER_V1: explicit direct IPv4 is grouped before explicit direct IPv6. #}
 +	ip daddr @homeproxy_wan_direct_addr_v4 counter return
-+	{% if (ipv6_support === '1'): %}
-+	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
-+	{% endif /* ipv6_support */ %}
 +	{% if (bypass_cn_ip): %}
 +	ip daddr @homeproxy_mainland_addr_v4 counter return
-+	{% if (ipv6_support === '1'): %}
-+	ip6 daddr @homeproxy_mainland_addr_v6 counter return
-+	{% endif /* ipv6_support */ %}
 +	{% endif /* bypass_cn_ip */ %}
++	{% if (ipv6_support === '1'): %}
++	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
++	{% if (bypass_cn_ip): %}
++	ip6 daddr @homeproxy_mainland_addr_v6 counter return
++	{% endif /* bypass_cn_ip */ %}
++	{% endif /* ipv6_support */ %}
 @@ -453,4 +594,0 @@
 -	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
@@ -10742,38 +10742,56 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 @@ -502,0 +637,2 @@
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
-@@ -580,0 +717,2 @@
+@@ -508,4 +643,0 @@
+-	ip daddr @homeproxy_wan_direct_addr_v4 counter return
+-	{% if (ipv6_support === '1'): %}
+-	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
+-	{% endif /* ipv6_support */ %}
+@@ -512,0 +645,2 @@
++{# HP_NFT_FAMILY_ORDER_V1: explicit direct IPv4 is grouped before explicit direct IPv6. #}
++	ip daddr @homeproxy_wan_direct_addr_v4 counter return
+@@ -514,0 +649 @@
++	{% endif /* bypass_cn_ip */ %}
+@@ -515,0 +651,2 @@
++	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
++	{% if (bypass_cn_ip): %}
+@@ -517 +653,0 @@
+-	{% endif /* ipv6_support */ %}
+@@ -518,0 +655 @@
++	{% endif /* ipv6_support */ %}
+@@ -580,0 +718,2 @@
 +	{# HP_NFT_ORDER_V3: reply packets of connections the router/LAN accepted (router DNS/WireGuard replies, IPv6 relay inbound) are never diverted #}
 +	ct direction reply counter return
-@@ -596,0 +735,2 @@
+@@ -596,0 +736,2 @@
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
-@@ -602,10 +742 @@
--	{% if (!isEmpty(control_info.lan_global_proxy_ipv4_ips)): %}
--	ip saddr {{ array_to_nftarr(control_info.lan_global_proxy_ipv4_ips) }} counter goto homeproxy_mangle_tun_mark
--	{% endif /* lan_global_proxy_ipv4_ips */ %}
--	{% for (let ipv6 in control_info.lan_global_proxy_ipv6_ips): %}
--	ip6 saddr {{ resolve_ipv6(ipv6) }} counter goto homeproxy_mangle_tun_mark
--	{% endfor /* lan_global_proxy_ipv6_ips */ %}
--	{% if (!isEmpty(control_info.lan_global_proxy_mac_addrs)): %}
--	ether saddr {{ array_to_nftarr(control_info.lan_global_proxy_mac_addrs) }} counter goto homeproxy_mangle_tun_mark
--	{% endif /* lan_global_proxy_mac_addrs */ %}
--
-+{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
-@@ -618 +748,0 @@
--
-@@ -624,0 +755,11 @@
-+	{% if (!isEmpty(control_info.lan_global_proxy_ipv4_ips)): %}
-+	ip saddr {{ array_to_nftarr(control_info.lan_global_proxy_ipv4_ips) }} counter goto homeproxy_mangle_tun_mark
-+	{% endif /* lan_global_proxy_ipv4_ips */ %}
-+	{% for (let ipv6 in control_info.lan_global_proxy_ipv6_ips): %}
-+	ip6 saddr {{ resolve_ipv6(ipv6) }} counter goto homeproxy_mangle_tun_mark
-+	{% endfor /* lan_global_proxy_ipv6_ips */ %}
-+	{% if (!isEmpty(control_info.lan_global_proxy_mac_addrs)): %}
-+	ether saddr {{ array_to_nftarr(control_info.lan_global_proxy_mac_addrs) }} counter goto homeproxy_mangle_tun_mark
-+	{% endif /* lan_global_proxy_mac_addrs */ %}
-+
-+
+@@ -601,0 +743,12 @@
++{# HP_NFT_FAMILY_ORDER_V1: explicit direct IPv4 is grouped before explicit direct IPv6.
++   TUN uses the same wan_direct sets as Redirect/TProxy; no inline address list. #}
++	ip daddr @homeproxy_wan_direct_addr_v4 counter return
++	{% if (bypass_cn_ip): %}
++	ip daddr @homeproxy_mainland_addr_v4 counter return
++	{% endif /* bypass_cn_ip */ %}
++	{% if (ipv6_support === '1'): %}
++	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
++	{% if (bypass_cn_ip): %}
++	ip6 daddr @homeproxy_mainland_addr_v6 counter return
++	{% endif /* bypass_cn_ip */ %}
++	{% endif /* ipv6_support */ %}
+@@ -612,6 +764,0 @@
+-	{% if (control_info.wan_direct_ipv4_ips): %}
+-	ip daddr {{ array_to_nftarr(control_info.wan_direct_ipv4_ips) }} counter return
+-	{% endif /* wan_direct_ipv4_ips */ %}
+-	{% if (control_info.wan_direct_ipv6_ips): %}
+-	ip6 daddr {{ array_to_nftarr(control_info.wan_direct_ipv6_ips) }} counter return
+-	{% endif /* wan_direct_ipv6_ips */ %}
+@@ -619,6 +765,0 @@
+-	{% if (bypass_cn_ip): %}
+-	ip daddr @homeproxy_mainland_addr_v4 counter return
+-	{% if (ipv6_support === '1'): %}
+-	ip6 daddr @homeproxy_mainland_addr_v6 counter return
+-	{% endif /* ipv6_support */ %}
+-	{% endif /* bypass_cn_ip */ %}
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 @@ -8,0 +9 @@
@@ -12150,7 +12168,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2904,532 @@
+@@ -1626,0 +2904,497 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +if (length(keys(hp_chain_meta))) {
 +	config.outbounds = config.outbounds || [];
@@ -12501,10 +12519,12 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 + }
 +}
 +/* HP_SHARED_PROBE_V1 end */
-+/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2: with the firewall China bypass
-+   on, mainland IPv4/IPv6 destinations normally never reach the core. If a mainland
-+   IPv4 still does (empty or stale nft set), send it direct right after sniff, before
-+   any domain/app/source rule. Mainland IPv6 is intentionally NOT matched here: a
++/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 HP_CN_CORE_FALLBACK_V3: with the
++   firewall China bypass on, mainland IPv4/IPv6 destinations normally never reach
++   the core. If a mainland IPv4 still does (empty or stale nft set), send it direct
++   only after every app rule (proxy/reject content filters) and the customsite
++   rules, so a higher-priority Cloudflare/Google/Telegram/Twitter IP rule wins over
++   the China direct fallback. Mainland IPv6 is intentionally NOT matched here: a
 +   core direct-out would use the router's own IPv6 address and break the page, so a
 +   leaked IPv6 instead goes to the main proxy. Forced proxy destinations (access
 +   control wan_proxy_*) are excluded so they keep their normal routing. fzxb-cn4 is
@@ -12528,47 +12548,10 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		{ type: 'logical', mode: 'and', rules: [ { rule_set: hp_fb_sets }, { ip_cidr: hp_fb_force, invert: true } ],
 +		  action: 'route', outbound: 'direct-out' } :
 +		{ rule_set: hp_fb_sets, action: 'route', outbound: 'direct-out' };
-+	/* Position: after sniff/DNS/inbound rules and after the leading domain-only rules
-+	   (Muse AI, proxy/direct lists). proxy_list domains are put into the firewall's
-+	   wan_proxy set by dnsmasq and reach the core even on a China IP, so they must keep
-+	   matching first; everything after (app rules, geosite, source rules) sees China
-+	   IPs go direct, as with a healthy firewall set. */
-+	const hp_fb_dom_keys = { domain: 1, domain_suffix: 1, domain_keyword: 1, domain_regex: 1 };
-+	let hp_fb_inline = {};
-+	for (let hp_rs in config.route.rule_set || [])
-+		if (hp_rs.type === 'inline') {
-+			let hp_ok = length(hp_rs.rules) > 0;
-+			for (let hp_x in hp_rs.rules)
-+				for (let hp_k in keys(hp_x))
-+					if (!hp_fb_dom_keys[hp_k]) hp_ok = false;
-+			hp_fb_inline[hp_rs.tag] = hp_ok;
-+		}
-+	function hp_fb_domain_only(r) {
-+		let hp_m = 0;
-+		for (let hp_k in keys(r)) {
-+			if (hp_k === 'action' || hp_k === 'outbound' || hp_k === 'ip_version')
-+				continue;
-+			if (hp_k === 'rule_set') {
-+				for (let hp_t in (type(r.rule_set) === 'array' ? r.rule_set : [ r.rule_set ]))
-+					if (!hp_fb_inline[hp_t]) return false;
-+			} else if (!hp_fb_dom_keys[hp_k])
-+				return false;
-+			hp_m++;
-+		}
-+		return hp_m > 0 && r.action === 'route';
-+	}
-+	let hp_fb_at = 0, hp_i = 0;
-+	for (; hp_i < length(config.route.rules); hp_i++) {
-+		const hp_r = config.route.rules[hp_i];
-+		if (hp_r.action === 'sniff' || hp_r.action === 'hijack-dns' || hp_r.inbound)
-+			hp_fb_at = hp_i + 1;
-+		else
-+			break;
-+	}
-+	for (; hp_i < length(config.route.rules) && hp_fb_domain_only(config.route.rules[hp_i]); hp_i++)
-+		hp_fb_at = hp_i + 1;
++	/* HP_CN_CORE_FALLBACK_V3: append after all app rules and customsite rules; only
++	   a leaked mainland IPv4 that matched none of them goes direct. */
 +	if (length(hp_fb_sets))
-+		splice(config.route.rules, hp_fb_at, 0, hp_fb_rule);
++		push(config.route.rules, hp_fb_rule);
 +}
 +/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 end */
 +/* HP_ECH_GUARD_V1: Cloudflare ECH hides the real site name. The browser sends the

@@ -45,7 +45,7 @@ assert 'continue' in mb[mb.index(WIDTH):mb.index('push(res, line)')], \
 assert 'accepted and bypasses' not in gen_added, 'generator must not accept over-broad manual CIDRs'
 assert 'bits < 1' not in mb, 'generator must not fall back to /0-only rejection'
 # core safety net + Muse split + AI core probe switch
-assert 'HP_CN_CORE_FALLBACK_V1' in gen_added and 'HP_MUSE_SPLIT_V2' in gen_added and 'HP_AI_CORE_PROBE_V1' in gen_added
+assert 'HP_CN_CORE_FALLBACK_V1' in gen_added and 'HP_CN_CORE_FALLBACK_V3' in gen_added and 'HP_MUSE_SPLIT_V2' in gen_added and 'HP_AI_CORE_PROBE_V1' in gen_added
 assert '/[\\s,;]+/' not in gen_added, 'musl regex: \\s inside [] is the letter s'
 # 3. customsite ip_cidr (same generator diff, own block)
 cs = gen_added[gen_added.index("cs_type === 'ip_cidr'"):]
@@ -68,7 +68,7 @@ assert 'IPv4 </8, IPv6 </16' in manual
 # Firewall diff: China return precedes forced-proxy source rules (all modes)
 fw = layer[layer.index('hp_diff /etc/homeproxy/scripts/firewall_post.ut'):]
 fw = fw[:fw.index('hp_diff /etc/homeproxy/scripts/generate_client.uc')]
-assert fw.count('HP_CN_IP_RULE_PRIORITY_V2') >= 3, fw.count('HP_CN_IP_RULE_PRIORITY_V2')
+assert fw.count('HP_NFT_FAMILY_ORDER_V1') >= 4, fw.count('HP_NFT_FAMILY_ORDER_V1')
 assert 'homeproxy_mainland_addr_v4' in fw and 'homeproxy_mainland_addr_v6' in fw
 # empty/missing china lists -> empty set, no trim(readfile) crash
 assert 'HP_CN_SET_SAFE_V2' in fw and 'hp_cn_lists.v6' in fw and 'hp_cn_lists.v4' in fw

@@ -61,20 +61,30 @@ forced_source = {
 }
 for name, proxy_marker in next_proxy.items():
     body = chain_body(name)
-    start = body.find("{% if (bypass_cn_ip): %}")
-    end = body.find("{% endif /* bypass_cn_ip */ %}", start)
-    assert start >= 0 and end > start, f"{name}: bypass conditional missing"
-    block = body[start:end]
-    assert v4 in block and v6 in block, f"{name}: dual-stack return missing"
-    assert "ipv6_support === '1'" in block, f"{name}: IPv6 return not guarded by IPv6 mode"
-    assert body.index(proxy_endpoint_v4) < body.index(v4), f"{name}: proxy endpoint exception must stay before China bypass"
-    assert body.index(local_v4) < body.index(v4), f"{name}: local destination exception must stay before China bypass"
-    assert body.index(v4) < body.rindex(proxy_marker), f"{name}: China IPv4 bypass is too late"
-    assert body.index(v6) < body.rindex(proxy_marker), f"{name}: China IPv6 bypass is too late"
+    assert "HP_NFT_FAMILY_ORDER_V1" in body, f"{name}: family-grouped direct marker missing"
+    assert body.count(v4) == 1 and body.count(v6) == 1, f"{name}: direct IPv4/IPv6 return count changed"
+    # Each family has its own bypass guard, and IPv6 stays guarded by ipv6_support.
+    v4_at, v6_at = body.index(v4), body.index(v6)
+    v4_guard = body.rfind("{% if (bypass_cn_ip): %}", 0, v4_at)
+    assert v4_guard >= 0 and body.index("{% endif /* bypass_cn_ip */ %}", v4_guard) > v4_at, f"{name}: China IPv4 guard not closed around return"
+    v6_guard = body.rfind("{% if (bypass_cn_ip): %}", 0, v6_at)
+    assert v6_guard >= 0 and body.index("{% endif /* bypass_cn_ip */ %}", v6_guard) > v6_at, f"{name}: China IPv6 guard missing"
+    v6_mode = body.rfind("{% if (ipv6_support === '1'): %}", 0, v6_at)
+    assert v6_mode >= 0 and body.index("{% endif /* ipv6_support */ %}", v6_mode) > v6_at, f"{name}: IPv6 return not guarded by IPv6 mode"
+    assert body.index(proxy_endpoint_v4) < body.index("@homeproxy_wan_direct_addr_v4") < v4_at, f"{name}: proxy endpoint and wan_direct IPv4 must precede China IPv4"
+    assert body.index(local_v4) < v4_at, f"{name}: local destination exception must stay before China bypass"
+    # HP_NFT_FAMILY_ORDER_V1: explicit direct IPv4 is grouped before explicit direct IPv6.
+    assert body.index("@homeproxy_wan_direct_addr_v4") < body.index("@homeproxy_wan_direct_addr_v6") < v6_at, f"{name}: IPv4 direct block must precede IPv6 direct block"
+    assert v4_at < body.index("@homeproxy_wan_direct_addr_v6"), f"{name}: China IPv4 must be in the IPv4 block"
+    assert v4_at < v6_at, f"{name}: IPv4 direct block must precede IPv6 direct block"
+    assert v6_at < body.rindex(proxy_marker), f"{name}: China IPv6 bypass is too late; divert follows direct rules"
     if name in forced_source:
-        assert body.index(v4) < body.index(forced_source[name]), f"{name}: forced-proxy source policy precedes China bypass"
-        assert body.index(v6) < body.index(forced_source[name]), f"{name}: forced-proxy source policy precedes China bypass"
-    print(f"PASS {name}: China IPv4/IPv6 direct return before forced-proxy fallback")
+        assert v4_at < body.index(forced_source[name]), f"{name}: forced-proxy source policy precedes China bypass"
+        assert v6_at < body.index(forced_source[name]), f"{name}: forced-proxy source policy precedes China bypass"
+    if name == "homeproxy_mangle_tun":
+        assert "array_to_nftarr(control_info.wan_direct_ipv4_ips)" not in body and "array_to_nftarr(control_info.wan_direct_ipv6_ips)" not in body, "TUN must use wan_direct sets, not inline lists"
+        assert "@homeproxy_wan_direct_addr_v4" in body and "@homeproxy_wan_direct_addr_v6" in body
+    print(f"PASS {name}: IPv4 direct block before IPv6 direct block; China IPv4/IPv6 return before forced-proxy fallback")
 
 assert "chain homeproxy_output_redir" in src and "jump homeproxy_redirect" in src
 assert "chain mangle_output" in src and "jump homeproxy_mangle_output" in src
@@ -99,9 +109,10 @@ assert "HP_CN_NEVER_CORE_V1" in gsrc
 assert "const bypass_china_ip = (routing_mode === 'bypass_mainland_china');" in gsrc
 # HP_CN_CORE_FALLBACK_V2: leaked mainland IPv4 goes direct via the IPv4-only
 # fzxb-cn4/manual-v4 sets; mainland IPv6 is never direct-out from the core.
-assert "HP_CN_CORE_FALLBACK_V1" in gsrc and "HP_CN_CORE_FALLBACK_V2" in gsrc
+assert "HP_CN_CORE_FALLBACK_V1" in gsrc and "HP_CN_CORE_FALLBACK_V2" in gsrc and "HP_CN_CORE_FALLBACK_V3" in gsrc
 assert "rule_set_defined('geoip-cn')" not in gsrc
-fb = gsrc[gsrc.index("HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2:"):gsrc.index("HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 end")]
+fb = gsrc[gsrc.index("HP_CN_CORE_FALLBACK_V1"):gsrc.index("HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 end")]
+assert "push(config.route.rules, hp_fb_rule)" in fb, "core fallback must append after app/customsite rules"
 assert "'fzxb-cn4'" in fb and "manual-cn-ip-v4" in fb and "geoip-cn" not in fb, "IPv6 China CIDRs must not be sent direct-out by the core fallback"
 assert "filter(hp_cn_manual_cidr_list(), (c) => index(c, ':') < 0)" in fb, "core fallback manual CIDRs must be IPv4-only"
 assert "accepted and bypasses" not in gsrc, "generator must not accept over-broad manual CIDRs"

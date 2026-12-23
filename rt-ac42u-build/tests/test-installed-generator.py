@@ -54,9 +54,11 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
    if mode=='bypass_mainland_china':
     remote={x['tag'] for x in c['route'].get('rule_set') or [] if x.get('type')=='remote'}
     def tags(x): v=x.get('rule_set'); return v if isinstance(v,list) else ([v] if v else [])
-    first_app=next(i for i,x in enumerate(c['route']['rules']) if any(t in remote for t in tags(x)) and not any(t in fb_tags for t in tags(x)))
+    app_idx=[i for i,x in enumerate(c['route']['rules']) if 'app-rule-' in json.dumps(x.get('rule_set'))]
+    first_app=min(app_idx)
+    last_app=max(app_idx)
     sniff=next(i for i,x in enumerate(c['route']['rules']) if x.get('action')=='sniff')
-    assert len(fb)==1 and sniff<fb[0]<first_app,(fb,sniff,first_app)
+    assert len(fb)==1 and sniff<first_app<=last_app<fb[0],(fb,sniff,first_app,last_app)
     if lists:
      px=next(i for i,x in enumerate(c['route']['rules']) if 'proxy.test' in json.dumps(x))
      assert px<fb[0],'proxy_list domains (dnsmasq wan_proxy set) must keep matching before the China fallback'
@@ -77,6 +79,12 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
     cn=pos(rules,'geosite-cn');assert y<cn
     old_cn=pos(old['dns']['rules'],'geosite-cn');old_g=pos(old['dns']['rules'],'app-rule-google-domain');assert old_cn<old_g
    print('PASS actual installer generated',mode,'lists',lists,'app order, policy, route/outbounds unchanged')
+  # HP_CN_CORE_FALLBACK_V3: customsite direct IP stays before the China direct fallback.
+  c_ip=run(db,cs='ip_cidr=203.0.113.0/24\n'); rr_ip=c_ip['route']['rules']
+  fb_ip=next(i for i,x in enumerate(rr_ip) if x.get('outbound')=='direct-out' and 'fzxb-cn4' in json.dumps(x))
+  cs_ip=next(i for i,x in enumerate(rr_ip) if x.get('outbound')=='direct-out' and '203.0.113.0/24' in json.dumps(x))
+  assert cs_ip<fb_ip,(cs_ip,fb_ip)
+  print('PASS core China fallback follows all app rules and customsite IP rules')
  # Disabled app skipped, enhancement merged with keyword rule, IP-only rule not invented.
  db=copy.deepcopy(base);db['g']['enabled']='0';db['ad']['hp_rs_enabled']='1';db['ad']['hp_rs_url']=['https://example.invalid/extra.srs']
  db['ip']={'.type':'app_rule','.name':'ip','enabled':'1','source':'custom','custom_mode':'url_ip','custom_url_ip':['https://example.invalid/ip.srs'],'node':'direct-out'}

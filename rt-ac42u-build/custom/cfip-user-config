@@ -63,6 +63,13 @@ config cfip 'main'
 	option profile_access '固定宽带'
 	option probe_port '443'
 	option ws_mode 'off'
+	# 零边缘脚本模式（叠加 CFPilot 真连接筛选 + Next_Kit 测速规则）：
+	# 只用 probe_host 的 SNI/主机名做 TLS + 真实测速，不部署边缘脚本，
+	# 不发起 WebSocket 请求（不发 upgrade），不消耗 Workers 10W 免费请求额度。
+	# cfip 启动时也会强制 ws_mode=off 并清空 ws_path / probe_path / dl_url。
+	option strict_probe '1'
+	option dl_guard '1'
+	option ext_via_proxy '1'
 	option probe_tls_concurrency '12'
 	option probe_ws_concurrency '8'
 	option speed_connections '8'

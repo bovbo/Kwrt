@@ -1,5 +1,19 @@
 # 更新说明
 
+## lee-20261223.4（2026-12-23，界面层 lee-20261223.3）
+
+- CF 优选 IP 叠加方案落地（`custom/cfip-user-config`）：保留 CFPilot（xmwengxing/CFPilot）和 Next_Kit（PAICNI/Next_Kit）两套仓库的能力，把配置锁定为**零边缘脚本模式**：
+  - 探针只用 `probe_host` 的 SNI/主机名（TLS SNI + HTTP Host），不要求部署 Workers/边缘探针脚本；`ws_mode 'off'` 时不发起 WebSocket 升级，不消耗 Workers 10W 免费请求额度。cfip v11.18.78 启动加载时也会强制 `ws_mode=off` 并清空 `ws_path` / `probe_path` / `dl_url`。
+  - 显式写入 `strict_probe '1'`（mcis 严格校验 TCP/TLS 握手）、`dl_guard '1'`（公开测速地址连续超时回退 `speed.cloudflare.com`）、`ext_via_proxy '1'`（名单拉取可走代理，探测和测速走候选 IP 直连）。
+  - 已与 cfip 源码核对：稳态测速（`speed_connections=8`、`speed_duration_ms=6000`、丢弃前 `speed_warmup_ms=1000`）、HTTP 403/429 限流提示与退避（`dl_block_wait=90`、`dl_block_retry=2`）、按实际接收数据量计时、测量数据不进结果只排序等行为都在 v11.18.78 插件内生效。
+- `build.sh` 新增固件检查：`cfip-user-config` 必须保留 `ws_mode 'off'`、`strict_probe '1'`、`ext_via_proxy '1'` 和非空 `probe_host`，且不得设置非空的 `dl_url` / `ws_path` / `probe_path`；内嵌 cfip 程序必须含强制零边缘的赋值。
+
+## lee-20261223.3（2026-12-23，界面层 lee-20261223.3）
+
+- 内容过滤规则优先于国内直连兜底（`HP_CN_CORE_FALLBACK_V3`，`generate_client.uc`）：核心的国内 IPv4 兜底（`fzxb-cn4` + `manual-cn-ip-v4`）从紧跟 `sniff` 之后移到全部应用分流规则和 `customsite` 规则之后。这样带 IP 规则集的代理/拒绝规则（Cloudflare、Google、Telegram、Twitter、广告拒绝等）命中国内集合内的 IP 时先按规则处理，未被任何规则命中的国内 IPv4 才直连兜底；核心仍不生成国内 IPv6 直连。
+- 防火墙直连规则按地址族分组、TUN 统一用集合（`HP_NFT_FAMILY_ORDER_V1`，`firewall_post.ut`）：Redirect、TProxy、TUN、OUTPUT 四条决策链都先写显式直连 IPv4（`wan_direct_v4` → 国内 IPv4），再写显式直连 IPv6（`wan_direct_v6` → 国内 IPv6）；TUN 链不再内联 `control_info.wan_direct_*` 地址，统一读取 `homeproxy_wan_direct_addr_v4/v6` 集合，IPv6 规则始终由 `ipv6_support=1` 守卫。`wan_proxy` 仍排在最前，节点地址和节点域名进入该集合后不会被国内直连放行。
+- 测试：`test-cn-ip-firewall.py`、`test-nft-order.py`、`test-installed-generator.py` 改为检查兜底规则位于全部应用规则和 customsite 规则之后、TUN 使用 `wan_direct` 集合、同一决策链内 IPv4 直连规则先于 IPv6 直连规则。
+
 ## lee-20261223.2（2026-12-23，界面层 lee-20261223.2）
 
 - 域名节点进代理集合（`HP_NODE_DOMAIN_SETS_V1`）：新增 `/etc/homeproxy/scripts/hp_node_sets.uc`，`homeproxy` 服务启动时把所有已配置节点的域名（`address` 及 `masque_json.server`，去掉重复、大小写归一、去掉末尾点和 `:端口`，跳过字面 IP、无 `type` 的节、单段名和非法字符）生成 dnsmasq `nftset=` 行，写进单独的 `node_sets.conf`（每轮重写，不累积重复行；走直连保护时和 `redirect-dns.conf`、`proxy_list.conf` 一起移走和放回）。dnsmasq 解析这些域名时把地址动态加入 `homeproxy_wan_proxy_addr_v4/v6`，配合上面的 `wan_proxy` 先于国内 `return` 的规则顺序，节点域名解析到国内段时也不会被误直连。IPv6 行只在 `ipv6_support=1` 时生成；权限只在 `bypass_mainland_china` / `global` 且启用了 DNS 转发时写入；不输出 `server=` 行，避免节点域名走核心 DNS 形成启动环路。走直连保护时 `proxy_list.conf` 整体移走和放回，这些行随之生效和暂停。

@@ -1189,6 +1189,7 @@ stage_verify() {
   chk "CF 优选 IP：config 无 cfat_ Token" '! grep -q cfat_ "$r/etc/config/cfip"'
   chk "CF 优选 IP：run_hours 为 4" 'grep -Fq "run_hours '"'"'4'"'"'" "$r/etc/config/cfip"'
   chk "CF 优选 IP：中国电信/广西" 'grep -Fq 中国电信 "$r/etc/config/cfip" && grep -Fq 广西 "$r/etc/config/cfip"'
+  chk "CF 优选 IP：零边缘脚本 + SNI 探测 + 分流" 'grep -Eq "^[[:space:]]*option ws_mode .off.[[:space:]]*$" "$r/etc/config/cfip" && grep -Eq "^[[:space:]]*option strict_probe .1.[[:space:]]*$" "$r/etc/config/cfip" && grep -Eq "^[[:space:]]*option ext_via_proxy .1.[[:space:]]*$" "$r/etc/config/cfip" && grep -Eq "^[[:space:]]*option probe_host .+[^[:space:]]" "$r/etc/config/cfip" && ! grep -Eq "^[[:space:]]*option (dl_url|ws_path|probe_path) .+[^[:space:]]" "$r/etc/config/cfip" && grep -Fq "c.ws_mode = " "$r/usr/bin/cfip" && grep -Fq "c.strict_probe = " "$r/usr/bin/cfip" && grep -Fq "c.dl_url = " "$r/usr/bin/cfip"'
   chk "CF 优选 IP：seed pool 含 104.18.40.91" 'grep -Fq 104.18.40.91 "$r/etc/cfip/pool.json"'
   chk "CF 优选 IP：main.js 含 CFIP_PROFILE_PRESET_V1" 'grep -Fq CFIP_PROFILE_PRESET_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
   chk "CF 优选 IP：main.js 含 HP_CFIP_COMBO_V1" 'grep -Fq HP_CFIP_COMBO_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
