@@ -450,7 +450,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
                 assert r2 == 'OUT:muse:api.muse.ai', (r2, hits)
                 assert r3 == 'OUT:ai:anthropic.com', (r3, hits)
                 assert r4 == 'OUT:main:chatgpt.com', (r4, hits)
-                print('PASS real Hiddify Core 6.1.1 loopback: muse.ai & api.muse.ai -> Muse Dedicated US; anthropic.com -> Generic AI Node; chatgpt.com -> Main Node')
+                print('PASS real Hiddify Core loopback: muse.ai & api.muse.ai -> Muse Dedicated US; anthropic.com -> Generic AI Node; chatgpt.com -> Main Node')
             finally:
                 core.terminate()
                 try:

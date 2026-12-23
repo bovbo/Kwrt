@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # RT-AC42U 一体化固件：Kwrt 25.12 出厂软件包
-#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core v6.1.1+lee补丁 全功能 / 精简两个 IPK，默认不内置）
+#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core 最新稳定版+lee补丁 全功能 / 精简两个 IPK，默认不内置）
 #                     + 我的自定义（HomeProxy 一体化界面层、IPv6 中继、无线、root 密码、永久在线）
 # 设备：ASUS RT-AC42U / RT-ACRH17 / RT-AC2200（ipq40xx/generic，ARMv7 Cortex-A7）
 #
@@ -59,13 +59,13 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 
 # 源码固定到提交，保证可复现（升级时改这里）
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
-: "${HP_REF:=38118b3fa2f0df16ed6c7740485d13cbba697eb7}"        # 上游提交：hiddify-core 6.1.1
+: "${HP_REF:=38118b3fa2f0df16ed6c7740485d13cbba697eb7}"        # 上游提交（HomeProxy/界面层与 hiddify-core Makefile）
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
 : "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
-: "${HIDDIFY_VERSION:=6.1.1}"
-# 上游 hiddify-core 已没有 v6.1.1 标签（2026-12-23 核查：v6.1.x 标签全部缺失）；
-# 6.1.1 发布提交仍在 main 历史里，固定完整提交号保证可复现构建。
-: "${HIDDIFY_SOURCE_COMMIT:=ef629969239f5fbe39dbe6877e41493f957f38ca}"
+# hiddify-core 不固定版本：默认取 hiddify/hiddify-core 最新稳定标签；
+# 需要复现旧版本时用 HIDDIFY_VERSION（如 6.2.1）或 HIDDIFY_SOURCE_VERSION（标签/提交号）覆盖。
+: "${HIDDIFY_VERSION:=}"
+: "${HIDDIFY_SOURCE_VERSION:=}"
 : "${GO_BOOTSTRAP_VERSION:=go1.26.11}"                            # 只用于编译 host 端 golang 1.27
 
 # hiddify-core 功能标签：full = XiaoHaiSly Makefile 保留 OpenVPN + MASQUE（仅去掉 naive）；slim = 下面这组（MASQUE/OpenVPN/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API），
@@ -140,6 +140,28 @@ in_list() { local x="$1"; shift; local y; for y in "$@"; do [ "$x" = "$y" ] && r
 fetch_text() { # url
   curl -fsSL --connect-timeout 20 --max-time 120 \
     --retry 6 --retry-delay 5 --retry-all-errors "$1"
+}
+
+# 解析 hiddify-core 目标版本：默认取上游最新稳定标签（GitHub latest release，失败时退回 git 标签排序）。
+resolve_hiddify_version() {
+  if [ -z "$HIDDIFY_VERSION" ]; then
+    local tag=""
+    tag="$(curl -fsSL --connect-timeout 15 --max-time 30 \
+      https://api.github.com/repos/hiddify/hiddify-core/releases/latest 2>/dev/null \
+      | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1 || true)"
+    case "$tag" in v[0-9]*.[0-9]*.[0-9]*) ;; *) tag="" ;; esac
+    if [ -z "$tag" ]; then
+      tag="$(git ls-remote --tags --refs https://github.com/hiddify/hiddify-core.git 'v*' 2>/dev/null \
+        | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+    fi
+    [ -n "$tag" ] || die "无法获取 hiddify-core 最新版本标签（可显式设置 HIDDIFY_VERSION）"
+    HIDDIFY_VERSION="${tag#v}"
+    : "${HIDDIFY_SOURCE_VERSION:=$tag}"
+  fi
+  [ -n "$HIDDIFY_SOURCE_VERSION" ] || HIDDIFY_SOURCE_VERSION="v$HIDDIFY_VERSION"
+  printf '%s' "$HIDDIFY_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$' \
+    || die "HIDDIFY_VERSION 格式不对：$HIDDIFY_VERSION"
+  log "hiddify-core 目标版本：$HIDDIFY_VERSION（源码引用 $HIDDIFY_SOURCE_VERSION）"
 }
 
 # 下载并按 sha256sums 校验
@@ -298,20 +320,25 @@ setup_sdk() {
   rm -rf package/hiddify-core package/luci-app-homeproxy
   cp -a "$hp/hiddify-core" package/hiddify-core
   cp -a "$hp/luci-app-homeproxy" package/luci-app-homeproxy
-  # custom/hiddify-patches 适配 6.1.1；上游包版本必须一致，不在这里改写版本号。
-  grep -q "^PKG_VERSION:=$HIDDIFY_VERSION\$" package/hiddify-core/Makefile \
-    || die "XiaoHaiSly@$HP_REF 的 hiddify-core 不是 $HIDDIFY_VERSION"
+  # hiddify-core 始终取最新稳定版：覆盖 XiaoHaiSly Makefile 的版本号与源码引用，
+  # 自定义补丁（custom/hiddify-patches/*.patch）应用到最新版源码。
+  grep -q '^PKG_VERSION:=' package/hiddify-core/Makefile \
+    || die "hiddify-core Makefile: 找不到 PKG_VERSION"
   grep -q '^PKG_SOURCE_VERSION:=' package/hiddify-core/Makefile \
     || die "hiddify-core Makefile: 找不到 PKG_SOURCE_VERSION"
-  sed -i "s|^PKG_SOURCE_VERSION:=.*|PKG_SOURCE_VERSION:=$HIDDIFY_SOURCE_COMMIT|" package/hiddify-core/Makefile
-  grep -q "^PKG_SOURCE_VERSION:=$HIDDIFY_SOURCE_COMMIT\$" package/hiddify-core/Makefile \
-    || die "hiddify-core Makefile: 固定源码提交失败"
+  sed -i "s|^PKG_VERSION:=.*|PKG_VERSION:=$HIDDIFY_VERSION|" package/hiddify-core/Makefile
+  sed -i "s|^PKG_SOURCE_VERSION:=.*|PKG_SOURCE_VERSION:=$HIDDIFY_SOURCE_VERSION|" package/hiddify-core/Makefile
+  grep -q "^PKG_VERSION:=$HIDDIFY_VERSION\$" package/hiddify-core/Makefile \
+    || die "hiddify-core Makefile: 写入版本号失败"
+  grep -q "^PKG_SOURCE_VERSION:=$HIDDIFY_SOURCE_VERSION\$" package/hiddify-core/Makefile \
+    || die "hiddify-core Makefile: 写入源码引用失败"
+  log "hiddify-core 使用上游 $HIDDIFY_VERSION（$HIDDIFY_SOURCE_VERSION）+ custom/hiddify-patches"
 
   # 我们自己的 hiddify-core 源码补丁（custom/hiddify-patches/*.patch，路径相对 hiddify-core 源码根目录，-p1）。
   # 放进 OpenWrt 包的 patches/，每次 compile 前的 prepare 自动打；上游升级后对不上会直接编译失败（下面还会逐个校验）。
   #   hiddify-openvpn-deadline.patch：hiddify-sing-box/protocol/openvpn/client.go —— OpenVPN 端点经 VLESS/WS 前置时
-  #   前置连接 SetReadDeadline 返回 invalid argument；6.1.1 继续应用补丁。
-  #   Tailscale 6.1 已改用独立 32 位默认类型；注释补丁验证上游实现，不套用旧 6.0 字节比较。
+  #   前置连接 SetReadDeadline 返回 invalid argument。
+  #   补丁按当前上游最新版维护；上游代码改动导致补丁对不上时编译会失败，需同步更新补丁。
   if ls "$CUSTOM_DIR"/hiddify-patches/*.patch >/dev/null 2>&1; then
     mkdir -p package/hiddify-core/patches
     cp "$CUSTOM_DIR"/hiddify-patches/*.patch package/hiddify-core/patches/
@@ -1264,7 +1291,7 @@ stage_verify() {
     echo "openwrt_sdk=$SDK_FILE"
     echo "homeproxy=$HP_REPO@$HP_REF"
     echo "golang_feed=$PACKAGES_REPO@$PACKAGES_GOLANG_REF"
-    echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
+    echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core@$HIDDIFY_SOURCE_VERSION ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
     [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk 传到路由器 /tmp，运行 opkg install --force-space --force-reinstall /tmp/hiddify-core_*_slim.ipk && rm -f /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
     echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
     echo "homeproxy_dashboard_zh=$DASH_ZH_VERSION sha256=$(sha256sum "$DASH_ZH_LAYER" | cut -d' ' -f1) enabled=$([ "$HP_DASHBOARD" = none ] && echo no || echo yes)"
@@ -1280,6 +1307,7 @@ stage_verify() {
 
 # ----------------------------- main -----------------------------
 preflight
+resolve_hiddify_version
 for s in $STAGES; do
   case "$s" in
     sdk) stage_sdk ;;

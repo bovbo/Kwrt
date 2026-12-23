@@ -1,5 +1,12 @@
 # 更新说明
 
+## lee-20261223.8（2026-12-23，hiddify-core 跟随最新上游）
+
+- HomeProxy 不再固定 hiddify-core 6.1.1：`build.sh` 每次构建先读 `hiddify/hiddify-core` 最新稳定 release 标签（接口失败时退回 `git ls-remote` 标签排序，当前为 v6.2.1），把 XiaoHaiSly `hiddify-core/Makefile` 的 `PKG_VERSION` / `PKG_SOURCE_VERSION` 改写为目标版本后再编译；需要复现旧版时用 `HIDDIFY_VERSION` 或 `HIDDIFY_SOURCE_VERSION` 覆盖。
+- 自定义补丁 `custom/hiddify-patches/`（OpenVPN 读超时修正、URLTest 一次性切换 `SelectOutbound`）已核对可干净应用到 v6.2.1 配套的 `hiddify-sing-box` 子模块；构建仍逐个校验补丁 `Applying` 与目标文件，上游改动不兼容时在编译阶段失败。
+- 修复上一提交引入的测试缩进错误：`tests/test-installed-generator.py` 的 customsite IP / 中国直连兜底断言原本落在 `for mode` 外层内，会在 `global` 模式也要求 `fzxb-cn4` 兜底规则（CI stage 测试 `StopIteration`）；现改为单独用 `bypass_mainland_china` 配置断言。
+- CF 优选 IP 叠加 15 项（CFPilot + Next_Kit 能力、零边缘脚本约束）、`mcis` ARMv7 扫描器与 HomeProxy 界面增强层均保持不变。
+
 ## lee-20261223.7（2026-12-23，构建与路由器实测修复）
 
 - 修复 hiddify-core 源码拉取：上游 `hiddify/hiddify-core` 已没有 `v6.1.1` 标签（GitHub tags 只剩 v6.2.x 及更早版本），CI 在 `git checkout v6.1.1` 处失败。确认 `release: version 6.1.1` 提交 `ef629969239f5fbe39dbe6877e41493f957f38ca` 仍在 main 历史且位于 `v6.2.0` 之前，自定义补丁对配套 `hiddify-sing-box` 子模块可干净应用；`build.sh` 新增 `HIDDIFY_SOURCE_COMMIT` 把 `PKG_SOURCE_VERSION` 固定到该提交，`PKG_VERSION` 仍为 6.1.1。

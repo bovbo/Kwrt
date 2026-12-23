@@ -79,12 +79,13 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
     cn=pos(rules,'geosite-cn');assert y<cn
     old_cn=pos(old['dns']['rules'],'geosite-cn');old_g=pos(old['dns']['rules'],'app-rule-google-domain');assert old_cn<old_g
    print('PASS actual installer generated',mode,'lists',lists,'app order, policy, route/outbounds unchanged')
-  # HP_CN_CORE_FALLBACK_V3: customsite direct IP stays before the China direct fallback.
-  c_ip=run(db,cs='ip_cidr=203.0.113.0/24\n'); rr_ip=c_ip['route']['rules']
-  fb_ip=next(i for i,x in enumerate(rr_ip) if x.get('outbound')=='direct-out' and 'fzxb-cn4' in json.dumps(x))
-  cs_ip=next(i for i,x in enumerate(rr_ip) if x.get('outbound')=='direct-out' and '203.0.113.0/24' in json.dumps(x))
-  assert cs_ip<fb_ip,(cs_ip,fb_ip)
-  print('PASS core China fallback follows all app rules and customsite IP rules')
+ # HP_CN_CORE_FALLBACK_V3: customsite direct IP stays before the China direct fallback.
+ db_ip=copy.deepcopy(base);db_ip['config']['routing_mode']='bypass_mainland_china'
+ c_ip=run(db_ip,cs='ip_cidr=203.0.113.0/24\n'); rr_ip=c_ip['route']['rules']
+ fb_ip=next(i for i,x in enumerate(rr_ip) if x.get('outbound')=='direct-out' and 'fzxb-cn4' in json.dumps(x))
+ cs_ip=next(i for i,x in enumerate(rr_ip) if x.get('outbound')=='direct-out' and '203.0.113.0/24' in json.dumps(x))
+ assert cs_ip<fb_ip,(cs_ip,fb_ip)
+ print('PASS core China fallback follows all app rules and customsite IP rules')
  # Disabled app skipped, enhancement merged with keyword rule, IP-only rule not invented.
  db=copy.deepcopy(base);db['g']['enabled']='0';db['ad']['hp_rs_enabled']='1';db['ad']['hp_rs_url']=['https://example.invalid/extra.srs']
  db['ip']={'.type':'app_rule','.name':'ip','enabled':'1','source':'custom','custom_mode':'url_ip','custom_url_ip':['https://example.invalid/ip.srs'],'node':'direct-out'}
