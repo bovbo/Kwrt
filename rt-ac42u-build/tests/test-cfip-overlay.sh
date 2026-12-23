@@ -38,5 +38,6 @@ ck "04 gh sync" 'grep -Eq "^[[:space:]]*option gh_sync " "$CFG" && grep -Fq "LEE
 ck "05 tls monitor" 'grep -Eq "^[[:space:]]*option mon_tls_sni .cloudflare.com." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_TLS_MON" "$CFIP"'
 ck "06 probe split" 'grep -Eq "^[[:space:]]*option probe_separation .1." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_PROBE_SPLIT" "$CFIP" && grep -Fq "speed.cloudflare.com" "$TMP/r/usr/libexec/cfip-steady-curl"'
 ck "07 expand24" 'grep -Eq "^[[:space:]]*option expand24 .1." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_EXPAND24" "$CFIP"'
+ck "08 trace 1034 filter" 'grep -Eq "^[[:space:]]*option trace_reject_1034 .1." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_TRACE1034" "$CFIP" && grep -Fq "ov_trace_ok(C, ip)" "$CFIP"'
 # FEATURE_CHECKS
 [ "$fail" = 0 ]

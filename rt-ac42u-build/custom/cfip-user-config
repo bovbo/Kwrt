@@ -108,6 +108,8 @@ config cfip 'main'
 	option probe_separation '1'
 	# /24 网段展开：把在用 IPv4 地址所在 /24 加入扫描范围（不用 WebSocket，死 IP 由严格校验剔除）
 	option expand24 '1'
+	# 死 IP 过滤：写 DNS 前对候选做一次直连 /cdn-cgi/trace，剔除 error 1034/无效响应
+	option trace_reject_1034 '1'
 	option heal_on '0'
 	option heal_max_mb '400'
 	option heal_test_max '12'

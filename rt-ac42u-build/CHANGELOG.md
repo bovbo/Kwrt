@@ -10,6 +10,7 @@
 - 第一梯队 05：TLS 感知健康检查（`05-tls-monitor.pl` + `mon_tls_sni 'cloudflare.com'`）。监测阶段把指定 SNI 追加到待测主机列表，继续走 mcis `-strict` 的完整 TCP + TLS ClientHello 校验，替代纯 TCP 存活判断；不发起下载或 WebSocket。
 - 第二梯队 06：探测/下载分离管道（`06-probe-split.pl` + `probe_separation '1'`）。前段存活与 SNI 校验只走候选 IP 直连到 `probe_host` 的 `/cdn-cgi/trace`（不下载数据）；只有通过筛选的候选才用 `speed.cloudflare.com` 做稳态下载测速，不占用自建/边缘测速源。
 - 第二梯队 07：WS 403 三轮 /24 展开的零边缘实现（`07-expand24.pl` + `expand24 '1'`）。不启用受控增强 WebSocket，改为把在用 IPv4 地址所在 /24 加入扫描网段，继续由 mcis `-strict` 的完整 TCP + TLS + 接入检测剔除 403/5xx 死 IP。
+- 第二梯队 08：1034 死 IP 过滤（`08-trace1034.pl` + `trace_reject_1034 '1'`）。写 DNS 前对候选做一次带 SO_MARK 的直连 `/cdn-cgi/trace` 校验，返回 error 1034 或缺少 `ip=` / `colo=` 的候选直接剔除，不写入 DNS。
 <!-- CFIP_OVERLAY_CHANGELOG_END -->
 
 ## lee-20261223.4（2026-12-23，界面层 lee-20261223.3）
