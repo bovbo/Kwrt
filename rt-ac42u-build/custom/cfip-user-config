@@ -106,6 +106,8 @@ config cfip 'main'
 	option mon_tls_sni 'cloudflare.com'
 	# 探测/下载分离：探测只走 probe_host 的 /cdn-cgi/trace（0 下载字节），下载只走 speed.cloudflare.com
 	option probe_separation '1'
+	# /24 网段展开：把在用 IPv4 地址所在 /24 加入扫描范围（不用 WebSocket，死 IP 由严格校验剔除）
+	option expand24 '1'
 	option heal_on '0'
 	option heal_max_mb '400'
 	option heal_test_max '12'
