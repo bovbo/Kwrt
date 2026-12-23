@@ -115,6 +115,11 @@ config cfip 'main'
 	option score_log '1'
 	# Scoped API Token（DNS:Edit 最小权限）：非空时优先于全局 api_token，留空回退全局 key
 	option api_token_scoped ''
+	# 通知：优选/自愈结束后推送摘要（token 留空就不发）
+	option notify_on '0'
+	option notify_tg_token ''
+	option notify_tg_chat ''
+	option notify_pushplus_token ''
 	option api_token ''
 	option ext_on '1'
 

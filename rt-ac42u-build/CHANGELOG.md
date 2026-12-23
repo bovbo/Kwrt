@@ -4,6 +4,7 @@
 
 - 新增构建期 CFIP 叠加机制：`install_cfip` 在内嵌插件解包后按文件名顺序执行 `custom/cfip-overlay/*.pl`（perl 精确替换，锚点找不到直接失败），并复制 `custom/cfip-overlay/rootfs/` 下的附加文件到固件；`preflight` 检查补丁与脚本语法。新增 `tests/test-cfip-overlay.sh`，在无 ucode 的主机上解包、打补丁并检查配置和源码标记。
 - 第一梯队 01：Scoped API Token（`01-scoped-token.pl` + `option api_token_scoped`）。填了 scoped（DNS:Edit 最小权限）token 时 `loadcfg` 优先用它，留空回退全局 `api_token`；不使用 scoped token 时行为不变。
+- 第一梯队 02：Telegram / Pushplus 通知（`02-notify.pl` + `notify_on` / `notify_tg_token` / `notify_tg_chat` / `notify_pushplus_token`）。优选和自动替换结束后通过 curl 发送域名与在用 IP 摘要；`notify_on '0'` 或 token 留空时不发送。
 <!-- CFIP_OVERLAY_CHANGELOG_END -->
 
 ## lee-20261223.4（2026-12-23，界面层 lee-20261223.3）
