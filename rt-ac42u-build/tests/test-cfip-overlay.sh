@@ -34,5 +34,6 @@ ck "base: no custom dl_url/ws_path/probe_path" '! grep -Eq "^[[:space:]]*option 
 ck "01 scoped token" 'grep -Eq "^[[:space:]]*option api_token_scoped " "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_SCOPED_TOKEN" "$CFIP"'
 ck "02 notify" 'grep -Eq "^[[:space:]]*option notify_on " "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_NOTIFY" "$CFIP"'
 ck "03 dns mode" 'grep -Eq "^[[:space:]]*option dns_mode .multi." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_DNS_MODE" "$CFIP"'
+ck "04 gh sync" 'grep -Eq "^[[:space:]]*option gh_sync " "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_GHSYNC" "$CFIP"'
 # FEATURE_CHECKS
 [ "$fail" = 0 ]

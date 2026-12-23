@@ -123,6 +123,12 @@ config cfip 'main'
 	# DNS 记录模式：single=每个域名只写 1 条，multi=按 v4_count/v6_count 条数，受 max_records 上限约束
 	option dns_mode 'multi'
 	option max_records '4'
+	# GitHub REST API 同步：优选完成后用 Contents API 提交结果摘要（sha 自动去重）
+	option gh_sync '0'
+	option gh_token ''
+	option gh_repo ''
+	option gh_branch 'main'
+	option gh_path 'cfip/last.json'
 	option api_token ''
 	option ext_on '1'
 
