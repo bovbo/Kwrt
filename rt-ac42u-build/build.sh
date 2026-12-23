@@ -1224,6 +1224,7 @@ stage_verify() {
   chk "CF 叠加 03：多 IP 模式（single/multi + 上限）" 'grep -Eq "^[[:space:]]*option dns_mode .multi." "$r/etc/config/cfip" && grep -Eq "^[[:space:]]*option max_records .[0-9]+." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_DNS_MODE" "$r/usr/bin/cfip" && grep -Fq "ov_dns_want(C, '\''v4'\'')" "$r/usr/bin/cfip"'
   chk "CF 叠加 04：GitHub REST API 同步" 'grep -Eq "^[[:space:]]*option gh_sync .0." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_GHSYNC" "$r/usr/bin/cfip" && grep -Fq "ov_ghsync(loadcfg(), rc)" "$r/usr/bin/cfip"'
   chk "CF 叠加 05：TLS 感知健康检查（SNI）" 'grep -Eq "^[[:space:]]*option mon_tls_sni .cloudflare.com.[[:space:]]*$" "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_TLS_MON" "$r/usr/bin/cfip"'
+  chk "CF 叠加 06：探测/下载分离管道" 'grep -Eq "^[[:space:]]*option probe_separation .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_PROBE_SPLIT" "$r/usr/bin/cfip" && grep -Fq "/cdn-cgi/trace" "$r/usr/bin/cfip" && grep -Fq "speed.cloudflare.com" "$r/usr/libexec/cfip-steady-curl"'
   chk "四核分流：steering_flows + rps_sock_flow_entries" 'grep -Fq "steering_flows '\''2048'\''" "$r/etc/ac42u-defaults/network" && grep -Fq "rps_sock_flow_entries=8192" "$r/etc/sysctl.conf"'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'

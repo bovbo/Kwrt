@@ -104,6 +104,8 @@ config cfip 'main'
 	option mon_sni_max '4'
 	# TLS 感知健康检查：监测阶段追加的 TLS SNI（ClientHello，配合 mcis -strict）
 	option mon_tls_sni 'cloudflare.com'
+	# 探测/下载分离：探测只走 probe_host 的 /cdn-cgi/trace（0 下载字节），下载只走 speed.cloudflare.com
+	option probe_separation '1'
 	option heal_on '0'
 	option heal_max_mb '400'
 	option heal_test_max '12'
