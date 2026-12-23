@@ -34,11 +34,14 @@ FW4_MOCK = '''return {
 '''
 
 
-def render(root, cfg, control, tailscale=False):
+def render(root, cfg, control, tailscale=False, nodes=None):
     m = root / 'mod'; m.mkdir(exist_ok=True)
     db = {'config': cfg, 'infra': {}, 'control': control, 'tailscale': {'enabled': '1' if tailscale else '0'}}
+    for i, n in enumerate(nodes or []):
+        db['node%d' % i] = dict(n, **{'.type': 'node'})
     (m / 'uci.uc').write_text('export function cursor() { const db = %s;\n'
-                              ' return { load: function() { return true; }, get: function(n, s, o) { return db[s]?.[o]; }, foreach: function() {} }; }\n'
+                              ' return { load: function() { return true; }, get: function(n, s, o) { return db[s]?.[o]; },\n'
+                              '   foreach: function(n, t, cb) { for (let k in db) if (db[k] && db[k][\'.type\'] === t) cb(db[k], k); } }; }\n'
                               % __import__('json').dumps(db))
     (m / 'hpmock.uc').write_text("export function isEmpty(v) { return v == null || v === '' || (type(v) === 'array' && !length(v)); }\n")
     (m / 'fw4.uc').write_text(FW4_MOCK)
@@ -175,6 +178,22 @@ with tempfile.TemporaryDirectory(prefix='hp-nft-order-') as tmp:
     assert e4 == ['1.0.1.0/24', '1.0.2.0/23', '36.0.0.0/10', '110.0.0.0/8', '203.0.113.0/24'], e4
     assert e6 == ['2400:3200::/32', '240e::/18', '2408:8000::/20', '2001:250::/32', '2001:db9::/32'], e6
     print('PASS China lists: malformed, wrong-family and over-broad rows dropped (v4 </8, v6 </12 generated, </16 manual), host bits cleared')
+
+    # HP_WAN_PROXY_NODE_AUTO_V1: node server addresses join the wan_proxy sets, so a
+    # node inside a mainland CIDR is still proxied. Domain nodes stay with the nftset lists.
+    nodes = [
+        {'type': 'masque', 'address': '103.192.212.176'},
+        {'type': 'masque', 'address': '103.192.212.176', 'masque_json': '{"server":"103.192.212.176","server_port":443}'},
+        {'type': 'shadowsocks', 'address': '2001:db8::7'},
+        {'type': 'vmess', 'address': 'node.example.com'},
+        {'address': '9.9.9.9'},
+    ]
+    out = render(root, {'proxy_mode': 'redirect_tproxy', 'ipv6_support': '1'},
+                 {'wan_proxy_ipv4_ips': ['1.2.3.4']}, nodes=nodes)
+    w4, w6 = set_elems(out, 'homeproxy_wan_proxy_addr_v4'), set_elems(out, 'homeproxy_wan_proxy_addr_v6')
+    assert w4 == ['1.2.3.4', '103.192.212.176'], w4
+    assert w6 == ['2001:db8::7'], w6
+    print('PASS node addresses: literal IPv4/IPv6 and masque_json server join wan_proxy sets (deduplicated); domain and untyped entries stay out')
 
     # Empty and missing IPv6 list: empty set, still a valid ruleset, IPv6 rules intact.
     for state in ('empty', 'missing'):

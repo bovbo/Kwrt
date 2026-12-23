@@ -24,6 +24,7 @@ python3 tools/hp-layer-pack.py unpack --pristine <上游原版文件树> --out /
 | `test-ranked-domains.py` | `UCODE`（主机 ucode），测试域名细化优先级代码块 |
 | `test-firewall-manual-render.py` | `HP_STAGE_DIR`、`UTPL`（可选 `UCODE_LIB`、`HP_TEST_NFT`），渲染安装后的 `firewall_post.ut`，检查手工国内 CIDR |
 | `test-installed-generator.py` | `HP_STAGE_DIR`、`HP_BASELINE_STAGE_DIR`、`UCODE`、`UCODE_LIB`、`HIDDIFY_CORE`，用假 UCI/ubus 运行安装后的生成器，对比两个版本的应用规则顺序、出站和 DNS，检查核心国内兜底和 ECH 防护的位置，并让测试核心实跑生成的 DNS 规则（含 HTTPS 记录置空、走代理域名 AAAA 置空且国内/直连 AAAA 保留、hp_proxy_ipv4_only=0 关闭） |
+| `test-node-sets.py` | `HP_STAGE_DIR`、`UCODE`、`UCODE_LIB`，用固件 ucode 实跑安装后的 `hp_node_sets.uc`：节点域名（含 `masque_json.server`）生成 dnsmasq `nftset` 行，去重、校验、按 `ipv6_support` 只加 v6 行；并检查 init 脚本写入 `node_sets.conf`、直连保护把它一起移走 |
 | `test-nft-order.py` | `HP_STAGE_DIR`、`UTPL`、`UCODE_LIB`（可选 `HP_TEST_NFT`），渲染 Redirect/TProxy/TUN/OUTPUT 全部组合，检查国内 v4/v6 return 先于每条进核心的规则、本机地址和回程不进核心、IPv6 库为空仍可加载、黑洞文件可放进 fw4 表内；有 nft 时整份加载 |
 | `hiddify6-arm-smoke.py` | QEMU 运行 ARM 核心的冒烟测试（Actions 使用） |
 | `test-ech-route-core.py` | `HP_SMOKE_ROOT`、`HP_SMOKE_BINARY`，QEMU 实跑 ARM 核心：ClientHello 外层名 `cloudflare-ech.com` 必须按域名走主代理（同一 IP 的其他 SNI 走 IP 规则），HTTPS/SVCB 置空（predefined NOERROR）DNS 规则能被核心加载 |

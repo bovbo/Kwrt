@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261223.2（2026-12-23，界面层 lee-20261223.2）
+
+- 域名节点进代理集合（`HP_NODE_DOMAIN_SETS_V1`）：新增 `/etc/homeproxy/scripts/hp_node_sets.uc`，`homeproxy` 服务启动时把所有已配置节点的域名（`address` 及 `masque_json.server`，去掉重复、大小写归一、去掉末尾点和 `:端口`，跳过字面 IP、无 `type` 的节、单段名和非法字符）生成 dnsmasq `nftset=` 行，写进单独的 `node_sets.conf`（每轮重写，不累积重复行；走直连保护时和 `redirect-dns.conf`、`proxy_list.conf` 一起移走和放回）。dnsmasq 解析这些域名时把地址动态加入 `homeproxy_wan_proxy_addr_v4/v6`，配合上面的 `wan_proxy` 先于国内 `return` 的规则顺序，节点域名解析到国内段时也不会被误直连。IPv6 行只在 `ipv6_support=1` 时生成；权限只在 `bypass_mainland_china` / `global` 且启用了 DNS 转发时写入；不输出 `server=` 行，避免节点域名走核心 DNS 形成启动环路。走直连保护时 `proxy_list.conf` 整体移走和放回，这些行随之生效和暂停。
+- 节点地址自动进代理集合（`HP_WAN_PROXY_NODE_AUTO_V1`，`firewall_post.ut`）：把所有已配置节点的字面 IPv4/IPv6 服务器地址（含 sing-box JSON 节点 `masque_json` 里的 `server`）加入 `homeproxy_wan_proxy_addr_v4/v6`，并与手工 `wan_proxy_*` 合并去重。实测 2 个 MASQUE 节点 `103.192.212.176` 落在中国 IPv4 集合 `103.192.208.0/21` 内，原来会被防火墙当国内地址直连；现在访问节点本身一律走代理。`wan_proxy` 规则在每条链里都排在国内 `return` 之前，所以国内集合不需要做差集。域名节点仍交给 dnsmasq 的 nftset 列表，不在这一步解析。
+- 测试：`tests/test-nft-order.py` 的 UCI 替身现在支持节点节，新增断言覆盖字面 IPv4、`masque_json` 服务器、IPv6、去重，以及无 `type` 的配置和域名节点不进入集合。
+
 ## lee-20261221.3（2026-12-21，界面层 lee-20261221.3）
 
 - 核心与内存：hiddify-core 升级到 6.1.1（HP_REF 38118b3f），删除已过时的 tailscale magicsock 补丁；HomeProxy 核心内存上限从默认 105 MiB 调整到 64 MiB（GOMEMLIMIT=64MiB），隧道测速脚本同步 64 MiB；列表种子版本升到 2026-12-21.2，`huobi.com` 加入代理 IPv4 域名列表。

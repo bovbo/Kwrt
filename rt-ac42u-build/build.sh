@@ -1116,13 +1116,16 @@ stage_verify() {
     # 4 种代理模式（Redirect/TProxy/TUN/路由器 OUTPUT）实际渲染的 nft 顺序；有主机 nft 时整份加载
     HP_STAGE_DIR="$r" UTPL="$tw/utpl" UCODE_LIB="$r/usr/lib/ucode" HP_TEST_NFT="${HP_TEST_NFT:-$(command -v nft 2>/dev/null || true)}" \
       python3 "$ROOT_DIR/tests/test-nft-order.py" || die "国内 IPv4/IPv6 直连 nft 规则顺序（全模式渲染）stage 测试失败"
+    # 域名节点的 nftset 行（HP_NODE_DOMAIN_SETS_V1）：用固件 ucode 实跑安装后的脚本
+    HP_STAGE_DIR="$r" UCODE="$tw/ucode" UCODE_LIB="$r/usr/lib/ucode" \
+      python3 "$ROOT_DIR/tests/test-node-sets.py" || die "节点域名 nftset 生成 stage 测试失败"
     # 测试只把 BusyBox applet 放进 PATH，qemu 必须写绝对路径
     HP_TEST_BUSYBOX="$(command -v qemu-arm-static) -cpu cortex-a7 -L $r $r/bin/busybox" \
       python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）stage 测试失败"
     HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" python3 "$ROOT_DIR/tests/hiddify6-arm-smoke.py" || die "hiddify-core ARM 冒烟 stage 测试失败"
     # ECH 外层名 cloudflare-ech.com 必须走主代理（真实核心 sniff + 路由），HTTPS/SVCB 拒答规则核心能加载
     HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" python3 "$ROOT_DIR/tests/test-ech-route-core.py" || die "ECH 防护（核心实跑）stage 测试失败"
-    echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / Muse / installed-generator / nft-order / cn-ip-busybox / hiddify6-arm-smoke / ech-route-core"
+    echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / Muse / installed-generator / nft-order / node-sets / cn-ip-busybox / hiddify6-arm-smoke / ech-route-core"
   elif [ "${HP_REQUIRE_STAGE_TESTS:-0}" = 1 ]; then
     die "HP_REQUIRE_STAGE_TESTS=1 但主机没有 qemu-arm-static（workflow 需安装 qemu-user-static）"
   else
