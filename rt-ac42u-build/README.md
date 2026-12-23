@@ -10,7 +10,7 @@
 | 包格式 | opkg IPK（OpenWrt 25.12.6 SDK 编译，手工打包） |
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout + ucode-mod-uci |
 | HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 固定提交 `38118b3f`（`build.sh` 的 `HP_REF`），构建时集成界面层 `lee-20261223.2` 和 Dashboard 中文显示层 1.0.4 |
-| Hiddify Core | v6.1.1 + `custom/hiddify-patches`；用 XiaoHaiSly 仓库的 `hiddify-core/Makefile` 和 Go 1.27.4 编译，输出 `_full` / `_slim` 两个 IPK；默认不内置，刷机后按需安装 |
+| Hiddify Core | v6.1.1 + `custom/hiddify-patches`；用 XiaoHaiSly 仓库的 `hiddify-core/Makefile` 和 Go 1.27.4 编译（上游 v6.1.1 标签已不存在，`build.sh` 用 `HIDDIFY_SOURCE_COMMIT=ef629969` 固定 6.1.1 发布提交），输出 `_full` / `_slim` 两个 IPK；默认不内置，刷机后按需安装 |
 | CF 优选 IP | v11.18.78 插件（LuCI：服务 → CF 优选 IP）+ mcis 0.2.4-cfip5（ARMv7），开机即用 |
 | 其他自定义 | IPv6 中继、无线、root 密码 root、永久在线 |
 
@@ -205,7 +205,7 @@ opkg install --force-reinstall /tmp/hiddify-core_*_full.ipk
 | `HIDDIFY_BUILDS` | `full slim` | 编译哪几个核心 IPK：`full`=XiaoHaiSly Makefile 标签（保留 OpenVPN + MASQUE，只去掉 Naive）；`slim`=MASQUE/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API（去掉 Tor/Tailscale/OpenConnect/sudoku/kcp/xdrive/acme 等）；`slim_tailscale`=slim+Tailscale |
 | `HIDDIFY_EMBED` | `none` | 固件内置哪一个：`none`（刷机后装 IPK，启动快）/`full`/`slim`（内置，开机即用但启动要两分钟） |
 | `HP_DASHBOARD` | `full` | `full`/`slim`（去掉 5.7 MB emoji 字体）/`none` |
-| `HP_REF` / `PACKAGES_GOLANG_REF` | 固定提交 | 升级 HomeProxy / Go 时修改 |
+| `HP_REF` / `PACKAGES_GOLANG_REF` / `HIDDIFY_SOURCE_COMMIT` | 固定提交 | 升级 HomeProxy / Go / hiddify-core 代码时修改 |
 | `EXPECTED_KERNEL` | `6.12.122` | Kwrt 升级内核后确认并修改 |
 | `MAX_IMAGE_KIB` | `81920` | 镜像上限 |
 

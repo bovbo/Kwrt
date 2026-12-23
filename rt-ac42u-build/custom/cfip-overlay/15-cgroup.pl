@@ -15,9 +15,11 @@ function ov_cgroup_join(C, kind) {
 	let mode = lc(trim('' + (C.bypass_mode || 'auto')));
 	if (mode == 'mark' || kind == 'latencyrun' || kind == 'netqrun') return;
 	if (!stat('/sys/fs/cgroup/cgroup.controllers')) return;
-	mkdir('/sys/fs/cgroup/cfip-bypass');
+	if (!stat('/usr/bin/cfip-cgroup-bypass')) return;
+	/* helper installs and self-tests the rule; exit 3 means it fell back to SO_MARK */
+	let rc = system(sq('/usr/bin/cfip-cgroup-bypass') + ' ' + sq(C.mark || '0x2024') + ' add >/dev/null 2>&1');
+	if (rc != 0 || !stat('/sys/fs/cgroup/cfip-bypass')) return;
 	writefile('/sys/fs/cgroup/cfip-bypass/cgroup.procs', readlink('/proc/self') + '\n');
-	if (stat('/usr/bin/cfip-cgroup-bypass')) sh(sq('/usr/bin/cfip-cgroup-bypass') + ' ' + sq(C.mark || '0x2024') + ' add >/dev/null 2>&1');
 }
 
 UC

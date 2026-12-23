@@ -1,6 +1,7 @@
 #!/bin/sh
 # cfip-cgroup-bypass (LEE overlay 15): cgroup v2 + nftables + ip rule direct bypass.
-# Falls back to the existing SO_MARK cfip-bypass when cgroup v2 is unavailable.
+# Falls back to the existing SO_MARK cfip-bypass when cgroup v2 is unavailable or
+# this kernel does not match socket cgroupv2 in the proxy output chain.
 M="${1:-0x2024}"
 ACT="${2:-add}"
 case "$M" in
@@ -27,10 +28,56 @@ rule_add() {
   ip rule show 2>/dev/null | grep -Eq "fwmark (0x0*${H}|${N}) .*lookup main" && return 0
   ip rule add fwmark "$X" lookup main pref 100 2>/dev/null || true
 }
+rule_del() {
+  ip rule del fwmark "$X" lookup main pref 100 2>/dev/null || true
+}
+nft_add_rules() {
+  command -v nft >/dev/null 2>&1 || return 0
+  nft list ruleset 2>/dev/null | awk '
+    /^table /{ fam=$2; tab=$3; next }
+    /^[[:space:]]*chain /{ name=$2; sub(/\{/,"",name); next }
+    /hook output/{
+      n=tolower(name)
+      if (n ~ /^(homeproxy|openclash|clash|passwall|pw_|psw|singbox|sing-box|mihomo|v2ray|xray)/) print fam, tab, name
+    }
+  ' | while read -r fam tab name; do
+    [ -n "$name" ] || continue
+    nft list chain "$fam" "$tab" "$name" 2>/dev/null | grep -q 'cfip-bypass-cgroup' && continue
+    nft insert rule "$fam" "$tab" "$name" socket cgroupv2 level 1 "cfip-bypass" counter return comment "cfip-bypass-cgroup" 2>/dev/null || true
+  done
+}
+nft_del_rules() {
+  command -v nft >/dev/null 2>&1 || return 0
+  nft list ruleset 2>/dev/null | awk '
+    /^table /{ fam=$2; tab=$3; next }
+    /^[[:space:]]*chain /{ name=$2; sub(/\{/,"",name); next }
+    /hook output/{
+      n=tolower(name)
+      if (n ~ /^(homeproxy|openclash|clash|passwall|pw_|psw|singbox|sing-box|mihomo|v2ray|xray)/) print fam, tab, name
+    }
+  ' | while read -r fam tab name; do
+    [ -n "$name" ] || continue
+    for h in $(nft -a list chain "$fam" "$tab" "$name" 2>/dev/null | awk '/cfip-bypass-cgroup/ { if (match($0, /# handle [0-9]+/)) print substr($0, RSTART + 9) }'); do
+      nft delete rule "$fam" "$tab" "$name" handle "$h" 2>/dev/null || true
+    done
+  done
+}
+cg_packets() {
+  nft list ruleset 2>/dev/null | awk '/cfip-bypass-cgroup/ { for (i=1;i<=NF;i++) if ($i=="packets") s+=$(i+1) } END { print s+0 }'
+}
+probe_cgroup() {
+  # Open a short TCP connection from a process in the cgroup. The nft rule counter
+  # proves whether this kernel matches socket cgroupv2 in the output chain.
+  command -v curl >/dev/null 2>&1 || return 1
+  sh -c "echo \$\$ > '$CG/cgroup.procs'; exec curl -s -m 2 -o /dev/null http://127.0.0.1/ 2>/dev/null" >/dev/null 2>&1 || true
+  sleep 1
+}
 if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
   echo "cgroup v2 不可用，回退 SO_MARK 放行"
   fallback "$ACT"
-  exit $?
+  rc=$?
+  [ "$ACT" = "add" ] && exit 3
+  exit $rc
 fi
 case "$ACT" in
   status)
@@ -42,42 +89,26 @@ case "$ACT" in
     [ -x /usr/bin/cfip-bypass ] && /usr/bin/cfip-bypass "$X" status
     ;;
   remove)
-    ip rule del fwmark "$X" lookup main pref 100 2>/dev/null || true
-    if command -v nft >/dev/null 2>&1; then
-      nft list ruleset 2>/dev/null | awk '
-        /^table /{ fam=$2; tab=$3; next }
-        /^[[:space:]]*chain /{ name=$2; next }
-        /hook output/{ if (name ~ /^homeproxy/) print fam, tab, name }
-      ' | while read -r fam tab name; do
-        [ -n "$name" ] || continue
-        for h in $(nft -a list chain "$fam" "$tab" "$name" 2>/dev/null | awk '/cfip-bypass-cgroup/ { if (match($0, /# handle [0-9]+/)) print substr($0, RSTART + 9) }'); do
-          nft delete rule "$fam" "$tab" "$name" handle "$h" 2>/dev/null || true
-        done
-      done
-    fi
+    rule_del
+    nft_del_rules
     [ -x /usr/bin/cfip-bypass ] && /usr/bin/cfip-bypass "$X" remove 2>/dev/null
     rmdir "$CG" 2>/dev/null
     echo "已移除 cgroup v2 放行（并清理 SO_MARK 放行）"
     ;;
-  *)
-    mkdir -p "$CG" 2>/dev/null || { fallback add; exit $?; }
-    # cgroup membership is written by cfip itself when it starts (cgroup.procs)
+  add)
+    mkdir -p "$CG" 2>/dev/null || { fallback add; exit 3; }
     rule_add
-    if command -v nft >/dev/null 2>&1; then
-      LST=/tmp/cfip-cgroup.$$
-      nft list ruleset 2>/dev/null | awk '
-        /^table /{ fam=$2; tab=$3; next }
-        /^[[:space:]]*chain /{ name=$2; next }
-        /hook output/{ if (name ~ /^homeproxy/) print fam, tab, name }
-      ' > "$LST"
-      if [ -s "$LST" ]; then
-        while read -r fam tab name; do
-          [ -n "$name" ] || continue
-          nft list chain "$fam" "$tab" "$name" 2>/dev/null | grep -q 'cfip-bypass-cgroup' && continue
-          nft insert rule "$fam" "$tab" "$name" socket cgroupv2 level 1 "cfip-bypass" counter return comment "cfip-bypass-cgroup" 2>/dev/null || true
-        done < "$LST"
-      fi
-      rm -f "$LST"
+    nft_add_rules
+    before=$(cg_packets)
+    probe_cgroup
+    after=$(cg_packets)
+    if [ "$after" -le "$before" ]; then
+      nft_del_rules
+      rule_del
+      rmdir "$CG" 2>/dev/null || true
+      echo "cgroup v2 未生效（内核不支持 socket cgroupv2 或无代理输出链），回退 SO_MARK 放行"
+      fallback add
+      exit 3
     fi
     # keep SO_MARK as a safety net for tools that ignore cgroup inheritance
     [ -x /usr/bin/cfip-bypass ] && /usr/bin/cfip-bypass "$X" add 2>/dev/null || true

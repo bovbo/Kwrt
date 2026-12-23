@@ -63,6 +63,9 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
 : "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
 : "${HIDDIFY_VERSION:=6.1.1}"
+# 上游 hiddify-core 已没有 v6.1.1 标签（2026-12-23 核查：v6.1.x 标签全部缺失）；
+# 6.1.1 发布提交仍在 main 历史里，固定完整提交号保证可复现构建。
+: "${HIDDIFY_SOURCE_COMMIT:=ef629969239f5fbe39dbe6877e41493f957f38ca}"
 : "${GO_BOOTSTRAP_VERSION:=go1.26.11}"                            # 只用于编译 host 端 golang 1.27
 
 # hiddify-core 功能标签：full = XiaoHaiSly Makefile 保留 OpenVPN + MASQUE（仅去掉 naive）；slim = 下面这组（MASQUE/OpenVPN/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API），
@@ -298,6 +301,11 @@ setup_sdk() {
   # custom/hiddify-patches 适配 6.1.1；上游包版本必须一致，不在这里改写版本号。
   grep -q "^PKG_VERSION:=$HIDDIFY_VERSION\$" package/hiddify-core/Makefile \
     || die "XiaoHaiSly@$HP_REF 的 hiddify-core 不是 $HIDDIFY_VERSION"
+  grep -q '^PKG_SOURCE_VERSION:=' package/hiddify-core/Makefile \
+    || die "hiddify-core Makefile: 找不到 PKG_SOURCE_VERSION"
+  sed -i "s|^PKG_SOURCE_VERSION:=.*|PKG_SOURCE_VERSION:=$HIDDIFY_SOURCE_COMMIT|" package/hiddify-core/Makefile
+  grep -q "^PKG_SOURCE_VERSION:=$HIDDIFY_SOURCE_COMMIT\$" package/hiddify-core/Makefile \
+    || die "hiddify-core Makefile: 固定源码提交失败"
 
   # 我们自己的 hiddify-core 源码补丁（custom/hiddify-patches/*.patch，路径相对 hiddify-core 源码根目录，-p1）。
   # 放进 OpenWrt 包的 patches/，每次 compile 前的 prepare 自动打；上游升级后对不上会直接编译失败（下面还会逐个校验）。
@@ -1239,7 +1247,7 @@ stage_verify() {
   chk "CF 叠加 12：ProxyIP / 媒体解锁探测" 'grep -Eq "^[[:space:]]*option unlock_on " "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-unlock" ] && grep -Fq "LEE_CFIP_OVERLAY_UNLOCK" "$r/usr/bin/cfip" && grep -Fq "resolve" "$r/usr/bin/cfip-unlock" && grep -Fq "cfip-mark-curl" "$r/usr/bin/cfip-unlock"'
   chk "CF 叠加 13：ASN CIDR 精准扫描" 'grep -Eq "^[[:space:]]*option scan_cidrs " "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_CIDR" "$r/usr/bin/cfip" && grep -Fq "ov_custom_cidrs(C, fam" "$r/usr/bin/cfip"'
   chk "CF 叠加 14：众测面板上报" 'grep -Eq "^[[:space:]]*option panel_upload .0." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_PANEL" "$r/usr/bin/cfip" && grep -Fq "ov_panel_upload(loadcfg(), rc)" "$r/usr/bin/cfip"'
-  chk "CF 叠加 15：cgroup v2 强制直连旁路" 'grep -Eq "^[[:space:]]*option bypass_mode .auto." "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-cgroup-bypass" ] && grep -Fq "LEE_CFIP_OVERLAY_CGROUP" "$r/usr/bin/cfip" && grep -Fq "cfip-bypass" "$r/usr/bin/cfip-cgroup-bypass" && [ -x "$r/etc/hotplug.d/firewall/99-cfip-cgroup-bypass" ]'
+  chk "CF 叠加 15：cgroup v2 强制直连旁路" 'grep -Eq "^[[:space:]]*option bypass_mode .auto." "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-cgroup-bypass" ] && grep -Fq "LEE_CFIP_OVERLAY_CGROUP" "$r/usr/bin/cfip" && grep -Fq "cfip-bypass" "$r/usr/bin/cfip-cgroup-bypass" && grep -Fq "cgroup v2 未生效" "$r/usr/bin/cfip-cgroup-bypass" && [ -x "$r/etc/hotplug.d/firewall/99-cfip-cgroup-bypass" ]'
   chk "四核分流：steering_flows + rps_sock_flow_entries" 'grep -Fq "steering_flows '\''2048'\''" "$r/etc/ac42u-defaults/network" && grep -Fq "rps_sock_flow_entries=8192" "$r/etc/sysctl.conf"'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'

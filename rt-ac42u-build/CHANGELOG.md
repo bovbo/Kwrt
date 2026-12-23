@@ -1,5 +1,12 @@
 # 更新说明
 
+## lee-20261223.7（2026-12-23，构建与路由器实测修复）
+
+- 修复 hiddify-core 源码拉取：上游 `hiddify/hiddify-core` 已没有 `v6.1.1` 标签（GitHub tags 只剩 v6.2.x 及更早版本），CI 在 `git checkout v6.1.1` 处失败。确认 `release: version 6.1.1` 提交 `ef629969239f5fbe39dbe6877e41493f957f38ca` 仍在 main 历史且位于 `v6.2.0` 之前，自定义补丁对配套 `hiddify-sing-box` 子模块可干净应用；`build.sh` 新增 `HIDDIFY_SOURCE_COMMIT` 把 `PKG_SOURCE_VERSION` 固定到该提交，`PKG_VERSION` 仍为 6.1.1。
+- 修复 15 cgroup v2 旁路在路由器上的无效匹配：实测本机内核（6.12.122）不接受 `socket cgroupv2` / `meta cgroup` 匹配（普通 `meta l4proto tcp` 计数正常，cgroup 规则计数始终 0），且 `cfip-cgroup-bypass` 原先无论匹配是否有效都报告成功。现在 `cfip-cgroup-bypass add` 会从 cgroup 内发一个短 TCP 连接并检查 nft 计数器，未命中则删除 cgroup 规则、ip rule 与空目录，回退 `cfip-bypass` 的 SO_MARK 放行并返回 3；`15-cgroup.pl` 改为先让 helper 自检通过后，再把进程写入 `cgroup.procs`。
+- `cfip-cgroup-bypass` 的输出链匹配从只认 `homeproxy*` 扩展为 `homeproxy / openclash / clash / passwall / pw_ / psw / singbox / sing-box / mihomo / v2ray / xray` 前缀的 output 基础链，便于同一套旁路适配其他代理插件；不触碰 fw4 主链。
+- CI 预检新增 `tests/test-cfip-overlay.sh`，构建前先验证 01-15 补丁、rootfs 脚本与 ucode 辅助函数顺序。
+
 ## lee-20261223.6（2026-12-23，CF 优选叠加：ucode 验证与审查修复）
 
 - ucode 验证：在路由器 ucode 上对解包后的 base 与 01-15 每个累积补丁阶段执行 `ucode -c`，全部通过；进一步用真实 `ucode` 运行 `status` 与辅助函数测试时发现，ucode 按源码顺序解析顶层函数，原先插在文件末尾的 `ov_*` 辅助函数会被更早的函数调用时报未定义。已把全部 `ov_*` 辅助函数移到 `ranges_for` / `score_ent` 之前（依赖的 `flag` / `runhist_load` 已在其前定义），06 改为内联判断不再提前引用 `flag`；测试新增 `tests/check-cfip-ucode-order.pl` 防止回归。
