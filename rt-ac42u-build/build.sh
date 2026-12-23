@@ -1115,7 +1115,11 @@ stage_ib() {
   grep -E 'Unknown package|Cannot install|cannot find dependency|Collected errors|incompatible with the architectures' \
     "$LOG_DIR/imagebuilder.log" && warn "opkg 报告了错误（见上），下面用 manifest 判定"
 
-  stage_verify "$bin" "${pkgs[@]}"
+  if [ "${HP_SKIP_UI_LAYER:-0}" = "1" ]; then
+    warn "HP_SKIP_UI_LAYER=1：跳过 stage_verify（基准包运行）"
+  else
+    stage_verify "$bin" "${pkgs[@]}"
+  fi
 }
 
 
