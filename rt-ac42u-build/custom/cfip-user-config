@@ -126,6 +126,8 @@ config cfip 'main'
 	option panel_upload '0'
 	option panel_url ''
 	option panel_token ''
+	# 直连旁路：auto/cgroup=优先 cgroup v2 + nftables + ip rule（不可用时回退 SO_MARK），mark=只用 SO_MARK
+	option bypass_mode 'auto'
 	option heal_on '0'
 	option heal_max_mb '400'
 	option heal_test_max '12'

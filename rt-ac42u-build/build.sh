@@ -1233,6 +1233,7 @@ stage_verify() {
   chk "CF 叠加 12：ProxyIP / 媒体解锁探测" 'grep -Eq "^[[:space:]]*option unlock_on " "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-unlock" ] && grep -Fq "LEE_CFIP_OVERLAY_UNLOCK" "$r/usr/bin/cfip" && grep -Fq "resolve" "$r/usr/bin/cfip-unlock"'
   chk "CF 叠加 13：ASN CIDR 精准扫描" 'grep -Eq "^[[:space:]]*option scan_cidrs " "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_CIDR" "$r/usr/bin/cfip" && grep -Fq "ov_custom_cidrs(C, fam" "$r/usr/bin/cfip"'
   chk "CF 叠加 14：众测面板上报" 'grep -Eq "^[[:space:]]*option panel_upload .0." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_PANEL" "$r/usr/bin/cfip" && grep -Fq "ov_panel_upload(loadcfg(), rc)" "$r/usr/bin/cfip"'
+  chk "CF 叠加 15：cgroup v2 强制直连旁路" 'grep -Eq "^[[:space:]]*option bypass_mode .auto." "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-cgroup-bypass" ] && grep -Fq "LEE_CFIP_OVERLAY_CGROUP" "$r/usr/bin/cfip" && grep -Fq "cfip-bypass" "$r/usr/bin/cfip-cgroup-bypass"'
   chk "四核分流：steering_flows + rps_sock_flow_entries" 'grep -Fq "steering_flows '\''2048'\''" "$r/etc/ac42u-defaults/network" && grep -Fq "rps_sock_flow_entries=8192" "$r/etc/sysctl.conf"'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'

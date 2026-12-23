@@ -45,5 +45,6 @@ ck "11 rill learner" 'grep -Eq "^[[:space:]]*option rill_on .1." "$CFG" && grep 
 ck "12 unlock probe" 'grep -Eq "^[[:space:]]*option unlock_on " "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_UNLOCK" "$CFIP" && [ -x "$TMP/r/usr/bin/cfip-unlock" ] && grep -Fq "resolve" "$TMP/r/usr/bin/cfip-unlock"'
 ck "13 ASN CIDR scan" 'grep -Eq "^[[:space:]]*option scan_cidrs " "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_CIDR" "$CFIP" && grep -Fq "ov_custom_cidrs(C, fam" "$CFIP"'
 ck "14 panel upload" 'grep -Eq "^[[:space:]]*option panel_upload .0." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_PANEL" "$CFIP"'
+ck "15 cgroup bypass" 'grep -Eq "^[[:space:]]*option bypass_mode .auto." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_CGROUP" "$CFIP" && [ -x "$TMP/r/usr/bin/cfip-cgroup-bypass" ] && grep -Fq "cgroup.procs" "$CFIP"'
 # FEATURE_CHECKS
 [ "$fail" = 0 ]
