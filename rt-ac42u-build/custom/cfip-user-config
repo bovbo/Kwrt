@@ -120,6 +120,8 @@ config cfip 'main'
 	# ProxyIP / 媒体解锁探测：优选后用 DNS 在用 IP 直连探测 YouTube/Netflix 等（结果写 /etc/cfip/unlock.json）
 	option unlock_on '0'
 	option unlock_targets 'youtube,netflix,disney,tiktok,chatgpt,gemini'
+	# ASN CIDR 精准扫描：逗号/空格分隔的自定义网段（可混合 v4/v6，如 104.16.0.0/13），追加到扫描范围
+	option scan_cidrs ''
 	option heal_on '0'
 	option heal_max_mb '400'
 	option heal_test_max '12'
