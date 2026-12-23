@@ -7,6 +7,7 @@
 - 修复上一提交引入的测试缩进错误：`tests/test-installed-generator.py` 的 customsite IP / 中国直连兜底断言原本落在 `for mode` 外层内，会在 `global` 模式也要求 `fzxb-cn4` 兜底规则（CI stage 测试 `StopIteration`）；现改为单独用 `bypass_mainland_china` 配置断言。
 - CF 优选 IP 叠加 15 项（CFPilot + Next_Kit 能力、零边缘脚本约束）、`mcis` ARMv7 扫描器与 HomeProxy 界面增强层均保持不变。
 - CI 构建日志写入 `out/logs/build-console.log` 并随 artifact 上传，失败时可看到完整 stage 校验输出。
+- 修复 `tests/test-nft-order.py` 的 nft 集合解析：`elements = { 1.2.3.4, 103.192.212.176 }` 单行逗号写法原先被当成一个元素；ARM 冒烟测试现在打印实际 hiddify-core 版本。
 
 ## lee-20261223.7（2026-12-23，构建与路由器实测修复）
 

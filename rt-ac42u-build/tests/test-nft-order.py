@@ -67,7 +67,8 @@ def set_elems(out, name):
     if not mm:
         return None
     em = re.search(r'elements = \{(.*?)\}', mm.group(1), re.S)
-    return [] if not em else [x.strip().rstrip(',') for x in em.group(1).split('\n') if x.strip().rstrip(',')]
+    # nft allows both one-line comma-separated elements and one element per line.
+    return [] if not em else [x.strip() for x in re.split(r'[,\n]', em.group(1)) if x.strip()]
 
 
 ALLOWED_BEFORE_CN = (

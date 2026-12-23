@@ -1187,7 +1187,7 @@ stage_verify() {
     # 测试只把 BusyBox applet 放进 PATH，qemu 必须写绝对路径
     HP_TEST_BUSYBOX="$(command -v qemu-arm-static) -cpu cortex-a7 -L $r $r/bin/busybox" \
       python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）stage 测试失败"
-    HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" python3 "$ROOT_DIR/tests/hiddify6-arm-smoke.py" || die "hiddify-core ARM 冒烟 stage 测试失败"
+    HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" HP_EXPECTED_HIDDIFY_VERSION="$HIDDIFY_VERSION" python3 "$ROOT_DIR/tests/hiddify6-arm-smoke.py" || die "hiddify-core ARM 冒烟 stage 测试失败"
     # ECH 外层名 cloudflare-ech.com 必须走主代理（真实核心 sniff + 路由），HTTPS/SVCB 拒答规则核心能加载
     HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" python3 "$ROOT_DIR/tests/test-ech-route-core.py" || die "ECH 防护（核心实跑）stage 测试失败"
     echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / Muse / installed-generator / nft-order / node-sets / cn-ip-busybox / hiddify6-arm-smoke / ech-route-core"
