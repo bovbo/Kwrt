@@ -757,13 +757,12 @@ stage_sdk() {
   local app_rules="$CUSTOM_DIR/homeproxy-default-app-rules" base_cfg="$hp_stage/etc/config/homeproxy"
   [ -f "$base_cfg" ] && [ -s "$app_rules" ] || die "默认规则模板或 HomeProxy 配置缺失"
   echo '57aa5053c137f9cd6f00b4ef9003645908ba83fb2a29c7b04248ae4b6a59ac2b  '"$app_rules" | sha256sum -c --quiet - || die "默认规则模板校验失败"
-  echo "custom default-app-rules sha256: $(sha256sum "$app_rules" | cut -d' ' -f1)"
-  echo "upstream default-app-rules.uci sha256: $(sha256sum "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" | cut -d' ' -f1)"
-  if ! cmp -s "$app_rules" "$hp_stage/etc/homeproxy/resources/default-app-rules.uci"; then
-    warn "内嵌规则模板与构建文件不一致（仅基准运行）"
-    echo '--- upstream default-app-rules.uci ---'
-    cat "$hp_stage/etc/homeproxy/resources/default-app-rules.uci"
-    echo '--- end ---'
+  if [ -f "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" ]; then
+    echo "custom default-app-rules sha256: $(sha256sum "$app_rules" | cut -d' ' -f1)"
+    echo "upstream default-app-rules.uci sha256: $(sha256sum "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" | cut -d' ' -f1)"
+    cmp -s "$app_rules" "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" || warn "内嵌规则模板与构建文件不一致（仅基准运行）"
+  else
+    warn "上游未提供 default-app-rules.uci；由界面层 seed 补齐"
   fi
   python3 - "$base_cfg" "$app_rules" <<'PY_RULES'
 import re, shlex, sys
