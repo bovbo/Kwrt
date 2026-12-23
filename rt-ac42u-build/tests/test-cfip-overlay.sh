@@ -1,0 +1,35 @@
+#!/bin/sh
+# Static verification for the build-time CFIP overlay:
+# unpack the embedded plugin, apply custom/cfip-overlay/*.pl in name order,
+# install custom/cfip-overlay/rootfs/*, then check required markers and options.
+# This host has no ucode runtime, so this checks source text and config only.
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/.." && pwd)
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+tr -d '\r' < "$ROOT/custom/cfip-install-v11.18.78.sh" \
+  | sed -n "/^cat > \/tmp\/cfip.b64 <<'CFIP_B64_EOF'$/,/^CFIP_B64_EOF$/p" \
+  | sed '1d;$d' | base64 -d > "$TMP/cfip.tgz"
+mkdir -p "$TMP/r/etc/cfip" "$TMP/r/etc/config"
+tar -xzf "$TMP/cfip.tgz" -C "$TMP/r" --no-same-owner
+for p in "$ROOT"/custom/cfip-overlay/*.pl; do
+  [ -e "$p" ] || continue
+  perl "$p" "$TMP/r/usr/bin/cfip"
+done
+if [ -d "$ROOT/custom/cfip-overlay/rootfs" ]; then
+  cp -a "$ROOT/custom/cfip-overlay/rootfs/." "$TMP/r/"
+  find "$TMP/r/usr/bin" -maxdepth 1 -name 'cfip-*' -type f -exec chmod 755 {} +
+fi
+cp "$ROOT/custom/cfip-user-config" "$TMP/r/etc/config/cfip"
+cp "$ROOT/custom/cfip-seed-pool.json" "$TMP/r/etc/cfip/pool.json"
+CFIP="$TMP/r/usr/bin/cfip"
+CFG="$TMP/r/etc/config/cfip"
+fail=0
+ck() {
+  if eval "$2"; then echo "  [OK] $1"; else echo "  [缺] $1"; fail=1; fi
+}
+ck "base: zero-edge config" 'grep -Eq "^[[:space:]]*option ws_mode .off.[[:space:]]*$" "$CFG" && grep -Fq "c.ws_mode = " "$CFIP"'
+ck "base: no custom dl_url/ws_path/probe_path" '! grep -Eq "^[[:space:]]*option (dl_url|ws_path|probe_path) .+[^[:space:]]" "$CFG"'
+# FEATURE_CHECKS
+[ "$fail" = 0 ]

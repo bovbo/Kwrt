@@ -119,6 +119,7 @@ DASH_ZH_VERSION="1.0.4"
 # CF 优选 IP 插件（v11.18.78：说明与填写框分清 + 链接胶囊全宽 + 外部源先筛机房再测速 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ 配套 mcis ARMv7 程序（gzip，原样保存）
 CFIP_INSTALLER="$CUSTOM_DIR/cfip-install-v11.18.78.sh"
 CFIP_SEED_POOL="$CUSTOM_DIR/cfip-seed-pool.json"
+CFIP_OVERLAY_DIR="$CUSTOM_DIR/cfip-overlay"
 CFIP_INSTALLER_SHA256="db96566507b92c6a842d420c98b1526e4ee9db8019948cd6ad20ba95c61953b3"
 MCIS_GZ="$CUSTOM_DIR/mcis-armv7.gz"
 MCIS_GZ_SHA256="647177c9b07ce18969162de24e795732c44f607fd13de39975e5c043a55dce88"
@@ -205,6 +206,17 @@ preflight() {
   busybox ash -n "$DASH_ZH_LAYER" || die "custom/homeproxy-dashboard-zh.sh 语法错误"
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-schedule.sh" || die "国内 IP 定时脚本语法错误"
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" || die "国内 IP 双源更新器语法错误"
+  if [ -d "$CFIP_OVERLAY_DIR" ]; then
+    local ov
+    for ov in "$CFIP_OVERLAY_DIR"/*.pl; do
+      [ -e "$ov" ] || continue
+      perl -c "$ov" >/dev/null || die "cfip 叠加补丁语法错误：$ov"
+    done
+    for ov in "$CFIP_OVERLAY_DIR"/rootfs/usr/bin/*; do
+      [ -e "$ov" ] || continue
+      busybox ash -n "$ov" || die "cfip 叠加脚本语法错误：$ov"
+    done
+  fi
   PYTHONPYCACHEPREFIX="$WORKDIR/pycache" python3 -m compileall -q "$ROOT_DIR/tests" || die "测试目录 Python 语法检查失败"
   python3 "$ROOT_DIR/tests/test-cn-ip-merge.py" || die "国内 IP CIDR 合并器预检失败"
   python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）预检失败"
@@ -761,6 +773,19 @@ install_cfip() { # files_dir
   tar -xzf "$tmp/cfip.tgz" -C "$d" --no-same-owner
   chmod 755 "$d/usr/bin/cfip" "$d/usr/bin/cfip-bypass" "$d/etc/init.d/cfip" "$d/etc/hotplug.d/firewall/99-cfip-bypass"
   [ ! -f "$d/usr/libexec/cfip-steady-curl" ] || chmod 755 "$d/usr/libexec/cfip-steady-curl"
+  # Build-time CFIP overlay: each *.pl receives the extracted usr/bin/cfip path,
+  # applies one exact-text feature patch, and dies if its anchor is missing.
+  if [ -d "$CFIP_OVERLAY_DIR" ]; then
+    local ov
+    for ov in "$CFIP_OVERLAY_DIR"/*.pl; do
+      [ -e "$ov" ] || continue
+      perl "$ov" "$d/usr/bin/cfip" || die "cfip 叠加补丁失败：$(basename "$ov")"
+    done
+    if [ -d "$CFIP_OVERLAY_DIR/rootfs" ]; then
+      cp -a "$CFIP_OVERLAY_DIR/rootfs/." "$d/"
+      find "$d/usr/bin" -maxdepth 1 -name 'cfip-*' -type f -exec chmod 755 {} +
+    fi
+  fi
   mkdir -p "$d/etc/config"
   # User approved inclusion of their CF domain/zone settings; API tokens are blank.
   # This becomes extractable from the image regardless of filesystem mode.
@@ -1193,6 +1218,7 @@ stage_verify() {
   chk "CF 优选 IP：seed pool 含 104.18.40.91" 'grep -Fq 104.18.40.91 "$r/etc/cfip/pool.json"'
   chk "CF 优选 IP：main.js 含 CFIP_PROFILE_PRESET_V1" 'grep -Fq CFIP_PROFILE_PRESET_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
   chk "CF 优选 IP：main.js 含 HP_CFIP_COMBO_V1" 'grep -Fq HP_CFIP_COMBO_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
+  chk "CF 叠加：构建时补丁机制 + 静态测试脚本" 'grep -Fq "CFIP_OVERLAY_DIR" "$ROOT_DIR/build.sh" && [ -x "$ROOT_DIR/tests/test-cfip-overlay.sh" ]'
   chk "四核分流：steering_flows + rps_sock_flow_entries" 'grep -Fq "steering_flows '\''2048'\''" "$r/etc/ac42u-defaults/network" && grep -Fq "rps_sock_flow_entries=8192" "$r/etc/sysctl.conf"'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'

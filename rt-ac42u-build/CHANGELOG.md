@@ -1,5 +1,10 @@
 # 更新说明
 
+## lee-20261223.5（2026-12-23，CF 优选叠加：基础机制）
+
+- 新增构建期 CFIP 叠加机制：`install_cfip` 在内嵌插件解包后按文件名顺序执行 `custom/cfip-overlay/*.pl`（perl 精确替换，锚点找不到直接失败），并复制 `custom/cfip-overlay/rootfs/` 下的附加文件到固件；`preflight` 检查补丁与脚本语法。新增 `tests/test-cfip-overlay.sh`，在无 ucode 的主机上解包、打补丁并检查配置和源码标记。
+<!-- CFIP_OVERLAY_CHANGELOG_END -->
+
 ## lee-20261223.4（2026-12-23，界面层 lee-20261223.3）
 
 - CF 优选 IP 叠加方案落地（`custom/cfip-user-config`）：保留 CFPilot（xmwengxing/CFPilot）和 Next_Kit（PAICNI/Next_Kit）两套仓库的能力，把配置锁定为**零边缘脚本模式**：
