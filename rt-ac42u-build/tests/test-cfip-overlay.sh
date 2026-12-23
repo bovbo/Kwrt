@@ -31,5 +31,6 @@ ck() {
 }
 ck "base: zero-edge config" 'grep -Eq "^[[:space:]]*option ws_mode .off.[[:space:]]*$" "$CFG" && grep -Fq "c.ws_mode = " "$CFIP"'
 ck "base: no custom dl_url/ws_path/probe_path" '! grep -Eq "^[[:space:]]*option (dl_url|ws_path|probe_path) .+[^[:space:]]" "$CFG"'
+ck "01 scoped token" 'grep -Eq "^[[:space:]]*option api_token_scoped " "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_SCOPED_TOKEN" "$CFIP"'
 # FEATURE_CHECKS
 [ "$fail" = 0 ]

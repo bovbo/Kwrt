@@ -1219,6 +1219,7 @@ stage_verify() {
   chk "CF 优选 IP：main.js 含 CFIP_PROFILE_PRESET_V1" 'grep -Fq CFIP_PROFILE_PRESET_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
   chk "CF 优选 IP：main.js 含 HP_CFIP_COMBO_V1" 'grep -Fq HP_CFIP_COMBO_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
   chk "CF 叠加：构建时补丁机制 + 静态测试脚本" 'grep -Fq "CFIP_OVERLAY_DIR" "$ROOT_DIR/build.sh" && [ -x "$ROOT_DIR/tests/test-cfip-overlay.sh" ]'
+  chk "CF 叠加 01：Scoped API Token（优先，回退全局）" 'grep -Eq "^[[:space:]]*option api_token_scoped " "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_SCOPED_TOKEN" "$r/usr/bin/cfip"'
   chk "四核分流：steering_flows + rps_sock_flow_entries" 'grep -Fq "steering_flows '\''2048'\''" "$r/etc/ac42u-defaults/network" && grep -Fq "rps_sock_flow_entries=8192" "$r/etc/sysctl.conf"'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'

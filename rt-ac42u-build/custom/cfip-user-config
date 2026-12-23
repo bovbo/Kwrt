@@ -113,6 +113,8 @@ config cfip 'main'
 	option colo_list 'NRT,KIX,CTS,FUK,ICN,PUS,SIN,SJC,SEA,ORD,IAD,EWR,ATL,MIA,DEN,PHX,BOS'
 	option sp_cap_mb '8'
 	option score_log '1'
+	# Scoped API Token（DNS:Edit 最小权限）：非空时优先于全局 api_token，留空回退全局 key
+	option api_token_scoped ''
 	option api_token ''
 	option ext_on '1'
 
