@@ -809,7 +809,7 @@ hp_manifest() {
   cat <<'__HP_MANIFEST__'
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
-patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 2b0c8a27882136723bd9e340d6fb3f92f10abfb2a176b4bb3093d0abf85acde7
+patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da c339f70536766ea9a44126c5b5a2a6741d41deaa250f208cb500b495613103d0
 patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 90ed0bd936b32a2132431ce2555e97834bc984409cb3c3a732f1ec71b959faca
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
@@ -14203,73 +14203,77 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 @@ -321,0 +446,2 @@
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
-@@ -326,0 +453,11 @@
+@@ -326,0 +453,12 @@
 +{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
 +	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 +	{% if (ipv6_support === '1'): %}
 +	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
 +	{% endif /* ipv6_support */ %}
 +	{% if (bypass_cn_ip): %}
++{# HP_NFT_FAMILY_ORDER_V1: explicit direct IPv4 is grouped before explicit direct IPv6. #}
 +	ip daddr @homeproxy_mainland_addr_v4 counter return
 +	{% if (ipv6_support === '1'): %}
 +	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 +	{% endif /* ipv6_support */ %}
 +	{% endif /* bypass_cn_ip */ %}
-@@ -337,4 +473,0 @@
+@@ -337,4 +474,0 @@
 -	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
-@@ -342,6 +474,0 @@
+@@ -342,6 +475,0 @@
 -	{% if (bypass_cn_ip): %}
 -	ip daddr @homeproxy_mainland_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
 -	{% endif /* bypass_cn_ip */ %}
-@@ -391,0 +519,2 @@
+@@ -391,0 +520,2 @@
 +	{# HP_NFT_ORDER_V3: reply packets of connections the router/LAN accepted (router DNS/WireGuard replies, IPv6 relay inbound) are never diverted #}
 +	ct direction reply counter return
-@@ -437,0 +567,2 @@
+@@ -437,0 +568,2 @@
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
-@@ -442,0 +574,11 @@
+@@ -442,0 +575,12 @@
 +{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
 +	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 +	{% if (ipv6_support === '1'): %}
 +	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
 +	{% endif /* ipv6_support */ %}
 +	{% if (bypass_cn_ip): %}
++{# HP_NFT_FAMILY_ORDER_V1: explicit direct IPv4 is grouped before explicit direct IPv6. #}
 +	ip daddr @homeproxy_mainland_addr_v4 counter return
 +	{% if (ipv6_support === '1'): %}
 +	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 +	{% endif /* ipv6_support */ %}
 +	{% endif /* bypass_cn_ip */ %}
-@@ -453,4 +594,0 @@
+@@ -453,4 +596,0 @@
 -	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
-@@ -458,6 +595,0 @@
+@@ -458,6 +597,0 @@
 -	{% if (bypass_cn_ip): %}
 -	ip daddr @homeproxy_mainland_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
 -	{% endif /* bypass_cn_ip */ %}
-@@ -488,0 +621,2 @@
+@@ -488,0 +623,2 @@
 +	{# HP_NFT_ORDER_V3: reply packets of connections the router/LAN accepted (router DNS/WireGuard replies, IPv6 relay inbound) are never diverted #}
 +	ct direction reply counter return
-@@ -502,0 +637,2 @@
+@@ -502,0 +639,2 @@
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
-@@ -580,0 +717,2 @@
+@@ -513,0 +652 @@
++{# HP_NFT_FAMILY_ORDER_V1: explicit direct IPv4 is grouped before explicit direct IPv6. #}
+@@ -580,0 +720,2 @@
 +	{# HP_NFT_ORDER_V3: reply packets of connections the router/LAN accepted (router DNS/WireGuard replies, IPv6 relay inbound) are never diverted #}
 +	ct direction reply counter return
-@@ -596,0 +735,2 @@
+@@ -596,0 +738,2 @@
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
-@@ -602,10 +742 @@
+@@ -602,10 +745 @@
 -	{% if (!isEmpty(control_info.lan_global_proxy_ipv4_ips)): %}
 -	ip saddr {{ array_to_nftarr(control_info.lan_global_proxy_ipv4_ips) }} counter goto homeproxy_mangle_tun_mark
 -	{% endif /* lan_global_proxy_ipv4_ips */ %}
@@ -14281,9 +14285,11 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 -	{% endif /* lan_global_proxy_mac_addrs */ %}
 -
 +{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
-@@ -618 +748,0 @@
+@@ -618 +751,0 @@
 -
-@@ -624,0 +755,11 @@
+@@ -619,0 +753 @@
++{# HP_NFT_FAMILY_ORDER_V1: explicit direct IPv4 is grouped before explicit direct IPv6. #}
+@@ -624,0 +759,11 @@
 +	{% if (!isEmpty(control_info.lan_global_proxy_ipv4_ips)): %}
 +	ip saddr {{ array_to_nftarr(control_info.lan_global_proxy_ipv4_ips) }} counter goto homeproxy_mangle_tun_mark
 +	{% endif /* lan_global_proxy_ipv4_ips */ %}
@@ -14295,7 +14301,7 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	{% endif /* lan_global_proxy_mac_addrs */ %}
 +
 +
-@@ -656,0 +798,5 @@
+@@ -656,0 +802,5 @@
 +
 +/* HP_NFT_FAMILY_ORDER_V1 */
 +/* HP_NFT_FAMILY_ORDER_V1 */
