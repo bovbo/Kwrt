@@ -46,6 +46,7 @@ assert 'accepted and bypasses' not in gen_added, 'generator must not accept over
 assert 'bits < 1' not in mb, 'generator must not fall back to /0-only rejection'
 # core safety net + Muse split + AI core probe switch
 assert 'HP_CN_CORE_FALLBACK_V1' in gen_added and 'HP_CN_CORE_FALLBACK_V3' in gen_added and 'HP_MUSE_SPLIT_V2' in gen_added and 'HP_AI_CORE_PROBE_V1' in gen_added
+assert 'const hp_fb_at = length(config.route.rules);' in gen_added, 'core fallback must be placed at the end (after all app/customsite rules)'
 assert '/[\\s,;]+/' not in gen_added, 'musl regex: \\s inside [] is the letter s'
 # 3. customsite ip_cidr (same generator diff, own block)
 cs = gen_added[gen_added.index("cs_type === 'ip_cidr'"):]

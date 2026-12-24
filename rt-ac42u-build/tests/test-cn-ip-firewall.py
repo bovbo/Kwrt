@@ -113,6 +113,8 @@ assert "HP_CN_CORE_FALLBACK_V1" in gsrc and "HP_CN_CORE_FALLBACK_V2" in gsrc and
 assert "rule_set_defined('geoip-cn')" not in gsrc
 fb = gsrc[gsrc.index("HP_CN_CORE_FALLBACK_V1"):gsrc.index("HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 end")]
 assert "splice(config.route.rules, hp_fb_at, 0, hp_fb_rule)" in fb, "core fallback must append after app/customsite rules"
+assert "const hp_fb_at = length(config.route.rules);" in fb, "core fallback must be placed at the end (after all app/customsite rules)"
+assert "hp_fb_domain_only" not in fb, "core fallback must not stop before app rules"
 assert "'fzxb-cn4'" in fb and "manual-cn-ip-v4" in fb and "geoip-cn" not in fb, "IPv6 China CIDRs must not be sent direct-out by the core fallback"
 assert "filter(hp_cn_manual_cidr_list(), (c) => index(c, ':') < 0)" in fb, "core fallback manual CIDRs must be IPv4-only"
 assert "accepted and bypasses" not in gsrc, "generator must not accept over-broad manual CIDRs"

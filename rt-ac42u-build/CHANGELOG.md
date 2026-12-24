@@ -1,5 +1,10 @@
 # 更新说明
 
+## lee-20261224.2（2026-12-24，核心国内直连兜底位置修复）
+
+- 修复 `HP_CN_CORE_FALLBACK_V3` 在界面层重建后丢失的问题：`generate_client.uc` 的国内 IPv4 兜底（`fzxb-cn4` + `manual-cn-ip-v4`）重新放到全部应用分流规则和 `customsite` 规则之后（`hp_fb_at = length(config.route.rules)`，再 `splice` 插入），不再停在 sniff 后的域名规则之后。界面层版本升到 `lee-20261224.2`，清单目标哈希更新为 `82060de9e381ff03741ccb898938ac3900d13d28dd580fa013b31657e43ef3e3`。
+- 预检测试 `tests/test-cn-ip-firewall.py`、`tests/test-cn-direct-order.py` 新增断言，要求兜底规则位于规则末尾且不含旧的域名规则截断逻辑，避免再次被界面层重建回退；`tests/test-installed-generator.py` 的 stage 断言（兜底在所有应用规则之后）保持不变。
+
 ## lee-20261223.8（2026-12-23，hiddify-core 跟随最新上游）
 
 - HomeProxy 不再固定 hiddify-core 6.1.1：`build.sh` 每次构建先读 `hiddify/hiddify-core` 最新稳定 release 标签（接口失败时退回 `git ls-remote` 标签排序，当前为 v6.2.1），把 XiaoHaiSly `hiddify-core/Makefile` 的 `PKG_VERSION` / `PKG_SOURCE_VERSION` 改写为目标版本后再编译；需要复现旧版时用 `HIDDIFY_VERSION` 或 `HIDDIFY_SOURCE_VERSION` 覆盖。

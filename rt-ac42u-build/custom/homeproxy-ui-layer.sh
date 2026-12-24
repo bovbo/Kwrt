@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261224.1'
+HP_LAYER_VERSION='lee-20261224.2'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -810,7 +810,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 90ed0bd936b32a2132431ce2555e97834bc984409cb3c3a732f1ec71b959faca
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 82060de9e381ff03741ccb898938ac3900d13d28dd580fa013b31657e43ef3e3
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -16025,10 +16025,12 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 + }
 +}
 +/* HP_SHARED_PROBE_V1 end */
-+/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2: with the firewall China bypass
-+   on, mainland IPv4/IPv6 destinations normally never reach the core. If a mainland
-+   IPv4 still does (empty or stale nft set), send it direct right after sniff, before
-+   any domain/app/source rule. Mainland IPv6 is intentionally NOT matched here: a
++/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 HP_CN_CORE_FALLBACK_V3: with the
++   firewall China bypass on, mainland IPv4/IPv6 destinations normally never reach
++   the core. If a mainland IPv4 still does (empty or stale nft set), send it direct
++   only after every app rule (proxy/reject content filters) and the customsite
++   rules, so higher-priority Cloudflare/Google/Telegram/Twitter IP rules win over
++   the China direct fallback. Mainland IPv6 is intentionally NOT matched here: a
 +   core direct-out would use the router's own IPv6 address and break the page, so a
 +   leaked IPv6 instead goes to the main proxy. Forced proxy destinations (access
 +   control wan_proxy_*) are excluded so they keep their normal routing. fzxb-cn4 is
@@ -16052,46 +16054,9 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		{ type: 'logical', mode: 'and', rules: [ { rule_set: hp_fb_sets }, { ip_cidr: hp_fb_force, invert: true } ],
 +		  action: 'route', outbound: 'direct-out' } :
 +		{ rule_set: hp_fb_sets, action: 'route', outbound: 'direct-out' };
-+	/* Position: after sniff/DNS/inbound rules and after the leading domain-only rules
-+	   (Muse AI, proxy/direct lists). proxy_list domains are put into the firewall's
-+	   wan_proxy set by dnsmasq and reach the core even on a China IP, so they must keep
-+	   matching first; everything after (app rules, geosite, source rules) sees China
-+	   IPs go direct, as with a healthy firewall set. */
-+	const hp_fb_dom_keys = { domain: 1, domain_suffix: 1, domain_keyword: 1, domain_regex: 1 };
-+	let hp_fb_inline = {};
-+	for (let hp_rs in config.route.rule_set || [])
-+		if (hp_rs.type === 'inline') {
-+			let hp_ok = length(hp_rs.rules) > 0;
-+			for (let hp_x in hp_rs.rules)
-+				for (let hp_k in keys(hp_x))
-+					if (!hp_fb_dom_keys[hp_k]) hp_ok = false;
-+			hp_fb_inline[hp_rs.tag] = hp_ok;
-+		}
-+	function hp_fb_domain_only(r) {
-+		let hp_m = 0;
-+		for (let hp_k in keys(r)) {
-+			if (hp_k === 'action' || hp_k === 'outbound' || hp_k === 'ip_version')
-+				continue;
-+			if (hp_k === 'rule_set') {
-+				for (let hp_t in (type(r.rule_set) === 'array' ? r.rule_set : [ r.rule_set ]))
-+					if (!hp_fb_inline[hp_t]) return false;
-+			} else if (!hp_fb_dom_keys[hp_k])
-+				return false;
-+			hp_m++;
-+		}
-+		return hp_m > 0 && r.action === 'route';
-+	}
-+	let hp_fb_at = 0, hp_i = 0;
-+	for (; hp_i < length(config.route.rules); hp_i++) {
-+		const hp_r = config.route.rules[hp_i];
-+		if (hp_r.action === 'sniff' || hp_r.action === 'hijack-dns' || hp_r.inbound)
-+			hp_fb_at = hp_i + 1;
-+		else
-+			break;
-+	}
-+	for (; hp_i < length(config.route.rules) && hp_fb_domain_only(config.route.rules[hp_i]); hp_i++)
-+		hp_fb_at = hp_i + 1;
-+	/* HP_CN_CORE_FALLBACK_V3 */
++	/* HP_CN_CORE_FALLBACK_V3: append after all app rules and customsite rules; only
++	   a leaked mainland IPv4 that matched none of them goes direct. */
++	const hp_fb_at = length(config.route.rules);
 +	if (length(hp_fb_sets))
 +		splice(config.route.rules, hp_fb_at, 0, hp_fb_rule);
 +}
