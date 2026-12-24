@@ -1,5 +1,9 @@
 # 更新说明
 
+## lee-20261224.3（2026-12-24，恢复节点域名下划线校验）
+
+- 界面层重建时丢失了 `hp_node_sets.uc` 的下划线校验修复：`bad_host.example.com` 被生成 dnsmasq `nftset` 行，导致 CI stage 测试 `test-node-sets.py` 失败。现恢复正则为 `/^[a-z0-9][a-z0-9.-]*$/`，同步更新界面层清单哈希为 `b547b609333fd226ce1d7d71b1f33bad2e4b2ab0b576f6e56ea12979170e1690`，界面层版本升到 `lee-20261224.3`。
+
 ## lee-20261224.2（2026-12-24，核心国内直连兜底位置修复）
 
 - 修复 `HP_CN_CORE_FALLBACK_V3` 在界面层重建后丢失的问题：`generate_client.uc` 的国内 IPv4 兜底（`fzxb-cn4` + `manual-cn-ip-v4`）重新放到全部应用分流规则和 `customsite` 规则之后（`hp_fb_at = length(config.route.rules)`，再 `splice` 插入），不再停在 sniff 后的域名规则之后。界面层版本升到 `lee-20261224.2`，清单目标哈希更新为 `82060de9e381ff03741ccb898938ac3900d13d28dd580fa013b31657e43ef3e3`。
