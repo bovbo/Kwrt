@@ -9,7 +9,7 @@
 | 内核 | 6.12.122（Kwrt 官方 ImageBuilder 自带，构建时校验 kmod 版本） |
 | 包格式 | opkg IPK（OpenWrt 25.12.6 SDK 编译，手工打包） |
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout + ucode-mod-uci |
-| HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 固定提交 `38118b3f`（`build.sh` 的 `HP_REF`），构建时集成界面层 `lee-20261223.2` 和 Dashboard 中文显示层 1.0.4 |
+| HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 默认自动取 GitHub latest release（当前 `homeproxy-2026.12.22-r1`），构建时集成界面层 `lee-20261224.1` 和 Dashboard 中文显示层 1.0.4 |
 | Hiddify Core | 每次构建自动取 [hiddify/hiddify-core](https://github.com/hiddify/hiddify-core) 最新稳定标签（当前 v6.2.1，可用 `HIDDIFY_VERSION` 覆盖）+ `custom/hiddify-patches`；用 XiaoHaiSly 仓库的 `hiddify-core/Makefile` 和 Go 1.27.4 编译，输出 `_full` / `_slim` 两个 IPK；默认不内置，刷机后按需安装 |
 | CF 优选 IP | v11.18.78 插件（LuCI：服务 → CF 优选 IP）+ mcis 0.2.4-cfip5（ARMv7），开机即用 |
 | 其他自定义 | IPv6 中继、无线、root 密码 root、永久在线 |
@@ -45,7 +45,7 @@ GitHub Actions 工作流在仓库的 `.github/workflows/rt-ac42u-kwrt-homeproxy.
 ## 流程
 ```
 阶段 1：OpenWrt 25.12.6 SDK
-  XiaoHaiSly@38118b3f ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_<最新稳定版>_arm_cortex-a7_neon-vfpv4_{full,slim}.ipk
+  XiaoHaiSly@latest release ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_<最新稳定版>_arm_cortex-a7_neon-vfpv4_{full,slim}.ipk
                       └─ luci-app-homeproxy ──┐
   custom/homeproxy-ui-layer.sh install ───────┬──▶ HomeProxy 界面层（sha256 校验后打进 IPK）
   custom/homeproxy-dashboard-zh.sh ────────────┴──▶ Dashboard 中文脚本 + START=99 开机服务
@@ -205,7 +205,7 @@ opkg install --force-reinstall /tmp/hiddify-core_*_full.ipk
 | `HIDDIFY_BUILDS` | `full slim` | 编译哪几个核心 IPK：`full`=XiaoHaiSly Makefile 标签（保留 OpenVPN + MASQUE，只去掉 Naive）；`slim`=MASQUE/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API（去掉 Tor/Tailscale/OpenConnect/sudoku/kcp/xdrive/acme 等）；`slim_tailscale`=slim+Tailscale |
 | `HIDDIFY_EMBED` | `none` | 固件内置哪一个：`none`（刷机后装 IPK，启动快）/`full`/`slim`（内置，开机即用但启动要两分钟） |
 | `HP_DASHBOARD` | `full` | `full`/`slim`（去掉 5.7 MB emoji 字体）/`none` |
-| `HP_REF` / `PACKAGES_GOLANG_REF` | 固定提交 | 升级 HomeProxy / Go 时修改 |
+| `HP_REF`（可选覆盖） / `PACKAGES_GOLANG_REF` | HomeProxy 默认自动取最新 release；Go 固定提交 |
 | `HIDDIFY_VERSION` / `HIDDIFY_SOURCE_VERSION` | 留空=最新稳定版 | 需要复现旧版 hiddify-core 时指定版本号（如 `6.2.1`）或标签/提交号 |
 | `EXPECTED_KERNEL` | `6.12.122` | Kwrt 升级内核后确认并修改 |
 | `MAX_IMAGE_KIB` | `81920` | 镜像上限 |

@@ -522,3 +522,8 @@ RT-AC42U Kwrt + HomeProxy（Hiddify 6）固件的全部修改记录，最新的�
 - 第二轮（加入理想图例主题 + CF 优选 IP）：重新打包 luci-app-homeproxy（界面层 v25）→ `STAGES=ib`，解包检查 **17 项全部 OK**（新增 4 项 CF 优选 IP 检查）。沙箱测试固件 40,350 KiB（slim hiddify + slim Dashboard）。
 - 界面在无头 Chromium 里用模拟的 HomeProxy 页面结构截图核对过两套配色（不是真机 LuCI）。
 - **没有上机测试过**。
+
+## 2026-12-24
+- HomeProxy UI layer rebuilt against upstream `homeproxy-2026.12.22-r1`; layer version `lee-20261224.1`.
+- build.sh no longer skips UI layer or stage verify; HP_SKIP_UI_LAYER removed.
+- HomeProxy version resolves to latest GitHub release by default.

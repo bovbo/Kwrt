@@ -60,7 +60,6 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 # 源码固定到提交，保证可复现（升级时改这里）
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
 : "${HP_REF:=}"        # HomeProxy 上游引用；默认自动取最新发布标签，可显式覆盖
-: "${HP_SKIP_UI_LAYER:=0}"           # 仅用于生成上游基准包：1=跳过界面层
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
 : "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
 # hiddify-core 不固定版本：默认取 hiddify/hiddify-core 最新稳定标签；
@@ -735,11 +734,7 @@ stage_sdk() {
     none) rm -rf "$hp_stage/etc/homeproxy/dashboard" ;;
     full) ;;
   esac
-  if [ "${HP_SKIP_UI_LAYER:-0}" = "1" ]; then
-    warn "HP_SKIP_UI_LAYER=1：跳过 HomeProxy 界面层（仅用于生成上游基准包）"
-  else
-    apply_ui_layer "$hp_stage"
-  fi
+  apply_ui_layer "$hp_stage"
   install_cn_schedule "$hp_stage"
   [ -s "$CUSTOM_DIR/homeproxy-cn-ip-merge.awk" ] || die "缺少国内 IP CIDR 合并器"
   [ -s "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" ] || die "缺少国内 IP 双源更新器"
@@ -757,13 +752,7 @@ stage_sdk() {
   local app_rules="$CUSTOM_DIR/homeproxy-default-app-rules" base_cfg="$hp_stage/etc/config/homeproxy"
   [ -f "$base_cfg" ] && [ -s "$app_rules" ] || die "默认规则模板或 HomeProxy 配置缺失"
   echo '57aa5053c137f9cd6f00b4ef9003645908ba83fb2a29c7b04248ae4b6a59ac2b  '"$app_rules" | sha256sum -c --quiet - || die "默认规则模板校验失败"
-  if [ -f "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" ]; then
-    echo "custom default-app-rules sha256: $(sha256sum "$app_rules" | cut -d' ' -f1)"
-    echo "upstream default-app-rules.uci sha256: $(sha256sum "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" | cut -d' ' -f1)"
-    cmp -s "$app_rules" "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" || warn "内嵌规则模板与构建文件不一致（仅基准运行）"
-  else
-    warn "上游未提供 default-app-rules.uci；由界面层 seed 补齐"
-  fi
+  # 上游不提供 default-app-rules.uci；由界面层 seed 补齐，模板 sha256 已在上方校验。
   python3 - "$base_cfg" "$app_rules" <<'PY_RULES'
 import re, shlex, sys
 base, rules = (open(p, encoding='utf-8').read() for p in sys.argv[1:])
@@ -799,9 +788,7 @@ PY_RULES
     grep -Fxq "/etc/homeproxy/resources/$rule" "$IPK_DIR/luci-app-homeproxy.conffiles" || printf '%s\n' "/etc/homeproxy/resources/$rule" >> "$IPK_DIR/luci-app-homeproxy.conffiles"
   done
 
-  if [ "${HP_SKIP_UI_LAYER:-0}" != "1" ]; then
-    ui_layer_run "$hp_stage" verify || die "打包前界面层文件校验失败（后续步骤改动了界面层文件）"
-  fi
+  ui_layer_run "$hp_stage" verify || die "打包前界面层文件校验失败（后续步骤改动了界面层文件）"
   pack_ipk "$hp_stage" "$IPK_DIR/luci-app-homeproxy_${hp_ver}-r${hp_rel}_all.ipk" \
     luci-app-homeproxy "${hp_ver}-r${hp_rel}" all "$(cat "$IPK_DIR/luci-app-homeproxy.depends")" \
     "$IPK_DIR/luci-app-homeproxy.conffiles" "HomeProxy LuCI (XiaoHaiSly, Hiddify Core) + custom UI layer" 1
@@ -1115,11 +1102,7 @@ stage_ib() {
   grep -E 'Unknown package|Cannot install|cannot find dependency|Collected errors|incompatible with the architectures' \
     "$LOG_DIR/imagebuilder.log" && warn "opkg 报告了错误（见上），下面用 manifest 判定"
 
-  if [ "${HP_SKIP_UI_LAYER:-0}" = "1" ]; then
-    warn "HP_SKIP_UI_LAYER=1：跳过 stage_verify（基准包运行）"
-  else
-    stage_verify "$bin" "${pkgs[@]}"
-  fi
+  stage_verify "$bin" "${pkgs[@]}"
 }
 
 
