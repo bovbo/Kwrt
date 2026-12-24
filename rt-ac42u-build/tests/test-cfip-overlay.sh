@@ -17,6 +17,12 @@ for p in "$ROOT"/custom/cfip-overlay/*.pl; do
   [ -e "$p" ] || continue
   perl "$p" "$TMP/r/usr/bin/cfip"
 done
+MAINJS="$TMP/r/www/luci-static/resources/view/cfip/main.js"
+[ -f "$MAINJS" ] || { echo "  [缺] cfip 插件包界面文件 main.js"; exit 1; }
+for p in "$ROOT"/custom/cfip-overlay/ui/*.pl; do
+  [ -e "$p" ] || continue
+  perl "$p" "$MAINJS"
+done
 if [ -d "$ROOT/custom/cfip-overlay/rootfs" ]; then
   cp -a "$ROOT/custom/cfip-overlay/rootfs/." "$TMP/r/"
   find "$TMP/r/usr/bin" -maxdepth 1 -name 'cfip-*' -type f -exec chmod 755 {} +
@@ -48,6 +54,10 @@ ck "13 ASN CIDR scan" 'grep -Eq "^[[:space:]]*option scan_cidrs " "$CFG" && grep
 ck "14 panel upload" 'grep -Eq "^[[:space:]]*option panel_upload .0." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_PANEL" "$CFIP"'
 ck "15 cgroup bypass" 'grep -Eq "^[[:space:]]*option bypass_mode .auto." "$CFG" && grep -Fq "LEE_CFIP_OVERLAY_CGROUP" "$CFIP" && [ -x "$TMP/r/usr/bin/cfip-cgroup-bypass" ] && grep -Fq "cgroup.procs" "$CFIP" && grep -Fq "cgroup v2 未生效" "$TMP/r/usr/bin/cfip-cgroup-bypass" && [ -x "$TMP/r/etc/hotplug.d/firewall/99-cfip-cgroup-bypass" ] && grep -Fq "rule_add" "$TMP/r/usr/bin/cfip-cgroup-bypass"'
 ck "rootfs scripts: sh -n" 'for s in "$TMP/r/usr/bin/cfip-mark-curl" "$TMP/r/usr/bin/cfip-unlock" "$TMP/r/usr/bin/cfip-cgroup-bypass" "$TMP/r/etc/hotplug.d/firewall/99-cfip-cgroup-bypass"; do sh -n "$s" || exit 1; done'
+ck "UI tab: 增强选项（15 项）" 'grep -Fq "LEE_CFIP_OVERLAY_UI" "$MAINJS" && grep -Fq "s.tab('\''enh'\'', '\''增强选项（15 项）'\'')" "$MAINJS"'
+ck "UI options: all 15 overlay keys present" 'for k in api_token_scoped notify_on notify_tg_token notify_tg_chat notify_pushplus_token dns_mode max_records gh_sync gh_token gh_repo gh_branch gh_path mon_tls_sni probe_separation expand24 trace_reject_1034 stream_cap adaptive_mode rill_on rill_max unlock_on unlock_targets scan_cidrs panel_upload panel_url panel_token bypass_mode; do grep -Fq "'\''$k'\''" "$MAINJS" || exit 1; done'
+ck "UI options: keys exist in shipped config" 'for k in api_token_scoped notify_on dns_mode max_records gh_sync mon_tls_sni probe_separation expand24 trace_reject_1034 stream_cap adaptive_mode rill_on rill_max unlock_on unlock_targets scan_cidrs panel_upload bypass_mode; do grep -Eq "^[[:space:]]*option $k " "$CFG" || exit 1; done'
+ck "UI dropdown: readable dark select options" 'grep -Fq "cfip-enh-select-options" "$MAINJS" && grep -Fq -- "-webkit-text-fill-color:#e6f2ff!important" "$MAINJS"'
 ck "ucode helpers: defined before first use" 'perl "$ROOT/tests/check-cfip-ucode-order.pl" "$CFIP" >/dev/null'
 ck "06 probe split: no forward flag() call in loadcfg" '! sed -n "/^function loadcfg/,/^}/p" "$CFIP" | grep -q "flag("'
 # FEATURE_CHECKS

@@ -2,6 +2,10 @@
 
 ## lee-20261224.3（2026-12-24，恢复节点域名下划线校验）
 
+- CF 优选 IP 页面新增「增强选项（15 项）」页签：`custom/cfip-overlay/ui/16-enhance-tab.pl` 在构建时把 15 项叠加功能的开关和参数加到 `main.js`，可在页面手动选择，保存并应用后生效；`build.sh` 与 `tests/test-cfip-overlay.sh` 同步应用界面补丁并检查 15 项键名。
+- 修复 CFIP 页面下拉选项看不清：原生 `<select>` 选项继承了浅色 `-webkit-text-fill-color`，在浅色选项背景上几乎不可见；界面补丁追加 `cfip-enh-select-options` 样式，把下拉选项改为深色背景和浅色文字，青碧主题同步适配。
+- 主题徽标版本改为与界面层一致的 `lee-20261224.3`（`homeproxy-theme.js` 两个副本），同步更新清单哈希为 `cf2cf3d1415f7f11f95aaaf5c2fd801c96aa4f891ae431376580c57d1e4d884c`。
+- 新增 `HP_SIDEBAR_CLEAN_V3`：Vantage 侧边栏不再重复显示 HomeProxy 的四个页签（客户端设置 / 节点设置 / 服务器设置 / 服务状态），保留 Vantage 其他页面子菜单。
 - 界面层重建时丢失了 `hp_node_sets.uc` 的下划线校验修复：`bad_host.example.com` 被生成 dnsmasq `nftset` 行，导致 CI stage 测试 `test-node-sets.py` 失败。现恢复正则为 `/^[a-z0-9][a-z0-9.-]*$/`，同步更新界面层清单哈希为 `b547b609333fd226ce1d7d71b1f33bad2e4b2ab0b576f6e56ea12979170e1690`，界面层版本升到 `lee-20261224.3`。
 
 ## lee-20261224.2（2026-12-24，核心国内直连兜底位置修复）

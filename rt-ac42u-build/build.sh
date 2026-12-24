@@ -255,6 +255,10 @@ preflight() {
       [ -e "$ov" ] || continue
       perl -c "$ov" >/dev/null || die "cfip 叠加补丁语法错误：$ov"
     done
+    for ov in "$CFIP_OVERLAY_DIR"/ui/*.pl; do
+      [ -e "$ov" ] || continue
+      perl -c "$ov" >/dev/null || die "cfip 叠加界面补丁语法错误：$ov"
+    done
     for ov in "$CFIP_OVERLAY_DIR"/rootfs/usr/bin/*; do
       [ -e "$ov" ] || continue
       busybox ash -n "$ov" || die "cfip 叠加脚本语法错误：$ov"
@@ -838,6 +842,13 @@ install_cfip() { # files_dir
       [ -e "$ov" ] || continue
       perl "$ov" "$d/usr/bin/cfip" || die "cfip 叠加补丁失败：$(basename "$ov")"
     done
+    # UI overlay: each ui/*.pl receives the extracted CFIP LuCI page (main.js).
+    local cfip_ui="$d/www/luci-static/resources/view/cfip/main.js"
+    [ -f "$cfip_ui" ] || die "cfip 插件包缺少界面文件 main.js"
+    for ov in "$CFIP_OVERLAY_DIR"/ui/*.pl; do
+      [ -e "$ov" ] || continue
+      perl "$ov" "$cfip_ui" || die "cfip 叠加界面补丁失败：$(basename "$ov")"
+    done
     if [ -d "$CFIP_OVERLAY_DIR/rootfs" ]; then
       cp -a "$CFIP_OVERLAY_DIR/rootfs/." "$d/"
       find "$d/usr/bin" -maxdepth 1 -name 'cfip-*' -type f -exec chmod 755 {} +
@@ -1277,6 +1288,8 @@ stage_verify() {
   chk "CF 优选 IP：main.js 含 CFIP_PROFILE_PRESET_V1" 'grep -Fq CFIP_PROFILE_PRESET_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
   chk "CF 优选 IP：main.js 含 HP_CFIP_COMBO_V1" 'grep -Fq HP_CFIP_COMBO_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
   chk "CF 叠加：构建时补丁机制 + 静态测试脚本" 'grep -Fq "CFIP_OVERLAY_DIR" "$ROOT_DIR/build.sh" && [ -x "$ROOT_DIR/tests/test-cfip-overlay.sh" ]'
+  chk "CF 叠加界面：下拉选项深色可读" 'grep -Fq "cfip-enh-select-options" "$r/www/luci-static/resources/view/cfip/main.js" && grep -Fq -- "-webkit-text-fill-color:#e6f2ff!important" "$r/www/luci-static/resources/view/cfip/main.js"'
+  chk "CF 叠加界面：增强选项页签（15 项开关）" 'grep -Fq "LEE_CFIP_OVERLAY_UI" "$r/www/luci-static/resources/view/cfip/main.js" && grep -Fq "s.tab('\''enh'\'', '\''增强选项（15 项）'\'')" "$r/www/luci-static/resources/view/cfip/main.js" && for k in api_token_scoped notify_on dns_mode gh_sync mon_tls_sni probe_separation expand24 trace_reject_1034 stream_cap adaptive_mode rill_on unlock_on scan_cidrs panel_upload bypass_mode; do grep -Fq "'\''$k'\''" "$r/www/luci-static/resources/view/cfip/main.js" || exit 1; done'
   chk "CF 叠加：ucode 辅助函数定义顺序" 'perl "$ROOT_DIR/tests/check-cfip-ucode-order.pl" "$r/usr/bin/cfip" >/dev/null'
   chk "CF 叠加 01：Scoped API Token（优先，回退全局）" 'grep -Eq "^[[:space:]]*option api_token_scoped " "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_SCOPED_TOKEN" "$r/usr/bin/cfip"'
   chk "CF 叠加 02：Telegram / Pushplus 通知" 'grep -Eq "^[[:space:]]*option notify_on " "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_NOTIFY" "$r/usr/bin/cfip" && grep -Fq "ov_notify(loadcfg(), '\''run'\''" "$r/usr/bin/cfip"'

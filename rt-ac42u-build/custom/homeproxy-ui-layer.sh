@@ -848,14 +848,14 @@ new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 1737c9dd199d74cb9829ffcc15fee3c8a08cde2bf4a7885c8973f873edc299de
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - cf2cf3d1415f7f11f95aaaf5c2fd801c96aa4f891ae431376580c57d1e4d884c
 new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 new 644 /www/luci-static/resources/homeproxy-cards.js - 9f83c2c501ec80858427d669cf29c83f5a2f84737011b45f984a217cd5e2bdb4
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - 1737c9dd199d74cb9829ffcc15fee3c8a08cde2bf4a7885c8973f873edc299de
+new 644 /www/luci-static/resources/homeproxy-theme.js - cf2cf3d1415f7f11f95aaaf5c2fd801c96aa4f891ae431376580c57d1e4d884c
 new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 792c1e9a5f15e37ef5330ded42d13fa3d593382b405dd0ebdf8b0635fde25f7b f8bbdd22fc0a664fb3b0513e90b137486fbb499b0252649afe6329cc77fec45c
@@ -8032,7 +8032,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261223.2';
+const HP_LAYER_VERSION='lee-20261224.3';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -8459,6 +8459,8 @@ html:not([data-hp-mode="teal"]) #maincontent #view :is(h1,.cbi-map-descr,.cbi-se
 #maincontent #view .hp-main-mode .hp-mm-on{background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400;border-radius:999px;padding:1px 10px}
 /* HP_SIDEBAR_CLEAN_V2: 侧边栏不显示节点页表单标签的下拉选项（节点/订阅(...) 列表）；仅隐藏 .vt-form-parent 内的子菜单与展开箭头，保留 Vantage 页面子菜单 */
 html.hp-homeproxy-page .vt-form-parent .vt-nav-tabs,html.hp-homeproxy-page .vt-form-parent .vt-nav-expand{display:none!important}
+/* HP_SIDEBAR_CLEAN_V3: 侧边栏不重复显示 HomeProxy 页签（客户端/节点/服务器/服务状态），保留 Vantage 其他页面子菜单 */
+.vt-rail-sub li[data-route="services/homeproxy"]>.vt-nav-tabs,.vt-fly-list li[data-route="services/homeproxy"]>.vt-nav-tabs,.vt-rail-sub li[data-route="services/homeproxy"]>.vt-nav-row>.vt-nav-expand,.vt-fly-list li[data-route="services/homeproxy"]>.vt-nav-row>.vt-nav-expand{display:none!important}
 `;
 const HP_I18N = {
 	'The modern ImmortalWrt proxy platform for ARM64/AMD64. Powered by Hiddify-Core': 'ImmortalWrt 代理平台，Powered by Hiddify-Core',
@@ -12252,7 +12254,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261223.2';
+const HP_LAYER_VERSION='lee-20261224.3';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12679,6 +12681,8 @@ html:not([data-hp-mode="teal"]) #maincontent #view :is(h1,.cbi-map-descr,.cbi-se
 #maincontent #view .hp-main-mode .hp-mm-on{background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400;border-radius:999px;padding:1px 10px}
 /* HP_SIDEBAR_CLEAN_V2: 侧边栏不显示节点页表单标签的下拉选项（节点/订阅(...) 列表）；仅隐藏 .vt-form-parent 内的子菜单与展开箭头，保留 Vantage 页面子菜单 */
 html.hp-homeproxy-page .vt-form-parent .vt-nav-tabs,html.hp-homeproxy-page .vt-form-parent .vt-nav-expand{display:none!important}
+/* HP_SIDEBAR_CLEAN_V3: 侧边栏不重复显示 HomeProxy 页签（客户端/节点/服务器/服务状态），保留 Vantage 其他页面子菜单 */
+.vt-rail-sub li[data-route="services/homeproxy"]>.vt-nav-tabs,.vt-fly-list li[data-route="services/homeproxy"]>.vt-nav-tabs,.vt-rail-sub li[data-route="services/homeproxy"]>.vt-nav-row>.vt-nav-expand,.vt-fly-list li[data-route="services/homeproxy"]>.vt-nav-row>.vt-nav-expand{display:none!important}
 `;
 const HP_I18N = {
 	'The modern ImmortalWrt proxy platform for ARM64/AMD64. Powered by Hiddify-Core': 'ImmortalWrt 代理平台，Powered by Hiddify-Core',
