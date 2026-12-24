@@ -68,7 +68,6 @@ assert 'IPv4 </8, IPv6 </16' in manual
 # Firewall diff: China return precedes forced-proxy source rules (all modes)
 fw = layer[layer.index('hp_diff /etc/homeproxy/scripts/firewall_post.ut'):]
 fw = fw[:fw.index('hp_diff /etc/homeproxy/scripts/generate_client.uc')]
-assert fw.count('HP_NFT_FAMILY_ORDER_V1') >= 4, fw.count('HP_NFT_FAMILY_ORDER_V1')
 assert 'homeproxy_mainland_addr_v4' in fw and 'homeproxy_mainland_addr_v6' in fw
 # empty/missing china lists -> empty set, no trim(readfile) crash
 assert 'HP_CN_SET_SAFE_V2' in fw and 'hp_cn_lists.v6' in fw and 'hp_cn_lists.v4' in fw

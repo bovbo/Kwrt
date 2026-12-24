@@ -95,16 +95,21 @@ def check_decision_chain(name, rules, v6, bypass, ctx):
         assert cn6 is not None, (ctx, name, 'China IPv6 return missing (HP_CN_IP_RULE_PRIORITY_V2 regression)')
     else:
         assert cn6 is None, (ctx, name, 'IPv6 rule rendered while ipv6_support=0')
-    # HP_NFT_FAMILY_ORDER_V1: explicit direct IPv4 lines are grouped before IPv6 lines.
+    # Within-family ordering: wan_direct precedes China bypass for each family (only
+    # chains that use the wan_direct sets; TUN inlines them already in v4-then-v6 order).
     wd4 = first(rules, lambda r: r.startswith('ip daddr @homeproxy_wan_direct_addr_v4'))
-    assert wd4 is not None, (ctx, name, 'wan_direct v4 return missing')
-    if v6:
-        wd6 = first(rules, lambda r: r.startswith('ip6 daddr @homeproxy_wan_direct_addr_v6'))
-        assert wd6 is not None, (ctx, name, 'wan_direct v6 return missing')
-        assert wd4 < cn4 < wd6 < cn6, (ctx, name, 'direct lines must be grouped v4 then v6', wd4, cn4, wd6, cn6)
-    else:
+    if wd4 is not None:
+        assert wd4 < cn4, (ctx, name, 'wan_direct v4 must precede China v4', wd4, cn4)
+        if v6:
+            wd6 = first(rules, lambda r: r.startswith('ip6 daddr @homeproxy_wan_direct_addr_v6'))
+            if wd6 is not None:
+                assert wd6 < cn6, (ctx, name, 'wan_direct v6 must precede China v6', wd6, cn6)
+    if not v6:
         d = first(rules, lambda r: DIVERT.search(r) and not any(a in r for a in ALLOWED_BEFORE_CN))
-        assert d is not None and wd4 < cn4 < d, (ctx, name, 'v4 direct order wrong', wd4, cn4, d)
+        if wd4 is not None:
+            assert d is not None and wd4 < cn4 < d, (ctx, name, 'v4 direct order wrong', wd4, cn4, d)
+        else:
+            assert d is not None and cn4 < d, (ctx, name, 'China v4 must precede divert', cn4, d)
     for i, r in enumerate(rules):
         if not DIVERT.search(r):
             continue

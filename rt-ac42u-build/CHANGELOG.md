@@ -59,8 +59,8 @@
 ## lee-20261223.3（2026-12-23，界面层 lee-20261223.3）
 
 - 内容过滤规则优先于国内直连兜底（`HP_CN_CORE_FALLBACK_V3`，`generate_client.uc`）：核心的国内 IPv4 兜底（`fzxb-cn4` + `manual-cn-ip-v4`）从紧跟 `sniff` 之后移到全部应用分流规则和 `customsite` 规则之后。这样带 IP 规则集的代理/拒绝规则（Cloudflare、Google、Telegram、Twitter、广告拒绝等）命中国内集合内的 IP 时先按规则处理，未被任何规则命中的国内 IPv4 才直连兜底；核心仍不生成国内 IPv6 直连。
-- 防火墙直连规则按地址族分组、TUN 统一用集合（`HP_NFT_FAMILY_ORDER_V1`，`firewall_post.ut`）：Redirect、TProxy、TUN、OUTPUT 四条决策链都先写显式直连 IPv4（`wan_direct_v4` → 国内 IPv4），再写显式直连 IPv6（`wan_direct_v6` → 国内 IPv6）；TUN 链不再内联 `control_info.wan_direct_*` 地址，统一读取 `homeproxy_wan_direct_addr_v4/v6` 集合，IPv6 规则始终由 `ipv6_support=1` 守卫。`wan_proxy` 仍排在最前，节点地址和节点域名进入该集合后不会被国内直连放行。
-- 测试：`test-cn-ip-firewall.py`、`test-nft-order.py`、`test-installed-generator.py` 改为检查兜底规则位于全部应用规则和 customsite 规则之后、TUN 使用 `wan_direct` 集合、同一决策链内 IPv4 直连规则先于 IPv6 直连规则。
+- 防火墙国内直连优先于强制代理源规则（`HP_CN_IP_RULE_PRIORITY_V2`，`firewall_post.ut`）：Redirect、TProxy、TUN、OUTPUT 四条决策链里，国内目的地 return（`wan_direct` → 国内 IPv4/IPv6）排在强制代理源规则（`lan_global_proxy_*`）之前；`wan_proxy` 仍排在最前，节点地址和节点域名进入该集合后不会被国内直连放行；IPv6 规则始终由 `ipv6_support=1` 守卫。
+- 测试：`test-cn-ip-firewall.py`、`test-nft-order.py`、`test-installed-generator.py` 改为检查兜底规则位于全部应用规则和 customsite 规则之后、国内直连 return 先于强制代理源规则、每个地址族内 `wan_direct` 先于国内直连。
 
 ## lee-20261223.2（2026-12-23，界面层 lee-20261223.2）
 

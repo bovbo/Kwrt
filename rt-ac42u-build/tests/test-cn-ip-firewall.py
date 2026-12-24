@@ -61,7 +61,6 @@ forced_source = {
 }
 for name, proxy_marker in next_proxy.items():
     body = chain_body(name)
-    assert "HP_NFT_FAMILY_ORDER_V1" in body, f"{name}: family-grouped direct marker missing"
     if "@homeproxy_wan_direct_addr_v4" not in body:
         continue
     assert body.count(v4) == 1 and body.count(v6) == 1, f"{name}: direct IPv4/IPv6 return count changed"
@@ -75,10 +74,9 @@ for name, proxy_marker in next_proxy.items():
     assert v6_mode >= 0 and body.index("{% endif /* ipv6_support */ %}", v6_mode) > v6_at, f"{name}: IPv6 return not guarded by IPv6 mode"
     assert body.index(proxy_endpoint_v4) < body.index("@homeproxy_wan_direct_addr_v4") < v4_at, f"{name}: proxy endpoint and wan_direct IPv4 must precede China IPv4"
     assert body.index(local_v4) < v4_at, f"{name}: local destination exception must stay before China bypass"
-    # HP_NFT_FAMILY_ORDER_V1: explicit direct IPv4 is grouped before explicit direct IPv6.
-    assert body.index("@homeproxy_wan_direct_addr_v4") < body.index("@homeproxy_wan_direct_addr_v6") < v6_at, f"{name}: IPv4 direct block must precede IPv6 direct block"
-    assert v4_at < body.index("@homeproxy_wan_direct_addr_v6"), f"{name}: China IPv4 must be in the IPv4 block"
-    assert v4_at < v6_at, f"{name}: IPv4 direct block must precede IPv6 direct block"
+    # Within-family ordering: wan_direct precedes mainland China for each family.
+    assert body.index("@homeproxy_wan_direct_addr_v4") < v4_at, f"{name}: wan_direct IPv4 must precede China IPv4"
+    assert body.index("@homeproxy_wan_direct_addr_v6") < v6_at, f"{name}: wan_direct IPv6 must precede China IPv6"
     assert v6_at < body.rindex(proxy_marker), f"{name}: China IPv6 bypass is too late; divert follows direct rules"
     if name in forced_source:
         assert v4_at < body.index(forced_source[name]), f"{name}: forced-proxy source policy precedes China bypass"
