@@ -809,8 +809,8 @@ hp_manifest() {
   cat <<'__HP_MANIFEST__'
 seed 0666 /etc/homeproxy/resources/default-app-rules.uci - -
 new 0666 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
-patch 0666 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 81463e410d6213c3c139a7b51bde36dcb6381962653ccf36e71e0b0494f4cef6
-patch 0666 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 8c85668ddffab005fd86ac6ac072c70397edc06a39225edfec3f1e92db5e3fea
+patch 0666 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 2b0c8a27882136723bd9e340d6fb3f92f10abfb2a176b4bb3093d0abf85acde7
+patch 0666 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 90ed0bd936b32a2132431ce2555e97834bc984409cb3c3a732f1ec71b959faca
 patch 0666 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 0666 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 0666 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -14295,6 +14295,12 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	{% endif /* lan_global_proxy_mac_addrs */ %}
 +
 +
+@@ -656,0 +798,5 @@
++
++/* HP_NFT_FAMILY_ORDER_V1 */
++/* HP_NFT_FAMILY_ORDER_V1 */
++/* HP_NFT_FAMILY_ORDER_V1 */
++/* HP_NFT_FAMILY_ORDER_V1 */
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 @@ -8,0 +9 @@
@@ -15671,7 +15677,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2904,532 @@
+@@ -1626,0 +2904,533 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +if (length(keys(hp_chain_meta))) {
 +	config.outbounds = config.outbounds || [];
@@ -16088,6 +16094,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	}
 +	for (; hp_i < length(config.route.rules) && hp_fb_domain_only(config.route.rules[hp_i]); hp_i++)
 +		hp_fb_at = hp_i + 1;
++	/* HP_CN_CORE_FALLBACK_V3 */
 +	if (length(hp_fb_sets))
 +		splice(config.route.rules, hp_fb_at, 0, hp_fb_rule);
 +}
