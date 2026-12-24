@@ -14297,6 +14297,1913 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
+@@ -8,0 +9 @@
++import { md5 } from 'digest';
+@@ -76,3 +77,3 @@
+- * When on, the firewall returns mainland China IPs before the core sees them.
+- * When off, all traffic enters the core, which sends the China domains and
+- * China IPs (geosite-cn / geoip-cn) direct on its own.
++ * HP_CN_NEVER_CORE_V1: in bypass_mainland_china mode the firewall always returns
++ * mainland IPv4/IPv6 before the core. Mainland IPv6 direct traffic must never
++ * enter the core; the legacy bypass_china_ip switch is ignored.
+@@ -80,2 +81,2 @@
+-const bypass_china_ip = (routing_mode === 'bypass_mainland_china') &&
+-	(uci.get(uciconfig, ucimain, 'bypass_china_ip') !== '0');
++/* HP_CN_NEVER_CORE_V1: ignore the legacy bypass_china_ip switch in bypass mode. */
++const bypass_china_ip = (routing_mode === 'bypass_mainland_china');
+@@ -122 +123 @@
+-    dns_default_strategy, direct_domain_list, proxy_domain_list;
++    dns_default_strategy, direct_domain_list, proxy_domain_list, direct_ipv4_domain_list, proxy_ipv4_domain_list;
+@@ -131 +132,58 @@
+-const main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));
++let main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));
++const hp_selector_enabled = uci.get(uciconfig, ucimain, 'hp_urltest_selector_enabled') === '1';
++if (hp_selector_enabled) {
++  const hp_selected_groups = normalizeList(uci.get(uciconfig, ucimain, 'hp_urltest_groups'));
++  const hp_manual_nodes = normalizeList(uci.get(uciconfig, ucimain, 'hp_urltest_manual_nodes'));
++  const hp_excluded_nodes = normalizeList(uci.get(uciconfig, ucimain, 'hp_urltest_excluded_nodes'));
++  const hp_group_counts = normalizeList(uci.get(uciconfig, ucimain, 'hp_urltest_group_counts'));
++  const hp_group_set = {}, hp_excluded_set = {}, hp_candidates = {};
++  for (let hash in hp_selected_groups)
++    hp_group_set[hash] = true;
++  for (let id in hp_excluded_nodes)
++    hp_excluded_set[id] = true;
++  uci.foreach(uciconfig, ucinode, (cfg) => {
++    const hash = cfg.grouphash;
++    if (!hash || !hp_group_set[hash] || isEmpty(cfg.type))
++      return;
++    if (!hp_candidates[hash])
++      hp_candidates[hash] = [];
++    push(hp_candidates[hash], { id: cfg['.name'], rank: md5(hash + ':' + cfg['.name']) });
++  });
++  const hp_effective_nodes = [], hp_seen_nodes = {};
++  for (let id in hp_manual_nodes) {
++    const cfg = uci.get_all(uciconfig, id) || {};
++    if (!isEmpty(cfg.type) && !hp_excluded_set[id] && !hp_seen_nodes[id]) {
++      push(hp_effective_nodes, id);
++      hp_seen_nodes[id] = true;
++    }
++  }
++  for (let hash in hp_selected_groups) {
++    const take = 999999;
++    const candidates = hp_candidates[hash] || [], ranked = [];
++    for (let candidate in candidates) {
++      let insert_at = length(ranked);
++      for (let j = 0; j < length(ranked); j++) {
++        if (candidate.rank < ranked[j].rank) {
++          insert_at = j;
++          break;
++        }
++      }
++      push(ranked, candidate);
++      for (let j = length(ranked) - 1; j > insert_at; j--)
++        ranked[j] = ranked[j - 1];
++      ranked[insert_at] = candidate;
++    }
++    let considered = 0;
++    for (let candidate in ranked) {
++      if (considered >= take)
++        break;
++      considered++;
++      const id = candidate.id;
++      if (hp_excluded_set[id] || hp_seen_nodes[id])
++        continue;
++      push(hp_effective_nodes, id);
++      hp_seen_nodes[id] = true;
++    }
++  }
++  main_urltest_nodes = hp_effective_nodes;
++}
+@@ -137 +195 @@
+-const main_fallback_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_fallback_nodes'));
++let main_fallback_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_fallback_nodes'));
+@@ -142 +200 @@
+-const main_balancer_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_balancer_nodes'));
++let main_balancer_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_balancer_nodes'));
+@@ -160,0 +219 @@
++if (type(direct_domain_list) === 'array') direct_domain_list = filter(map(direct_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
+@@ -164,0 +224,12 @@
++if (type(proxy_domain_list) === 'array') proxy_domain_list = filter(map(proxy_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
++
++/* HP ipv4-only domain list load */
++direct_ipv4_domain_list = trim(readfile(HP_DIR + '/resources/direct_ipv4_domain_list.txt') || '');
++if (direct_ipv4_domain_list)
++  direct_ipv4_domain_list = split(direct_ipv4_domain_list, /[\r\n]/);
++if (type(direct_ipv4_domain_list) === 'array') direct_ipv4_domain_list = filter(map(direct_ipv4_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
++
++proxy_ipv4_domain_list = trim(readfile(HP_DIR + '/resources/proxy_ipv4_domain_list.txt') || '');
++if (proxy_ipv4_domain_list)
++  proxy_ipv4_domain_list = split(proxy_ipv4_domain_list, /[\r\n]/);
++if (type(proxy_ipv4_domain_list) === 'array') proxy_ipv4_domain_list = filter(map(proxy_ipv4_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
+@@ -320,0 +392,317 @@
++/* HP MASQUE helper start: masque:// 链接 / sing-box JSON → hiddify-core 出站或 WARP 端点（照 hiddify ray2sing MasqueLinkSingbox 移植） */
++const hp_mq_endpoint_types = { 'wireguard': true, 'warp': true, 'tailscale': true, 'masque-client': true, 'awg': true, 'amneziawg': true, 'openvpn-client': true, 'openvpn-server': true };
++const hp_chain_meta = {};
++
++function hp_mq_unesc(s) {
++	return replace(s || '', /%([0-9A-Fa-f]{2})/g, (m, h) => chr(hex(h)));
++}
++
++function hp_mq_bool(v, def) {
++	v = lc(trim(v || ''));
++	if (v in { 'true': 1, '1': 1, 'yes': 1, 'on': 1 }) return true;
++	if (v in { 'false': 1, '0': 1, 'no': 1, 'off': 1 }) return false;
++	return def;
++}
++
++function hp_mq_int(v) {
++	const n = int(trim(v || ''));
++	return (type(n) === 'int' && n > 0) ? n : null;
++}
++
++/* Go badoption.Duration：纯数字按秒，否则原样（如 5s、1m） */
++function hp_mq_dur(v) {
++	v = trim(v || '');
++	if (!length(v)) return null;
++	if (match(v, /^[0-9]+(\.[0-9]+)?$/)) return (+v > 0) ? v + 's' : null;
++	return v;
++}
++
++function hp_mq_list(v) {
++	let out = [];
++	for (let i in split(v || '', ','))
++		if (length(trim(i))) push(out, trim(i));
++	return length(out) ? out : null;
++}
++
++function hp_mq_is6(e) {
++	e = e || '';
++	return (substr(e, 0, 1) === '[') || (match(e, /^[0-9A-Fa-f:.]+$/) && match(e, /:.*:/)) ? true : false;
++}
++
++function hp_mq_ip4_int(a) {
++	const m = match(a, /^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$/);
++	if (!m) return null;
++	return ((+m[1]) * 16777216) + ((+m[2]) * 65536) + ((+m[3]) * 256) + (+m[4]);
++}
++
++/* cloudflare.IsWARPHost：WARP 网段，或 *.cloudflareclient.com */
++function hp_mq_is_warp_host(host) {
++	host = lc(trim(host || ''));
++	if (!length(host)) return false;
++	let m = match(host, /^\[([^\]]+)\](:[0-9]+)?$/);
++	if (m) host = m[1];
++	else if (!hp_mq_is6(host)) {
++		m = match(host, /^([^:]+):[0-9]+$/);
++		if (m) host = m[1];
++	}
++	const v4 = hp_mq_ip4_int(host);
++	if (v4 !== null) {
++		for (let p in [ ['162.159.192.0', 21], ['188.114.96.0', 20], ['8.6.112.0', 24], ['8.34.70.0', 24], ['8.34.146.0', 24],
++		                ['8.35.211.0', 24], ['8.39.125.0', 24], ['8.39.204.0', 24], ['8.39.214.0', 24], ['8.47.69.0', 24] ]) {
++			const size = 2 ** (32 - p[1]), base = hp_mq_ip4_int(p[0]);
++			if (v4 >= base && v4 < base + size) return true;
++		}
++		return false;
++	}
++	if (hp_mq_is6(host)) {
++		for (let p in [ '2606:4700:100:', '2606:4700:d0:', '2606:4700:102:', '2606:4700:103:', '2606:4700:104:' ])
++			if (substr(host, 0, length(p)) === p) return true;
++		return false;
++	}
++	host = replace(host, /\.$/, '');
++	return host === 'cloudflareclient.com' || substr(host, -21) === '.cloudflareclient.com';
++}
++
++/* 去掉空值，等同 Go 的 omitempty */
++function hp_mq_clean(v) {
++	if (type(v) === 'object') {
++		let o = {};
++		for (let k in v) {
++			const c = hp_mq_clean(v[k]);
++			if (c === null || c === '' || (type(c) === 'array' && !length(c)) || (type(c) === 'object' && !length(keys(c))))
++				continue;
++			o[k] = c;
++		}
++		return o;
++	}
++	if (type(v) === 'array')
++		return map(v, (e) => hp_mq_clean(e));
++	return v;
++}
++
++function hp_masque_link(link, tag) {
++	link = trim(link || '');
++	if (lc(substr(link, 0, 9)) !== 'masque://') return null;
++
++	let rest = substr(link, 9), name = '', query = '';
++	let i = index(rest, '#');
++	if (i >= 0) { name = hp_mq_unesc(substr(rest, i + 1)); rest = substr(rest, 0, i); }
++	i = index(rest, '?');
++	if (i >= 0) { query = substr(rest, i + 1); rest = substr(rest, 0, i); }
++	rest = replace(rest, /\/+$/, '');
++
++	let p = {};
++	for (let kv in split(query, '&')) {
++		if (!length(kv)) continue;
++		const j = index(kv, '=');
++		const k = lc(replace(trim(hp_mq_unesc(j < 0 ? kv : substr(kv, 0, j))), /[_-]/g, ''));
++		const v = hp_mq_unesc(j < 0 ? '' : substr(kv, j + 1));
++		p[k] = (k in p) ? p[k] + ',' + v : v;
++	}
++	const param = function(...ks) {
++		for (let k in ks) {
++			k = lc(replace(k, /[_-]/g, ''));
++			if (k in p) return p[k];
++		}
++		return '';
++	};
++
++	let key = '', is_key_link = false, user = '', hostport = rest;
++	const at = rindex(rest, '@');
++	if (at > 0) {
++		if (param('key', 'private_key') === '') { key = trim(hp_mq_unesc(substr(rest, 0, at))); is_key_link = true; }
++		else user = hp_mq_unesc(substr(rest, 0, at));
++		hostport = substr(rest, at + 1);
++	} else if (at === 0)
++		hostport = substr(rest, 1);
++
++	let host = hostport, port = 443, m = match(hostport, /^\[([^\]]+)\](:([0-9]+))?$/);
++	if (m) { host = m[1]; if (m[3]) port = +m[3]; }
++	else if (!hp_mq_is6(hostport)) {
++		m = match(hostport, /^([^:]*):([0-9]+)$/);
++		if (m) { host = m[1]; port = +m[2]; }
++	}
++
++	const host_is_addr = (hp_mq_ip4_int(host) !== null) || hp_mq_is6(host) || index(host, '.') >= 0;
++	const host_is_endpoint = !is_key_link && user === '' && param('endpoint', 'endpoint6') === '' && host_is_addr;
++	let id = user;
++	if (id === '' && !is_key_link && !host_is_endpoint) id = host;
++
++	let device = {
++		id: id,
++		private_key: param('key', 'private_key'),
++		endpoint_public_key: param('peer', 'endpoint_public_key', 'public_key'),
++		ipv4: param('addr', 'ipv4'),
++		ipv6: param('addr6', 'ipv6_addr'),
++		endpoint_h2_v4: param('cfdef', 'endpoint_h2'),
++		license: param('license')
++	};
++	for (let e in [ param('endpoint'), param('endpoint6') ]) {
++		if (!length(e)) continue;
++		if (hp_mq_is6(e)) device.endpoint_v6 = e; else device.endpoint_v4 = e;
++	}
++	if (length(device.endpoint_h2_v4) && hp_mq_is6(device.endpoint_h2_v4)) {
++		device.endpoint_h2_v6 = device.endpoint_h2_v4;
++		device.endpoint_h2_v4 = '';
++	}
++
++	let insecure = hp_mq_bool(param('insecure', 'masque_insecure'), false);
++	if (is_key_link || host_is_endpoint) {
++		if (is_key_link) device.private_key = key;
++		const ep = hp_mq_is6(host) ? ('[' + host + ']:' + port) : (host + ':' + port);
++		if (hp_mq_is6(host)) device.endpoint_v6 = ep; else device.endpoint_v4 = ep;
++		for (let a in (hp_mq_list(param('address', 'ip')) || [])) {
++			a = replace(a, /\/[0-9]+$/, '');
++			if (hp_mq_ip4_int(a) !== null && !length(device.ipv4)) device.ipv4 = a;
++			else if (hp_mq_is6(a) && !length(device.ipv6)) device.ipv6 = a;
++		}
++		if (!length(device.ipv4) && !length(device.ipv6)) device.ipv4 = '172.16.0.2';
++		if (is_key_link) insecure = hp_mq_bool(param('insecure', 'allow_insecure'), true);
++		name = replace(name, /\+/g, ' ');
++	}
++
++	let tls = {
++		insecure: insecure,
++		cipher_suites: hp_mq_list(param('cipher_suites')),
++		curve_preferences: hp_mq_list(param('curve_preferences')),
++		certificate_public_key_sha256: hp_mq_list(param('pin', 'pinned_peer_public_key_sha256', 'certificate_public_key_sha256')),
++		fragment: (param('split') !== '' || param('packets') !== '' || hp_mq_bool(param('fragment'), false)) ? true : null,
++		fragment_fallback_delay: hp_mq_dur(param('fragment_fallback_delay')),
++		record_fragment: hp_mq_bool(param('record_fragment'), false) || null,
++		kernel_tx: hp_mq_bool(param('kernel_tx'), false) || null,
++		kernel_rx: hp_mq_bool(param('kernel_rx'), false) || null
++	};
++	const ech = replace(param('ech', 'ech_config_list'), / /g, '+');
++	if (length(ech)) tls.ech = { enabled: true, config: [ ech ] };
++
++	let vhttp = lc(param('vhttp', 'transport'));
++	if (!length(vhttp) && hp_mq_bool(param('h2'), false)) vhttp = 'h2';
++	if (!(vhttp in { 'h2': 1, 'h3': 1, 'auto': 1 })) vhttp = null;
++	/* HP_MASQUE_H2_ENDPOINT_V2: H2 uses distinct endpoint fields in hiddify-core. */
++	if (vhttp === 'h2' && (is_key_link || host_is_endpoint)) {
++		if (length(device.endpoint_v4) && !length(device.endpoint_h2_v4)) device.endpoint_h2_v4 = device.endpoint_v4;
++		if (length(device.endpoint_v6) && !length(device.endpoint_h2_v6)) device.endpoint_h2_v6 = device.endpoint_v6;
++	}
++
++	const scanner = {
++		enabled: hp_mq_bool(param('scanner', 'scan'), true),
++		count: hp_mq_int(param('scan_count')),
++		concurrency: hp_mq_int(param('scan_concurrency')),
++		max_rtt: hp_mq_dur(param('max_rtt', 'scan_max_rtt')),
++		timeout: hp_mq_dur(param('scan_timeout'))
++	};
++	const server_name = param('sni', 'masque_sni', 'server_name');
++	const common = {
++		use_ipv6: hp_mq_bool(param('ipv6', 'use_ipv6', 'masque_ipv6'), false) || null,
++		udp_keepalive_period: hp_mq_dur(param('udp_keepalive_period', 'keepalive', 'keep_alive_period')),
++		udp_initial_packet_size: hp_mq_int(param('udp_initial_packet_size')),
++		reconnect_delay: hp_mq_dur(param('reconnect_delay')),
++		vhttp: vhttp,
++		server_name: server_name
++	};
++
++	let is_warp = !length(server_name) || hp_mq_is_warp_host(server_name);
++	for (let e in [ device.endpoint_v4, device.endpoint_v6, device.endpoint_h2_v4, device.endpoint_h2_v6 ])
++		if (length(e) && hp_mq_is_warp_host(e)) is_warp = true;
++
++	let out;
++	if (is_warp) {
++		/* WARP 的 MASQUE：warp 端点 mode=masque（能自动注册/更换设备） */
++		out = {
++			type: 'warp', tag: tag || name || 'MASQUE',
++			unique_identifier: length(id) ? id : null,
++			mode: 'masque',
++			mtu: hp_mq_int(param('mtu')) || 1280,
++			udp_timeout: hp_mq_dur(param('udp_timeout')),
++			scanner: scanner,
++			profile: { license: device.license },
++			masque: { enabled: true, tls: tls, use_ipv6: common.use_ipv6, udp_keepalive_period: common.udp_keepalive_period,
++			          udp_initial_packet_size: common.udp_initial_packet_size, reconnect_delay: common.reconnect_delay,
++			          vhttp: common.vhttp, server_name: common.server_name }
++		};
++		if (length(device.private_key))
++			out.masque.device = device;
++		else if (!scanner.enabled) {
++			for (let e in [ device.endpoint_v4, device.endpoint_v6, device.endpoint_h2_v4, device.endpoint_h2_v6 ]) {
++				if (!length(e)) continue;
++				let mm = match(e, /^\[?([^\]]+?)\]?:([0-9]+)$/);
++				if (mm && !(hp_mq_is6(e) && substr(e, 0, 1) !== '[')) { out.server = mm[1]; out.server_port = +mm[2]; }
++				else { out.server = replace(e, /^\[|\]$/g, ''); out.server_port = 443; }
++				break;
++			}
++		}
++	} else {
++		if (!length(device.private_key)) {
++			warn('homeproxy: masque link to a non-WARP server has no device key, ignoring it.\n');
++			return null;
++		}
++		out = { type: 'masque', tag: tag || name || 'MASQUE', device: device, tls: tls,
++		        udp_timeout: hp_mq_dur(param('udp_timeout')), mtu: hp_mq_int(param('mtu')),
++		        unique_identifier: length(id) ? id : null, scanner: scanner };
++		for (let k in common) out[k] = common[k];
++	}
++	return hp_mq_clean(out);
++}
++
++/* 兼容旧版 HP_MASQUE_SUPPORT 的结构化字段（masque_private_key / masque_peer_public_key / masque_sni …）：拼成 masque:// 链接再统一转换 */
++function hp_mq_fields_link(node) {
++	const esc = (v) => replace(replace(replace(replace(replace(replace('' + v, '%', '%25'), '&', '%26'), '#', '%23'), '=', '%3D'), '?', '%3F'), ' ', '%20');
++	const host = node.address || '';
++	const q = [ 'key=' + esc(node.masque_private_key), 'scanner=0' ];
++	const add = (k, v) => { if (v != null && length('' + v)) push(q, k + '=' + esc(v)); };
++	add('peer', node.masque_peer_public_key);
++	add('addr', node.masque_ipv4);
++	add('addr6', node.masque_ipv6);
++	add('sni', node.masque_sni);
++	add('vhttp', node.masque_vhttp);
++	add('mtu', node.masque_mtu);
++	if (node.masque_insecure === '1') add('insecure', '1');
++	return 'masque://' + (hp_mq_is6(host) ? '[' + host + ']' : host) + ':' + (node.port || '443') + '?' + join('&', q);
++}
++
++/* 节点 → 出站/端点对象；masque_json 原样透传（订阅里的 sing-box JSON），masque_link 现场转换 */
++function hp_masque_node(node, tag) {
++	let obj = null;
++	if (length(node.masque_json)) {
++		try { obj = json(node.masque_json); } catch (e) { obj = null; }
++		if (type(obj) !== 'object') {
++			warn(`homeproxy: node ${node['.name']} has an invalid MASQUE JSON, ignoring it.\n`);
++			return null;
++		}
++	} else if (length(node.masque_link))
++		obj = hp_masque_link(node.masque_link, tag);
++	else if (length(node.masque_private_key))
++		obj = hp_masque_link(hp_mq_fields_link(node), tag);
++	if (type(obj) !== 'object') {
++		/* 无效节点：给一个连不通的出站，流量失败而不是绕过代理直连 */
++		warn(`homeproxy: MASQUE node ${node['.name']} could not be converted, it will not pass traffic.\n`);
++		return { type: 'socks', tag: tag, server: '127.0.0.1', server_port: 9 };
++	}
++	obj.tag = tag;
++	const is_group_detour = obj.hp_detour_group === '1' || obj.hp_detour_group === true;
++	delete obj.hp_detour_group;
++	delete obj.hp_detour_label;
++	if (obj.detour === '') delete obj.detour;
++	if (length(obj.detour) && tag !== 'probe') {
++		hp_chain_meta[tag] = {
++			node_id: node['.name'] || '',
++			grouphash: node.grouphash || '',
++			detour: obj.detour,
++			group_detour: is_group_detour
++		};
++		delete obj.routing_mark;
++	} else if (obj.routing_mark == null && length(self_mark)) {
++		obj.routing_mark = int(self_mark);
++	}
++	return obj;
++}
++
++function hp_node_is_endpoint(node) {
++	if (type(node) !== 'object') return false;
++	if (node.type === 'wireguard') return true;
++	if (node.type !== 'masque') return false;
++	const o = hp_masque_node(node, 'probe');
++	/* 只看类型，不改动 node */
++	return (type(o) === 'object' && hp_mq_endpoint_types[o.type]) ? true : false;
++}
++/* HP MASQUE helper end */
+@@ -321,0 +710,3 @@
++	/* HP MASQUE hook */
++	if (type(node) === 'object' && node.type === 'masque')
++		return hp_masque_node(node, node_out_tag(node['.name']));
+@@ -397,0 +789,3 @@
++	/* HP MASQUE hook */
++	if (type(node) === 'object' && node.type === 'masque')
++		return hp_masque_node(node, node_out_tag(node['.name']));
+@@ -732,0 +1127 @@
++let hp_app_dns_rules = [];
+@@ -825,0 +1221,26 @@
++  /* HP_PROXY_IPV4_DNS_V3 仅IPv4域名：必须在兜底 evaluate/respond 之前，否则 AAAA 先被回答、reject 轮不到。 */
++  if (length(proxy_ipv4_domain_list)) {
++    push(config.dns.rules, {
++      rule_set: 'proxy-ipv4-domain',
++      query_type: [28, 64, 65],
++      action: 'reject'
++    });
++    push(config.dns.rules, {
++      rule_set: 'proxy-ipv4-domain',
++      action: 'route',
++      server: 'main-dns',
++    });
++  }
++  if (length(direct_ipv4_domain_list)) {
++    push(config.dns.rules, {
++      rule_set: 'direct-ipv4-domain',
++      query_type: [28, 64, 65],
++      action: 'reject'
++    });
++    push(config.dns.rules, {
++      rule_set: 'direct-ipv4-domain',
++      action: 'route',
++      server: (routing_mode === 'bypass_mainland_china') ? 'china-dns' : 'default-dns',
++    });
++  }
++  /* HP_PROXY_IPV4_DNS_V3_END */
+@@ -841,0 +1263 @@
++	push(config.dns.rules, { _hp_app_dns_anchor: true });
+@@ -1008,0 +1431,154 @@
++/* HP_EP_PICK2：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
++ * 测速组 / 分流节点组里放几十上百个，会把路由器 CPU / 内存拖垮：服务显示“运行中”，但 DNS 和所有连接都超时（国内外全断）。
++ * 每个在用的组最多启用 N 个（默认 3：RT-AC42U 只有 256MB 内存；homeproxy.config.hp_tunnel_cap 可改，0 = 不限）。
++ * 不是盲选“前 N 个”：先去掉完全相同的重复节点，再按测速记录挑——上次测得通的优先（延迟低的在前），没测过的其次，
++ * 测不通的排最后（失败超过 24 小时重新给机会）。测速记录由直连保护 hp_guard.sh 在核心运行时从 Clash API 读取，
++ * 存在 /etc/homeproxy/tunnel-health.json。名字带 (CN) / [CN] / 🇨🇳 的、或每日测速测出出口在中国的隧道节点直接排除。
++ * 每天凌晨 hp_tunnel_scan.sh 会把所有候选隧道节点分批全部实测一遍（hp_scan_all=1 时这里不限量、也不排除测不通的）。 */
++const hp_ep_cap_max = (() => {
++	const v = uci.get(uciconfig, ucimain, 'hp_tunnel_cap');
++	return (v != null && match('' + v, /^[0-9]+$/)) ? +v : 3;
++})();
++const hp_tun_health = (() => {
++	try {
++		const j = json(readfile(HP_DIR + '/tunnel-health.json') || '{}');
++		return (type(j) === 'object') ? j : {};
++	} catch (e) {
++		return {};
++	}
++})();
++const hp_tun_now = time();
++/* HP_OVPN_STABLE_PICK：同一测速状态里，本地双跳订阅「🛡稳定」榜的节点先占名额（面板：路由设置 → 隧道节点优先放稳定榜节点） */
++const hp_tun_prefer_stable = (uci.get(uciconfig, ucimain, 'hp_ovpn_prefer_stable') !== '0');
++const hp_scan_all = uci.get(uciconfig, ucimain, 'hp_scan_all') === '1';
++function hp_tun_cn_label(l) {
++	return !!match('' + (l || ''), /\([Cc][Nn]\)|（CN）|\[CN\]|🇨🇳|^[ \t]*CN([ \t_|-]|$)/);
++}
++const hp_tun_state = { tags: {}, spare: {}, keys: {} };
++/* 节点指纹：订阅更新后同一个节点 ID 可能换成了别的服务器（VPNGate 名次一变就会这样），旧测速记录不能再套用。
++ * 记录里带指纹 k，配置变了指纹就对不上 → 当成没测过。hp_tunnel_health.uc / hp_tunnel_scan.uc 用同样的算法。 */
++function hp_tun_fp(str) {
++	let h = 5381;
++	for (let i = 0; i < length(str); i++)
++		h = (h * 33 + ord(str, i)) % 4294967296;
++	return sprintf('%08x', h);
++}
++function hp_tun_rec(id, fp) {
++	const h = hp_tun_health[id];
++	return (type(h) === 'object' && (!length(h.k) || h.k === fp)) ? h : {};
++}
++const hp_ep_cap_seen = {};
++function hp_ep_cap_log(msg) {
++	try {
++		const t = localtime();
++		const fh = require('fs').open(RUN_DIR + '/homeproxy.log', 'a');
++		if (fh) {
++			fh.write(sprintf('%04d-%02d-%02d %02d:%02d:%02d [DAEMON] %s\n', t.year, t.mon, t.mday, t.hour, t.min, t.sec, msg));
++			fh.close();
++		}
++	} catch (e) {}
++	warn('homeproxy: ' + msg + '\n');
++}
++function hp_tun_rank(h) {
++	if (type(h) !== 'object' || !length(h.s))
++		return 1;
++	if (h.s === 'good')
++		return 0;
++	if (h.s === 'bad' && hp_tun_now - (+h.t || 0) > 86400)
++		return 1;
++	return (h.s === 'bad') ? 2 : 1;
++}
++function hp_tun_key(cfg) {
++	let k = [];
++	for (let n in sort(keys(cfg))) {
++		if (substr(n, 0, 1) === '.' || n === 'label' || n === 'grouphash')
++			continue;
++		let v = cfg[n];
++		if (type(v) === 'array')
++			v = join(',', v);
++		if (n === 'masque_link')
++			v = replace('' + v, /#.*$/, '');
++		push(k, n + '=' + v);
++	}
++	return join('&', k);
++}
++function hp_ep_cap(list, where) {
++	if (type(list) !== 'array')
++		return list;
++	let tun = [], seen_key = {}, dup = {}, ndup = 0, idx = 0, ncn = 0;
++	for (let id in list) {
++		const cfg = uci.get_all(uciconfig, id) || {};
++		if (!hp_node_is_endpoint(cfg))
++			continue;
++		const key = hp_tun_key(cfg), fp = hp_tun_fp(key);
++		hp_tun_state.keys[id] = fp;
++		const hc = hp_tun_rec(id, fp);
++		if (hp_tun_cn_label(cfg.label) ||
++		    (!hp_scan_all && hc.s === 'cn' && hp_tun_now - (+hc.t || 0) < 7 * 86400)) {
++			dup[id] = true;
++			ncn++;
++			continue;
++		}
++		if (seen_key[key]) {
++			dup[id] = true;
++			ndup++;
++			continue;
++		}
++		seen_key[key] = true;
++		push(tun, { id: id, r: hp_tun_rank(hc), d: +hc.d || 99999, i: idx++,
++			p: (hp_tun_prefer_stable && match('' + (cfg.label || ''), /稳定#[0-9]/)) ? 0 : 1 });
++	}
++	if (!length(tun) && !ndup && !ncn)
++		return list;
++	sort(tun, (a, b) => (a.r - b.r) || (a.p - b.p) || ((a.r === 0) ? (a.d - b.d) : 0) || (a.i - b.i));
++	const max = (hp_scan_all || !hp_ep_cap_max) ? length(tun) : hp_ep_cap_max;
++	/* 测不通的不占名额：有测得通 / 没测过的、或组里还有别的（非隧道）节点时，测不通的一个都不启用；
++	   只有组里除此之外什么都没有时才留 1 个，免得整个组变空 */
++	let others = 0;
++	for (let id in list) {
++		const c = uci.get_all(uciconfig, id) || {};
++		if (c.type && !hp_node_is_endpoint(c))
++			others++;
++	}
++	let usable = 0;
++	for (let x in tun) if (x.r < 2) usable++;
++	let keep = {}, cnt = [ 0, 0, 0 ], spare = 0, n = 0;
++	for (let j = 0; j < length(tun); j++) {
++		const allow = hp_scan_all || tun[j].r < 2 || (!usable && !others && n === 0);
++		if (n < max && allow) {
++			keep[tun[j].id] = true;
++			cnt[tun[j].r]++;
++			n++;
++			hp_tun_state.tags[node_out_tag(tun[j].id)] = tun[j].id;
++		} else if (tun[j].r < 2)
++			spare++;
++	}
++	hp_tun_state.spare[where] = spare;
++	let out = [];
++	for (let id in list) {
++		if (dup[id])
++			continue;
++		const cfg = uci.get_all(uciconfig, id) || {};
++		if (hp_node_is_endpoint(cfg) && !keep[id])
++			continue;
++		push(out, id);
++	}
++	try {
++		writefile(RUN_DIR + '/hp-tunnels.json', sprintf('%J', hp_tun_state));
++	} catch (e) {}
++	const skipped = length(tun) - (cnt[0] + cnt[1] + cnt[2]);
++	if ((skipped || ndup || ncn) && !hp_ep_cap_seen[where] && !hp_scan_all) {
++		hp_ep_cap_seen[where] = true;
++		hp_ep_cap_log(sprintf('%s：%d 个 MASQUE/WARP/WireGuard/OpenVPN 隧道节点（完全重复的 %d 个已去掉，出口在中国 / 名字带 CN 的 %d 个已排除），按测速记录启用 %d 个：测得通 %d、没测过 %d、测不通 %d；其余 %d 个跳过（上限 hp_tunnel_cap=%d）。',
++			where, length(tun), ndup, ncn, cnt[0] + cnt[1] + cnt[2], cnt[0], cnt[1], cnt[2], skipped, hp_ep_cap_max));
++	}
++	return out;
++}
++if (main_node === 'urltest')
++	main_urltest_nodes = hp_ep_cap(main_urltest_nodes, '主节点自动测速组');
++else if (main_node === 'fallback')
++	main_fallback_nodes = hp_ep_cap(main_fallback_nodes, '主节点故障转移组');
++else if (main_node === 'balancer')
++	main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
++/* HP_EP_PICK2 end */
++
+@@ -1053 +1629 @@
+-		if (main_node_cfg.type === 'wireguard') {
++		if (hp_node_is_endpoint(main_node_cfg)) {
+@@ -1069 +1645 @@
+-		if (group_node.type === 'wireguard') {
++		if (hp_node_is_endpoint(group_node)) {
+@@ -1127 +1703 @@
+-	if (cfg.type === 'wireguard')
++	if (hp_node_is_endpoint(cfg))
+@@ -1133 +1709 @@
+-function valid_node_list(list) {
++function hp_vnl_raw(list) {
+@@ -1145,0 +1722,324 @@
++/* HP_EP_CAP：分流规则的测速 / 故障转移 / 负载均衡组同样限制隧道节点数量 */
++function valid_node_list(list) {
++	return hp_ep_cap(hp_vnl_raw(list), '分流规则节点组');
++}
++
++/* HP_OVPN_AUTO_V1：分流规则的节点选「OpenVPN 自动测速组」（node=hp-ovpn-auto）时，生成配置那一刻现场收集
++ * 全部 OpenVPN 节点（订阅更新增删节点后自动同步，不用改 uci），几条规则共用一个测速组 hp-ovpn-auto-ut。
++ * 面板选项：
++ *   规则里「OpenVPN 全部不可用时退回主节点」hp_ovpn_fallback（默认开）：开 → 用 hp-ovpn-auto-out = 故障转移[测速组, 主节点]；
++ *   客户端设置 → 路由设置：hp_ovpn_auto_interval 测速间隔（秒，统一 1800=30 分钟，旧短间隔不再生效）、hp_ovpn_auto_tolerance 容差（毫秒，默认 150）。
++ * 主节点 main-out 永远不放 OpenVPN 节点（订阅拉取另走本机混合入口经主代理组）。节点仍经 hp_ep_cap 去重 / 排除 CN / 限量。
++ * 每次生成都在 /var/run/homeproxy/homeproxy.log 写一行结果（找到几个、启用几个、或为什么退回主节点）。 */
++let hp_ovpn_auto_ut = null;
++/* Clash 面板「组」里显示的中文组名（hp-netq / set-ovpn-auto-rules.sh 也按这两个名字找） */
++const HP_OVPN_UT_TAG = 'OpenVPN自动测速组', HP_OVPN_OUT_TAG = 'OpenVPN故障转移组';
++function hp_ovpn_auto_ids() {
++	let ids = [];
++	uci.foreach(uciconfig, ucinode, (n) => {
++		if (n.type !== 'masque')
++			return;
++		const o = hp_masque_node(n, 'probe');
++		if (type(o) === 'object' && o.type === 'openvpn-client')
++			push(ids, n['.name']);
++	});
++	return ids;
++}
++function hp_ovpn_auto_outbound(cfg) {
++	if (hp_ovpn_auto_ut == null) {
++		const all = hp_ovpn_auto_ids();
++		hp_tun_state.ovpn = HP_OVPN_UT_TAG;	/* 自动补充（hp_tunnel_health.uc）按这个组名检查 */
++		const ids = hp_ep_cap(hp_vnl_raw(all), '分流规则 OpenVPN 自动测速组');
++		if (!length(ids)) {
++			hp_ovpn_auto_ut = '';
++			hp_ep_cap_log(length(all) ?
++				sprintf('分流规则 OpenVPN 自动测速组：%d 个 OpenVPN 节点全部被排除（重复 / 出口在中国 / 名字带 CN，详见上一行），用到它的规则改走主节点。', length(all)) :
++				'分流规则 OpenVPN 自动测速组：当前没有 OpenVPN 节点，用到它的规则改走主节点。');
++		} else {
++			hp_ovpn_auto_ut = HP_OVPN_UT_TAG;
++			const iv = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_interval'), tl = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_tolerance');
++			if (!outbound_tag_defined(hp_ovpn_auto_ut))
++				push(config.outbounds, {
++					type: 'urltest',
++					tag: hp_ovpn_auto_ut,
++					outbounds: map(ids, (k) => node_out_tag(k)),
++					url: 'https://www.google.com/generate_204',
++					interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
++					tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
++				});
++			for (let id in ids)
++				add_node_outbound(id);
++			hp_ep_cap_log(sprintf('分流规则 OpenVPN 自动测速组：找到 %d 个 OpenVPN 节点，启用 %d 个（组名：%s）。', length(all), length(ids), HP_OVPN_UT_TAG));
++		}
++	}
++	if (!length(hp_ovpn_auto_ut))
++		return main_out_tag;
++	if (cfg.hp_ovpn_fallback === '0')
++		return hp_ovpn_auto_ut;
++	if (!outbound_tag_defined(HP_OVPN_OUT_TAG))
++		push(config.outbounds, {
++			type: 'fallback',
++			tag: HP_OVPN_OUT_TAG,
++			outbounds: [ hp_ovpn_auto_ut, main_out_tag ],
++			blacklist_timeout: '2m'
++		});
++	return HP_OVPN_OUT_TAG;
++}
++/* HP_OVPN_GRP_V1：按内容分开的 OpenVPN 测速组（面板：客户端设置 → 路由设置 →「多个 OpenVPN 自动测速组」）。
++ * 分流规则节点选 hp-ovpn-auto-1/2/3 → 各自的测速组「OpenVPN自动测速组-名称」（规则开了退回主节点时外面再套「OpenVPN故障转移组-名称」）。
++ * 每组按「订阅」（节点的 grouphash）或「名称关键字」（节点名里含有）挑 OpenVPN 节点；
++ * 两样都没填的组 = 其它组没挑走的 OpenVPN 节点（默认「家宽」就是这样：视频、双跳挑剩下的）。关键字填 - 表示不按关键字。
++ * 组关掉、或一个节点都没挑到时，这条规则改用原来的「OpenVPN 自动测速组」（全部 OpenVPN 节点），不会断。
++ * 每组单独受「隧道节点上限」限制；节点都是用到才连（on_demand），没被选中的组不建。 */
++const HP_OVPN_GRP_DEF = [ null, { name: '家宽', kw: '' }, { name: '视频', kw: 'YT YouTube 油管 视频' }, { name: '双跳', kw: '纯净# 速度# 稳定# 在线# 评分# 延迟#' } ];
++let hp_ovpn_grp_ut = {}, hp_ovpn_grp_tags = {}, hp_ovpn_all_ids = null;
++function hp_ovpn_grp_conf(i) {
++	const g = (k) => uci.get(uciconfig, ucimain, 'hp_ovpn_g' + i + '_' + k);
++	const on = (uci.get(uciconfig, ucimain, 'hp_ovpn_groups') !== '0') && (g('on') !== '0');
++	const name = trim('' + (g('name') || '')) || HP_OVPN_GRP_DEF[i].name;
++	let subs = g('sub');
++	subs = (type(subs) === 'array') ? subs : (length(subs) ? split('' + subs, /[ ,]+/) : []);
++	let kwv = g('kw');
++	if (kwv == null) kwv = HP_OVPN_GRP_DEF[i].kw;
++	const kw = filter(split(lc('' + kwv), /[ ,，、;|]+/), (x) => length(x) && x !== '-');
++	let sm = {};
++	for (let h in subs) if (match(h, /^[0-9a-f]{32}$/)) sm[h] = true;
++	return { i: i, on: on, name: name, subs: sm, kw: kw, filt: (length(keys(sm)) > 0 || length(kw) > 0) };
++}
++function hp_ovpn_grp_hit(c, n) {
++	if (c.subs[n.gh]) return true;
++	for (let k in c.kw) if (index(n.lb, k) >= 0) return true;
++	return false;
++}
++function hp_ovpn_grp_pick(i) {
++	if (hp_ovpn_all_ids == null) hp_ovpn_all_ids = hp_ovpn_auto_ids();
++	const confs = map([ 1, 2, 3 ], (k) => hp_ovpn_grp_conf(k)), c = confs[i - 1];
++	let out = [];
++	for (let id in hp_ovpn_all_ids) {
++		const n = { lb: lc('' + (uci.get(uciconfig, id, 'label') || '')), gh: '' + (uci.get(uciconfig, id, 'grouphash') || '') };
++		if (c.filt) {
++			if (hp_ovpn_grp_hit(c, n)) push(out, id);
++			continue;
++		}
++		let taken = false;
++		for (let o in confs) if (o.i !== i && o.on && o.filt && hp_ovpn_grp_hit(o, n)) { taken = true; break; }
++		if (!taken) push(out, id);
++	}
++	return out;
++}
++/* HP_OVPN_BAK_V1：每个测速组可以单独选「备用节点」（路由设置 → 测速组 N：备用节点，hp_ovpn_gN_bak，可选任意节点，例如 MASQUE / WARP）。
++ * 备用节点自成一个自动测速组「OpenVPN备用节点组-名称」。HP_OVPN_BAK_UT_V1 起：主组和备用组一起测速选快的
++ * （「OpenVPN主备测速组-名称」），两个组都判死才退主节点（规则开了「退回主节点」时）；规则关了退回主节点
++ * 就只在主组 + 备用组之间选快的。没选备用节点 = 照旧。 */
++let hp_ovpn_bak_ut = {};
++const HP_OVPN_BAK_TAG = 'OpenVPN备用节点组';
++function hp_ovpn_bak_outbound(i) {
++	if (hp_ovpn_bak_ut[i] != null)
++		return hp_ovpn_bak_ut[i];
++	hp_ovpn_bak_ut[i] = '';
++	let bak = uci.get(uciconfig, ucimain, 'hp_ovpn_g' + i + '_bak');
++	bak = (type(bak) === 'array') ? bak : (length(bak) ? split('' + bak, /[ ,]+/) : []);
++	let want = [];
++	for (let id in bak) {
++		const cfg = uci.get_all(uciconfig, id);
++		if (type(cfg) === 'object' && cfg['.type'] === ucinode && cfg.enabled !== '0')
++			push(want, id);
++	}
++	if (!length(want))
++		return '';
++	const c = hp_ovpn_grp_conf(i), where = '分流规则 OpenVPN 自动测速组-' + c.name + ' 备用节点';
++	const ids = hp_ep_cap(hp_vnl_raw(want), where);
++	if (!length(ids)) {
++		hp_ep_cap_log(sprintf('%s：选了 %d 个备用节点但全部被排除（重复 / 出口在中国 / 不可用），这一组挂了只能退回主节点。', where, length(want)));
++		return '';
++	}
++	let tag = HP_OVPN_BAK_TAG + '-' + c.name;
++	if (outbound_tag_defined(tag)) tag += i;
++	const iv = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_interval'), tl = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_tolerance');
++	push(config.outbounds, {
++		type: 'urltest',
++		tag: tag,
++		outbounds: map(ids, (k) => node_out_tag(k)),
++		url: 'https://www.gstatic.com/generate_204',
++		interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
++		tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
++	});
++	for (let id in ids)
++		add_node_outbound(id);
++	hp_ovpn_bak_ut[i] = tag;
++	hp_ep_cap_log(sprintf('%s：选了 %d 个，启用 %d 个（组名：%s）。这一组的 OpenVPN 全挂了先切到它们。', where, length(want), length(ids), tag));
++	return tag;
++}
++function hp_ovpn_grp_outbound(cfg) {
++	const i = +substr(cfg.node, 13);
++	if (!(i >= 1 && i <= 3))
++		return hp_ovpn_auto_outbound(cfg);
++	if (hp_ovpn_grp_ut[i] == null) {
++		const c = hp_ovpn_grp_conf(i);
++		hp_ovpn_grp_ut[i] = '';
++		if (!c.on)
++			hp_ep_cap_log(sprintf('分流规则 OpenVPN 自动测速组-%s：已关，用到它的规则改用全部 OpenVPN 节点的测速组。', c.name));
++		else {
++			const picked = hp_ovpn_grp_pick(i), where = '分流规则 OpenVPN 自动测速组-' + c.name;
++			const ids = length(picked) ? hp_ep_cap(hp_vnl_raw(picked), where) : [];
++			if (!length(ids))
++				hp_ep_cap_log(sprintf('分流规则 OpenVPN 自动测速组-%s：%s，用到它的规则改用全部 OpenVPN 节点的测速组。', c.name,
++					length(picked) ? sprintf('挑到 %d 个但全部被排除（重复 / 出口在中国）', length(picked)) :
++					(c.filt ? '按订阅 / 关键字一个 OpenVPN 节点都没挑到' : '其它组挑剩下的 OpenVPN 节点一个都没有')));
++			else {
++				let tag = HP_OVPN_UT_TAG + '-' + c.name;
++				if (hp_ovpn_grp_tags[tag] || outbound_tag_defined(tag)) tag += i;
++				hp_ovpn_grp_tags[tag] = i;
++				const iv = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_interval'), tl = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_tolerance');
++				push(config.outbounds, {
++					type: 'urltest',
++					tag: tag,
++					outbounds: map(ids, (k) => node_out_tag(k)),
++					url: 'https://www.youtube.com/generate_204',
++					interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
++					tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
++				});
++				for (let id in ids)
++					add_node_outbound(id);
++				if (type(hp_tun_state.ovpn_groups) !== 'array') hp_tun_state.ovpn_groups = [];
++				push(hp_tun_state.ovpn_groups, { tag: tag, where: where });	/* 自动补充按组分别检查 */
++				try { writefile(RUN_DIR + '/hp-tunnels.json', sprintf('%J', hp_tun_state)); } catch (e) {}
++				hp_ovpn_grp_ut[i] = tag;
++				hp_ep_cap_log(sprintf('分流规则 OpenVPN 自动测速组-%s：%s挑到 %d 个 OpenVPN 节点，启用 %d 个（组名：%s）。', c.name,
++					c.filt ? '' : '（其它组挑剩下的）', length(picked), length(ids), tag));
++			}
++		}
++	}
++	const ut = hp_ovpn_grp_ut[i];
++	if (!length(ut))
++		return hp_ovpn_auto_outbound(cfg);
++	const bk = hp_ovpn_bak_outbound(i), nomain = (cfg.hp_ovpn_fallback === '0');
++	if (nomain && !length(bk))
++		return ut;
++	/* HP_OVPN_BAK_UT_V1：选了备用节点时，主组和备用组先一起测速选快的（组名「OpenVPN主备测速组-名称」，
++	 * 备用从全灭替补变轮换主力）；两个组都判死，才轮到外层故障转移退主节点。没选备用 = 照旧。
++	 * 比的是两个组各自当前选中节点的延迟（组测自己的成员，外层不混编节点），容差沿用测速组容差压来回跳。 */
++	let head = ut;
++	if (length(bk)) {
++		const pt = 'OpenVPN主备测速组' + substr(ut, length(HP_OVPN_UT_TAG));
++		if (!outbound_tag_defined(pt)) {
++			const iv2 = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_interval'), tl2 = uci.get(uciconfig, ucimain, 'hp_ovpn_auto_tolerance');
++			push(config.outbounds, {
++				type: 'urltest',
++				tag: pt,
++				outbounds: [ ut, bk ],
++				url: 'https://cp.cloudflare.com/generate_204',
++				interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
++				tolerance: match('' + (tl2 || ''), /^[0-9]+$/) ? +tl2 : 150
++			});
++			hp_ep_cap_log(sprintf('%s 与备用组一起测速选快的（组名：%s）。', ut, pt));
++		}
++		head = pt;
++		if (nomain)
++			return head;
++	}
++	const ft = HP_OVPN_OUT_TAG + substr(ut, length(HP_OVPN_UT_TAG));
++	if (!outbound_tag_defined(ft)) {
++		push(config.outbounds, {
++			type: 'fallback',
++			tag: ft,
++			outbounds: [ head, main_out_tag ],
++			blacklist_timeout: '2m'
++		});
++	}
++	return ft;
++}
++/* HP_OVPN_AUTO end */
++
++/* HP_RULE_SEL_V1：分流规则的节点选了「OpenVPN 自动测速组」（含 -家宽 / -视频 / -双跳）时，Clash 面板里给这条规则一张自己的卡片
++ * 「规则·规则名」（selector）：卡片里第一个是原来的自动组（默认就用它：自动选最快、挂了切备用），后面直接是这条规则能用的
++ * 节点（测速组的 OpenVPN 节点、备用节点、规则里另外挑的节点），各自显示延迟；点某个节点 = 这条规则固定用它，点回第一个恢复自动。
++ * 不多建测速组、不多测速。手动选的记在缓存文件里，重启 / 更新订阅后还在。路由设置 →「Clash 面板按规则显示」（hp_rule_sel，'0' = 关）。 */
++const HP_RULE_SEL_NAMES = { youtube: '油管视频', ai_noncn: 'AI 服务（非大陆）', github: '代码托管', cloudflare: '奈飞与CF网络', google: '谷歌', telegram: 'Telegram', twitter: 'Twitter/X', tiktok: 'TikTok' };
++let hp_rule_sel_used = {};
++/* 节点的标签名（reserved_out_tags，生成开始时就把所有节点的名字占好了）也要避开：不然后面才加进来的同名节点会被当成已存在 */
++function hp_rule_sel_taken(t) {
++	return !!(reserved_out_tags[t] || outbound_tag_defined(t));
++}
++function hp_rule_sel_want(cfg) {
++	if (cfg.hp_rule_sel_skip || uci.get(uciconfig, ucimain, 'hp_rule_sel') === '0')
++		return false;
++	return !!match(cfg.node || '', /^hp-ovpn-auto(-[1-3])?$/);
++}
++/* 规则名：面板里填的名称；名称就是节点 ID（LuCI 自动填的 v / g / YouTube 这种）时用服务的中文名 */
++function hp_rule_sel_name(cfg) {
++	let name = trim('' + (cfg.label || ''));
++	if (name === cfg['.name'] && (cfg.source !== 'custom' || length(trim('' + (cfg.custom_service_name || '')))))
++		name = '';
++	if (!length(name))
++		name = (cfg.source === 'custom') ? trim('' + (cfg.custom_service_name || '')) : (HP_RULE_SEL_NAMES[cfg.source] || '');
++	return length(name) ? name : cfg['.name'];
++}
++function hp_rule_sel_find(tag) {
++	for (let o in config.outbounds)
++		if (o && o.tag === tag)
++			return o;
++	return null;
++}
++/* 把自动组摊开成节点：故障转移组 → 测速组 / 备用组 → 节点（main-out 不摊开） */
++function hp_rule_sel_flat(tag, out, depth) {
++	if (tag === main_out_tag || depth > 3)
++		return;
++	const o = hp_rule_sel_find(tag);
++	if (o && type(o.outbounds) === 'array' && index([ 'urltest', 'fallback', 'balancer', 'selector' ], o.type) >= 0) {
++		for (let m in o.outbounds)
++			hp_rule_sel_flat(m, out, depth + 1);
++		return;
++	}
++	if (depth > 0 && index(out, tag) < 0)
++		push(out, tag);
++}
++let hp_rule_sel_alias_tag = {};
++function hp_rule_sel_alias(name, target) {
++	if (hp_rule_sel_alias_tag[name] != null)
++		return hp_rule_sel_alias_tag[name];
++	let tag = name;
++	if (hp_rule_sel_taken(tag))
++		tag = name + '（规则切换）';
++	if (hp_rule_sel_taken(tag))
++		tag = '';
++	else
++		push(config.outbounds, { type: 'selector', tag, outbounds: [ target ], default: target });
++	hp_rule_sel_alias_tag[name] = tag;
++	return tag;
++}
++/* orig = 原来的组（钩子里递归 app_rule_outbound 算出来再传进来：ucode 不能引用后面才定义的函数） */
++function hp_rule_sel_outbound(cfg, orig) {
++	const name = hp_rule_sel_name(cfg);
++	let tag = '规则·' + name;
++	if (hp_rule_sel_used[tag] || hp_rule_sel_taken(tag))
++		tag += '-' + cfg['.name'];
++	if (hp_rule_sel_used[tag] || hp_rule_sel_taken(tag))
++		return orig;
++	hp_rule_sel_used[tag] = true;
++	let opts = [ orig ];
++	hp_rule_sel_flat(orig, opts, 0);
++	/* 规则里另外挑的节点（编辑规则 →「切换组备选节点」，可不填） */
++	if (length(cfg.urltest_nodes))
++		for (let id in valid_node_list(cfg.urltest_nodes)) {
++			add_node_outbound(id);
++			const t = node_out_tag(id);
++			if (index(opts, t) < 0 && outbound_tag_defined(t))
++				push(opts, t);
++		}
++	/* 最后一个：保持与主节点一致（main-out）。不放直连：这些规则是要翻墙的网站，误点直连会打不开、露出本地 IP */
++	if (orig !== main_out_tag) {
++		const a = hp_rule_sel_alias('保持与主节点一致', main_out_tag);
++		push(opts, length(a) ? a : main_out_tag);
++	}
++	push(config.outbounds, {
++		type: 'selector',
++		tag: tag,
++		outbounds: opts,
++		default: orig,
++		interrupt_exist_connections: true
++	});
++	return tag;
++}
++/* HP_RULE_SEL end */
++
+@@ -1155,0 +2056,3 @@
++	if (hp_rule_sel_want(cfg)) return hp_rule_sel_outbound(cfg, app_rule_outbound({ ...cfg, hp_rule_sel_skip: true })); /* HP_RULE_SEL_HOOK */
++	if (match(cfg.node || '', /^hp-ovpn-auto-[0-9]$/)) return hp_ovpn_grp_outbound(cfg); /* HP_OVPN_GRP_HOOK */
++	if (cfg.node === 'hp-ovpn-auto') return hp_ovpn_auto_outbound(cfg); /* HP_OVPN_AUTO_HOOK */
+@@ -1303,0 +2207,58 @@
++  /* HP_PROXY_IPV4_ROUTE_V3 四个域名列表：用户显式列入，优先于分流规则与 CF 直连。
++     直连_仅IPv4/代理_仅IPv4/代理域名列表在此统一出口；直连域名列表由上游紧随其后
++     （direct-domain → direct-out，同样在分流规则之前）。
++     上游 proxy-domain 路由原本在分流规则之后且仅 bypass_mainland_china&&!bypass_china_ip
++     时才生成，CF 直连会先抢走代理列表域名——迁移时删掉那块，这里提前生成。
++     全部守 main_node：rule_set 定义在 main_node 块内，无主节点时引用未定义集会报错，
++     且无主节点时 final 本就是 direct-out。 */
++  if (!isEmpty(main_node) && length(proxy_ipv4_domain_list))
++    push(config.route.rules, {
++      rule_set: 'proxy-ipv4-domain',
++      action: 'route',
++      outbound: main_out_tag
++    });
++  if (!isEmpty(main_node) && length(direct_ipv4_domain_list))
++    push(config.route.rules, {
++      rule_set: 'direct-ipv4-domain',
++      action: 'route',
++      outbound: 'direct-out'
++    });
++  if (!isEmpty(main_node) && length(proxy_domain_list))
++    push(config.route.rules, {
++      rule_set: 'proxy-domain',
++      action: 'route',
++      outbound: main_out_tag
++    });
++  /* HP_PROXY_IPV4_ROUTE_V3_END */
++/* HP_CN_IP_MANUAL_V3 HP_CN_MANUAL_WIDTH_V1: china_ip_manual.txt for the core; same
++   guard as the firewall (IPv4 </8, IPv6 </16 and malformed rows skipped). */
++let hp_cn_manual_cache = null;
++function hp_cn_manual_cidr_list() {
++	if (hp_cn_manual_cache !== null)
++		return hp_cn_manual_cache;
++	let txt = '', res = [];
++	try {
++		txt = readfile(HP_DIR + '/resources/china_ip_manual.txt') || '';
++	} catch (e) {}
++	for (let raw in split(txt, /[\r\n]+/)) {
++		const line = trim(raw), parts = split(line, '/');
++		if (isEmpty(line) || match(line, /^#/))
++			continue;
++		if (length(parts) !== 2 || !match(parts[1], /^[0-9]+$/) ||
++		    !match(parts[0], /^[0-9A-Fa-f:.]+$/) ||
++		    !(validation('cidr4', line) || validation('cidr6', line))) {
++			warn(`homeproxy: ignoring invalid manual China CIDR "${line}".\n`);
++			continue;
++		}
++		const bits = int(parts[1]), v6 = index(parts[0], ':') >= 0;
++		if (bits < (v6 ? 16 : 8) || bits > (v6 ? 128 : 32)) {
++			warn(`homeproxy: ignoring over-broad manual China CIDR "${line}" (IPv4 </8, IPv6 </16 skipped).\n`);
++			continue;
++		}
++		if (index(res, line) < 0)
++			push(res, line);
++	}
++	hp_cn_manual_cache = res;
++	return res;
++}
++
+@@ -1341 +2302,17 @@
+-	/* Application based routing rules */
++	
++
++  /* HP ipv4-only route sets */
++  if (length(proxy_ipv4_domain_list))
++    push(config.route.rule_set, {
++      type: 'inline',
++      tag: 'proxy-ipv4-domain',
++      rules: [ { domain_keyword: proxy_ipv4_domain_list } ]
++    });
++
++  if (length(direct_ipv4_domain_list))
++    push(config.route.rule_set, {
++      type: 'inline',
++      tag: 'direct-ipv4-domain',
++      rules: [ { domain_keyword: direct_ipv4_domain_list } ]
++    });
++/* Application based routing rules */
+@@ -1358 +2335,2 @@
+-				url
++				url,
++				update_interval: '1d' /* HP_RULESET_UPDATE_1D 每日更新 */
+@@ -1368 +2346,3 @@
+-				for (let d in split(trim(cfg.custom_domains || ''), /\r?\n/)) {
++				/* HP_CUSTOM_DOMAINS_WS_V1: one per line, but any whitespace separates (older
++				   ensure-muse wrote one space-separated line; a domain never contains blanks) */
++				for (let d in split(trim(cfg.custom_domains || ''), /[ \t\r\n]+/)) {
+@@ -1431 +2411,17 @@
+-		if (!length(all_tags))
++		
++		/* HP_RULESET_V2 merge-enhance: QuixoticHeart srs attached to an existing
++		   rule (builtin AI/TikTok, custom video/ads) via hp_rs_url list, gated by
++		   hp_rs_enabled=1. Same outbound/DNS handling as the host rule; no
++		   separate app_rule entry. */
++		if (cfg.hp_rs_enabled === '1') {
++			let hp_rs_idx = 0;
++			for (let hp_rs_url in normalizeList(cfg.hp_rs_url)) {
++				if (isEmpty(hp_rs_url))
++					continue;
++				const hp_rs_tag = `${base_tag}-hp-rs-${hp_rs_idx++}`;
++				push(domain_tags, hp_rs_tag);
++				push(all_tags, hp_rs_tag);
++				add_remote(hp_rs_tag, 'binary', hp_rs_url);
++			}
++		}
++if (!length(all_tags))
+@@ -1440,0 +2437,2 @@
++		if (cfg.source === 'custom' && (cfg.custom_mode || 'url_domain') === 'domains' && index(domain_tags, base_tag) < 0)
++			push(domain_tags, base_tag);
+@@ -1445 +2443 @@
+-			push(config.dns.rules, {
++			push(hp_app_dns_rules, {
+@@ -1450 +2448 @@
+-			push(config.dns.rules, {
++			push(hp_app_dns_rules, {
+@@ -1482,0 +2481,29 @@
++  /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
++  if (!rule_set_defined('fzxb-cn4'))
++    push(config.route.rule_set, {
++      type: 'remote',
++      tag: 'fzxb-cn4',
++      format: 'binary',
++      url: 'https://raw.githubusercontent.com/fzxb/geo-rules/rule-set/ip/cn4.srs',
++      update_interval: '1d'
++    });
++  if (!rule_set_defined('fzxb-cn6'))
++    push(config.route.rule_set, {
++      type: 'remote',
++      tag: 'fzxb-cn6',
++      format: 'binary',
++      url: 'https://raw.githubusercontent.com/fzxb/geo-rules/rule-set/ip/cn6.srs',
++      update_interval: '1d'
++    });
++
++  const hp_cn_direct_rule_sets = [ 'geosite-cn', 'geoip-cn', 'fzxb-cn4', 'fzxb-cn6' ];
++  const hp_cn_manual_cidrs = hp_cn_manual_cidr_list();
++  if (length(hp_cn_manual_cidrs)) {
++    if (!rule_set_defined('manual-cn-ip'))
++      push(config.route.rule_set, {
++        type: 'inline',
++        tag: 'manual-cn-ip',
++        rules: [ { ip_cidr: hp_cn_manual_cidrs } ]
++      });
++    push(hp_cn_direct_rule_sets, 'manual-cn-ip');
++  }
+@@ -1496,0 +2524,6 @@
++			/* HP_CN_ROUTE_ORDER_V2: keep proxy endpoints above; China IP direct before forced source-MAC/IP proxy. */
++			push(config.route.rules, {
++				rule_set: hp_cn_direct_rule_sets,
++				action: 'route',
++				outbound: 'direct-out'
++			});
+@@ -1522,7 +2554,0 @@
+-			/* the proxy domain list wins over the China rule sets */
+-			if (length(proxy_domain_list))
+-				push(config.route.rules, {
+-					rule_set: 'proxy-domain',
+-					action: 'route',
+-					outbound: main_out_tag
+-				});
+@@ -1530,5 +2555,0 @@
+-			push(config.route.rules, {
+-				rule_set: [ 'geosite-cn', 'geoip-cn' ],
+-				action: 'route',
+-				outbound: 'direct-out'
+-			});
+@@ -1541,0 +2563,256 @@
++/* HP_AI_DOMAINS_V4: muse.ai via hp_muse dedicated egress FIRST (dual-stack DNS+route,
++   before proxy-ipv4-domain/proxy-domain/direct lists & ai_noncn); arena.ai via AI
++   service group; huaren.live / huavod.com via foreign-video rule; no clone group. */
++let hp_muse_out = null, hp_muse_domains = [ 'muse.ai' ];
++let hp_ai_domains_out = null;
++let hp_video_domains_out = null;
++uci.foreach(uciconfig, uciapprule, (cfg) => {
++	if (!hp_muse_out && cfg.enabled === '1' && (cfg['.name'] === 'hp_muse' || (cfg.source === 'custom' && trim(cfg.custom_service_name || '') === 'Muse AI'))) {
++		hp_muse_out = app_rule_outbound(cfg);
++		let hp_cd = cfg.custom_domains;
++		if (type(hp_cd) === 'array') hp_cd = join(' ', hp_cd);
++		if (type(hp_cd) === 'string')
++			for (let d in split(hp_cd, /[ \t\r\n,;]+/)) { /* HP_MUSE_SPLIT_V2: musl regcomp has no \s inside [] (it split on the letter s) */
++				d = lc(trim(d));
++				if (!isEmpty(d) && index(hp_muse_domains, d) < 0)
++					push(hp_muse_domains, d);
++			}
++	}
++	if (!hp_ai_domains_out && cfg.enabled === '1' && cfg.source === 'ai_noncn')
++		hp_ai_domains_out = app_rule_outbound(cfg);
++	if (!hp_video_domains_out && cfg.enabled === '1' && type(cfg.custom_service_name) === 'string' && (index(cfg.custom_service_name, '国外视频') >= 0 || index(cfg.custom_service_name, '海外视频') >= 0))
++		hp_video_domains_out = app_rule_outbound(cfg);
++});
++let hp_domains_new = [];
++if (hp_muse_out && outbound_tag_defined(hp_muse_out)) {
++	if (!config.route.rule_set) config.route.rule_set = [];
++	if (!rule_set_defined('muse-domains-route'))
++		push(config.route.rule_set, { type: 'inline', tag: 'muse-domains-route', rules: [ { domain_suffix: hp_muse_domains } ] });
++	push(hp_domains_new, { rule_set: 'muse-domains-route', action: 'route', outbound: hp_muse_out });
++	/* DNS 也必须优先于仅IPv4名单：否则 muse.ai 在名单里时 AAAA 先被 reject、
++	   解析走主组 DNS，独立出口只剩半截。代理出口用 main-dns 双栈解析。 */
++	if (config.dns && type(config.dns.rules) === 'array') {
++		let hp_muse_dns_r = (hp_muse_out === 'block-out') ?
++			{ rule_set: 'muse-domains-route', action: 'reject' } :
++			{ rule_set: 'muse-domains-route', action: 'route',
++			  server: (hp_muse_out === 'direct-out') ?
++				((routing_mode === 'bypass_mainland_china') ? 'china-dns' : 'default-dns') : 'main-dns' };
++		let hp_muse_dns_at = length(config.dns.rules);
++		for (let hp_di = 0; hp_di < length(config.dns.rules); hp_di++) {
++			let hp_drs = config.dns.rules[hp_di].rule_set;
++			if (hp_drs === 'proxy-ipv4-domain' || hp_drs === 'direct-ipv4-domain' ||
++			    (type(hp_drs) === 'array' && (index(hp_drs, 'proxy-ipv4-domain') >= 0 || index(hp_drs, 'direct-ipv4-domain') >= 0))) {
++				hp_muse_dns_at = hp_di; break;
++			}
++		}
++		let hp_new_dns = [];
++		for (let hp_di = 0; hp_di < length(config.dns.rules); hp_di++) {
++			if (hp_di === hp_muse_dns_at) push(hp_new_dns, hp_muse_dns_r);
++			push(hp_new_dns, config.dns.rules[hp_di]);
++		}
++		if (hp_muse_dns_at >= length(config.dns.rules)) push(hp_new_dns, hp_muse_dns_r);
++		config.dns.rules = hp_new_dns;
++	}
++}
++if (hp_ai_domains_out && hp_ai_domains_out !== 'direct-out' && hp_ai_domains_out !== 'block-out' && outbound_tag_defined(hp_ai_domains_out)) {
++	if (!config.route.rule_set) config.route.rule_set = [];
++	if (!rule_set_defined('ai-domains-proxy'))
++		push(config.route.rule_set, { type: 'inline', tag: 'ai-domains-proxy', rules: [ { domain: [ 'arena.ai' ] } ] });
++	push(hp_domains_new, { rule_set: 'ai-domains-proxy', ip_version: 4, action: 'route', outbound: hp_ai_domains_out });
++}
++if (hp_video_domains_out && hp_video_domains_out !== 'direct-out' && hp_video_domains_out !== 'block-out' && outbound_tag_defined(hp_video_domains_out)) {
++	if (!config.route.rule_set) config.route.rule_set = [];
++	if (!rule_set_defined('video-domains-proxy'))
++		push(config.route.rule_set, { type: 'inline', tag: 'video-domains-proxy', rules: [ { domain_suffix: [ 'huaren.live', 'huavod.com', 'huarenyingshi.com', 'huarenyingyuan.net', 'huarenlivewebsite.top', 'okokserver.com', 'hhmage.com', 'iyf.pro', 'olehdtv.com', 'oulehdtv.com', 'olelive.com', 'olevod.com', 'carnicpokily.com', 'okhuaren.com' ] } ] });
++	push(hp_domains_new, { rule_set: 'video-domains-proxy', ip_version: 4, action: 'route', outbound: hp_video_domains_out });
++}
++if (length(hp_domains_new)) {
++	/* 插在代理仅IPv4/直连仅IPv4/代理名单/直连名单/通用AI/CF直连之前 */
++	let hp_ai_at = length(config.route.rules);
++	for (let hp_ai_i = 0; hp_ai_i < length(config.route.rules); hp_ai_i++) {
++		let hp_ai_rs = config.route.rules[hp_ai_i].rule_set;
++		if (type(hp_ai_rs) === 'string') hp_ai_rs = [ hp_ai_rs ];
++		let hp_ai_hit = false;
++		if (type(hp_ai_rs) === 'array')
++			for (let hp_ai_t in hp_ai_rs)
++				if (hp_ai_t === 'proxy-ipv4-domain' || hp_ai_t === 'direct-ipv4-domain' || hp_ai_t === 'proxy-domain' || hp_ai_t === 'direct-domain' || index(hp_ai_t, 'app-rule-Muse AI-') === 0 || index(hp_ai_t, 'app-rule-ai_noncn') === 0 || index(hp_ai_t, 'app-rule-cloudflare') === 0)
++					hp_ai_hit = true;
++		if (hp_ai_hit) { hp_ai_at = hp_ai_i; break; }
++	}
++	let hp_ai_rules = [];
++	for (let hp_ai_i = 0; hp_ai_i < length(config.route.rules); hp_ai_i++) {
++		if (hp_ai_i === hp_ai_at)
++			for (let hp_domains_r in hp_domains_new) push(hp_ai_rules, hp_domains_r);
++		push(hp_ai_rules, config.route.rules[hp_ai_i]);
++	}
++	if (hp_ai_at >= length(config.route.rules))
++		for (let hp_domains_r in hp_domains_new) push(hp_ai_rules, hp_domains_r);
++	config.route.rules = hp_ai_rules;
++}
++/* HP_AI_DOMAINS_V4 end */
++/* HP_AI_DUAL_PROBE_V1: Hiddify URLTest tests url + urls concurrently; any success keeps a node healthy.
++ * A node blocked by every configured probe URL fails this round and is re-tested on the next interval.
++ * Muse is allowed in generic AI probes; the Muse-only outbound stays restricted to muse.ai.
++ */
++/* HP_AI_CORE_PROBE_V1: tags of the AI / Muse URLTest groups. With
++   homeproxy.config.hp_ai_core_probe unset or '1' they keep the core URLTest
++   (probe through the node: Gemini + ChatGPT + Muse / muse.ai) and are left out of
++   the zero-quota selector conversion below; '0' puts them back under it. */
++let hp_core_probe_tags = {};
++const hp_ai_core_probe = (uci.get(uciconfig, ucimain, 'hp_ai_core_probe') !== '0');
++;(function () {
++	if (!config.outbounds) return;
++	const AI_PROBE_PRIMARY = 'https://gemini.google.com/app';
++	const AI_PROBE_SECONDARY = 'https://chatgpt.com/';
++	for (let o in config.outbounds) {
++		if (!o || o.type !== 'urltest' || type(o.tag) !== 'string') continue;
++		const t = o.tag;
++		const is_ai = (index(t, 'ai_noncn') >= 0) || (index(t, 'AI服务') >= 0) ||
++			(index(t, 'AI 服务') >= 0) || (index(t, 'AI_仅IPV4') >= 0) ||
++			(index(t, 'app-rule-AI') >= 0) || (index(t, 'app-rule-ai') >= 0);
++		if (index(t, 'Muse AI') >= 0 || (hp_muse_out && t === hp_muse_out)) { delete o.urls; o.url = 'https://muse.ai/'; hp_core_probe_tags[t] = true; continue; } /* HP_MUSE_PROBE_V1: Muse independent pool probes muse.ai */
++		if (!is_ai) continue;
++		o.url = AI_PROBE_PRIMARY;
++		o.urls = [ AI_PROBE_SECONDARY, 'https://muse.ai/' ]; /* HP_AI_MUSE_PROBE_V1: generic AI may also probe Muse */
++		hp_core_probe_tags[t] = true;
++		try {
++			hp_ep_cap_log(sprintf('AI 多 URL 并行测速：%s → %s + %s + Muse', t, AI_PROBE_PRIMARY, AI_PROBE_SECONDARY));
++		} catch (e) {}
++	}
++})();
++/* HP_AI_DUAL_PROBE_V1 end */
++/* HP_CUSTOMSITE_V1: user direct rules from /etc/homeproxy/resources/customsite.txt.
++ * One entry per line: "<type>=<value>" with type one of domain, domain_suffix,
++ * domain_keyword, domain_regex, ip_cidr. A bare line (no "=") is treated as an
++ * exact domain. Domain entries are merged into one inline rule-set routed to
++ * direct-out; ip_cidr entries become one inline ip rule. The file is optional:
++ * missing or empty leaves routing untouched. */
++if (!config.route.rule_set) config.route.rule_set = [];
++if (!config.route.rules) config.route.rules = [];
++let cs_set = { domain: [], domain_suffix: [], domain_keyword: [], domain_regex: [], ip_cidr: [] };
++try {
++	for (let cs_line in split(readfile(HP_DIR + '/resources/customsite.txt') || '', '\n')) {
++		cs_line = trim(cs_line);
++		if (isEmpty(cs_line) || index(cs_line, '#') == 0)
++			continue;
++		const cs_eq = index(cs_line, '=');
++		if (cs_eq <= 0) {
++			if (cs_set.domain.length < 1000) push(cs_set.domain, cs_line);
++			continue;
++		}
++		const cs_type = lc(trim(substr(cs_line, 0, cs_eq)));
++		const cs_value = trim(substr(cs_line, cs_eq + 1));
++		if (cs_value && cs_set[cs_type]) {
++			if (cs_type === 'ip_cidr') { /* HP_CN_MANUAL_WIDTH_V1 */
++				const cs_p = split(cs_value, '/'), cs_bits = int(cs_p[1] || (index(cs_value, ':') >= 0 ? 128 : 32));
++				if (cs_bits < ((index(cs_value, ':') >= 0) ? 16 : 8)) continue;
++			}
++			push(cs_set[cs_type], cs_value);
++		}
++	}
++} catch (e) { cs_set = { domain: [], domain_suffix: [], domain_keyword: [], domain_regex: [], ip_cidr: [] }; }
++if (length(cs_set.domain) || length(cs_set.domain_suffix) || length(cs_set.domain_keyword) || length(cs_set.domain_regex)) {
++	let cs_rules = [];
++	if (length(cs_set.domain)) push(cs_rules, { domain: cs_set.domain });
++	if (length(cs_set.domain_suffix)) push(cs_rules, { domain_suffix: cs_set.domain_suffix });
++	if (length(cs_set.domain_keyword)) push(cs_rules, { domain_keyword: cs_set.domain_keyword });
++	if (length(cs_set.domain_regex)) push(cs_rules, { domain_regex: cs_set.domain_regex });
++	if (!rule_set_defined('customsite-direct')) {
++		push(config.route.rule_set, { type: 'inline', tag: 'customsite-direct', rules: cs_rules });
++		push(config.route.rules, { rule_set: 'customsite-direct', action: 'route', outbound: 'direct-out' });
++	}
++}
++if (length(cs_set.ip_cidr))
++	push(config.route.rules, { ip_cidr: cs_set.ip_cidr, action: 'route', outbound: 'direct-out' });
++/* HP_CUSTOMSITE_V1 end */
++/* HP_RANKED_DOMAINS_V1: more-specific domain and suffix entries first; identical domains prefer proxy.
++ * customsite keyword, regex and IP stay in the original customsite rule. */
++if (!isEmpty(main_node)) {
++  let hp_ranked = [];
++  function hp_rank_add(list, kind, proxy, only4) {
++    if (type(list) != 'array') return;
++    for (let val in list) {
++      if (type(val) != 'string') continue;
++      val = lc(trim(val));
++      if (length(val)) push(hp_ranked, {value: val, kind: kind, proxy: proxy, only4: only4, ordinal: length(hp_ranked)});
++    }
++  }
++  hp_rank_add(proxy_ipv4_domain_list, 'domain_suffix', true, true);
++  hp_rank_add(direct_ipv4_domain_list, 'domain_suffix', false, true);
++  hp_rank_add(proxy_domain_list, 'domain_suffix', true, false);
++  hp_rank_add(direct_domain_list, 'domain_suffix', false, false);
++  hp_rank_add(cs_set.domain, 'domain', false, false);
++  hp_rank_add(cs_set.domain_suffix, 'domain_suffix', false, false);
++  sort(hp_ranked, (a,b) => (length(b.value)-length(a.value)) || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0) || ((b.proxy ? 1 : 0)-(a.proxy ? 1 : 0)) || ((b.only4 ? 1 : 0)-(a.only4 ? 1 : 0)) || (a.ordinal-b.ordinal));
++  let hp_groups = [];
++  for (let e in hp_ranked) {
++    let g = length(hp_groups) ? hp_groups[length(hp_groups)-1] : null;
++    if (!g || g.n != length(e.value) || g.kind != e.kind || g.proxy != e.proxy || g.only4 != e.only4) {
++      g = {n: length(e.value), kind: e.kind, proxy: e.proxy, only4: e.only4, values: []};
++      push(hp_groups, g);
++    }
++    push(g.values, e.value);
++  }
++  let hp_route_ranked = [], hp_dns_ranked = [];
++  for (let g in hp_groups) {
++    let rr = {action: 'route', outbound: g.proxy ? main_out_tag : 'direct-out'};
++    rr[g.kind] = g.values;
++    push(hp_route_ranked, rr);
++    if (g.only4 || g.proxy) {
++      let reject = {query_type: g.only4 ? [28, 64, 65] : [64, 65], action: 'reject'};
++      reject[g.kind] = g.values;
++      push(hp_dns_ranked, reject);
++    }
++    let dr = {action: 'route', server: g.proxy ? 'main-dns' : ((routing_mode === 'bypass_mainland_china') ? 'china-dns' : 'default-dns')};
++    dr[g.kind] = g.values;
++    push(hp_dns_ranked, dr);
++  }
++  let hp_old_tags = ['proxy-ipv4-domain', 'direct-ipv4-domain', 'proxy-domain', 'direct-domain'];
++  function hp_old_list_rule(r) {
++    if (type(r.rule_set) == 'string') return index(hp_old_tags, r.rule_set) >= 0;
++    // Never remove a compound rule containing unrelated rule sets.
++    if (type(r.rule_set) == 'array' && length(r.rule_set) == 1)
++      return index(hp_old_tags, r.rule_set[0]) >= 0;
++    return false;
++  }
++  if (config.route && type(config.route.rules) == 'array') {
++    let old = config.route.rules, updated = [], inserted = false;
++    for (let r in old) {
++      if (hp_old_list_rule(r)) {
++        if (!inserted) { for (let x in hp_route_ranked) push(updated, x); inserted = true; }
++        continue;
++      }
++      if (!inserted && r.rule_set == 'customsite-direct') {
++        for (let x in hp_route_ranked) push(updated, x);
++        inserted = true;
++      }
++      push(updated, r);
++    }
++    config.route.rules = updated;
++  }
++  if (config.dns && type(config.dns.rules) == 'array') {
++    let old = config.dns.rules, updated = [], inserted = false;
++    for (let r in old) {
++      if (hp_old_list_rule(r)) {
++        if (!inserted) { for (let x in hp_dns_ranked) push(updated, x); inserted = true; }
++        continue;
++      }
++      push(updated, r);
++    }
++    config.dns.rules = updated;
++  }
++}
++/* HP_RANKED_DOMAINS_V1_END */
++/* HP_APP_DNS_ORDER_V1_BEGIN */
++if (!isEmpty(main_node)) {
++  let hp_ordered_dns = [], hp_dns_anchors = 0;
++  for (let r in config.dns.rules) {
++    if (r._hp_app_dns_anchor === true) {
++      hp_dns_anchors++;
++      for (let a in hp_app_dns_rules) push(hp_ordered_dns, a);
++    } else push(hp_ordered_dns, r);
++  }
++  if (hp_dns_anchors !== 1) die('HP_APP_DNS_ORDER: missing or duplicate anchor');
++  config.dns.rules = hp_ordered_dns;
++}
++/* HP_APP_DNS_ORDER_V1_END */
+@@ -1626,0 +2904,532 @@
++/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
++if (length(keys(hp_chain_meta))) {
++	config.outbounds = config.outbounds || [];
++	config.endpoints = config.endpoints || [];
++	let emitted_tags = {}, main_members = {};
++	for (let o in config.outbounds) {
++		if (o && length(o.tag)) emitted_tags[o.tag] = true;
++		if (o && o.tag === 'main-out' && type(o.outbounds) === 'array')
++			for (let m in o.outbounds) main_members[m] = true;
++	}
++	for (let e in config.endpoints)
++		if (e && length(e.tag)) emitted_tags[e.tag] = true;
++
++	let label_to_id = {}, gh_fronts = {}, all_fronts = [];
++	uci.foreach(uciconfig, ucinode, (ncfg) => {
++		const nid = ncfg['.name'];
++		if (length(ncfg.label)) label_to_id[ncfg.label] = nid;
++		if (hp_node_is_endpoint(ncfg)) return;
++		if (ncfg.type === 'masque' && length(ncfg.masque_json)) {
++			let mj = null;
++			try { mj = json(ncfg.masque_json); } catch (e) { mj = null; }
++			if (!mj || length(mj.detour)) return;
++		}
++		const gh = ncfg.grouphash || 'manual';
++		gh_fronts[gh] = gh_fronts[gh] || [];
++		push(gh_fronts[gh], nid);
++		push(all_fronts, nid);
++	});
++
++	let built_front_groups = {}, hp_front_names = {}, hp_front_n = 0;
++	/* HP_FRONT_IV / HP_URLTEST_INTERVAL_30M：隧道前置测速统一 30 分钟、空闲 60 分钟停测；
++	 * 旧 UCI 里填的短间隔不再生效（省 CF 请求额度），idle_timeout 必须 ≥ interval。 */
++	const hp_front_iv = 30;
++	/* 组名用中文（Clash 面板「组」里直接显示）：全部订阅共用的叫「隧道前置-全部订阅」，按订阅分的依次叫「隧道前置」「隧道前置2」… */
++	const hp_front_tag = function(key) {
++		if (!hp_front_names[key])
++			hp_front_names[key] = (key === 'any') ? '隧道前置-全部订阅' : ('隧道前置' + (hp_front_n++ ? hp_front_n : ''));
++		return hp_front_names[key];
++	};
++	const ensure_node_emitted = function(nid) {
++		const ntag = node_out_tag(nid);
++		if (!emitted_tags[ntag]) {
++			const ncfg = uci.get_all(uciconfig, nid);
++			if (ncfg) {
++				const gen = hp_node_is_endpoint(ncfg) ? generate_endpoint(ncfg) : generate_outbound(ncfg);
++				if (gen) {
++					if (hp_node_is_endpoint(ncfg)) push(config.endpoints, gen);
++					else push(config.outbounds, gen);
++					emitted_tags[ntag] = true;
++				}
++			}
++		}
++		return emitted_tags[ntag] ? ntag : null;
++	};
++
++	for (let item in [ ...config.endpoints, ...config.outbounds ]) {
++		if (!item || !length(item.detour)) continue;
++		delete item.routing_mark;
++		if (emitted_tags[item.detour] && item.detour !== item.tag) continue;
++		if (label_to_id[item.detour]) {
++			const t = ensure_node_emitted(label_to_id[item.detour]);
++			if (t && t !== item.tag) { item.detour = t; continue; }
++		}
++		const meta = hp_chain_meta[item.tag] || {};
++		const gh = meta.grouphash || 'auto';
++		const fg_key = length(gh_fronts[gh] || []) ? gh : 'any';
++		const cand_ids = (fg_key === 'any') ? all_fronts : gh_fronts[gh];
++		if (length(cand_ids)) {
++			const fg_tag = hp_front_tag(fg_key);
++			if (!built_front_groups[fg_tag]) {
++				let ftags = [];
++				for (let j = 0; j < length(cand_ids) && length(ftags) < 16; j++) {
++					const t = ensure_node_emitted(cand_ids[j]);
++					if (t && t !== item.tag) push(ftags, t);
++				}
++				if (length(ftags)) {
++					push(config.outbounds, {
++						type: 'urltest',
++						tag: fg_tag,
++						outbounds: ftags,
++						url: 'https://www.google.com/generate_204',
++						interval: hp_front_iv + 'm',
++						tolerance: 80,
++						idle_timeout: '60m'
++					});
++					emitted_tags[fg_tag] = true;
++					built_front_groups[fg_tag] = true;
++				}
++			}
++			if (emitted_tags[fg_tag]) { item.detour = fg_tag; continue; }
++		}
++		if (emitted_tags['main-out'] && item.tag !== 'main-out' && !main_members[item.tag]) {
++			item.detour = 'main-out';
++			continue;
++		}
++		delete item.detour;
++		if (length(self_mark)) item.routing_mark = int(self_mark);
++	}
++}
++/* HP_CHAIN_DETOUR end */
++/* HP_OVPN_RELAY_V1: hiddify-core 的 openvpn-client（sing-openvpn）握手和保活都靠 SetReadDeadline；
++ * VLESS/WS 这类前置连接调用 SetReadDeadline 直接返回 invalid argument → 刚发完 TLS 就
++ * “use of closed network connection”，所有 OpenVPN 端点都连不上。
++ * 处理：每个前置目标开一个仅本机的 socks 中转（socks 出站拿到的是普通 TCP 连接，支持读超时），
++ * 端点 detour 改走这个中转，中转入站再按规则交给原来的前置（组）。
++ * 前置是测速组时，中转改用去掉“只放行 443”前置（默认按名字 CFAPEX1.6 排除）的新组。
++ * 另外：VPNGate 偶发 AUTH_FAILED 时默认 auth_retry=none 会把端点永久停掉 → 默认改成 nointeract（自动重试）。 */
++if (type(config.endpoints) == 'array' && length(config.endpoints)) {
++	let hp_ovr_used = {}, hp_ovr_type = {}, hp_ovr_obj = {}, hp_ovr_map = {}, hp_ovr_rules = [], hp_ovr_n = 0, hp_ovr_port = 5350;
++	let hp_ovr_self = {}, hp_ovr_copies = {};
++	/* 面板「客户端设置 → 路由设置 → OpenVPN 前置本机中转」：hp_ovpn_relay=0 关闭（核心已打 HP_OVPN_DEADLINE 补丁时可以关） */
++	const hp_ovr_off = uci.get(uciconfig, 'config', 'hp_ovpn_relay') === '0';
++	config.inbounds = config.inbounds || [];
++	config.outbounds = config.outbounds || [];
++	for (let i in config.inbounds) if (i && i.listen_port) hp_ovr_used[i.listen_port] = true;
++	for (let o in config.outbounds) if (o && length(o.tag)) { hp_ovr_type[o.tag] = o.type; hp_ovr_obj[o.tag] = o; }
++	for (let e in config.endpoints) if (e && length(e.tag)) hp_ovr_type[e.tag] = e.type;
++	for (let e in config.endpoints) {
++		if (!e || e.type != 'openvpn-client') continue;
++		/* VPNGate（SoftEther）偶尔回 AUTH_FAILED，默认 auth_retry=none 会让端点永久停掉，改成自动重试 */
++		if (!length(e.auth_retry)) e.auth_retry = 'nointeract';
++		if (hp_ovr_off || !length(e.detour)) continue;
++		if (!match(e.network || '', /^tcp/)) continue;
++		const tgt = e.detour, tt = hp_ovr_type[tgt];
++		if (!tt || tt == 'direct' || tt == 'block' || hp_ovr_self[tgt]) continue;
++		if (!hp_ovr_map[tgt]) {
++			while (hp_ovr_used[hp_ovr_port]) hp_ovr_port++;
++			hp_ovr_used[hp_ovr_port] = true;
++			const n = hp_ovr_n++;
++			push(config.inbounds, { type: 'socks', tag: 'hp-ovr-in-' + n, listen: '127.0.0.1', listen_port: hp_ovr_port });
++			const obtag = 'OpenVPN本机中转' + (n ? (n + 1) : '');
++			hp_ovr_self[obtag] = true;
++			let ob = { type: 'socks', tag: obtag, server: '127.0.0.1', server_port: hp_ovr_port, version: '5' };
++			if (length(self_mark)) ob.routing_mark = int(self_mark);
++			push(config.outbounds, ob);
++			/* 前置是测速组时另建一个去掉“只放行 443”前置的组：这类前置（如 CFAPEX1.6）测 google.com:443 延迟最低、
++			 * 会被选中，但 VPNGate 的 995/1959 等端口全被它掐断。测速记录是按节点全局共享的，没法用别的测速地址
++			 * 区分，只能按名字排除：uci homeproxy.config.hp_ovpn_front_exclude（空格/逗号分隔，默认 CFAPEX1.6）。 */
++			let rt = tgt;
++			const g = hp_ovr_obj[tgt];
++			if (g && g.type == 'urltest' && type(g.outbounds) == 'array' && length(g.outbounds) > 1) {
++				let ex = uci.get(uciconfig, 'config', 'hp_ovpn_front_exclude');
++				if (ex == null) ex = 'CFAPEX1.6';
++				const pats = filter(split(type(ex) == 'array' ? join(' ', ex) : ('' + ex), /[ ,;|]+/), (x) => length(x));
++				const keep = filter(g.outbounds, (t) => {
++					for (let x in pats) if (index(lc(t), lc(x)) >= 0) return false;
++					return true;
++				});
++				if (length(keep) && length(keep) < length(g.outbounds)) {
++					rt = tgt + '-OpenVPN用';
++					let ng = { ...g, tag: rt, outbounds: keep };
++					push(config.outbounds, ng);
++					hp_ovr_self[rt] = true;
++					hp_ovr_copies[rt] = tgt;
++				}
++			}
++			push(hp_ovr_rules, { inbound: 'hp-ovr-in-' + n, action: 'route', outbound: rt });
++			hp_ovr_map[tgt] = obtag;
++		}
++		e.detour = hp_ovr_map[tgt];
++		delete e.routing_mark;
++	}
++	/* 原测速组只剩 OpenVPN 在用、现在都改走中转了 → 删掉原组，去掉排除前置的新组接管原名（面板里不再出现两个几乎一样的组） */
++	for (let rt in keys(hp_ovr_copies)) {
++		const src = hp_ovr_copies[rt];
++		let used = false;
++		for (let x in [ ...config.endpoints, ...config.outbounds ]) {
++			if (!x || x.tag === rt || x.tag === src) continue;
++			if (x.detour === src || (type(x.outbounds) == 'array' && index(x.outbounds, src) >= 0)) { used = true; break; }
++		}
++		const rr = (config.route || {}).rules || [];
++		for (let r in rr) if (r && r.outbound === src) used = true;
++		if ((config.route || {}).final === src) used = true;
++		for (let d in ((config.dns || {}).servers || [])) if (d && d.detour === src) used = true;
++		if (used) continue;
++		config.outbounds = filter(config.outbounds, (o) => !(o && o.tag === src));
++		for (let o in config.outbounds) if (o && o.tag === rt) o.tag = src;
++		for (let r in hp_ovr_rules) if (r.outbound === rt) r.outbound = src;
++	}
++	if (length(hp_ovr_rules)) {
++		config.route = config.route || {};
++		config.route.rules = [ ...hp_ovr_rules, ...(config.route.rules || []) ];
++	}
++}
++/* HP_OVPN_RELAY end */
++/* HP_NETQ_PATH_V1: loopback-only measurement inbounds, forced before all
++ * split rules. hp-netq-direct -> direct-out (Aliyun, china-dns).
++ * hp-netq-proxy -> current proxy outbound (lee 2026-12-15: Google/GitHub/
++ * YouTube real-site via current outbound SOCKS, one request each, at most
++ * 3 Worker/KV requests per manual round). route.final may be direct-out
++ * in bypass mode while split rules still proxy overseas sites; then use
++ * main-out, otherwise the check inbound never exists and Google always
++ * fails although overseas sites open (lee 2026-12-16). */
++let hp_netq_out = null;
++if (config.route && config.route.final && config.route.final != 'direct-out' && config.route.final != 'block-out')
++ hp_netq_out = config.route.final;
++else
++ for (let o in config.outbounds || [])
++  if (o.tag == 'main-out' || o.tag == 'hp-score-out') { hp_netq_out = o.tag; if (o.tag == 'main-out') break; }
++if (hp_netq_out) {
++ let used={},tags={};
++ for (let i in config.inbounds || []) { used[i.listen_port]=true; tags[i.tag]=true; }
++ config.inbounds=config.inbounds || [];
++ if (!tags['hp-netq-direct']) {
++  let port=5341;
++  while (used[port]) port++;
++  used[port]=true;
++  push(config.inbounds,{type:'mixed',tag:'hp-netq-direct',listen:'127.0.0.1',listen_port:port});
++  config.route.rules=[{inbound:'hp-netq-direct',action:'route',outbound:'direct-out'},...(config.route.rules || [])];
++  if (config.dns) {
++   let has_cn=false;
++   for (let srv in config.dns.servers || []) if (srv.tag == 'china-dns') has_cn=true;
++   config.dns.rules=[{inbound:'hp-netq-direct',action:'route',server:has_cn?'china-dns':'default-dns'},...(config.dns.rules || [])];
++  }
++ }
++ if (!tags['hp-netq-proxy']) {
++  let port=5342;
++  while (used[port]) port++;
++  used[port]=true;
++  push(config.inbounds,{type:'mixed',tag:'hp-netq-proxy',listen:'127.0.0.1',listen_port:port});
++  config.route.rules=[{inbound:'hp-netq-proxy',action:'route',outbound:hp_netq_out},...(config.route.rules || [])];
++  if (config.dns) {
++   let has_def=false;
++   for (let srv in config.dns.servers || []) if (srv.tag == 'default-dns') has_def=true;
++   if (has_def) config.dns.rules=[{inbound:'hp-netq-proxy',action:'route',server:'default-dns'},...(config.dns.rules || [])];
++  }
++ }
++}
++/* HP_NETQ_PATH end */
++/* HP_SCORE_V1: removed score selector; shared probe backend remains. */
++/* HP_SCORE_V1 end */
++/* HP_URLTEST_INTERVAL_30M: every generated urltest group probes every 30m, idle 60m.
++ * Covers main-out / UDP main / app-rule / custom groups from upstream (UCI default 180s)
++ * plus layer-built front/OpenVPN/placeholder groups; old short UCI values cannot win. */
++if (config.outbounds) {
++ for (let hp_uti_o in config.outbounds) {
++  if (hp_uti_o && hp_uti_o.type == 'urltest') {
++   hp_uti_o.interval = '30m';
++   hp_uti_o.idle_timeout = '60m';
++  }
++ }
++}
++/* HP_URLTEST_INTERVAL_30M end */
++/* HP_SHARED_PROBE_V1: downward-compatible shared probing. Groups keep ALL
++ * their nodes (extra nodes are not dropped); identical nodes are probed once.
++ * Core urltest groups cannot share results, so big groups (>=24 leaves) that
++ * overlap another big group become selectors listed in the marker selector
++ * hp-shared-probe-groups. The score backend probes the union once per 30min
++ * round and switches each selector to the best node inside its own pool.
++ * HP_NO_QUOTA_PROBE: core urltest sends HTTP through the node, which spends
++ * lee's Worker quota. Every urltest/fallback/balancer group that is not
++ * provably tunnel-only (MASQUE/WARP/WireGuard/OpenVPN chain with no ordinary
++ * proxy detour) becomes a selector; the backend ranks leaves by direct TCP
++ * zero-edge public generate_204 + actual-SNI trace (no WS/proxy request, quota 0). Tunnel-only
++ * groups keep urltest because probing through them cannot invoke a Worker.
++ * Rule references/order and direct/block/reject are untouched. */
++if (config.outbounds && config.route) {
++ let hp_sp_tags = {};
++ for (let hp_sp_o in config.outbounds) if (hp_sp_o && hp_sp_o.tag) hp_sp_tags[hp_sp_o.tag] = hp_sp_o;
++ for (let hp_sp_e in config.endpoints || []) if (hp_sp_e && hp_sp_e.tag) hp_sp_tags[hp_sp_e.tag] = hp_sp_e;
++ let hp_sp_flat_list; hp_sp_flat_list = function(tag, out, set, depth, seen) {
++  let o = hp_sp_tags[tag];
++  if (o && depth < 5 && type(o.outbounds) == 'array' &&
++      index([ 'urltest', 'fallback', 'balancer', 'selector' ], o.type) >= 0) {
++   if (seen[tag]) return;
++   seen[tag] = true;
++   for (let m in o.outbounds) hp_sp_flat_list(m, out, set, depth + 1, seen);
++   delete seen[tag];
++   return;
++  }
++  if (!set[tag]) { set[tag] = true; push(out, tag); }
++ };
++ let hp_sp_tunnel = { warp:true, masque:true, 'masque-client':true, wireguard:true, awg:true,
++  amneziawg:true, 'openvpn-client':true, 'openvpn-server':true };
++ let hp_sp_safe; hp_sp_safe = function(tag, seen) {
++  if (!tag || seen[tag]) return false;
++  let o = hp_sp_tags[tag]; if (!o) return false;
++  seen[tag] = true;
++  let ok = false;
++  if (!length(o.detour || '') || hp_sp_safe(o.detour, seen)) {
++   if (hp_sp_tunnel[o.type]) ok = true;
++   else if (type(o.outbounds) == 'array' && length(o.outbounds) &&
++            index([ 'urltest', 'fallback', 'balancer', 'selector' ], o.type) >= 0) {
++    ok = true;
++    for (let m in o.outbounds) if (!hp_sp_safe(m, seen)) { ok = false; break; }
++   }
++  }
++  delete seen[tag];
++  return ok;
++ };
++ let hp_sp_cands = [];
++ for (let hp_sp_o in config.outbounds) {
++  if (!hp_sp_o || index([ 'urltest', 'fallback', 'balancer' ], hp_sp_o.type) < 0 ||
++      type(hp_sp_o.outbounds) != 'array' || !length(hp_sp_o.outbounds))
++   continue;
++  let t = hp_sp_o.tag;
++  if (t == 'hp-score-out' || t == 'hp-shared-probe-groups') continue;
++  /* HP_MAIN_MANUAL: 自动(默认)=main-out 保留核心原生 urltest 测速选优;
++     手动(hp_main_manual=1)=main-out 改 selector 且不进共用测速名单,
++     分组面板点选的节点不被后台自动切换。其余组仍零额度 selector。 */
++  let hp_main_manual = false;
++  try { hp_main_manual = (uci.get(uciconfig, ucimain, 'hp_main_manual') == '1'); } catch (e) { }
++  if (t == 'main-out' && !hp_main_manual) continue;
++  if (hp_sp_safe(t, {})) continue; /* 纯隧道组：经它测速不进 Worker，保留原测速 */
++  if (hp_ai_core_probe && hp_core_probe_tags[t]) continue; /* HP_AI_CORE_PROBE_V1：AI/Muse 组保留核心 URLTest（hp_ai_core_probe=0 改回零额度） */
++  let leaves = [], set = {};
++  hp_sp_flat_list(t, leaves, set, 0, {});
++  let real = filter(leaves, function(m) { return m != 'direct-out' && m != 'block-out' && m != 'reject-out'; });
++  if (length(real))
++   push(hp_sp_cands, { tag: t, obj: hp_sp_o, leaves: leaves, set: set, n: length(real) });
++ }
++ /* 从多到少排：大组先测，它测过的节点后面各组跳过不重复 */
++ sort(hp_sp_cands, function(a, b) { return b.n - a.n; });
++ let hp_sp_part = hp_sp_cands;
++ if (length(hp_sp_part)) {
++  let hp_sp_seen = {}, hp_sp_union = 0, hp_sp_desc = [];
++  for (let hp_sp_c in hp_sp_part) {
++   let hp_sp_new = 0;
++   for (let m in hp_sp_c.leaves)
++    if (m != 'direct-out' && m != 'block-out' && m != 'reject-out' && !hp_sp_seen[m]) {
++     hp_sp_seen[m] = true; hp_sp_new++; hp_sp_union++;
++    }
++   push(hp_sp_desc, hp_sp_c.tag + ' ' + hp_sp_c.n + '个(新测' + hp_sp_new + ')');
++   /* 改 selector：成员=自己全部节点（展开嵌套组，保证最优节点能被选中），
++      默认保留原默认（还在池里时），否则第一个节点 */
++   let hp_sp_def = hp_sp_c.obj.default;
++   if (!hp_sp_def || !hp_sp_c.set[hp_sp_def]) hp_sp_def = hp_sp_c.leaves[0];
++   hp_sp_c.obj.type = 'selector';
++   hp_sp_c.obj.outbounds = hp_sp_c.leaves;
++   hp_sp_c.obj.default = hp_sp_def;
++   hp_sp_c.obj.interrupt_exist_connections = false;
++   delete hp_sp_c.obj.url;
++   delete hp_sp_c.obj.interval;
++   delete hp_sp_c.obj.idle_timeout;
++   delete hp_sp_c.obj.tolerance;
++  }
++  if (!hp_sp_tags['hp-shared-probe-groups']) {
++   let hp_sp_names = [];
++   for (let hp_sp_c in hp_sp_part) if (hp_sp_c.tag != 'main-out') push(hp_sp_names, hp_sp_c.tag);
++   if (length(hp_sp_names))
++    push(config.outbounds, { type: 'selector', tag: 'hp-shared-probe-groups',
++     outbounds: hp_sp_names, default: hp_sp_names[0], interrupt_exist_connections: false });
++  }
++  try {
++   hp_ep_cap_log(sprintf('零额度测速：各组从多到少去重（%s），节点按优选域名/SNI 分组、源 IP 去重，只测公共 generate_204 + 实际 SNI TLS/trace（不发 WS/代理请求、扣额度 0）；每组节点全保留、按共享结果在自己池里选最优，纯隧道组保留原测速（不进 Worker）。',
++    join('、', hp_sp_desc), hp_sp_union));
++  } catch (e) { }
++ }
++}
++/* HP_SHARED_PROBE_V1 end */
++/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2: with the firewall China bypass
++   on, mainland IPv4/IPv6 destinations normally never reach the core. If a mainland
++   IPv4 still does (empty or stale nft set), send it direct right after sniff, before
++   any domain/app/source rule. Mainland IPv6 is intentionally NOT matched here: a
++   core direct-out would use the router's own IPv6 address and break the page, so a
++   leaked IPv6 instead goes to the main proxy. Forced proxy destinations (access
++   control wan_proxy_*) are excluded so they keep their normal routing. fzxb-cn4 is
++   IPv4-only and already loaded for the bypass-off split, so this adds no download. */
++if (routing_mode === 'bypass_mainland_china' && bypass_china_ip &&
++    type(config.route?.rules) === 'array') {
++	let hp_fb_sets = [];
++	if (rule_set_defined('fzxb-cn4'))
++		push(hp_fb_sets, 'fzxb-cn4');
++	const hp_fb_manual = filter(hp_cn_manual_cidr_list(), (c) => index(c, ':') < 0);
++	if (length(hp_fb_manual)) {
++		if (!rule_set_defined('manual-cn-ip-v4'))
++			push(config.route.rule_set, { type: 'inline', tag: 'manual-cn-ip-v4', rules: [ { ip_cidr: hp_fb_manual } ] });
++		push(hp_fb_sets, 'manual-cn-ip-v4');
++	}
++	const hp_fb_force = valid_ip_list([
++		...normalizeList(uci.get(uciconfig, ucicontrol, 'wan_proxy_ipv4_ips')),
++		...normalizeList(uci.get(uciconfig, ucicontrol, 'wan_proxy_ipv6_ips'))
++	]);
++	const hp_fb_rule = length(hp_fb_force) ?
++		{ type: 'logical', mode: 'and', rules: [ { rule_set: hp_fb_sets }, { ip_cidr: hp_fb_force, invert: true } ],
++		  action: 'route', outbound: 'direct-out' } :
++		{ rule_set: hp_fb_sets, action: 'route', outbound: 'direct-out' };
++	/* Position: after sniff/DNS/inbound rules and after the leading domain-only rules
++	   (Muse AI, proxy/direct lists). proxy_list domains are put into the firewall's
++	   wan_proxy set by dnsmasq and reach the core even on a China IP, so they must keep
++	   matching first; everything after (app rules, geosite, source rules) sees China
++	   IPs go direct, as with a healthy firewall set. */
++	const hp_fb_dom_keys = { domain: 1, domain_suffix: 1, domain_keyword: 1, domain_regex: 1 };
++	let hp_fb_inline = {};
++	for (let hp_rs in config.route.rule_set || [])
++		if (hp_rs.type === 'inline') {
++			let hp_ok = length(hp_rs.rules) > 0;
++			for (let hp_x in hp_rs.rules)
++				for (let hp_k in keys(hp_x))
++					if (!hp_fb_dom_keys[hp_k]) hp_ok = false;
++			hp_fb_inline[hp_rs.tag] = hp_ok;
++		}
++	function hp_fb_domain_only(r) {
++		let hp_m = 0;
++		for (let hp_k in keys(r)) {
++			if (hp_k === 'action' || hp_k === 'outbound' || hp_k === 'ip_version')
++				continue;
++			if (hp_k === 'rule_set') {
++				for (let hp_t in (type(r.rule_set) === 'array' ? r.rule_set : [ r.rule_set ]))
++					if (!hp_fb_inline[hp_t]) return false;
++			} else if (!hp_fb_dom_keys[hp_k])
++				return false;
++			hp_m++;
++		}
++		return hp_m > 0 && r.action === 'route';
++	}
++	let hp_fb_at = 0, hp_i = 0;
++	for (; hp_i < length(config.route.rules); hp_i++) {
++		const hp_r = config.route.rules[hp_i];
++		if (hp_r.action === 'sniff' || hp_r.action === 'hijack-dns' || hp_r.inbound)
++			hp_fb_at = hp_i + 1;
++		else
++			break;
++	}
++	for (; hp_i < length(config.route.rules) && hp_fb_domain_only(config.route.rules[hp_i]); hp_i++)
++		hp_fb_at = hp_i + 1;
++	if (length(hp_fb_sets))
++		splice(config.route.rules, hp_fb_at, 0, hp_fb_rule);
++}
++/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 end */
++/* HP_ECH_GUARD_V1: Cloudflare ECH hides the real site name. The browser sends the
++   outer name cloudflare-ech.com in the ClientHello, so sniff sees that instead of
++   e.g. huavod.com; no domain rule matches and the connection falls through to the
++   Cloudflare app rule (geosite cloudflare lists cloudflare-ech.com, geoip cloudflare
++   covers the IP), which is often direct-out: the site sees a mainland IP.
++   1) DNS: HTTPS/SVCB (type 65/64) queries get an empty NOERROR answer for every
++      name, so browsers that use the router DNS never get an ECH config and send the
++      real SNI. predefined, not reject: reject turns into a silent drop after 50 hits
++      in 30 s, and every page load asks type 65, so clients would wait for timeouts.
++   2) Route: browsers with their own DoH can still use ECH; cloudflare-ech.com goes
++      to the main proxy right after sniff, never direct.
++   homeproxy.config.hp_ech_guard='0' turns both off (unset or '1' = on). */
++if (!isEmpty(main_node) && uci.get(uciconfig, ucimain, 'hp_ech_guard') !== '0') {
++	if (type(config.route?.rules) === 'array' && outbound_tag_defined(main_out_tag)) {
++		let hp_ech_at = 0;
++		for (let hp_i = 0; hp_i < length(config.route.rules); hp_i++) {
++			const hp_r = config.route.rules[hp_i];
++			if (hp_r.action === 'sniff' || hp_r.action === 'hijack-dns' || hp_r.inbound)
++				hp_ech_at = hp_i + 1;
++			else
++				break;
++		}
++		splice(config.route.rules, hp_ech_at, 0,
++			{ domain: [ 'cloudflare-ech.com' ], action: 'route', outbound: main_out_tag });
++	}
++	if (type(config.dns?.rules) === 'array') {
++		let hp_ech_dns_at = 0;
++		for (let hp_i = 0; hp_i < length(config.dns.rules); hp_i++)
++			if (config.dns.rules[hp_i].inbound) hp_ech_dns_at = hp_i + 1; else break;
++		splice(config.dns.rules, hp_ech_dns_at, 0, { query_type: [ 64, 65 ], action: 'predefined', rcode: 'NOERROR' });
++	}
++}
++/* HP_ECH_GUARD_V1 end */
++/* HP_PROXY_V4_ONLY_V1: proxied foreign names resolve to IPv4 only.
++   With transparent proxy the core forwards the IP the client connected to, not the
++   sniffed name; a dual-stack client prefers IPv6, and many proxy nodes (Cloudflare
++   Worker VLESS among them) cannot reach IPv6 targets: the connection stays at 0 B.
++   Every AAAA query that the DNS rules would answer through a proxied server (detour
++   is not direct-out: main-dns, per-rule group DNS, the non-China fallback and the
++   proxied final) gets an empty NOERROR answer instead, so the client uses IPv4 and
++   the node gets an IPv4 target. China and direct names keep AAAA: their rules route
++   to china-dns / default-dns and stay untouched; global IPv6 and the firewall China
++   IPv6 bypass are unchanged.
++   homeproxy.config.hp_proxy_ipv4_only='0' turns it off (unset or '1' = on). */
++if (!isEmpty(main_node) && ipv6_support === '1' && type(config.dns?.rules) === 'array' &&
++    uci.get(uciconfig, ucimain, 'hp_proxy_ipv4_only') !== '0') {
++	const hp_v4_srv = {};
++	for (let hp_s in (config.dns.servers || []))
++		if (hp_s?.tag) hp_v4_srv[hp_s.tag] = hp_s;
++	let hp_v4_px = null;
++	hp_v4_px = (tag, depth) => {
++		const hp_s = hp_v4_srv[tag];
++		if (!hp_s || depth > 3)
++			return false;
++		if (hp_s.type === 'group') {
++			for (let hp_m in (hp_s.servers || []))
++				if (hp_v4_px(hp_m, depth + 1))
++					return true;
++			return false;
++		}
++		return !!hp_s.detour && hp_s.detour !== 'direct-out';
++	};
++	const hp_v4_has28 = (r) => (type(r.query_type) !== 'array') || (index(r.query_type, 28) >= 0) || (index(r.query_type, 'AAAA') >= 0);
++	const hp_v4_blank = (r) => {
++		const hp_o = {};
++		for (let hp_k in r)
++			if (!(hp_k in [ 'action', 'server', 'strategy', 'disable_cache', 'disable_optimistic_cache',
++			                'rewrite_ttl', 'timeout', 'client_subnet', 'remove_client_subnet',
++			                'speculative', 'race', 'query_type', 'tag' ]))
++				hp_o[hp_k] = r[hp_k];
++		hp_o.query_type = [ 28 ];
++		hp_o.action = 'predefined';
++		hp_o.rcode = 'NOERROR';
++		return hp_o;
++	};
++	const hp_v4_eval = {};
++	const hp_v4_out = [];
++	for (let hp_r in config.dns.rules) {
++		if (hp_r?.action === 'evaluate' && hp_r.tag)
++			hp_v4_eval[hp_r.tag] = hp_v4_px(hp_r.server, 0);
++		const hp_route = (!hp_r?.action || hp_r.action === 'route') && hp_r?.server && hp_v4_px(hp_r.server, 0);
++		const hp_resp = hp_r?.action === 'respond' && type(hp_r.match_response) === 'string' && hp_v4_eval[hp_r.match_response];
++		if ((hp_route || hp_resp) && !hp_r.invert && hp_v4_has28(hp_r))
++			push(hp_v4_out, hp_v4_blank(hp_r));
++		push(hp_v4_out, hp_r);
++	}
++	if (hp_v4_px(config.dns.final, 0))
++		push(hp_v4_out, { query_type: [ 28 ], action: 'predefined', rcode: 'NOERROR' });
++	config.dns.rules = hp_v4_out;
++}
++/* HP_PROXY_V4_ONLY_V1 end */
++/* HP_DNS_STRIP_NODROP_V1: rules that only strip record types (query_type within
++   AAAA / SVCB / HTTPS, e.g. the IPv4-only lists) answer empty NOERROR instead of
++   reject. A DNS reject silently drops queries after 50 hits in 30 s, and these
++   rules are hit on every page load, so clients would wait for DNS timeouts.
++   Ad-block rejects (no query_type) are left alone. */
++if (type(config.dns?.rules) === 'array')
++	for (let hp_r in config.dns.rules) {
++		if (hp_r?.action !== 'reject' || hp_r.invert || type(hp_r.query_type) !== 'array' || !length(hp_r.query_type))
++			continue;
++		let hp_strip = true;
++		for (let hp_q in hp_r.query_type)
++			if (!(hp_q in [ 28, 64, 65, 'AAAA', 'SVCB', 'HTTPS' ]))
++				hp_strip = false;
++		if (hp_strip) {
++			delete hp_r.method;
++			delete hp_r.no_drop;
++			hp_r.action = 'predefined';
++			hp_r.rcode = 'NOERROR';
++		}
++	}
++/* HP_DNS_STRIP_NODROP_V1 end */
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/homeproxy.uc <<'__HP_EOF__'
 @@ -76 +76 @@
@@ -14354,10 +16261,1902 @@ hp_diff /etc/homeproxy/scripts/update_crond.sh <<'__HP_EOF__'
 -"$SCRIPTS_DIR"/update_subscriptions.sh
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/update_resources.sh <<'__HP_EOF__'
+@@ -1,0 +2 @@
++# HP_CN_IP_MERGE_V1: dual-source validated IPv4/IPv6 CIDR updater
+@@ -23,0 +25,141 @@
++# HP_RESFIX_V2 HP_DIRECT204: direct only, no tunnel / Worker proxy.
++# HP_RESFIX11 HP_RESFIX13 HP_FETCH_WGET_V1: gh-proxy(直连+代理)优先竞速, 首胜杀光, 单文件上限30秒;
++# 第一梯队全挂立刻放第二梯队 (旧版全挂即 break, jsdelivr 等镜像从未尝试)
++hp_proxy_ports() {
++	_p="$(uci -q get homeproxy.infra.mixed_port 2>/dev/null)"
++	[ -n "$_p" ] || _p="$(uci -q get homeproxy.config.mixed_port 2>/dev/null)"
++	case "$_p" in ''|*[!0-9]*) _p=5330 ;; esac
++	echo "$_p"
++}
++# hp_dl_one <out> <url> <mode:direct|端口> [header]
++hp_dl_one() {
++	_o="$1"; _u="$2"; _m="$3"; _h="${4:-}"
++	if command -v curl >/dev/null 2>&1; then
++		if [ "$_m" = direct ]; then
++			exec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
++				curl -fsSL -4 --connect-timeout 4 --max-time 20 \
++				${_h:+-H "$_h"} -o "$_o" "$_u" 2>/dev/null
++			return 1
++		fi
++		exec curl -fsSL -x "http://127.0.0.1:$_m" --noproxy "" \
++			--connect-timeout 4 --max-time 20 ${_h:+-H "$_h"} \
++			-o "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
++		return 1
++	fi
++	_w="${HP_FETCH_WGET:-/usr/libexec/wget-ssl}"
++	[ -x "$_w" ] || _w=/usr/bin/wget
++	[ -x "$_w" ] || _w=wget
++	if [ "$_m" = direct ]; then
++		exec env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
++			"$_w" -q --timeout=8 --tries=1 ${_h:+--header="$_h"} \
++			-O "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
++		return 1
++	fi
++	exec env http_proxy="http://127.0.0.1:$_m" https_proxy="http://127.0.0.1:$_m" \
++		"$_w" -q --timeout=8 --tries=1 ${_h:+--header="$_h"} \
++		-O "$_o" "$_u" 2>/dev/null && [ -s "$_o" ] && return 0
++	return 1
++}
++# hp_race_launch <dir> <tag> <url> <mode> <header>; 结果写入全局 _pids
++hp_race_launch() {
++	( _cp=""
++	  trap '[ -n "$_cp" ] && kill "$_cp" 2>/dev/null; exit 1' TERM INT
++	  hp_dl_one "$1/$2" "$3" "$4" "$5" & _cp=$!
++	  wait "$_cp" && [ -s "$1/$2" ] && touch "$1/$2.ok"
++	) &
++	_pids="$_pids $!"
++}
++hp_race_killall() {
++	[ -n "${_pids:-}" ] || return 0
++	kill $_pids 2>/dev/null
++	sleep 0.2 2>/dev/null || sleep 1
++	kill -9 $_pids 2>/dev/null
++	wait $_pids 2>/dev/null
++	_pids=""
++}
++# HP_RESFIX11 hp_fetch_any <out> <header> <url...>
++hp_fetch_any() {
++	_out="$1"; _hdr="$2"; shift 2
++	_gh=""; _rest=""
++	for _u in "$@"; do
++		_rest="$_rest $_u"
++		if [ -z "$_hdr" ]; then
++			case "$_u" in
++				https://raw.githubusercontent.com/*|https://github.com/*)
++					_gh="$_gh https://gh-proxy.com/$_u https://gh-proxy.org/$_u" ;;
++			esac
++		fi
++	done
++	_port="$(hp_proxy_ports)"
++	_d="$(mktemp -d)" || return 1
++	_pids=""; _i=0
++	# 第一梯队: gh-proxy 直连+代理同时发; 无gh-proxy时全部镜像直连+代理
++	if [ -n "$_gh" ]; then
++		for _url in $_gh; do
++			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" direct "$_hdr"
++			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" "$_port" "$_hdr"
++		done
++	else
++		for _url in $_rest; do
++			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" direct "$_hdr"
++			_i=$((_i + 1)); hp_race_launch "$_d" "a$_i" "$_url" "$_port" "$_hdr"
++		done
++		_rest=""
++	fi
++	_tier2=0; _waited=0
++	# 0.2秒轮询 x150 = 单文件总上限30秒 (单路 curl 自身 20 秒上限)
++	while [ "$_waited" -lt 150 ]; do
++		for _ok in "$_d"/*.ok; do
++			[ -e "$_ok" ] || continue
++			if cp "${_ok%.ok}" "$_out" && [ -s "$_out" ]; then
++				hp_race_killall; rm -rf "$_d"; return 0
++			fi
++		done
++		_alive=0
++		for _pid in $_pids; do kill -0 "$_pid" 2>/dev/null && _alive=1; done
++		# 2秒无胜者, 或第一梯队已全部失败: 第二梯队其余镜像直连+代理
++		if [ "$_tier2" = 0 ] && [ -n "$_rest" ] && { [ "$_waited" -ge 10 ] || [ "$_alive" = 0 ]; }; then
++			_tier2=1; _alive=1
++			for _url in $_rest; do
++				_i=$((_i + 1)); hp_race_launch "$_d" "b$_i" "$_url" direct "$_hdr"
++				_i=$((_i + 1)); hp_race_launch "$_d" "b$_i" "$_url" "$_port" "$_hdr"
++			done
++		fi
++		[ "$_alive" = 1 ] || break
++		sleep 0.2 2>/dev/null || sleep 1
++		_waited=$((_waited + 1))
++	done
++	# 最后一查(刚完成就到上限的情况)
++	for _ok in "$_d"/*.ok; do
++		[ -e "$_ok" ] || continue
++		if cp "${_ok%.ok}" "$_out" && [ -s "$_out" ]; then
++			hp_race_killall; rm -rf "$_d"; return 0
++		fi
++	done
++	hp_race_killall; rm -rf "$_d"; rm -f "$_out"
++	return 1
++}
++hp_fetch() {
++	_hp_url="$1"; _hp_out="$2"; _hp_hdr="${3:-}"
++	case "$_hp_hdr" in --header=*) _hp_hdr="${_hp_hdr#--header=}" ;; -q|'') _hp_hdr="" ;; esac
++	case "$_hp_url" in
++		https://raw.githubusercontent.com/*/*/*)
++			_rest="${_hp_url#https://raw.githubusercontent.com/}"
++			_owner="${_rest%%/*}"; _rest="${_rest#*/}"
++			_repo="${_rest%%/*}"; _rest="${_rest#*/}"
++			_branch="${_rest%%/*}"; _path="${_rest#*/}"
++			hp_fetch_any "$_hp_out" "$_hp_hdr" "$_hp_url" \
++				"https://gcore.jsdelivr.net/gh/$_owner/$_repo@$_branch/$_path" \
++				"https://fastly.jsdelivr.net/gh/$_owner/$_repo@$_branch/$_path" \
++				"https://testingcf.jsdelivr.net/gh/$_owner/$_repo@$_branch/$_path" && return 0
++			return 1 ;;
++	esac
++	hp_fetch_any "$_hp_out" "$_hp_hdr" "$_hp_url"
++}
++hp_fetch_stdout() {
++	_hp_tmp="$RUN_DIR/.hp-fetch.$$"
++	if hp_fetch "$1" "$_hp_tmp" "${2:--q}"; then
++		cat "$_hp_tmp"; rm -f "$_hp_tmp"; return 0
++	fi
++	rm -f "$_hp_tmp"; return 1
++}
+@@ -40 +182 @@
+-	local list_info="$($wget "${github_token:--q}" -O- "https://api.github.com/repos/$listrepo/commits?sha=$listref&path=$listname&per_page=1")"
++	local list_info="$(hp_fetch_stdout "https://api.github.com/repos/$listrepo/commits?sha=$listref&path=$listname&per_page=1" "${github_token:--q}")"
+@@ -57 +199 @@
+-	if ! $wget "https://fastly.jsdelivr.net/gh/$listrepo@$list_sha/$listname" -O "$RUN_DIR/$listname" || [ ! -s "$RUN_DIR/$listname" ]; then
++	hp_ok=0; for hp_url in "https://gcore.jsdelivr.net/gh/$listrepo@$list_sha/$listname" "https://fastly.jsdelivr.net/gh/$listrepo@$list_sha/$listname" "https://cdn.jsdelivr.net/gh/$listrepo@$list_sha/$listname" "https://raw.githubusercontent.com/$listrepo/$list_sha/$listname"; do if HP_FETCH_TRIES=1 hp_fetch "$hp_url" "$RUN_DIR/$listname" "-q" && grep -Eq "^[0-9a-fA-F:.]+/[0-9]+[[:space:]]*$" "$RUN_DIR/$listname"; then hp_ok=1; break; fi; done; if [ "$hp_ok" != 1 ]; then
+@@ -84 +226 @@
+-	local commit_info="$($wget "${github_token:--q}" -O- "https://api.github.com/repos/$repo/commits?sha=$branch&per_page=1")"
++	local commit_info="$(hp_fetch_stdout "https://api.github.com/repos/$repo/commits?sha=$branch&per_page=1" "${github_token:--q}")"
+@@ -106 +248 @@
+-	if ! $wget "${github_token:--q}" -O "$tmp_zip" "https://codeload.github.com/$repo/zip/$commit_sha" || [ ! -s "$tmp_zip" ]; then
++	if ! hp_fetch "https://codeload.github.com/$repo/zip/$commit_sha" "$tmp_zip" "${github_token:--q}" 30; then
+@@ -153,0 +296 @@
++	if [ -x /usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh ]; then ( /usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh --apply >>/var/log/homeproxy-dashboard-zh.log 2>&1 || logger -t homeproxy "Dashboard map refresh failed (non-fatal)" 2>/dev/null || true ) & fi
+@@ -160 +303 @@
+-	check_list_update "$1" "1715173329/IPCIDR-CHINA" "master" "ipv4.txt"
++	/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 4
+@@ -163 +306 @@
+-	check_list_update "$1" "1715173329/IPCIDR-CHINA" "master" "ipv6.txt"
++	/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 6
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
+@@ -18,2 +18,2 @@
+-	wGET, decodeBase64Str, getTime, isEmpty, parseURL,
+-	reconcileUrltestNodes, validation, HP_DIR, RUN_DIR
++	wGETResult, decodeBase64Str, getTime, isEmpty, parseURL,
++	reconcileUrltestNodes, validation, executeCommand, shellQuote, HP_DIR, RUN_DIR
+@@ -38 +38 @@
+-      subscription_urls = uci.get(uciconfig, ucisubscription, 'subscription_url') || [],
++      all_subscription_urls = uci.get(uciconfig, ucisubscription, 'subscription_url') || [],
+@@ -42,0 +43,13 @@
++let update_target = '';
++try {
++  const target_fd = open(`${RUN_DIR}/subscription-update-target`, 'r');
++  if (target_fd) {
++    update_target = trim(target_fd.read('all'));
++    target_fd.close();
++  }
++} catch (e) { }
++let subscription_urls = [];
++for (let url in all_subscription_urls) {
++  if (!length(update_target) || md5(replace(url, /#.*$/, '')) === update_target)
++    push(subscription_urls, url);
++}
+@@ -75,0 +89,2 @@
++const hp_manual_core = {}, hp_other_core = {}, hp_run_core = {};
++let hp_has_duplicate_nodes = false;
+@@ -90 +105,158 @@
+-	return system([ '/etc/init.d/homeproxy', action ]);
++	if (getenv('HP_DEFER_RESTART') === '1') { if (action === 'start') { const hpf = open(RUN_DIR + '/subscription-update.restart-pending', 'w'); if (hpf) { hpf.write('' + time()); hpf.close(); } } return 0; } return system([ '/etc/init.d/homeproxy', action ]);
++}
++
++/* Map an XHTTP xmux object onto the xhttp_xmux_* UCI options */
++function apply_xmux(config, prefix, xmux) {
++	if (!xmux)
++		return;
++
++	config[`${prefix}_max_concurrency`] = xmux.maxConcurrency || null;
++	config[`${prefix}_max_connections`] = xmux.maxConnections || null;
++	config[`${prefix}_c_max_reuse_times`] = xmux.cMaxReuseTimes || null;
++	config[`${prefix}_h_max_request_times`] = xmux.hMaxRequestTimes || null;
++	config[`${prefix}_h_max_reusable_secs`] = xmux.hMaxReusableSecs || null;
++	config[`${prefix}_h_keep_alive_period`] = xmux.hKeepAlivePeriod || null;
++}
++
++/* HP_SUB_FETCH_PROXY_V1: external subscriptions are fetched through the
++ * existing main proxy group (local mixed inbound), with retries. MASQUE
++ * subscriptions also go through the proxy. Removing the speed-test clone
++ * tunnel never meant subscription direct fetch. Localhost subscriptions
++ * (virtual/local files) stay local; direct is only a last resort. */
++function hp_sub_mixed_port() {
++	let port = '';
++	try { port = uci.get(uciconfig, 'infra', 'mixed_port') || uci.get(uciconfig, 'config', 'mixed_port') || ''; } catch (e) { port = ''; }
++	port = '' + port;
++	return match(port, /^[0-9]+$/) ? port : '5330';
++}
++
++function fetch_via_local_proxy(url, ua) {
++	const agent = shellQuote(ua || 'Wget/1.21 (HomeProxy, like v2rayN)');
++	const target = shellQuote(url);
++	const port = hp_sub_mixed_port();
++	let output = null;
++	if (system('command -v curl >/dev/null 2>&1') === 0) {
++		output = executeCommand(`curl -fsSL --connect-timeout 10 --max-time 30 -A ${agent} -x ${shellQuote('socks5h://127.0.0.1:' + port)} ${target}`);
++	} else {
++		output = executeCommand(`http_proxy=${shellQuote('http://127.0.0.1:' + port)} https_proxy=${shellQuote('http://127.0.0.1:' + port)} /usr/bin/wget -qO- --user-agent ${agent} --timeout=30 --tries=1 ${target}`);
++	}
++	if (output && output.exitcode === 0 && !output.binary && !isEmpty(output.stdout))
++		return { content: trim(output.stdout), error: null };
++	let detail = output ? trim(output.stderr || '') : 'proxy command unavailable';
++	if (!length(detail) && output)
++		detail = sprintf('proxy exit status %d', output.exitcode);
++	return { content: null, error: detail || 'main proxy fetch failed' };
++}
++
++/* HP_CHAIN_LOCAL start: 订阅地址 http://127.0.0.1/hp-chain?... 不走网络，由路由器本地生成双跳订阅 */
++function hp_chain_is_local(url) {
++	return match(url || '', /^https?:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?\/hp-chain\/?(\?.*)?$/) ? true : false;
++}
++
++function hp_chain_local(url) {
++	const m = match(url, /^https?:\/\/[^\/]+\/hp-chain\/?(\?(.*))?$/);
++	const query = (m && m[2]) ? m[2] : '';
++	const out = `${RUN_DIR}/hp-chain-${md5(url)}.json`;
++	log('Building local chain subscription (CF front + VPNGate OpenVPN) on this router...');
++	const r = executeCommand(`ucode -S ${shellQuote(HP_DIR + '/scripts/hp_chain_sub.uc')} ${shellQuote(query)} ${shellQuote(out)}`);
++	for (let line in split(trim((r && r.stderr) || ''), '\n'))
++		if (length(trim(line))) log(trim(line));
++	if (!r || r.exitcode !== 0) {
++		system(`rm -f ${shellQuote(out)}`);
++		return { content: null, error: sprintf('local chain generator failed (exit %s)', r ? r.exitcode : '?') };
++	}
++	const fd = open(out, 'r');
++	if (!fd)
++		return { content: null, error: 'local chain output missing' };
++	const content = trim(fd.read('all') || '');
++	fd.close();
++	system(`rm -f ${shellQuote(out)}`);
++	return length(content) ? { content, error: null } : { content: null, error: 'local chain output empty' };
++}
++/* HP_CHAIN_LOCAL end */
++function fetch_subscription(url, ua) {
++	if (hp_chain_is_local(url)) return hp_chain_local(url);
++	if (match(url || '', /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?\//i)) {
++		let local_result = { content: null, error: 'not tried' };
++		for (let attempt = 1; attempt <= 3; attempt++) {
++			local_result = wGETResult(url, ua, 10);
++			if (!isEmpty(local_result.content))
++				return local_result;
++			if (attempt < 3)
++				sleep(1500);
++		}
++		return { content: null, error: sprintf('local subscription fetch failed after 3 tries: %s', local_result.error || 'unknown error') };
++	}
++	let result = { content: null, error: 'not tried' };
++	for (let attempt = 1; attempt <= 3; attempt++) {
++		result = fetch_via_local_proxy(url, ua);
++		if (!isEmpty(result.content)) {
++			log('Subscription fetched through existing main proxy group.');
++			return result;
++		}
++		if (attempt < 3) {
++			log(sprintf('Main proxy fetch failed (%s); retrying through main proxy in 1.5 seconds (%d/3).', result.error || 'unknown error', attempt + 1));
++			sleep(1500);
++		}
++	}
++	const proxy_error = result.error || 'unknown error';
++	log(sprintf('Main proxy fetch failed after 3 tries (%s); trying direct as last resort.', proxy_error));
++	result = wGETResult(url, ua, 10);
++	if (!isEmpty(result.content))
++		return result;
++	return { content: null, error: sprintf('main proxy: %s; direct last resort: %s', proxy_error, result.error || 'unknown error') };
++}
++
++function hp_core_value(value) {
++	if (value === null)
++		return '';
++	if (type(value) === 'array')
++		return join(',', value);
++	return '' + value;
++}
++
++/* Endpoint fingerprint: credentials and transport endpoint, never the display name. */
++function hp_core_key(config) {
++	/* HP_MASQUE_DEDUP_SAFE_V2: conservative exact identity; never collapse different credentials or transport. */
++	if (config.type === 'masque' && (length(config.masque_link || '') || length(config.masque_json || ''))) {
++		let fields = [];
++		for (let k in sort(keys(config))) {
++			if (k === 'label' || k === 'grouphash' || substr(k, 0, 1) === '.' || substr(k, 0, 2) === '__') continue;
++			let v = config[k];
++			if (v === null || v === '' || (type(v) === 'array' && !length(v))) continue;
++			if (k === 'masque_link') v = replace('' + v, /#.*$/, '');
++			push(fields, [k, v]);
++		}
++		return md5(sprintf('%J', [ 'hp-masque-identity-v2', fields ]));
++	}
++	return md5(sprintf('%J', [
++		hp_core_value(config.type), hp_core_value(config.address), hp_core_value(config.port),
++		hp_core_value(config.uuid), hp_core_value(config.username), hp_core_value(config.password),
++		hp_core_value(config.transport), hp_core_value(config.ws_host),
++		hp_core_value(config.http_host), hp_core_value(config.httpupgrade_host),
++		hp_core_value(config.xhttp_host), hp_core_value(config.ws_path),
++		hp_core_value(config.http_path), hp_core_value(config.xhttp_path),
++		hp_core_value(config.grpc_servicename), hp_core_value(config.tls_sni),
++		hp_core_value(config.shadowsocks_encrypt_method), hp_core_value(config.shadowsocks_plugin),
++		hp_core_value(config.shadowsocks_plugin_opts), hp_core_value(config.hysteria_auth_payload),
++		hp_core_value(config.hysteria_obfs_password), hp_core_value(config.masque_link), hp_core_value(config.masque_json)
++	]));
++}
++/* Decode subscription Base64 safely (URL-safe alphabet, line wraps and missing padding). */
++function hp_decode_subscription_base64(source) {
++	if (isEmpty(source))
++		return null;
++
++	let compact = replace(trim(source), /[\r\n\t ]+/g, '');
++	if (!length(compact) || !match(compact, /^[A-Za-z0-9+/_-]*={0,2}$/))
++		return null;
++
++	try {
++		return decodeBase64Str(compact);
++	} catch (e) {
++		return null;
++	}
++}
++
++function hp_has_subscription_uri(source) {
++	return match(source || '', /(^|\n)[ \t]*(masque|vless|vmess|trojan|ss|shadowsocks|hysteria|hysteria2|hy2|tuic|anytls|socks4a?|socks5h?|http|https):\/\//i) != null;
+@@ -92,0 +265,869 @@
++/* Convert a VMess JSON share object into the same UCI node shape as vmess://. */
++function hp_parse_vmess_json(vmess) {
++	if (type(vmess) !== 'object' || vmess.v != '2')
++		return null;
++
++	const network = vmess.net || 'tcp';
++	if (network in ['kcp', 'quic']) {
++		log(sprintf('Skipping unsupported VMess JSON transport: %s.', network));
++		return null;
++	}
++
++	const config = {
++		label: vmess.ps ? urldecode(vmess.ps) : null,
++		type: 'vmess',
++		address: vmess.add,
++		port: '' + vmess.port,
++		uuid: vmess.id,
++		vmess_alterid: vmess.aid,
++		vmess_encrypt: vmess.scy || 'auto',
++		vmess_global_padding: '1',
++		transport: (network !== 'tcp') ? network : null,
++		tls: (vmess.tls === 'tls' || vmess.tls === '1') ? '1' : '0',
++		tls_sni: vmess.sni || vmess.host,
++		tls_alpn: vmess.alpn ? split(vmess.alpn, ',') : null,
++		tls_utls: core_features.with_utls ? vmess.fp : null
++	};
++
++	switch (network) {
++	case 'grpc':
++		config.grpc_servicename = vmess.path;
++		break;
++	case 'h2':
++	case 'tcp':
++		if (network === 'h2' || vmess.type === 'http') {
++			config.transport = 'http';
++			config.http_host = vmess.host ? split(vmess.host, ',') : null;
++			config.http_path = vmess.path;
++		}
++		break;
++	case 'httpupgrade':
++		config.httpupgrade_host = vmess.host;
++		config.http_path = vmess.path;
++		break;
++	case 'ws':
++		config.ws_host = vmess.host;
++		config.ws_path = vmess.path;
++		if (config.ws_path && match(config.ws_path, /\?ed=/)) {
++			config.websocket_early_data_header = 'Sec-WebSocket-Protocol';
++			config.websocket_early_data = split(config.ws_path, '?ed=')[1];
++			config.ws_path = split(config.ws_path, '?ed=')[0];
++		}
++		break;
++	}
++
++	return config;
++}
++/* HP dedicated Shadowsocks URI parser: supports SIP002, plain userinfo and legacy whole-payload Base64. */
++function hp_ss_decode_component(value) {
++	/* Preserve literal '+' while decoding percent escapes. */
++	return urldecode(replace(value || '', /\+/g, '%2B'));
++}
++
++function hp_parse_shadowsocks_uri(uri, inherited_label) {
++	let payload = substr(trim(uri), 5);
++	let label = inherited_label || null;
++	let query = '';
++
++	const hash_pos = index(payload, '#');
++	if (hash_pos >= 0) {
++		if (!label)
++			label = hp_ss_decode_component(substr(payload, hash_pos + 1));
++		payload = substr(payload, 0, hash_pos);
++	}
++
++	const query_pos = index(payload, '?');
++	if (query_pos >= 0) {
++		query = substr(payload, query_pos + 1);
++		payload = substr(payload, 0, query_pos);
++	}
++
++	let userinfo = '', authority = '';
++	const at_pos = rindex(payload, '@');
++	if (at_pos >= 0) {
++		userinfo = substr(payload, 0, at_pos);
++		authority = substr(payload, at_pos + 1);
++	} else {
++		/* Legacy SS URI: the complete method:password@host:port is Base64 encoded. */
++		let whole = hp_decode_subscription_base64(payload);
++		if (isEmpty(whole))
++			whole = hp_decode_subscription_base64(hp_ss_decode_component(payload));
++		if (!isEmpty(whole) && index(whole, '@') >= 0)
++			return hp_parse_shadowsocks_uri('ss://' + trim(whole), label);
++
++		log(sprintf('Skipping invalid shadowsocks URI: missing @ separator; label=%s.', label || 'unnamed'));
++		return null;
++	}
++
++	/* SIP002 encodes method:password in Base64URL userinfo. */
++	let credentials = null;
++	if (index(userinfo, ':') < 0) {
++		credentials = hp_decode_subscription_base64(userinfo);
++		if (isEmpty(credentials) && match(userinfo, /%[0-9A-Fa-f]{2}/))
++			credentials = hp_decode_subscription_base64(hp_ss_decode_component(userinfo));
++	}
++	if (isEmpty(credentials))
++		credentials = hp_ss_decode_component(userinfo);
++
++	const credential_sep = index(credentials, ':');
++	if (credential_sep <= 0) {
++		log(sprintf('Skipping invalid shadowsocks URI: missing method/password; label=%s.', label || 'unnamed'));
++		return null;
++	}
++
++	const method = trim(substr(credentials, 0, credential_sep));
++	const password = substr(credentials, credential_sep + 1);
++	if (!length(method) || !length(password)) {
++		log(sprintf('Skipping invalid shadowsocks URI: empty method/password; label=%s.', label || 'unnamed'));
++		return null;
++	}
++
++	/* Parse host:port without URL parser userinfo restrictions (Base64 may contain / or =). */
++	let hostport = match(authority, /^\[([^\]]+)\]:([0-9]+)$/);
++	if (!hostport)
++		hostport = match(authority, /^([^:]+):([0-9]+)$/);
++	if (!hostport) {
++		log(sprintf('Skipping invalid shadowsocks URI: invalid server host:port; label=%s.', label || 'unnamed'));
++		return null;
++	}
++
++	const address = replace(hostport[1], /\[|\]/g, '');
++	const port = hostport[2];
++	if ((!validation('host', address) && !validation('ip6addr', address)) || !validation('port', port)) {
++		log(sprintf('Skipping invalid shadowsocks URI: invalid server address/port %s:%s; label=%s.', address, port, label || 'unnamed'));
++		return null;
++	}
++
++	let plugin = null, plugin_opts = null;
++	if (query) {
++		const parsed_query = parseURL('http://hp-ss.invalid/?' + query) || {};
++		const params = parsed_query.searchParams || {};
++		if (params.plugin) {
++			const plugin_info = split(params.plugin, ';', 2);
++			plugin = plugin_info[0];
++			if (plugin === 'simple-obfs')
++				plugin = 'obfs-local';
++			plugin_opts = plugin_info[1];
++		}
++	}
++
++	if (!label)
++		label = (validation('ip6addr', address) ? '[' + address + ']' : address) + ':' + port;
++
++	return {
++		label,
++		type: 'shadowsocks',
++		address,
++		port,
++		shadowsocks_encrypt_method: method,
++		password,
++		shadowsocks_plugin: plugin,
++		shadowsocks_plugin_opts: plugin_opts
++	};
++}
++/* HP MASQUE subscription start */
++const hp_mq_sub_types = {
++	'masque': true, 'warp': true, 'masque-client': true,
++	'openvpn-client': true, 'wireguard': true, 'awg': true, 'amneziawg': true,
++	'vless': true, 'vmess': true, 'trojan': true, 'shadowsocks': true,
++	'hysteria2': true, 'hysteria': true, 'tuic': true, 'anytls': true,
++	'socks': true, 'http': true
++};
++function hp_masque_from_link(link) {
++	let name = '';
++	const h = index(link, '#');
++	if (h >= 0) name = urldecode(replace(substr(link, h + 1), /\+/g, ' '));
++	let body = split(split(substr(link, 9), '#')[0], '?')[0];
++	const at = rindex(body, '@');
++	if (at >= 0) body = substr(body, at + 1);
++	body = replace(body, /\/+$/, '');
++	let m = match(body, /^\[([^\]]+)\](:([0-9]+))?$/) || match(body, /^([^:\/]+)(:([0-9]+))?$/);
++	return {
++		label: length(name) ? name : (m ? m[1] : 'MASQUE'),
++		type: 'masque',
++		address: m ? m[1] : null,
++		port: (m && m[3]) ? m[3] : '443',
++		masque_link: link
++	};
++}
++function hp_masque_from_object(o) {
++	let c = {};
++	for (let k in o)
++		if (k !== 'nodetype' && k !== 'hp_label') c[k] = o[k];
++	const dev = (type(c.masque) === 'object' && type(c.masque.device) === 'object') ? c.masque.device :
++		((type(c.device) === 'object') ? c.device : {});
++	let addr = c.server, port = c.server_port;
++	if (!addr && type(c.remotes) === 'array' && length(c.remotes)) {
++		const rm = match('' + c.remotes[0], /^\[?([^\]]*?)\]?:([0-9]+)$/);
++		if (rm) { addr = rm[1]; port = rm[2]; }
++		else addr = '' + c.remotes[0];
++	}
++	if (!addr) {
++		const e = dev.endpoint_v4 || dev.endpoint_v6 || '';
++		const m = match(e, /^\[?([^\]]*?)\]?:([0-9]+)$/);
++		if (m) { addr = m[1]; port = m[2]; }
++		else if (length(e)) addr = e;
++	}
++	return {
++		label: o.hp_label || c.tag || 'MASQUE',
++		type: 'masque',
++		address: addr || null,
++		port: port ? ('' + port) : '443',
++		masque_json: sprintf('%J', c)
++	};
++}
++/* Xray 格式的 MASQUE 出站 → 等价 masque:// 链接（生成配置时再转成 hiddify-core 的 warp/masque） */
++function hp_mq_from_xray(o) {
++	if (type(o) !== 'object' || o.protocol !== 'masque') return null;
++	const st = (type(o.settings) === 'object') ? o.settings : {};
++	const ss = (type(o.streamSettings) === 'object') ? o.streamSettings : {};
++	const ms = (type(ss.masqueSettings) === 'object') ? ss.masqueSettings : {};
++	const w = (type(ms.warp) === 'object') ? ms.warp : ms;
++	const tls = (type(ss.tlsSettings) === 'object') ? ss.tlsSettings : {};
++	let host = st.address || st.server || '', port = st.port || st.server_port || 443;
++	if (type(st.servers) === 'array' && type(st.servers[0]) === 'object') {
++		host = host || st.servers[0].address;
++		port = st.servers[0].port || port;
++	}
++	if (!length(host)) return null;
++	const enc = (v) => urlencode('' + v);
++	let q = [];
++	const pk = w.privateKey || w.private_key || w.secretKey;
++	if (length(pk)) push(q, 'privateKey=' + enc(pk));
++	const pub = w.publicKey || w.public_key || w.peerPublicKey;
++	if (length(pub)) push(q, 'publicKey=' + enc(pub));
++	let addrs = w.address || w.addresses || w.localAddress;
++	if (type(addrs) === 'string') addrs = split(addrs, ',');
++	if (type(addrs) === 'array' && length(addrs)) push(q, 'ip=' + enc(join(',', addrs)));
++	if (length(w.id || w.deviceId)) push(q, 'id_hint=' + enc(w.id || w.deviceId));
++	if (length(w.license)) push(q, 'license=' + enc(w.license));
++	let sni = tls.serverName || tls.server_name || '';
++	sni = replace(sni, /^\[([^\]]+)\]\(.*\)$/, '$1');
++	if (length(sni)) push(q, 'sni=' + enc(sni));
++	const alpn = (type(tls.alpn) === 'array') ? tls.alpn : [];
++	if (length(alpn) === 1 && (alpn[0] === 'h3' || alpn[0] === 'h2')) push(q, 'transport=' + alpn[0]);
++	if (tls.allowInsecure === true || tls.insecure === true) push(q, 'insecure=1');
++	if (length(tls.pinnedPeerCertificatePublicKeySha256 || tls.pinnedPeerPublicKeySha256))
++		push(q, 'pin=' + enc(tls.pinnedPeerCertificatePublicKeySha256 || tls.pinnedPeerPublicKeySha256));
++	if (w.mtu || ms.mtu) push(q, 'mtu=' + enc(w.mtu || ms.mtu));
++	push(q, 'scanner=0');
++	if (w.keepAlive || ms.keepAlive) push(q, 'keepalive=' + enc(w.keepAlive || ms.keepAlive));
++	const h = (index(host, ':') >= 0 && substr(host, 0, 1) !== '[') ? ('[' + host + ']') : host;
++	return 'masque://' + h + ':' + port + '?' + join('&', q) + '#' + enc(o.tag || ('MASQUE ' + host + ':' + port));
++}
++/* Throne / NekoBox 风格的 sing-box masque 端点（private_key/peer_public_key/http_version 写在顶层）→ masque:// 链接 */
++function hp_mq_from_throne(o) {
++	if (type(o) !== 'object' || o.type !== 'masque' || type(o.device) === 'object') return null;
++	if (!length(o.server) || !(length(o.private_key) || length(o.peer_public_key))) return null;
++	const enc = (v) => urlencode('' + v);
++	let q = [];
++	if (length(o.private_key)) push(q, 'privateKey=' + enc(o.private_key));
++	if (length(o.peer_public_key)) push(q, 'publicKey=' + enc(o.peer_public_key));
++	let addrs = o.address || o.local_address;
++	if (type(addrs) === 'string') addrs = split(addrs, ',');
++	if (type(addrs) === 'array' && length(addrs)) push(q, 'ip=' + enc(join(',', addrs)));
++	const tls = (type(o.tls) === 'object') ? o.tls : {};
++	if (length(tls.server_name)) push(q, 'sni=' + enc(tls.server_name));
++	if (tls.insecure === true) push(q, 'insecure=1');
++	const hv = '' + (o.http_version ?? '');
++	push(q, 'transport=' + ((hv === '2' || lc(hv) === 'h2') ? 'h2' : 'h3'));
++	if (o.mtu) push(q, 'mtu=' + enc(o.mtu));
++	/* 订阅给的是指定 IP:端口，关掉端点扫描，保证每个节点真的走自己的端点 */
++	push(q, 'scanner=0');
++	if (o.udp_keepalive_period || o.keepalive) push(q, 'keepalive=' + enc(o.udp_keepalive_period || o.keepalive));
++	const host = o.server, port = o.server_port || 443;
++	const h = (index(host, ':') >= 0 && substr(host, 0, 1) !== '[') ? ('[' + host + ']') : host;
++	return 'masque://' + h + ':' + port + '?' + join('&', q) + '#' + enc(o.tag || ('MASQUE ' + host + ':' + port));
++}
++/* JSON 订阅：完整配置（outbounds/endpoints）或配置数组里挑出 MASQUE/WARP 对象 */
++function hp_mq_expand(parsed, nodes) {
++	let out = [];
++	const take = function(item, prefix) {
++		const xl = hp_mq_from_xray(item) || hp_mq_from_throne(item);
++		if (xl) {
++			push(out, { nodetype: 'hp_masque_link', link: xl, hp_label: (length(prefix) ? prefix + ' ' : '') + (item.tag || '') });
++			return true;
++		}
++		if (type(item) === 'object' && hp_mq_sub_types[item.type]) {
++			item.nodetype = 'hp_singbox';
++			if (length(prefix) && length(item.tag)) item.hp_label = prefix + ' ' + item.tag;
++			else if (length(prefix)) item.hp_label = prefix;
++			push(out, item);
++			return true;
++		}
++		return false;
++	};
++	const from_config = function(cfg, prefix) {
++		let n = 0, group_tags = {};
++		if (type(cfg.outbounds) === 'array') {
++			for (let g in cfg.outbounds) {
++				if (type(g) === 'object' && length(g.tag) &&
++				    (g.type === 'selector' || g.type === 'urltest' || g.type === 'fallback' || g.type === 'balancer'))
++					group_tags[g.tag] = true;
++			}
++		}
++		for (let list in [ cfg.outbounds, cfg.endpoints ])
++			if (type(list) === 'array')
++				for (let item in list) {
++					if (type(item) === 'object' && length(item.detour) && group_tags[item.detour])
++						item.hp_detour_group = '1';
++					if (take(item, prefix)) n++;
++				}
++		return n;
++	};
++	if (type(parsed) === 'object')
++		from_config(parsed, null);
++	else if (type(parsed) === 'array') {
++		for (let item in parsed) {
++			if (type(item) !== 'object') continue;
++			if (!take(item, null) && (type(item.outbounds) === 'array' || type(item.endpoints) === 'array'))
++				from_config(item, item.remarks || item.tag || null);
++		}
++	}
++	if (!length(out)) return nodes;
++	let rest = [];
++	for (let n in nodes)
++		if (!(type(n) === 'object' && (n.nodetype === 'hp_singbox' || n.nodetype === 'hp_masque_link')))
++			if (!(type(n) === 'object' && (type(n.outbounds) === 'array' || hp_mq_sub_types[n.type] || n.protocol === 'masque')))
++				push(rest, n);
++	for (let n in out) push(rest, n);
++	return rest;
++}
++/* HP MASQUE subscription end */
++/* HP CLASH YAML start */
++/* HP_CLASH_YAML_V1：Clash / Mihomo YAML 订阅（如 CFNext 家宽 /woo/sub/clash）→ HomeProxy 节点。
++ * 只解析 proxies / proxy-groups 两段（外加带 & 锚点的段落）；
++ * vless/vmess/trojan/ss/hysteria2/tuic 转成分享链接走原来的解析器（skip-cert-verify 另外补上），
++ * masque 转 masque:// 链接（key/peer/addr/addr6/sni/mtu）走 MASQUE 链接解析（HP_CLASH_YAML_MASQUE_V1）；
++ * openvpn / wireguard / socks5 / http 转成 hiddify-core 端点/出站 JSON；dialer-proxy 变成 detour（前置）。 */
++function hp_cy_strip(s) {
++	let q = '', n = length(s);
++	for (let i = 0; i < n; i++) {
++		const c = substr(s, i, 1);
++		if (q !== '') {
++			if (c === q) {
++				if (q === "'" && substr(s, i + 1, 1) === "'") { i++; continue; }
++				q = '';
++			} else if (c === '\\' && q === '"') i++;
++		} else if (c === '"' || c === "'") {
++			if (i === 0 || match(substr(s, i - 1, 1), /[ \t:,\[{\-]/)) q = c;
++		} else if (c === '#' && (i === 0 || match(substr(s, i - 1, 1), /[ \t]/)))
++			return rtrim(substr(s, 0, i));
++	}
++	return rtrim(s);
++}
++function hp_cy_indent(s) {
++	const m = match(s, /^ */);
++	return length(m[0]);
++}
++function hp_cy_unq(s) {
++	s = trim(s);
++	if (substr(s, 0, 1) === '"' && substr(s, -1) === '"' && length(s) >= 2) {
++		let v = null;
++		try { v = json(s); } catch (e) { v = null; }
++		return (type(v) === 'string') ? v : substr(s, 1, length(s) - 2);
++	}
++	if (substr(s, 0, 1) === "'" && substr(s, -1) === "'" && length(s) >= 2)
++		return replace(substr(s, 1, length(s) - 2), "''", "'");
++	return s;
++}
++/* 找 key 与 value 的分隔冒号（引号外，后面是空格或行尾）；没有返回 -1 */
++function hp_cy_colon(s) {
++	let q = '', n = length(s), depth = 0;
++	for (let i = 0; i < n; i++) {
++		const c = substr(s, i, 1);
++		if (q !== '') {
++			if (c === q) q = '';
++			else if (c === '\\' && q === '"') i++;
++		} else if ((c === '"' || c === "'") && i === 0) q = c;
++		else if (c === '{' || c === '[') depth++;
++		else if (c === '}' || c === ']') depth--;
++		else if (c === ':' && depth <= 0 && (i + 1 === n || match(substr(s, i + 1, 1), /[ \t]/)))
++			return i;
++	}
++	return -1;
++}
++function hp_cy_plain(s, anchors) {
++	s = trim(s);
++	if (s === '' || s === '~' || s === 'null' || s === 'Null' || s === 'NULL') return null;
++	if (substr(s, 0, 1) === '*') return anchors[substr(s, 1)];
++	if (s === 'true' || s === 'True' || s === 'TRUE') return true;
++	if (s === 'false' || s === 'False' || s === 'FALSE') return false;
++	if (match(s, /^-?[0-9]+$/) && length(s) < 16) return int(s);
++	if (substr(s, 0, 1) === '"' || substr(s, 0, 1) === "'") return hp_cy_unq(s);
++	return s;
++}
++/* 行内 {a: b, c: [d, e]} / [x, y] */
++function hp_cy_flow(s, anchors) {
++	let pos = 0;
++	const n = length(s);
++	const ws = function() { while (pos < n && match(substr(s, pos, 1), /[ \t\r\n]/)) pos++; };
++	let val;
++	const scalar = function(stops) {
++		ws();
++		const c = substr(s, pos, 1);
++		if (c === '"' || c === "'") {
++			let st = pos++;
++			while (pos < n) {
++				const d = substr(s, pos, 1);
++				if (d === '\\' && c === '"') { pos += 2; continue; }
++				if (d === c) {
++					if (c === "'" && substr(s, pos + 1, 1) === "'") { pos += 2; continue; }
++					pos++;
++					break;
++				}
++				pos++;
++			}
++			return hp_cy_unq(substr(s, st, pos - st));
++		}
++		let st = pos;
++		while (pos < n) {
++			const d = substr(s, pos, 1);
++			if (index(stops, d) >= 0) {
++				if (d !== ':' || pos + 1 >= n || match(substr(s, pos + 1, 1), /[ \t,}\]]/)) break;
++			}
++			pos++;
++		}
++		return hp_cy_plain(substr(s, st, pos - st), anchors);
++	};
++	val = function() {
++		ws();
++		const c = substr(s, pos, 1);
++		if (c === '{') {
++			pos++;
++			let o = {};
++			while (pos < n) {
++				ws();
++				if (substr(s, pos, 1) === '}') { pos++; break; }
++				const k = scalar(':,}');
++				ws();
++				let v = null;
++				if (substr(s, pos, 1) === ':') { pos++; v = val(); }
++				if (k === '<<' && type(v) === 'object') { for (let mk in v) if (!(mk in o)) o[mk] = v[mk]; }
++				else if (k != null) o['' + k] = v;
++				ws();
++				if (substr(s, pos, 1) === ',') pos++;
++				else if (substr(s, pos, 1) === '}') { pos++; break; }
++				else if (pos < n && substr(s, pos, 1) !== '}') pos++;
++			}
++			return o;
++		}
++		if (c === '[') {
++			pos++;
++			let a = [];
++			while (pos < n) {
++				ws();
++				if (substr(s, pos, 1) === ']') { pos++; break; }
++				push(a, val());
++				ws();
++				if (substr(s, pos, 1) === ',') pos++;
++				else if (substr(s, pos, 1) === ']') { pos++; break; }
++				else if (pos < n) pos++;
++			}
++			return a;
++		}
++		return scalar(',}]');
++	};
++	return val();
++}
++function hp_cy_balanced(s) {
++	let q = '', d = 0, n = length(s);
++	for (let i = 0; i < n; i++) {
++		const c = substr(s, i, 1);
++		if (q !== '') { if (c === q) q = ''; else if (c === '\\' && q === '"') i++; }
++		else if (c === '"' || c === "'") q = c;
++		else if (c === '{' || c === '[') d++;
++		else if (c === '}' || c === ']') d--;
++	}
++	return d <= 0;
++}
++/* 缩进块解析器：L = 原始行数组（会就地改写列表项的 "- "），st = { i } 当前行号 */
++function hp_cy_parser(L, anchors) {
++	const N = length(L);
++	const skip = function(st) {
++		while (st.i < N) {
++			const t = trim(L[st.i]);
++			if (t === '' || substr(t, 0, 1) === '#' || t === '---') st.i++;
++			else break;
++		}
++	};
++	let block;
++	/* 值：可能带 &锚点，可能是 | > 块、行内集合、标量，或空（下级缩进块） */
++	const value = function(st, raw, ind) {
++		let v = trim(raw), anc = null;
++		const am = match(v, /^&([^ \t]+)[ \t]*(.*)$/);
++		if (am) { anc = am[1]; v = am[2]; }
++		let out;
++		if (match(v, /^[|>][-+0-9]*$/)) {
++			let lines = [], bi = -1;
++			while (st.i < N) {
++				const r = L[st.i];
++				if (trim(r) === '') { push(lines, ''); st.i++; continue; }
++				const ri = hp_cy_indent(r);
++				if (ri <= ind) break;
++				if (bi < 0) bi = ri;
++				push(lines, substr(r, (ri < bi) ? ri : bi));
++				st.i++;
++			}
++			while (length(lines) && lines[length(lines) - 1] === '') pop(lines);
++			out = join(substr(v, 0, 1) === '>' ? ' ' : '\n', lines);
++			if (substr(v, 0, 1) === '|' && index(v, '-') < 0) out += '\n';
++		} else if (v === '') {
++			skip(st);
++			if (st.i < N) {
++				const ni = hp_cy_indent(L[st.i]);
++				const nt = ltrim(L[st.i]);
++				if (ni > ind || (ni === ind && (nt === '-' || substr(nt, 0, 2) === '- ')))
++					out = block(st, ni);
++				else out = null;
++			} else out = null;
++		} else if (substr(v, 0, 1) === '{' || substr(v, 0, 1) === '[') {
++			while (!hp_cy_balanced(v) && st.i < N) { v += ' ' + hp_cy_strip(trim(L[st.i])); st.i++; }
++			out = hp_cy_flow(v, anchors);
++		} else
++			out = hp_cy_plain(v, anchors);
++		if (anc) anchors[anc] = out;
++		return out;
++	};
++	block = function(st, ind) {
++		skip(st);
++		if (st.i >= N) return null;
++		const first = ltrim(L[st.i]);
++		if (first === '-' || substr(first, 0, 2) === '- ') {
++			let a = [];
++			while (st.i < N) {
++				skip(st);
++				if (st.i >= N) break;
++				const r = L[st.i], ri = hp_cy_indent(r), t = ltrim(r);
++				if (ri !== ind || !(t === '-' || substr(t, 0, 2) === '- ')) break;
++				const rest = substr(t, 1);
++				const ci = ind + 1 + hp_cy_indent(rest);
++				const content = hp_cy_strip(trim(rest));
++				const fc = substr(content, 0, 1);
++				if (content === '') { st.i++; push(a, value(st, '', ind)); }
++				else if (fc !== '{' && fc !== '[' && fc !== '&' && fc !== '*' && hp_cy_colon(content) > 0) {
++					/* "- key: v" → 把 "- " 换成空格，按内容列继续当映射解析 */
++					let pad = '';
++					for (let k = 0; k < ci; k++) pad += ' ';
++					L[st.i] = pad + trim(rest);
++					push(a, block(st, ci));
++				} else { st.i++; push(a, value(st, content, ind)); }
++			}
++			return a;
++		}
++		let o = {};
++		while (st.i < N) {
++			skip(st);
++			if (st.i >= N) break;
++			const r = L[st.i], ri = hp_cy_indent(r);
++			if (ri !== ind) break;
++			const t = hp_cy_strip(trim(r));
++			if (substr(t, 0, 2) === '- ' || t === '-') break;
++			const c = hp_cy_colon(t);
++			st.i++;
++			if (c <= 0) continue;
++			const k = hp_cy_unq(substr(t, 0, c));
++			const v = value(st, substr(t, c + 1), ind);
++			if (k === '<<' && type(v) === 'object') { for (let mk in v) if (!(mk in o)) o[mk] = v[mk]; }
++			else o[k] = v;
++		}
++		return o;
++	};
++	return block;
++}
++/* 整个文档 → { proxies, groups }；只解析需要的顶层段，单段出错不影响其它段 */
++function hp_cy_parse(text) {
++	const L = split(replace(text, /\r/g, ''), '\n');
++	const N = length(L);
++	let anchors = {}, res = { proxies: [], groups: [], providers: 0 };
++	let starts = [];
++	for (let i = 0; i < N; i++) {
++		const r = L[i];
++		if (length(r) && !match(r, /^[- \t#]/) && hp_cy_colon(hp_cy_strip(r)) > 0) push(starts, i);
++	}
++	for (let si = 0; si < length(starts); si++) {
++		const a = starts[si], b = (si + 1 < length(starts)) ? starts[si + 1] : N;
++		const key = hp_cy_unq(substr(L[a], 0, hp_cy_colon(L[a])));
++		if (key === 'proxy-providers') res.providers++;
++		let want = (key === 'proxies' || key === 'proxy-groups');
++		if (!want) {
++			for (let j = a; j < b && !want; j++)
++				if (match(L[j], /:[ \t]+&[^ \t]/) || match(L[j], /^[ \t]*-[ \t]+&[^ \t]/)) want = true;
++		}
++		if (!want) continue;
++		let seg = [];
++		for (let j = a; j < b; j++) push(seg, L[j]);
++		try {
++			const doc = hp_cy_parser(seg, anchors)({ i: 0 }, 0);
++			if (type(doc) === 'object') {
++				if (key === 'proxies' && type(doc.proxies) === 'array') res.proxies = doc.proxies;
++				if (key === 'proxy-groups' && type(doc['proxy-groups']) === 'array') res.groups = doc['proxy-groups'];
++			}
++		} catch (e) {
++			log(sprintf('Clash YAML: section "%s" could not be parsed (%s), skipped.', key, e));
++		}
++	}
++	return res;
++}
++function hp_cy_is_yaml(body) {
++	return !!match(body, /(^|\n)(proxies|proxy-groups)[ \t]*:[ \t]*(\r?\n|$)/);
++}
++function hp_cy_pem(v) {
++	if (type(v) !== 'string') return [];
++	return filter(map(split(v, /\r\n|\r|\n/), (l) => trim(l)), (l) => length(l));
++}
++function hp_cy_s(v) { return (v == null) ? '' : ('' + v); }
++function hp_cy_flag(v) { return v === true || v === 'true' || v === 1 || v === '1'; }
++/* 生成分享链接需要的 query 串 */
++function hp_cy_q(kv) {
++	let q = [];
++	for (let k in kv)
++		if (kv[k] != null && hp_cy_s(kv[k]) !== '') push(q, k + '=' + urlencode(hp_cy_s(kv[k])));
++	return length(q) ? ('?' + join('&', q)) : '';
++}
++function hp_cy_host(h) {
++	h = hp_cy_s(h);
++	return (index(h, ':') >= 0 && substr(h, 0, 1) !== '[') ? ('[' + h + ']') : h;
++}
++/* vless/vmess/trojan 共用的传输层参数 */
++function hp_cy_transport(p, q) {
++	const net = hp_cy_s(p.network) || 'tcp';
++	q.type = net;
++	if (net === 'ws') {
++		const wo = (type(p['ws-opts']) === 'object') ? p['ws-opts'] : {};
++		const hd = (type(wo.headers) === 'object') ? wo.headers : {};
++		let path = hp_cy_s(wo.path) || '/';
++		const ed = int(wo['max-early-data'] || 0);
++		if (ed > 0 && index(path, '?ed=') < 0) path += '?ed=' + ed;
++		q.path = path;
++		q.host = hd.Host || hd.host || null;
++	} else if (net === 'grpc') {
++		const go = (type(p['grpc-opts']) === 'object') ? p['grpc-opts'] : {};
++		q.serviceName = go['grpc-service-name'] || null;
++	} else if (net === 'h2' || net === 'http') {
++		const ho = (type(p['h2-opts']) === 'object') ? p['h2-opts'] : ((type(p['http-opts']) === 'object') ? p['http-opts'] : {});
++		q.type = 'http';
++		let host = ho.host;
++		if (type(host) === 'array') host = join(',', host);
++		let path = ho.path;
++		if (type(path) === 'array') path = path[0];
++		q.host = host || null;
++		q.path = path || null;
++	} else if (net === 'httpupgrade') {
++		const ho = (type(p['http-upgrade-opts']) === 'object') ? p['http-upgrade-opts'] : ((type(p['ws-opts']) === 'object') ? p['ws-opts'] : {});
++		const hd = (type(ho.headers) === 'object') ? ho.headers : {};
++		q.path = ho.path || null;
++		q.host = ho.host || hd.Host || null;
++	} else if (net !== 'tcp') {
++		return false;
++	}
++	return true;
++}
++function hp_cy_alpn(p) {
++	return (type(p.alpn) === 'array') ? join(',', p.alpn) : (p.alpn ? hp_cy_s(p.alpn) : null);
++}
++/* 单个 Clash 代理 → { link } 或 { obj }；不支持返回 { skip: 原因 } */
++function hp_cy_proxy(p) {
++	const t = lc(hp_cy_s(p.type)), name = hp_cy_s(p.name), host = hp_cy_host(p.server), port = int(p.port || 0);
++	if (!length(name) || !length(hp_cy_s(p.server)) || port < 1 || port > 65535)
++		return { skip: 'missing server/port' };
++	const frag = '#' + urlencode(name);
++	const sni = p.servername || p.sni || null;
++	const insecure = hp_cy_flag(p['skip-cert-verify']);
++	if (t === 'vless' || t === 'trojan') {
++		let q = {};
++		if (t === 'vless') q.encryption = 'none';
++		const ro = (type(p['reality-opts']) === 'object') ? p['reality-opts'] : null;
++		if (ro) { q.security = 'reality'; q.pbk = ro['public-key']; q.sid = ro['short-id']; }
++		else q.security = (t === 'trojan' || hp_cy_flag(p.tls)) ? 'tls' : 'none';
++		q.sni = sni;
++		q.alpn = hp_cy_alpn(p);
++		q.fp = p['client-fingerprint'] || null;
++		if (t === 'vless') q.flow = p.flow || null;
++		if (!hp_cy_transport(p, q)) return { skip: 'unsupported network ' + hp_cy_s(p.network) };
++		const user = (t === 'vless') ? hp_cy_s(p.uuid) : hp_cy_s(p.password);
++		if (!length(user)) return { skip: 'missing uuid/password' };
++		return { link: t + '://' + urlencode(user) + '@' + host + ':' + port + hp_cy_q(q) + frag, insecure: insecure };
++	}
++	if (t === 'vmess') {
++		let q = {};
++		if (!hp_cy_transport(p, q)) return { skip: 'unsupported network ' + hp_cy_s(p.network) };
++		const v = {
++			v: '2', ps: name, add: hp_cy_s(p.server), port: '' + port, id: hp_cy_s(p.uuid),
++			aid: '' + int(p.alterId || 0), scy: hp_cy_s(p.cipher) || 'auto',
++			net: q.type, type: 'none', host: q.host || '', path: q.path || q.serviceName || '',
++			tls: hp_cy_flag(p.tls) ? 'tls' : '', sni: sni || '', alpn: hp_cy_alpn(p) || '',
++			fp: p['client-fingerprint'] || ''
++		};
++		for (let k in [ 'host', 'path', 'tls', 'sni', 'alpn', 'fp' ])
++			if (v[k] === '') delete v[k];
++		return { link: 'vmess://' + b64enc(sprintf('%J', v)), insecure: insecure };
++	}
++	if (t === 'ss') {
++		const method = hp_cy_s(p.cipher), pw = hp_cy_s(p.password);
++		if (!length(method) || !length(pw)) return { skip: 'missing cipher/password' };
++		let q = {};
++		const po = (type(p['plugin-opts']) === 'object') ? p['plugin-opts'] : {};
++		if (p.plugin === 'obfs')
++			q.plugin = 'obfs-local;obfs=' + hp_cy_s(po.mode || 'http') + (po.host ? (';obfs-host=' + po.host) : '');
++		else if (p.plugin === 'v2ray-plugin')
++			q.plugin = 'v2ray-plugin;' + (hp_cy_flag(po.tls) ? 'tls;' : '') + 'mode=' + hp_cy_s(po.mode || 'websocket') +
++				(po.host ? (';host=' + po.host) : '') + (po.path ? (';path=' + po.path) : '');
++		else if (p.plugin) return { skip: 'unsupported ss plugin ' + p.plugin };
++		const ui = replace(replace(replace(b64enc(method + ':' + pw), /=+$/, ''), /\+/g, '-'), /\//g, '_');
++		return { link: 'ss://' + ui + '@' + host + ':' + port + hp_cy_q(q) + frag };
++	}
++	if (t === 'hysteria2' || t === 'hy2') {
++		const q = { sni: sni, insecure: insecure ? '1' : null, obfs: p.obfs || null, 'obfs-password': p['obfs-password'] || null };
++		return { link: 'hysteria2://' + urlencode(hp_cy_s(p.password || p.auth)) + '@' + host + ':' + port + hp_cy_q(q) + frag, insecure: insecure };
++	}
++	if (t === 'tuic') {
++		const q = { sni: sni, alpn: hp_cy_alpn(p), congestion_control: p['congestion-controller'] || null, udp_relay_mode: p['udp-relay-mode'] || null };
++		return { link: 'tuic://' + urlencode(hp_cy_s(p.uuid)) + ':' + urlencode(hp_cy_s(p.password)) + '@' + host + ':' + port + hp_cy_q(q) + frag, insecure: insecure };
++	}
++	if (t === 'openvpn') {
++		const ca = hp_cy_pem(p.ca);
++		if (!length(ca)) return { skip: 'openvpn without ca' };
++		const net = lc(hp_cy_s(p.proto || p.network || (hp_cy_flag(p.udp) ? 'udp' : 'tcp')));
++		const fallback = substr(trim(hp_cy_s(p.cipher)), 0, 40) || 'AES-128-CBC';
++		let ciphers = [], seen = {};
++		let dc = p['data-ciphers'] || p.data_ciphers || [];
++		if (type(dc) === 'string') dc = split(dc, /[:, ]+/);
++		for (let c in [ ...dc, fallback, 'AES-256-GCM', 'AES-128-GCM', 'CHACHA20-POLY1305', 'AES-128-CBC' ]) {
++			c = substr(trim(hp_cy_s(c)), 0, 40);
++			if (length(c) && !seen[c]) { seen[c] = 1; push(ciphers, c); }
++		}
++		let tls = { certificate: ca, certificate_profile: 'legacy',
++			remote_certificate_tls: (p['remote-cert-tls'] === 'server') ? 'server' : 'none' };
++		const cert = hp_cy_pem(p.cert), key = hp_cy_pem(p.key), tc = hp_cy_pem(p['tls-crypt']), ta = hp_cy_pem(p['tls-auth']);
++		if (length(cert)) tls.client_certificate = cert;
++		if (length(key)) tls.client_key = key;
++		if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
++		else if (length(ta)) {
++			tls.control_wrap = { type: 'tls_auth', key: ta };
++			const kd = hp_cy_s(p['key-direction']);
++			if (kd === '0') tls.control_wrap.direction = 'server';
++			else if (kd === '1') tls.control_wrap.direction = 'client';
++		}
++		let ep = {
++			type: 'openvpn-client', tag: name, mode: 'tls', network: (net === 'udp') ? 'udp' : 'tcp',
++			server: hp_cy_s(p.server), server_port: port,
++			on_demand: true, block_ipv6: true, auth_retry: 'nointeract',
++			data_ciphers: ciphers, data_ciphers_fallback: fallback,
++			auth: substr(trim(hp_cy_s(p.auth)), 0, 24) || 'SHA1',
++			tls: tls
++		};
++		if (length(hp_cy_s(p.username))) { ep.username = hp_cy_s(p.username); ep.password = hp_cy_s(p.password); }
++		const hs = int(p['handshake-timeout'] || p['hand-window'] || 0);
++		if (hs >= 5 && hs <= 300) ep.handshake_window = hs + 's';
++		const mtu = int(p.mtu || p['tun-mtu'] || 0);
++		if (mtu >= 576 && mtu <= 9000) ep.mtu = mtu;
++		if (p['comp-lzo'] != null) {
++			const c = lc(hp_cy_s(p['comp-lzo']));
++			ep.compression_lzo = (c in [ 'no', 'yes', 'adaptive', 'false', 'true' ]) ? ((c === 'false') ? 'no' : ((c === 'true') ? 'yes' : c)) : 'yes';
++		}
++		return { obj: ep, udp: (net === 'udp') };
++	}
++	if (t === 'wireguard') {
++		let addr = [];
++		if (p.ip) push(addr, index(hp_cy_s(p.ip), '/') >= 0 ? hp_cy_s(p.ip) : (hp_cy_s(p.ip) + '/32'));
++		if (p.ipv6) push(addr, index(hp_cy_s(p.ipv6), '/') >= 0 ? hp_cy_s(p.ipv6) : (hp_cy_s(p.ipv6) + '/128'));
++		if (!length(hp_cy_s(p['private-key'])) || !length(hp_cy_s(p['public-key'])) || !length(addr))
++			return { skip: 'wireguard missing keys/ip' };
++		let peer = { address: hp_cy_s(p.server), port: port, public_key: hp_cy_s(p['public-key']),
++			allowed_ips: (type(p['allowed-ips']) === 'array') ? p['allowed-ips'] : [ '0.0.0.0/0', '::/0' ] };
++		if (p['pre-shared-key']) peer.pre_shared_key = hp_cy_s(p['pre-shared-key']);
++		if (type(p.reserved) === 'array') peer.reserved = p.reserved;
++		let ep = { type: 'wireguard', tag: name, address: addr, private_key: hp_cy_s(p['private-key']), peers: [ peer ] };
++		if (int(p.mtu || 0) >= 576) ep.mtu = int(p.mtu);
++		return { obj: ep, udp: true };
++	}
++	if (t === 'socks5' || t === 'http') {
++		const tls = (t === 'http' && hp_cy_flag(p.tls));
++		if (!length(hp_cy_s(p['dialer-proxy']))) {
++			const ui = length(hp_cy_s(p.username)) ? (urlencode(hp_cy_s(p.username)) + ':' + urlencode(hp_cy_s(p.password)) + '@') : '';
++			return { link: ((t === 'socks5') ? 'socks5' : (tls ? 'https' : 'http')) + '://' + ui + host + ':' + port + frag, insecure: insecure };
++		}
++		let o = { type: (t === 'socks5') ? 'socks' : 'http', tag: name, server: hp_cy_s(p.server), server_port: port };
++		if (length(hp_cy_s(p.username))) { o.username = hp_cy_s(p.username); o.password = hp_cy_s(p.password); }
++		if (tls) o.tls = { enabled: true, server_name: sni, insecure: insecure };
++		return { obj: o };
++	}
++	/* HP_MASQUE_CLASH_IMPORT_V2: WARP MASQUE nodes only; reject incompatible modes. */
++	if (t === 'masque') {
++		const net = lc(hp_cy_s(p.network || 'quic'));
++		if (!(net in ['quic', 'h3', 'h2'])) return { skip: 'MASQUE network unsupported: ' + net };
++		if (length(hp_cy_s(p['dialer-proxy']))) return { skip: 'MASQUE dialer-proxy not supported' };
++		if (p.udp === false || p.udp === 'false') return { skip: 'MASQUE udp=false cannot be represented safely' };
++		const uri = hp_cy_s(p.uri);
++		if (length(uri) && uri !== 'https://cloudflareaccess.com' && uri !== 'https://cloudflareaccess.com/')
++			return { skip: 'MASQUE non-default URI not supported' };
++		if (!length(hp_cy_s(p['private-key'])) || !length(hp_cy_s(p['public-key'])))
++			return { skip: 'MASQUE missing private-key/public-key' };
++		let addr = [];
++		if (length(hp_cy_s(p.ip))) push(addr, hp_cy_s(p.ip));
++		if (length(hp_cy_s(p.ipv6))) push(addr, hp_cy_s(p.ipv6));
++		if (!length(addr)) return { skip: 'MASQUE missing tunnel address' };
++		const q = { privateKey: p['private-key'], publicKey: p['public-key'], ip: join(',', addr),
++		            sni: sni, transport: net === 'h2' ? 'h2' : 'h3', scanner: '0',
++		            mtu: p.mtu || null, insecure: insecure ? '1' : null };
++		return { link: 'masque://' + host + ':' + port + hp_cy_q(q) + frag, insecure: insecure };
++	}
++	return { skip: 'unsupported type ' + t };
++}
++/* 转换整份订阅：返回 { config: {outbounds, endpoints}（给 hp_mq_expand）, nodes: 链接节点, stats } */
++function hp_cy_convert(text, opts) {
++	opts = opts || {};
++	const y = hp_cy_parse(text);
++	let nodes = [], outbounds = [], endpoints = [], names = {}, groups = {}, st = { links: 0, objs: 0, skipped: 0, chained: 0 };
++	for (let g in y.groups)
++		if (type(g) === 'object' && length(hp_cy_s(g.name))) groups[hp_cy_s(g.name)] = g;
++	for (let p in y.proxies)
++		if (type(p) === 'object' && length(hp_cy_s(p.name))) names[hp_cy_s(p.name)] = true;
++	for (let p in y.proxies) {
++		if (type(p) !== 'object') continue;
++		const r = hp_cy_proxy(p);
++		const name = hp_cy_s(p.name);
++		if (r.skip) {
++			log(sprintf('Clash YAML: skipping %s (%s).', name || '?', r.skip));
++			st.skipped++;
++			continue;
++		}
++		const dp = hp_cy_s(p['dialer-proxy']);
++		if (r.link) {
++			if (length(dp)) log(sprintf('Clash YAML: %s uses dialer-proxy %s, which share links cannot carry; imported without it.', name, dp));
++			push(nodes, { nodetype: 'hp_clash_uri', link: r.link, insecure: r.insecure ? '1' : '0' });
++			st.links++;
++			continue;
++		}
++		if (length(dp)) {
++			if (r.udp && !opts.udp_chain) {
++				log(sprintf('Clash YAML: skipping UDP node %s behind front %s (fronts usually relay TCP only; enable it in subscription options).', name, dp));
++				st.skipped++;
++				continue;
++			}
++			r.obj.detour = dp;
++			st.chained++;
++		}
++		if (r.obj.type in [ 'openvpn-client', 'wireguard' ]) push(endpoints, r.obj);
++		else push(outbounds, r.obj);
++		st.objs++;
++	}
++	/* dialer-proxy 指向的组：放一个同名 urltest 占位，hp_mq_expand 据此标记“前置是组”，
++	 * 生成配置时 HP_CHAIN_DETOUR 用本订阅里的普通节点建「隧道前置」测速组。 */
++	let used = {};
++	for (let list in [ endpoints, outbounds ])
++		for (let o in list)
++			if (length(o.detour) && groups[o.detour]) used[o.detour] = true;
++	for (let gname in used) {
++		const g = groups[gname];
++		let members = [];
++		for (let m in (type(g.proxies) === 'array' ? g.proxies : []))
++			if (names[hp_cy_s(m)]) push(members, hp_cy_s(m));
++		push(outbounds, { type: 'urltest', tag: gname, outbounds: members, url: 'https://www.google.com/generate_204', interval: '30m', idle_timeout: '60m' });
++	}
++	return { config: { outbounds: outbounds, endpoints: endpoints }, nodes: nodes, stats: st, providers: y.providers,
++		proxies: length(y.proxies), groups: length(y.groups) };
++}
++/* HP CLASH YAML end *
++>>>>>>> E:/Users/gigi/AppData/Local/Temp/hp-pristine-new/root/etc/homeproxy/scripts/update_subscriptions.uc
+@@ -93,0 +1135,10 @@
++	/* HP CLASH YAML parse */
++	if (type(uri) === 'object' && uri.nodetype === 'hp_clash_uri') {
++		const hp_cyc = parse_uri(uri.link);
++		if (hp_cyc && uri.insecure === '1' && hp_cyc.tls === '1') hp_cyc.tls_insecure = '1';
++		return hp_cyc;
++	}
++	if (type(uri) === 'string' && match(trim(uri), /^masque:\/\//i))
++		return hp_masque_from_link(trim(uri));
++	if (type(uri) === 'string' && match(trim(uri), /^ss:\/\//i))
++		return hp_parse_shadowsocks_uri(trim(uri));
+@@ -109,0 +1161,10 @@
++		else if (uri.nodetype === 'hp_singbox') {
++			config = hp_masque_from_object(uri);
++		}
++		else if (uri.nodetype === 'hp_masque_link') {
++			config = hp_masque_from_link(uri.link);
++			if (length(uri.hp_label)) config.label = uri.hp_label;
++		}
++		else if (uri.v == '2') {
++			config = hp_parse_vmess_json(uri);
++		}
+@@ -115 +1176 @@
+-	} else if (type(uri) === 'string') {
++} else if (type(uri) === 'string') {
+@@ -583,4 +1644,11 @@
+-	if (via_proxy !== '1') {
+-		log('Stopping service...');
+-		service_action('stop');
+-	}
++	/* Snapshot manual and other-subscription endpoints for HPDEDUP. */
++	uci.foreach(uciconfig, ucinode, (cfg) => {
++		const key = hp_core_key(cfg);
++		if (!cfg.grouphash)
++			hp_manual_core[key] = true;
++		else {
++			if (!hp_other_core[key])
++				hp_other_core[key] = {};
++			hp_other_core[key][cfg.grouphash] = true;
++		}
++	});
+@@ -594,3 +1662,3 @@
+-		const res = wGET(url, user_agent);
+-		if (isEmpty(res)) {
+-			log(sprintf('Failed to fetch resources from %s.', url));
++		const fetch_result = fetch_subscription(url, user_agent);
++		if (isEmpty(fetch_result.content)) {
++			log(sprintf('Failed to fetch resources from %s: %s.', url, fetch_result.error || 'unknown error'));
+@@ -598,0 +1667,4 @@
++		const res = fetch_result.content;
++		let nodes = [], parsed = null, parsed_ok = false;
++		let body = trim(res), decoded = null;
++		let hp_payload_format = 'plain-text';
+@@ -600 +1672,8 @@
+-		const nodes = extract_nodes(trim(res));
++		/* First accept direct JSON (array, SIP008 servers, or one VMess JSON node). */
++		try {
++			parsed = json(body);
++			parsed_ok = true;
++			hp_payload_format = 'json';
++		} catch (e) {
++			parsed_ok = false;
++		}
+@@ -601,0 +1681,71 @@
++		/* Next try URL-safe / wrapped Base64. It may decode to JSON or URI lines. */
++		if (!parsed_ok) {
++			decoded = hp_decode_subscription_base64(body);
++			if (!isEmpty(decoded)) {
++				const decoded_body = trim(replace(decoded, /\r/g, ''));
++				try {
++					parsed = json(decoded_body);
++					parsed_ok = true;
++					body = decoded_body;
++					hp_payload_format = 'base64-json';
++				} catch (e) {
++					if (hp_has_subscription_uri(decoded_body)) {
++						body = decoded_body;
++						hp_payload_format = 'base64-uri-list';
++					}
++				}
++			}
++		}
++
++		if (parsed_ok) {
++			if (type(parsed) === 'array')
++				nodes = parsed;
++			else if (type(parsed) === 'object') {
++				if (type(parsed.servers) === 'array')
++					nodes = parsed.servers;
++				else if (parsed.v == '2' || (parsed.server && parsed.method))
++					nodes = [ parsed ];
++				else
++					nodes = [];
++			}
++			else
++				nodes = [];
++		} else {
++			body = replace(body, /\r/g, '');
++			if (match(body, /^[ \t]*<(html|!doctype)/i)) {
++				log('Subscription response is HTML (possible proxy error or anti-bot page).');
++				hp_payload_format = 'html-error-page';
++				nodes = [];
++			} else if (match(body, /^[ \t]*(proxies|proxy-providers)[ \t]*:/i)) {
++				log('Subscription response is Clash/Mihomo YAML (import switch: subscription settings).');
++				hp_payload_format = 'clash-yaml-unsupported';
++				nodes = [];
++			} else {
++				hp_payload_format = hp_has_subscription_uri(body) ? 'plain-uri-list' : 'unrecognized-text';
++				nodes = split(trim(body), '\n');
++			}
++		}
++
++		if (type(nodes) !== 'array')
++			nodes = [];
++
++		
++		/* HP CLASH YAML hook */
++		if (!parsed_ok && uci.get(uciconfig, ucisubscription, 'hp_clash_yaml') !== '0' && hp_cy_is_yaml(body)) {
++			const hp_cy = hp_cy_convert(body, { udp_chain: uci.get(uciconfig, ucisubscription, 'hp_clash_udp_chain') === '1' });
++			log(sprintf('Clash/Mihomo YAML: %d proxies, %d groups -> %d share-link nodes, %d tunnel/JSON nodes (%d via front proxy), %d skipped.',
++				hp_cy.proxies, hp_cy.groups, hp_cy.stats.links, hp_cy.stats.objs, hp_cy.stats.chained, hp_cy.stats.skipped));
++			if (hp_cy.providers)
++				log('Clash YAML: proxy-providers are not downloaded; only the inline proxies are imported.');
++			nodes = hp_cy.nodes;
++			if (length(hp_cy.config.outbounds) || length(hp_cy.config.endpoints)) {
++				parsed = hp_cy.config;
++				parsed_ok = true;
++			}
++			hp_payload_format = 'clash-yaml';
++		}
++		/* HP MASQUE json */
++		nodes = hp_mq_expand(parsed_ok ? parsed : null, nodes);
++/* SIP008 JSON entries need a marker understood by parse_uri(). */
++		if (length(nodes) && type(nodes[0]) === 'object' && nodes[0].server && nodes[0].method)
++			map(nodes, (_, i) => nodes[i].nodetype = 'sip008');
+@@ -610 +1760,23 @@
+-			const label = config.label;
++			
++			const hp_key = hp_core_key(config);
++			if (hp_manual_core[hp_key])
++				log(sprintf('Endpoint matches a manual node; subscription copy is retained: %s.', config.label));
++			if (hp_run_core[hp_key]) {
++				log(sprintf('Skipping duplicate endpoint already accepted in this update: %s.', config.label));
++				hp_has_duplicate_nodes = true;
++				node_cache[groupHash]['__hp_duplicate__'] = true;
++				continue;
++			}
++			if (length(update_target) && hp_other_core[hp_key]) {
++				let exists_elsewhere = false;
++				for (let existing_group in keys(hp_other_core[hp_key]))
++					if (existing_group !== groupHash)
++						exists_elsewhere = true;
++				if (exists_elsewhere) {
++					log(sprintf('Skipping endpoint already owned by another subscription: %s.', config.label));
++					hp_has_duplicate_nodes = true;
++					node_cache[groupHash]['__hp_duplicate__'] = true;
++					continue;
++				}
++			}
++const label = config.label;
+@@ -639,0 +1812 @@
++				hp_run_core[hp_key] = true;
+@@ -646 +1819 @@
+-			log(sprintf('No valid node found in %s.', url));
++			log(sprintf('No valid node found in %s (response format: %s, lines: %s).', url, hp_payload_format, length(nodes)));
+@@ -651 +1824 @@
+-	if (isEmpty(node_result)) {
++	if (isEmpty(node_result) && !hp_has_duplicate_nodes) {
+@@ -654,4 +1826,0 @@
+-		if (via_proxy !== '1') {
+-			log('Starting service...');
+-			service_action('start');
+-		}
+@@ -672 +1841 @@
+-		if (!cfg.grouphash || (node_cache[cfg.grouphash] && length(node_cache[cfg.grouphash]) === 0))
++		if (!cfg.grouphash || !node_cache[cfg.grouphash] || length(node_cache[cfg.grouphash]) === 0)
+@@ -680 +1849 @@
+-	let added = 0, removed = 0;
++	let added = 0, removed = 0, modified = 0;
+@@ -686,2 +1855,5 @@
+-		/* Empty object - failed to fetch nodes */
+-		if (length(node_cache[cfg.grouphash]) === 0)
++		
++		if (length(update_target) && cfg.grouphash !== update_target)
++			return null;
++/* Empty object - failed to fetch nodes */
++		if (cfg.grouphash in node_cache && length(node_cache[cfg.grouphash]) === 0)
+@@ -696,7 +1868,29 @@
+-			map(keys(cfg), (v) => {
+-				if (v in node_cache[cfg.grouphash][cfg['.name']])
+-					uci.set(uciconfig, cfg['.name'], v, node_cache[cfg.grouphash][cfg['.name']][v]);
+-				else
+-					uci.delete(uciconfig, cfg['.name'], v);
+-			});
+-			node_cache[cfg.grouphash][cfg['.name']].isExisting = true;
++			const refreshed_node = node_cache[cfg.grouphash][cfg['.name']];
++			const new_keys = {};
++			for (let v in keys(refreshed_node)) {
++				if (substr(v, 0, 2) === '__')
++					continue;
++				new_keys[v] = true;
++				const next_value = refreshed_node[v];
++				const next_empty = next_value === null || next_value === '' ||
++					(type(next_value) in ['array', 'object'] && length(next_value) === 0);
++				if (!(v in cfg)) {
++					if (!next_empty) {
++						uci.set(uciconfig, cfg['.name'], v, next_value);
++						modified++;
++					}
++				} else if (sprintf('%J', cfg[v]) !== sprintf('%J', next_value)) {
++					if (next_empty)
++						uci.delete(uciconfig, cfg['.name'], v);
++					else
++						uci.set(uciconfig, cfg['.name'], v, next_value);
++					modified++;
++				}
++			}
++			for (let v in keys(cfg)) {
++				if (substr(v, 0, 1) === '.' || v in new_keys)
++					continue;
++				uci.delete(uciconfig, cfg['.name'], v);
++				modified++;
++			}
++			refreshed_node.isExisting = true;
+@@ -722 +1916 @@
+-	let need_restart = true;
++	let need_restart = (added > 0 || removed > 0 || modified > 0);
+@@ -734 +1928 @@
+-		log('Restarting service...');
++		log((getenv('HP_DEFER_RESTART') === '1') ? 'Changes saved; HomeProxy restart deferred until all queued subscription updates finish.' : 'Restarting service...'); /* HP_DEFER_RESTART */
+@@ -739 +1933 @@
+-	log(sprintf('%s nodes added, %s removed.', added, removed));
++	log(sprintf('%s nodes added, %s removed, %s modified.', added, removed, modified));
+@@ -743 +1937,4 @@
+-if (!isEmpty(subscription_urls))
++if (length(update_target) && isEmpty(subscription_urls)) {
++	log('[FATAL ERROR] Requested subscription group was not found.');
++	exit(1);
++} else if (!isEmpty(subscription_urls)) {
+@@ -745 +1942,5 @@
+-		call(main);
++		const update_result = call(main);
++		if (update_result === false) {
++			log('Update failed; no valid subscription node was fetched. Existing nodes were preserved.');
++			exit(1);
++		}
+@@ -748,6 +1949,5 @@
+-		log(sprintf('%s: %s', e.type, e.message));
+-		log(e.stacktrace[0].context);
+-
+-		log('Restarting service...');
+-		service_action('stop');
+-		service_action('start');
++		log(sprintf('%s: %s', e.type || 'Error', e.message || e));
++		if (e.stacktrace && length(e.stacktrace))
++			log(e.stacktrace[0].context || '');
++		log('Update failed; HomeProxy service state was not changed by the fetch phase.');
++		exit(1);
+@@ -754,0 +1955 @@
++}
 __HP_EOF__
 hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'
+@@ -35,0 +36,271 @@
++# HP_START_TIME：配置和核心都没变时跳过 parse 检查，核心版本号也缓存（每次加载核心都很慢）
++hp_core_stamp() {
++	ls -lL "$PROG" 2>"/dev/null" | awk '{print $5"-"$6"-"$7"-"$8}'
++}
++hp_config_check_cached() {
++	local sum
++	sum="$(md5sum < "$1" 2>"/dev/null" | cut -d" " -f1)-$(hp_core_stamp)"
++	[ "$(cat "$HP_DIR/.hp-checked" 2>"/dev/null")" = "$sum" ] && return 0
++	config_check "$1" || return 1
++	echo "$sum" > "$HP_DIR/.hp-checked"
++}
++hp_core_version() {
++	local st v
++	st="$(hp_core_stamp)"
++	v="$(cat "$HP_DIR/.hp-core-version" 2>"/dev/null")"
++	if [ "${v%% *}" = "$st" ] && [ -n "${v#* }" ]; then echo "${v#* }"; return; fi
++	v="$("$PROG" version -n 2>"/dev/null")"
++	[ -n "$v" ] && echo "$st $v" > "$HP_DIR/.hp-core-version"
++	echo "$v"
++}
++
++# HP_LEAN
++hp_cfg_sum() {
++	md5sum /etc/config/homeproxy 2>"/dev/null" | cut -d" " -f1
++}
++hp_cleanup_cached() {
++	[ "$(cat "$HP_DIR/.hp-cleaned" 2>"/dev/null")" = "$(hp_cfg_sum)" ] && return 0
++	ucode -S "$HP_DIR/scripts/cleanup_urltest.uc" >>"$LOG_PATH" 2>&1
++	hp_cfg_sum > "$HP_DIR/.hp-cleaned"
++}
++hp_gen_key() {
++	{
++		md5sum /etc/config/homeproxy /etc/config/network /etc/config/dhcp "$HP_DIR"/resources/*.txt "$HP_DIR/tunnel-health.json" \
++			"$HP_DIR/scripts/generate_client.uc" "$HP_DIR/scripts/homeproxy.uc" 2>"/dev/null"
++		ubus call network.interface status '{"interface":"wan"}' 2>"/dev/null" | jsonfilter -q -e '@["dns-server"][0]'
++		ls -lL "$PROG" 2>"/dev/null" | awk '{print $5"-"$6"-"$7"-"$8}'
++		date +%j
++	} | md5sum | cut -d" " -f1
++}
++hp_generate_cached() {
++	local key cdir="$HP_DIR/cache-gen"
++	key="$(hp_gen_key)"
++	if [ -s "$cdir/c.json" ] && [ "$(cat "$cdir/key" 2>"/dev/null")" = "$key" ]; then
++		cp "$cdir/c.json" "$RUN_DIR/hiddify-core-c.json"
++		[ -s "$cdir/tunnels.json" ] && cp "$cdir/tunnels.json" "$RUN_DIR/hp-tunnels.json"
++		log "配置没变，直接复用上次生成的核心配置（跳过生成）"
++		return 0
++	fi
++	rm -f "$RUN_DIR/hiddify-core-c.json"
++	if ucode -S "$HP_DIR/scripts/generate_client.uc" 2>>"$LOG_PATH" && [ -s "$RUN_DIR/hiddify-core-c.json" ]; then
++		mkdir -p "$cdir"
++		rm -f "$cdir/key"
++		cp "$RUN_DIR/hiddify-core-c.json" "$cdir/c.json"
++		if [ -s "$RUN_DIR/hp-tunnels.json" ]; then cp "$RUN_DIR/hp-tunnels.json" "$cdir/tunnels.json"; else rm -f "$cdir/tunnels.json"; fi
++		echo "$key" > "$cdir/key"
++	fi
++}
++
++# HP_FAST_START：启动只做必须的事（检测类工作只在维护 / 核心起不来时做）——
++#  · 不再用 config_load 把 600 多个节点整份读进 shell（每次几秒到十几秒，一次重启要读 3 遍），只用 uci get 取要用的十几个选项；
++#  · 节点清理（cleanup_urltest）只在配置改过后跑；配置检查（hiddify-core parse，要多加载一次 80MB 核心）不在启动时跑，
++#    核心起不来时直连保护会把核心报的错误写进日志（hp_check_config=1 可恢复启动前检查）；
++#  · 有直连保护时，防火墙接管和 DNS 转发等核心 DNS 就绪后一次性生效：核心初始化期间全屋直连，防火墙 / dnsmasq 只重载一次；
++#  · reload（保存并应用、WAN 重连、订阅更新）先生成新配置比较，运行配置没变就不重启。
++config_load() { :; }
++config_get() {
++	[ $# -ge 3 ] || return 0
++	local __hv
++	__hv="$(uci -q get "$CONF.$2.$3")" || __hv="$4"
++	[ -n "$__hv" ] || __hv="$4"
++	eval "$1=\"\$__hv\""
++}
++config_get_bool() {
++	local __hv
++	__hv="$(uci -q get "$CONF.$2.$3")" || __hv="$4"
++	case "$__hv" in
++	1|on|true|yes|enabled) __hv=1 ;;
++	0|off|false|no|disabled) __hv=0 ;;
++	*) __hv="$4" ;;
++	esac
++	eval "$1=\"\$__hv\""
++}
++hp_cfg_stamp() {
++	echo "$(date -r "/etc/config/$CONF" +%s 2>"/dev/null")-$(wc -c < "/etc/config/$CONF" 2>"/dev/null")"
++}
++hp_reconcile() {
++	[ "$(hp_cfg_stamp)" = "$(cat "$RUN_DIR/.hp-reconciled" 2>"/dev/null")" ] && return 0
++	ucode -S "$HP_DIR/scripts/cleanup_urltest.uc" >>"$LOG_PATH" 2>&1
++	hp_cfg_stamp > "$RUN_DIR/.hp-reconciled"
++}
++# 和 精简启动补丁（配置没变复用上次生成的核心配置、清理只在配置变了才跑）共存：有它的函数就用它的
++hp_clean_any() {
++	if type hp_cleanup_cached >"/dev/null" 2>&1; then hp_cleanup_cached; else hp_reconcile; fi
++}
++hp_gen_any() {
++	if type hp_generate_cached >"/dev/null" 2>&1; then hp_generate_cached; else ucode -S "$HP_DIR/scripts/generate_client.uc" 2>>"$LOG_PATH"; fi
++}
++# 运行签名：核心配置 + 影响防火墙 / DNS / 定时任务的设置（不含节点本身和界面层的选择器选项）+ 规则列表 + 核心程序
++hp_sig() {
++	{
++		md5sum < "$RUN_DIR/hiddify-core-c.json"
++		uci -q show "$CONF" | awk '
++			/^[^.]+\.[^.=]+=/ { split($0, a, "="); skip = (a[2] == "node"); if (skip) next }
++			skip { next }
++			/^[^.]+\.config\.hp_(urltest|tunnel|scan)/ { next }
++			/^[^.]+\.subscription\./ && !/^[^.]+\.subscription\.auto_update(_time)?=/ { next }
++			{ print }'
++		cat "$HP_DIR"/resources/*.txt 2>"/dev/null" | md5sum
++		ls -l "$PROG" 2>"/dev/null"
++	} | md5sum | cut -d" " -f1
++}
++hp_defer_ok() {
++	[ "$(uci -q get "$CONF.config.hp_failopen")" != "0" ] && [ -x "$HP_DIR/scripts/hp_guard.sh" ] && [ "$server_enabled" != "1" ]
++}
++
++# HP_FAILCLOSED：fail-closed 模式（uci set homeproxy.config.hp_fail_mode=closed 开启；默认 open=原直连保护行为）
++hp_fail_closed() {
++	[ "$(uci -q get "$CONF.config.hp_fail_mode")" = "closed" ]
++}
++# HP_FAILCLOSED：国内直连版 dnsmasq 配置（核心不可用期间用）：只用配置里的国内 DNS 纯 IP 条目，不经过核心
++hp_cn_dns_conf() {
++	local s ips=""
++	for s in $(uci -q get "$CONF.dns.china_dns_server" 2>/dev/null); do
++		case "$s" in *[!0-9a-fA-F.:]*) continue ;; esac
++		ips="$ips $s"
++	done
++	[ -n "$ips" ] || ips=" 223.5.5.5 119.29.29.29 180.76.76.76"
++	{
++		echo "# HP_FAILCLOSED: domestic-only DNS while the core is unavailable (auto-restored on recovery)"
++		echo "no-resolv"
++		for s in $ips; do echo "server=$s"; done
++	} > "$1"
++}
++
++# HP_HOT_RELOAD：启动 / 重新应用再提速——
++#  · 改了节点 / 订阅 / 隧道组合这类“只影响核心配置”的变化：不再停掉核心重新加载 80MB 程序，而是 SIGHUP 让正在跑的核心
++#    原地检查并换上新配置（坏配置会被核心拒绝、旧的继续跑，这时才走完整重启）；防火墙 / DNS 相关设置变了照旧完整重启；
++#  · 启动时在后台把核心程序预读进内存（内存够才读），程序从闪存解压加载和配置生成同时进行；
++#  · 核心日志用本地时间（固件没装时区数据库时按 /etc/TZ 生成时区文件交给核心）。
++# HP_LOCALTIME：固件没装时区数据库时 /etc/localtime 是空链接，hiddify-core（Go 程序，不认 /etc/TZ 里 CST-8 这种写法）
++# 日志就全是 UTC（+0000）。按 /etc/TZ 生成一个最小的时区文件（TZif v2，带同样的规则串，夏令时也对），
++# 用 TZ=文件路径 交给核心，日志时间和系统日志一致。
++hp_localtime_gen() {
++	local tz name rest off sign h m s n out="$RUN_DIR/localtime"
++	[ -s "/etc/localtime" ] && { rm -f "$out"; return 1; }
++	tz="$(cat "/etc/TZ" 2>"/dev/null")"
++	[ -n "$tz" ] || tz="$(uci -q get system.@system[0].timezone)"
++	case "$tz" in
++	"<"*">"*) name="${tz#<}"; name="${name%%>*}"; rest="${tz#*>}" ;;
++	[A-Za-z][A-Za-z][A-Za-z]*) name="$(echo "$tz" | sed 's/[^A-Za-z].*$//')"; rest="${tz#"$name"}" ;;
++	*) return 1 ;;
++	esac
++	off="$(echo "$rest" | sed -n 's/^\([+-]\{0,1\}[0-9]\{1,2\}\(:[0-9]\{1,2\}\)\{0,2\}\).*$/\1/p')"
++	[ -n "$name" ] && [ -n "$off" ] || return 1
++	[ -s "$out" ] && [ "$(tail -n 1 "$out" 2>"/dev/null")" = "$tz" ] && return 0
++	sign=1
++	case "$off" in -*) sign=-1; off="${off#-}" ;; +*) off="${off#+}" ;; esac
++	h="${off%%:*}"; m=0; s=0
++	case "$off" in *:*) m="${off#*:}"; case "$m" in *:*) s="${m#*:}"; m="${m%%:*}" ;; esac ;; esac
++	h="${h#0}"; m="${m#0}"; s="${s#0}"
++	n=$(( -sign * (${h:-0} * 3600 + ${m:-0} * 60 + ${s:-0}) ))
++	{
++		hp_tzif_blk "$name" "$n"
++		hp_tzif_blk "$name" "$n"
++		printf '\n%s\n' "$tz"
++	} > "$out.$$" 2>"/dev/null" && mv "$out.$$" "$out" || { rm -f "$out.$$"; return 1; }
++}
++hp_tzif_b() { printf "\\$(printf '%03o' "$1")"; }
++hp_tzif_be() { hp_tzif_b $(( ($1 >> 24) & 255 )); hp_tzif_b $(( ($1 >> 16) & 255 )); hp_tzif_b $(( ($1 >> 8) & 255 )); hp_tzif_b $(( $1 & 255 )); }
++hp_tzif_blk() {
++	local i=0
++	printf 'TZif2'
++	while [ $i -lt 15 ]; do hp_tzif_b 0; i=$((i + 1)); done
++	hp_tzif_be 0; hp_tzif_be 0; hp_tzif_be 0; hp_tzif_be 0; hp_tzif_be 1; hp_tzif_be $(( ${#1} + 1 ))
++	hp_tzif_be "$2"; hp_tzif_b 0; hp_tzif_b 0
++	printf '%s' "$1"; hp_tzif_b 0
++}
++hp_preread() {
++	local sz av
++	[ "$(uci -q get "$CONF.config.hp_preread")" != "0" ] || return 0
++	sz="$(ls -lL "$PROG" 2>"/dev/null" | awk '{ print int($5 / 1024) }')"
++	av="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
++	[ -n "$sz" ] && [ "${av:-0}" -gt $(( sz + 65536 )) ] 2>"/dev/null" || return 0
++	( cat "$PROG" >"/dev/null" 2>&1 & ) >"/dev/null" 2>&1
++}
++# 运行签名里除核心配置以外的部分（防火墙 / DNS / 定时任务相关设置 + 规则列表 + 核心程序）
++hp_sig_env() {
++	{
++		uci -q show "$CONF" | awk '
++			/^[^.]+\.[^.=]+=/ { split($0, a, "="); skip = (a[2] == "node"); if (skip) next }
++			skip { next }
++			/^[^.]+\.config\.hp_(urltest|tunnel|scan)/ { next }
++			/^[^.]+\.subscription\./ && !/^[^.]+\.subscription\.auto_update(_time)?=/ { next }
++			{ print }'
++		cat "$HP_DIR"/resources/*.txt 2>"/dev/null" | md5sum
++		ls -l "$PROG" 2>"/dev/null"
++	} | md5sum | cut -d" " -f1
++}
++hp_core_pid() {
++	ubus call service list '{"name":"homeproxy"}' 2>"/dev/null" | jsonfilter -q -e '@.homeproxy.instances["hiddify-core-c"].pid'
++}
++hp_ino() { ls -iL "$1" 2>"/dev/null" | awk '{ print $1 }'; }
++# 生成新配置前：记下正在跑的核心。核心在沙箱（ujail）里时，沙箱挂载的是启动那一刻的配置文件本身（.hp-run.json 是它的硬链接），
++# 换成新文件核心看不到，热重载时要把新内容写回这个文件
++hp_hot_prep() {
++	local pid
++	rm -f "$RUN_DIR/.hp-run.pid"
++	[ "$(uci -q get "$CONF.config.hp_hot_reload")" != "0" ] || return 0
++	[ "$(uci -q get "$CONF.server.enabled")" != "1" ] || return 0
++	[ -s "$RUN_DIR/hp-sig-env" ] || return 0
++	pid="$(hp_core_pid)"
++	[ -n "$pid" ] && [ -d "/proc/$pid" ] || return 0
++	if [ "$(readlink "/proc/$pid/ns/mnt")" != "$(readlink "/proc/1/ns/mnt")" ]; then
++		[ -f "$RUN_DIR/.hp-run.json" ] || return 0
++		[ "$(hp_ino "/proc/$pid/root$RUN_DIR/hiddify-core-c.json")" = "$(hp_ino "$RUN_DIR/.hp-run.json")" ] || return 0
++		echo "$pid jail" > "$RUN_DIR/.hp-run.pid"
++	else
++		echo "$pid host" > "$RUN_DIR/.hp-run.pid"
++	fi
++}
++# 运行签名变了：只有核心配置变了就热重载，成功返回 0；不适合热重载 / 核心拒绝新配置返回 1（调用方走完整重启）
++hp_hot_reload() {
++	local pid where new="$RUN_DIR/hiddify-core-c.json" run="$RUN_DIR/.hp-run.json" c0 c1 i=0 need av
++	read -r pid where 2>"/dev/null" < "$RUN_DIR/.hp-run.pid"
++	rm -f "$RUN_DIR/.hp-run.pid"
++	[ -n "$pid" ] && [ "$pid" = "$(hp_core_pid)" ] || return 1
++	[ "$(hp_sig_env)" = "$(cat "$RUN_DIR/hp-sig-env" 2>"/dev/null")" ] || return 1
++	# HP_HOT_MEM：热重载时核心先把新配置完整搭一遍、检查通过才换下旧的（短时间内两份）。内存不够就不冒险，改完整重启
++	need=$(uci -q get "$CONF.config.hp_hot_reload_minmem")
++	[ -n "$need" ] || need=$(awk '/^RssAnon:/ { print int($2 / 2048) + 40 }' "/proc/$pid/status" 2>"/dev/null")
++	av=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
++	if [ "${av:-0}" -lt "${need:-80}" ] 2>"/dev/null"; then
++		log "可用内存 ${av:-?}MB，不够让核心热重载（约要 ${need:-80}MB），改为完整重启。"
++		return 1
++	fi
++	if [ "$where" = "jail" ]; then
++		# 新配置要用 WireGuard / TUN / Tailscale 时核心不能在沙箱里跑，只能完整重启
++		grep -Eq '"type": "(wireguard|tun|tailscale)"' "$new" && return 1
++		[ -f "$run" ] || return 1
++		if [ "$(hp_ino "$new")" != "$(hp_ino "$run")" ]; then
++			cat "$new" > "$run" && ln -f "$run" "$new" || return 1
++		fi
++	fi
++	c0="$(logread 2>"/dev/null" | grep -c 'reload service')"
++	kill -HUP "$pid" 2>"/dev/null" || return 1
++	while [ $i -lt 6 ]; do
++		sleep 1
++		i=$((i + 1))
++		c1="$(logread 2>"/dev/null" | grep -c 'reload service')"
++		if [ "${c1:-0}" -gt "${c0:-0}" ]; then
++			log "核心拒绝了新配置（$(logread 2>"/dev/null" | grep 'reload service' | tail -n 1 | sed 's/.*reload service: //' | cut -c1-160)），改为完整重启。"
++			return 1
++		fi
++	done
++	hp_sig > "$RUN_DIR/hp-sig"
++	log "重新应用：只有节点 / 出站变了，核心原地热重载（不重新加载 80MB 程序；DNS / 防火墙不动，国内不断网，核心几秒内换上新配置）。"
++	return 0
++}
++
++
++# HP_DASH_REFRESH_V1
++hp_dashboard_refresh() {
++	local _hp_dash_zh='/usr/libexec/homeproxy-custom-layer/homeproxy-dashboard-zh.sh'
++	[ -x "$_hp_dash_zh" ] || return 0
++	(
++		sleep 2
++		"$_hp_dash_zh" --apply >>/var/log/homeproxy-dashboard-zh.log 2>&1 ||
++			logger -t homeproxy 'Dashboard name-map refresh failed (non-fatal)' 2>/dev/null || true
++	) &
++	return 0
++}
+@@ -36,0 +308,12 @@
++	# HP_MUSE_POOL_SEED: clone main URLTest pool once if Muse is still untouched at main-out
++	[ ! -x /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ] || /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ensure-muse-pool >>/var/log/homeproxy-muse.log 2>&1 || :
++	hp_dashboard_refresh # HP_DASH_REFRESH_START
++	hp_t0=$(date +%s)  # HP_START_TIME
++	rm -rf "$RUN_DIR/hp-guard.stop" "$RUN_DIR/failopen"  # HP_FAILOPEN
++	# HP_NO_CORE：固件不内置 hiddify-core（核心放在只读区启动要两分钟），刷机后单独装 ipk；没装时说清楚，不让 procd 反复拉起一个不存在的程序
++	if [ ! -x "$PROG" ]; then
++		mkdir -p "$RUN_DIR"
++		log "没装 hiddify-core 核心程序：把 hiddify-core_*_slim.ipk（或 _full.ipk）传到 /tmp，运行 opkg install /tmp/hiddify-core_*.ipk，再启动 HomeProxy。"
++		return 1
++	fi
++	rm -rf "$RUN_DIR/failclosed"; rm -f /etc/nftables.d/hp-blackhole.nft  # HP_FAILCLOSED：撤掉上次停止留下的黑洞（接管随后由本服务重建）
+@@ -45 +328,7 @@
+-	ucode -S "$HP_DIR/scripts/cleanup_urltest.uc" >>"$LOG_PATH" 2>&1
++	hp_cleanup_cached
++	# HP_FAST_START：reload 时已经生成好的新配置（2 分钟内有效）直接用，不再生成第二遍
++	if [ -s "$RUN_DIR/hiddify-core-c.json.pregen" ] && [ $(( $(date +%s) - $(date -r "$RUN_DIR/hiddify-core-c.json.pregen" +%s) )) -lt 120 ]; then
++		mv "$RUN_DIR/hiddify-core-c.json.pregen" "$RUN_DIR/hiddify-core-c.json.next"
++	else
++		rm -f "$RUN_DIR/hiddify-core-c.json.pregen" "$RUN_DIR/hiddify-core-c.json.next"
++	fi
+@@ -67,0 +357 @@
++		log "主节点是「禁用」，HomeProxy 客户端不启动：请到「客户端设置」把主节点选回 自动测速 或某个节点，再保存并应用。"  # HP_NIL_LOG
+@@ -77,0 +368 @@
++	hp_preread
+@@ -79 +370,2 @@
+-		ucode -S "$HP_DIR/scripts/generate_client.uc" 2>>"$LOG_PATH"
++		hp_generate_cached
++		hp_t1=$(date +%s)
+@@ -84 +376 @@
+-		elif ! config_check "$RUN_DIR/hiddify-core-c.json"; then
++		elif [ "$(uci -q get "$CONF.config.hp_check_config")" = "1" ] && ! hp_config_check_cached "$RUN_DIR/hiddify-core-c.json"; then
+@@ -87,0 +380 @@
++		hp_t2=$(date +%s)
+@@ -101 +394 @@
+-			/etc/init.d/cron restart
++			/etc/init.d/cron restart >"/dev/null" 2>&1
+@@ -125 +418,23 @@
+-		/etc/init.d/dnsmasq restart >"/dev/null" 2>&1
++		# HP_NODE_DOMAIN_SETS_V1：域名节点解析出的地址也进 homeproxy_wan_proxy_addr_v4/v6。
++		# 独立文件每轮重写，不会重复累积；直连保护会把它和代理域名配置一起移走。
++		if [ -s "$DNSMASQ_DIR/redirect-dns.conf" ] && [ -x "$HP_DIR/scripts/hp_node_sets.uc" ]; then
++			ucode -S "$HP_DIR/scripts/hp_node_sets.uc" > "$DNSMASQ_DIR/node_sets.conf" 2>"/dev/null" ||
++				rm -f "$DNSMASQ_DIR/node_sets.conf"
++		fi
++		if hp_fail_closed; then
++			# HP_FAILCLOSED：启动窗口不撤接管——DNS 先切国内直连版、防火墙照常生效，核心 DNS 就绪后由守护换回
++			mkdir -p "$RUN_DIR/failclosed"
++			[ -e "$DNSMASQ_DIR/redirect-dns.conf" ] && cp "$DNSMASQ_DIR/redirect-dns.conf" "$RUN_DIR/failclosed/redirect-dns.conf"
++			hp_cn_dns_conf "$DNSMASQ_DIR/redirect-dns.conf"
++			date +%s > "$RUN_DIR/failclosed/since"
++			: > "$RUN_DIR/failclosed/boot"
++			/etc/init.d/dnsmasq restart >"/dev/null" 2>&1
++		elif hp_defer_ok; then
++			# HP_FAST_START：DNS 转发等核心 DNS 就绪后由直连保护一次性生效
++			mkdir -p "$RUN_DIR/failopen"
++			for hp_f in redirect-dns.conf proxy_list.conf node_sets.conf; do
++				[ -e "$DNSMASQ_DIR/$hp_f" ] && mv "$DNSMASQ_DIR/$hp_f" "$RUN_DIR/failopen/$hp_f"
++			done
++		else
++			/etc/init.d/dnsmasq restart >"/dev/null" 2>&1
++		fi
+@@ -164 +479,8 @@
+-		uname -r | grep -Eq "^6\.6" && procd_set_param env "QUIC_GO_DISABLE_GSO"="true"
++		# HP_FAST_START：低内存路由器给核心一个软内存上限（默认物理内存的 45%），GC 早点回收、少用交换分区；hp_core_memlimit=0 关闭
++		local hp_env="" hp_ml
++		uname -r | grep -Eq "^6\.6" && hp_env="QUIC_GO_DISABLE_GSO=true"
++		hp_ml="$(uci -q get "$CONF.config.hp_core_memlimit")"
++		[ -n "$hp_ml" ] || hp_ml="$(awk '/^MemTotal:/ { m = int($2 / 1024); print (m < 512) ? int(m * 45 / 100) : 0 }' /proc/meminfo)"
++		[ "${hp_ml:-0}" -gt 0 ] 2>"/dev/null" && hp_env="$hp_env GOMEMLIMIT=${hp_ml}MiB"
++		hp_localtime_gen && hp_env="$hp_env TZ=$RUN_DIR/localtime"
++		[ -n "$hp_env" ] && procd_set_param env $hp_env
+@@ -175,0 +498 @@
++			[ ! -s "$RUN_DIR/localtime" ] || procd_add_jail_mount "$RUN_DIR/localtime"
+@@ -228,0 +552,10 @@
++	# HP_FAILOPEN：直连保护（核心卡死 / 崩溃 / 启动慢时国内不断网）；uci set homeproxy.config.hp_failopen=0 可关闭
++	local hp_failopen
++	config_get_bool hp_failopen "config" "hp_failopen" "1"
++	if [ "$outbound_node" != "nil" ] && [ "$hp_failopen" = "1" ] && [ -x "$HP_DIR/scripts/hp_guard.sh" ]; then
++		procd_open_instance "hp-guard"
++		procd_set_param command "$HP_DIR/scripts/hp_guard.sh" "$DNSMASQ_DIR"
++		procd_set_param respawn
++		procd_close_instance
++	fi
++
+@@ -240 +573 @@
+-	chown -R hiddify-core:hiddify-core "$RUN_DIR"
++	chown -R hiddify-core:hiddify-core "$RUN_DIR" 2>"/dev/null"
+@@ -241,0 +575 @@
++	hp_t3=$(date +%s)
+@@ -244 +578,9 @@
+-	fw4 reload >"/dev/null" 2>&1
++	if [ -d "$RUN_DIR/failopen" ]; then
++		# HP_FAST_START：防火墙接管等核心 DNS 就绪后由直连保护一次性生效（期间全屋直连：国内正常，外网稍等）
++		[ -s "$RUN_DIR/fw4_post.nft" ] && mv "$RUN_DIR/fw4_post.nft" "$RUN_DIR/failopen/fw4_post.nft"
++		: > "$RUN_DIR/fw4_post.nft"
++		date +%s > "$RUN_DIR/failopen/since"
++		: > "$RUN_DIR/failopen/boot"
++	else
++		fw4 reload >"/dev/null" 2>&1
++	fi
+@@ -246 +588,5 @@
+-	log "hiddify-core $("$PROG" version -n) started."
++	hp_t4=$(date +%s)
++	log "hiddify-core $(hp_core_version) started."
++	[ -n "$hp_t1" ] && log "启动耗时 $((hp_t4 - hp_t0)) 秒：生成配置 $((hp_t1 - hp_t0))s，配置检查 $((${hp_t2:-$hp_t1} - hp_t1))s，DNS/路由/进程 $((${hp_t3:-$hp_t4} - ${hp_t2:-$hp_t1}))s，防火墙 $((hp_t4 - ${hp_t3:-$hp_t4}))s（核心自己初始化到 DNS 就绪的时间看 [GUARD] 那行）"
++	[ -s "$RUN_DIR/hiddify-core-c.json" ] && hp_sig > "$RUN_DIR/hp-sig"
++	[ -s "$RUN_DIR/hiddify-core-c.json" ] && hp_sig_env > "$RUN_DIR/hp-sig-env" && ln -f "$RUN_DIR/hiddify-core-c.json" "$RUN_DIR/.hp-run.json"
+@@ -249,0 +596,11 @@
++	# HP_FAILOPEN：先让直连保护停手，避免它在停止过程中把规则写回去
++	mkdir -p "$RUN_DIR"; touch "$RUN_DIR/hp-guard.stop"
++	rm -f "$RUN_DIR/hp-sig"
++	rm -f "$RUN_DIR/hp-sig-env" "$RUN_DIR/.hp-run.json" "$RUN_DIR/.hp-run.pid"
++	[ -s "$RUN_DIR/hp-guard.pid" ] && kill "$(cat "$RUN_DIR/hp-guard.pid")" 2>"/dev/null"
++	rm -rf "$RUN_DIR/failopen" "$RUN_DIR/hp-guard.pid" "$RUN_DIR/hp-guard.probe"
++	# HP_FAILCLOSED：fail-closed 模式下停止服务也绝不直连——装上黑洞（只放行国内/内网转发），下次启动自动撤
++	if [ "$(uci -q get "$CONF.config.hp_fail_mode")" = "closed" ] && [ -x "$HP_DIR/scripts/hp_blackhole.sh" ]; then
++		sh "$HP_DIR/scripts/hp_blackhole.sh" >/dev/null 2>&1 && fw4 reload >/dev/null 2>&1
++	fi
++	rm -rf "$RUN_DIR/failclosed"
+@@ -307,0 +665,19 @@
++	# HP_MUSE_POOL_SEED: clone main URLTest pool once if Muse is still untouched at main-out
++	[ ! -x /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ] || /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ensure-muse-pool >>/var/log/homeproxy-muse.log 2>&1 || :
++	hp_dashboard_refresh # HP_DASH_REFRESH_RELOAD
++	# HP_FAST_START：先生成新配置和正在运行的比较，运行配置没变就不重启（不断网）
++	if [ "$(uci -q get "$CONF.config.main_node")" != "nil" ] && [ -s "$RUN_DIR/hp-sig" ] && \
++	   [ -s "$RUN_DIR/hiddify-core-c.json" ] && pidof hiddify-core >"/dev/null" 2>&1; then
++		hp_hot_prep
++		hp_clean_any
++		hp_gen_any
++		if [ -s "$RUN_DIR/hiddify-core-c.json" ]; then
++			if [ "$(hp_sig)" = "$(cat "$RUN_DIR/hp-sig")" ]; then
++				log "重新应用：运行配置没有变化，不重启（不断网）。"
++				return 0
++			fi
++			hp_hot_reload && return 0
++			# 有 精简启动补丁 时启动会直接命中它的缓存；没有时把这份交给 start，不再生成第二遍
++			type hp_generate_cached >"/dev/null" 2>&1 || cp "$RUN_DIR/hiddify-core-c.json" "$RUN_DIR/hiddify-core-c.json.pregen"
++		fi
++	fi
 __HP_EOF__
 hp_diff /usr/share/rpcd/acl.d/luci-app-homeproxy.json <<'__HP_EOF__'
 @@ -6 +6 @@
@@ -14368,18 +18167,613 @@ hp_diff /usr/share/rpcd/acl.d/luci-app-homeproxy.json <<'__HP_EOF__'
 +				"/tmp/homeproxy_cert_server_publickey.tmp": [ "write" ], "/tmp/homeproxy_cert_server_privatekey.tmp": [ "write" ], "/tmp/homeproxy_cert_client_ca.tmp": [ "write" ], "/tmp/homeproxy_cert_client_ech_conf.tmp": [ "write" ]
 __HP_EOF__
 hp_diff /usr/share/rpcd/ucode/luci.homeproxy <<'__HP_EOF__'
+@@ -1,0 +2 @@
++/* HP_NO_QUOTA_PROBE: upstream has no /delay HTTP probe; delay from zero-edge score only */
+@@ -11,0 +13 @@
++import { isValidECHConfig } from '/etc/homeproxy/scripts/homeproxy.uc'; /* HP_ECH_V1 */
+@@ -128 +130 @@
+-		'timeout 1 wget -q -O - %s %s 2>"/dev/null"',
++		'timeout 3 wget -q -O - %s %s 2>"/dev/null"',
+@@ -229 +231 @@
+-			if (index(['direct_list', 'proxy_list'], req.args?.type) === -1)
++			if (index(['direct_list', 'proxy_list', 'proxy_ipv4_domain_list', 'direct_ipv4_domain_list', 'customsite'], req.args?.type) === -1)
+@@ -239 +241 @@
+-			if (index(['direct_list', 'proxy_list'], req.args?.type) === -1)
++			if (index(['direct_list', 'proxy_list', 'proxy_ipv4_domain_list', 'direct_ipv4_domain_list', 'customsite'], req.args?.type) === -1)
+@@ -263,2 +265,2 @@
+-			const writeCertificate = (filename, priv) => {
+-				const tmpcert = '/tmp/homeproxy_certificate.tmp';
++			const writeCertificate = (filename, kind) => { /* HP_ECH_V1 */
++				const tmpcert = `/tmp/homeproxy_cert_${filename}.tmp`;
+@@ -278,3 +280,3 @@
+-				/* Kanged from luci-proto-openconnect */
+-				const beg = priv ? /^-----BEGIN (RSA|EC) PRIVATE KEY-----$/ : /^-----BEGIN CERTIFICATE-----$/,
+-				      end = priv ? /^-----END (RSA|EC) PRIVATE KEY-----$/ : /^-----END CERTIFICATE-----$/,
++				if (kind === 'ech' && !isValidECHConfig(filecontent)) { system(`rm -f ${tmpcert}`); return { result: false, error: 'this does not look like a correct ECH config' }; } else if (kind !== 'ech') { /* Kanged from luci-proto-openconnect */
++				const beg = kind === 'key' ? /^-----BEGIN (RSA|EC) PRIVATE KEY-----$/ : /^-----BEGIN CERTIFICATE-----$/,
++				      end = kind === 'key' ? /^-----END (RSA|EC) PRIVATE KEY-----$/ : /^-----END CERTIFICATE-----$/,
+@@ -296 +298 @@
+-				/* Sanitize certificate */
++				} /* Sanitize certificate */
+@@ -303,0 +306 @@
++				system(`chmod 600 ${HP_DIR}/certs/${filename}.pem`);
+@@ -313 +316 @@
+-				return writeCertificate(filename, false);
++				return writeCertificate(filename, 'cert');
+@@ -316 +319,4 @@
+-				return writeCertificate(filename, true);
++				return writeCertificate(filename, 'key');
++				break;
++			case 'client_ech_conf':
++				return writeCertificate(filename, 'ech');
+@@ -341 +347 @@
+-			return { result: (system(`/usr/bin/wget --spider -qT3 ${url} 2>"/dev/null"`, 3100) === 0) };
++			const hp_site = req.args?.site; const hp_cmd = (hp_site === 'google') ? '[ -x /usr/bin/hiddify-core ] || exit 10; pidof hiddify-core >/dev/null 2>&1 || exit 11; p=""; for cfg in /var/run/homeproxy/hiddify-core-c.json /var/run/homeproxy/hiddify-c.json /var/run/homeproxy/sing-box-c.json; do [ -s "$cfg" ] || continue; p=$(tr -d \'\\n\' < "$cfg" 2>/dev/null | grep -o \'"hp-netq-proxy"[^}]*"listen_port": *[0-9][0-9]*\' | head -n 1 | sed "s/.*: *//"); [ -n "$p" ] || p=$(tr -d \'\\n\' < "$cfg" 2>/dev/null | grep -o \'"listen_port": *[0-9][0-9]*[^}]*"hp-netq-proxy"\' | head -n 1 | sed \'s/.*listen_port": *//;s/[^0-9].*//\'); [ -n "$p" ] && break; done; [ -n "$p" ] || exit 12; command -v curl >/dev/null 2>&1 || exit 14; code=$(curl -q --http1.1 --silent --proxy "socks5h://127.0.0.1:$p" --noproxy "" --proto "=https" -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36" --connect-timeout 5 --max-time 10 --output /dev/null --write-out "%{http_code}" https://www.google.com/generate_204 2>/dev/null); rc=$?; case "$code" in [2-5][0-9][0-9]) exit 0;; esac; case "$rc" in 28) exit 15;; 7|97) exit 16;; 6|35|60) exit 17;; esac; exit 13' : 'for i in 1 2; do env -u http_proxy -u https_proxy /usr/bin/wget --spider -qT4 https://www.baidu.com 2>/dev/null && exit 0; done; exit 1'; const hp_rc = system(hp_cmd, 20000); /* HP_GOOGLE_CORE_V30 */ return { result: hp_rc === 0, reason: hp_site !== 'google' ? (hp_rc === 0 ? '百度直连通过' : '百度直连未通（国内网络异常）') : hp_rc === 0 ? '谷歌经代理核心当前出站真测通过（1 次请求）' : hp_rc === 10 ? '谷歌未通：核心未安装（hiddify-core 不存在），装核心后再测；绝不直连冒充' : hp_rc === 11 ? '谷歌未通：核心未运行，启动 HomeProxy 后再测；绝不直连冒充' : hp_rc === 12 ? '谷歌未通：专用检测入口未生成，保存并应用一次后再测；绝不直连冒充' : hp_rc === 14 ? '谷歌未通：路由器缺 curl，无法经核心真测' : hp_rc === 15 ? '谷歌未通：经当前出站连接谷歌超时（当前节点慢或不可用）；绝不直连冒充' : hp_rc === 16 ? '谷歌未通：专用检测入口连不上（核心刚重启或入口未监听），保存并应用后重试；绝不直连冒充' : hp_rc === 17 ? '谷歌未通：经当前出站域名解析或 TLS 握手失败（当前节点不可用）；绝不直连冒充' : '谷歌未通：经代理核心当前出站测失败（当前节点不可用）；绝不直连冒充' };
+@@ -535 +541 @@
+-			const fd = popen(`${PROG} version`);
++			const fd = popen('/etc/homeproxy/scripts/core_version_cached.sh');
+@@ -601 +607 @@
+-	resources_get_version: {
++	resources_get_version: { /* HP_RESFIX2_V1 HP_RESFIX13_RPC: version 永远是字符串 */
+@@ -606 +612 @@
+-				return { version: null, error: 'illegal type' };
++				return { version: '未安装', error: '类型不合法' };
+@@ -608,3 +614 @@
+-			/* The dashboard keeps its version file in its own directory and
+-			 * stores the build date on its first line, the commit SHA on the
+-			 * second one; only the former is displayed. */
++			/* dashboard.ver: build date on line 1, commit SHA on line 2 */
+@@ -612,0 +617,3 @@
++			const first = trim(split(trim(readfile(versionfile) || ''), /\r?\n/)[0] || '');
++			if (!first)
++				return { version: '未安装', error: '版本文件缺失，点检查更新重建' };
+@@ -614,8 +621 @@
+-			const content = trim(readfile(versionfile) || '');
+-
+-			if (type === 'dashboard') {
+-				const lines = split(content, /\r?\n/);
+-				return { version: trim(lines[0] || ''), error: error() };
+-			}
+-
+-			return { version: content, error: error() };
++			return { version: first, error: null };
+@@ -624 +624 @@
+-	resources_update: {
++	resources_update: { /* HP_RESFIX3_V1 HP_RESFIX9_V1 HP_RESFIX13_RPC: 异步启动 + 状态归一 */
+@@ -629 +629,8 @@
+-				return { status: 255, error: 'illegal type' };
++				return { status: 1, version: '未安装', reason: '类型不合法' };
++
++			/* hp-res-async.sh: 2 = started/still running, then the job's real
++			 * exit code (0 ok, 3 already latest, 1 failed) exactly once. */
++			let code = system(`sh ${HP_DIR}/scripts/hp-res-async.sh ${type} -- ${HP_DIR}/scripts/update_resources.sh ${type}`);
++			code = +code;
++			if (code > 255)
++				code = code >> 8;	/* raw wait status on some ucode builds */
+@@ -631,2 +638,22 @@
+-			const exit_code = system(`${HP_DIR}/scripts/update_resources.sh ${shellquote(type)}`);
+-			return { status: exit_code };
++			const versionfile = (type === 'dashboard') ?
++				`${HP_DIR}/dashboard/dashboard.ver` : `${HP_DIR}/resources/${type}.ver`;
++			let version = trim(split(trim(readfile(versionfile) || ''), /\r?\n/)[0] || '');
++			if (!version)
++				version = '未安装';
++
++			if (code == 0)
++				return { status: 0, version: version, reason: '更新成功' };
++			if (code == 2)
++				return { status: 2, version: version, reason: '正在更新' };
++			if (code == 3)
++				return { status: 3, version: version, reason: '已是最新' };
++
++			let reason = '更新失败：下载源直连和代理都未通，旧库已保留';
++			const log = trim(readfile(`/var/run/homeproxy/res-async/${type}.log`) || '');
++			if (log) {
++				const lines = split(log, /\r?\n/);
++				const last = trim(lines[length(lines) - 1] || '');
++				if (last && length(last) <= 400)
++					reason = last;
++			}
++			return { status: 1, version: version, reason: reason };
+@@ -634 +661 @@
+-	}
++	},
 __HP_EOF__
 hp_diff /www/luci-static/resources/homeproxy.js <<'__HP_EOF__'
 @@ -7 +7 @@
 -else if(node!=='main-out'&&node!=='direct-out'&&node!=='reject-out'&&node!=='tailscale'&&!available[node]){uci.set(uciconfig,cfg['.name'],'node','main-out');changed=true;}});return changed;},shadowsocks_encrypt_length:{'aes-128-gcm':0,'aes-192-gcm':0,'aes-256-gcm':0,'chacha20-ietf-poly1305':0,'xchacha20-ietf-poly1305':0,'2022-blake3-aes-128-gcm':16,'2022-blake3-aes-256-gcm':32,'2022-blake3-chacha20-poly1305':32},shadowsocks_encrypt_methods:['none','aes-128-gcm','aes-192-gcm','aes-256-gcm','chacha20-ietf-poly1305','xchacha20-ietf-poly1305','2022-blake3-aes-128-gcm','2022-blake3-aes-256-gcm','2022-blake3-chacha20-poly1305'],tls_cipher_suites:['TLS_RSA_WITH_AES_128_CBC_SHA','TLS_RSA_WITH_AES_256_CBC_SHA','TLS_RSA_WITH_AES_128_GCM_SHA256','TLS_RSA_WITH_AES_256_GCM_SHA384','TLS_AES_128_GCM_SHA256','TLS_AES_256_GCM_SHA384','TLS_CHACHA20_POLY1305_SHA256','TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA','TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA','TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA','TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA','TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256','TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384','TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256','TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384','TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256','TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256'],tls_versions:['1.0','1.1','1.2','1.3'],CBIStaticList:form.DynamicList.extend({__name__:'CBI.StaticList',renderWidget:function(){let dl=form.DynamicList.prototype.renderWidget.apply(this,arguments);dl.querySelector('.add-item ul > li[data-value="-"]')?.remove();return dl;}}),calcStringMD5(e){let h=(a,b)=>{let c,d,e,f,g;c=a&2147483648;d=b&2147483648;e=a&1073741824;f=b&1073741824;g=(a&1073741823)+(b&1073741823);return e&f?g^2147483648^c^d:e|f?g&1073741824?g^3221225472^c^d:g^1073741824^c^d:g^c^d;},k=(a,b,c,d,e,f,g)=>h((a=h(a,h(h(b&c|~b&d,e),g)))<<f|a>>>32-f,b),l=(a,b,c,d,e,f,g)=>h((a=h(a,h(h(b&d|c&~d,e),g)))<<f|a>>>32-f,b),m=(a,b,c,d,e,f,g)=>h((a=h(a,h(h(b^c^d,e),g)))<<f|a>>>32-f,b),n=(a,b,c,d,e,f,g)=>h((a=h(a,h(h(c^(b|~d),e),g)))<<f|a>>>32-f,b),p=a=>{let b='',d='';for(let c=0;c<=3;c++)d=a>>>8*c&255,d='0'+d.toString(16),b+=d.substr(d.length-2,2);return b;};let f=[],q,r,s,t,a,b,c,d;e=(()=>{e=e.replace(/\r\n/g,'\n');let b='';for(let d=0;d<e.length;d++){let c=e.charCodeAt(d);b+=c<128?String.fromCharCode(c):c<2048?String.fromCharCode(c>>6|192)+String.fromCharCode(c&63|128):String.fromCharCode(c>>12|224)+String.fromCharCode(c>>6&63|128)+String.fromCharCode(c&63|128);}
 +else if(node!=='main-out'&&node!=='direct-out'&&node!=='reject-out'&&node!=='tailscale'&&node!=='hp-ovpn-auto'&&!/^hp-ovpn-auto-[0-9]$/.test(node)&&!available[node]){uci.set(uciconfig,cfg['.name'],'node','main-out');changed=true;}});return changed;},shadowsocks_encrypt_length:{'aes-128-gcm':0,'aes-192-gcm':0,'aes-256-gcm':0,'chacha20-ietf-poly1305':0,'xchacha20-ietf-poly1305':0,'2022-blake3-aes-128-gcm':16,'2022-blake3-aes-256-gcm':32,'2022-blake3-chacha20-poly1305':32},shadowsocks_encrypt_methods:['none','aes-128-gcm','aes-192-gcm','aes-256-gcm','chacha20-ietf-poly1305','xchacha20-ietf-poly1305','2022-blake3-aes-128-gcm','2022-blake3-aes-256-gcm','2022-blake3-chacha20-poly1305'],tls_cipher_suites:['TLS_RSA_WITH_AES_128_CBC_SHA','TLS_RSA_WITH_AES_256_CBC_SHA','TLS_RSA_WITH_AES_128_GCM_SHA256','TLS_RSA_WITH_AES_256_GCM_SHA384','TLS_AES_128_GCM_SHA256','TLS_AES_256_GCM_SHA384','TLS_CHACHA20_POLY1305_SHA256','TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA','TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA','TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA','TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA','TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256','TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384','TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256','TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384','TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256','TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256'],tls_versions:['1.0','1.1','1.2','1.3'],CBIStaticList:form.DynamicList.extend({__name__:'CBI.StaticList',renderWidget:function(){let dl=form.DynamicList.prototype.renderWidget.apply(this,arguments);dl.querySelector('.add-item ul > li[data-value="-"]')?.remove();return dl;}}),calcStringMD5(e){let h=(a,b)=>{let c,d,e,f,g;c=a&2147483648;d=b&2147483648;e=a&1073741824;f=b&1073741824;g=(a&1073741823)+(b&1073741823);return e&f?g^2147483648^c^d:e|f?g&1073741824?g^3221225472^c^d:g^1073741824^c^d:g^c^d;},k=(a,b,c,d,e,f,g)=>h((a=h(a,h(h(b&c|~b&d,e),g)))<<f|a>>>32-f,b),l=(a,b,c,d,e,f,g)=>h((a=h(a,h(h(b&d|c&~d,e),g)))<<f|a>>>32-f,b),m=(a,b,c,d,e,f,g)=>h((a=h(a,h(h(b^c^d,e),g)))<<f|a>>>32-f,b),n=(a,b,c,d,e,f,g)=>h((a=h(a,h(h(c^(b|~d),e),g)))<<f|a>>>32-f,b),p=a=>{let b='',d='';for(let c=0;c<=3;c++)d=a>>>8*c&255,d='0'+d.toString(16),b+=d.substr(d.length-2,2);return b;};let f=[],q,r,s,t,a,b,c,d;e=(()=>{e=e.replace(/\r\n/g,'\n');let b='';for(let d=0;d<e.length;d++){let c=e.charCodeAt(d);b+=c<128?String.fromCharCode(c):c<2048?String.fromCharCode(c>>6|192)+String.fromCharCode(c&63|128):String.fromCharCode(c>>12|224)+String.fromCharCode(c>>6&63|128)+String.fromCharCode(c&63|128);}
 @@ -12 +12 @@
--byteArr=crypto.getRandomValues(new Uint8Array(length));switch(type){case'base64':return btoa(String.fromCharCode.apply(null,byteArr));case'hex':return Array.from(byteArr,(byte)=>(byte&255).toString(16).padStart(2,'0')).join('');case'uuid':return([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g,(c)=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));default:return null;};},loadDefaultLabel(uciconfig,ucisection){let label=uci.get(uciconfig,ucisection,'label');if(label){return label;}else{uci.set(uciconfig,ucisection,'label',ucisection);return ucisection;}},loadModalTitle(title,addtitle,uciconfig,ucisection){let label=uci.get(uciconfig,ucisection,'label');return label?title+' 禄 '+label:addtitle;},renderSectionAdd(section,extra_class){let el=form.GridSection.prototype.renderSectionAdd.apply(section,[extra_class]),nameEl=el.querySelector('.cbi-section-create-name');ui.addValidator(nameEl,'uciname',true,(v)=>{let button=el.querySelector('.cbi-section-create > .cbi-button-add');let uciconfig=section.uciconfig||section.map.config;if(!v){button.disabled=true;return true;}else if(uci.get(uciconfig,v)){button.disabled=true;return _('Expecting: %s').format(_('unique UCI identifier'));}else{button.disabled=null;return true;}},'blur','keyup');return el;},uploadCertificate(_option,type,filename,ev){const callWriteCertificate=rpc.declare({object:'luci.homeproxy',method:'certificate_write',params:['filename'],expect:{'':{}}});return ui.uploadFile('/tmp/homeproxy_certificate.tmp',ev.target).then(L.bind((_btn,res)=>{return L.resolveDefault(callWriteCertificate(filename),{}).then((ret)=>{if(ret.result===true)
-+byteArr=crypto.getRandomValues(new Uint8Array(length));switch(type){case'base64':return btoa(String.fromCharCode.apply(null,byteArr));case'hex':return Array.from(byteArr,(byte)=>(byte&255).toString(16).padStart(2,'0')).join('');case'uuid':return([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g,(c)=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));default:return null;};},loadDefaultLabel(uciconfig,ucisection){let label=uci.get(uciconfig,ucisection,'label');if(label){return label;}else{uci.set(uciconfig,ucisection,'label',ucisection);return ucisection;}},loadModalTitle(title,addtitle,uciconfig,ucisection){let label=uci.get(uciconfig,ucisection,'label');return label?title+' 禄 '+label:addtitle;},renderSectionAdd(section,extra_class){let el=form.GridSection.prototype.renderSectionAdd.apply(section,[extra_class]),nameEl=el.querySelector('.cbi-section-create-name');ui.addValidator(nameEl,'uciname',true,(v)=>{let button=el.querySelector('.cbi-section-create > .cbi-button-add');let uciconfig=section.uciconfig||section.map.config;if(!v){button.disabled=true;return true;}else if(uci.get(uciconfig,v)){button.disabled=true;return _('Expecting: %s').format(_('unique UCI identifier'));}else{button.disabled=null;return true;}},'blur','keyup');return el;},uploadCertificate(_option,type,filename,ev){const callWriteCertificate=rpc.declare({object:'luci.homeproxy',method:'certificate_write',params:['filename'],expect:{'':{}}});return ui.uploadFile('/tmp/homeproxy_cert_' + filename + '.tmp',ev.target).then(L.bind((_btn,res)=>{return L.resolveDefault(callWriteCertificate(filename),{}).then((ret)=>{if(ret.result===true)
+-byteArr=crypto.getRandomValues(new Uint8Array(length));switch(type){case'base64':return btoa(String.fromCharCode.apply(null,byteArr));case'hex':return Array.from(byteArr,(byte)=>(byte&255).toString(16).padStart(2,'0')).join('');case'uuid':return([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g,(c)=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));default:return null;};},loadDefaultLabel(uciconfig,ucisection){let label=uci.get(uciconfig,ucisection,'label');if(label){return label;}else{uci.set(uciconfig,ucisection,'label',ucisection);return ucisection;}},loadModalTitle(title,addtitle,uciconfig,ucisection){let label=uci.get(uciconfig,ucisection,'label');return label?title+' » '+label:addtitle;},renderSectionAdd(section,extra_class){let el=form.GridSection.prototype.renderSectionAdd.apply(section,[extra_class]),nameEl=el.querySelector('.cbi-section-create-name');ui.addValidator(nameEl,'uciname',true,(v)=>{let button=el.querySelector('.cbi-section-create > .cbi-button-add');let uciconfig=section.uciconfig||section.map.config;if(!v){button.disabled=true;return true;}else if(uci.get(uciconfig,v)){button.disabled=true;return _('Expecting: %s').format(_('unique UCI identifier'));}else{button.disabled=null;return true;}},'blur','keyup');return el;},uploadCertificate(_option,type,filename,ev){const callWriteCertificate=rpc.declare({object:'luci.homeproxy',method:'certificate_write',params:['filename'],expect:{'':{}}});return ui.uploadFile('/tmp/homeproxy_certificate.tmp',ev.target).then(L.bind((_btn,res)=>{return L.resolveDefault(callWriteCertificate(filename),{}).then((ret)=>{if(ret.result===true)
++byteArr=crypto.getRandomValues(new Uint8Array(length));switch(type){case'base64':return btoa(String.fromCharCode.apply(null,byteArr));case'hex':return Array.from(byteArr,(byte)=>(byte&255).toString(16).padStart(2,'0')).join('');case'uuid':return([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g,(c)=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));default:return null;};},loadDefaultLabel(uciconfig,ucisection){let label=uci.get(uciconfig,ucisection,'label');if(label){return label;}else{uci.set(uciconfig,ucisection,'label',ucisection);return ucisection;}},loadModalTitle(title,addtitle,uciconfig,ucisection){let label=uci.get(uciconfig,ucisection,'label');return label?title+' » '+label:addtitle;},renderSectionAdd(section,extra_class){let el=form.GridSection.prototype.renderSectionAdd.apply(section,[extra_class]),nameEl=el.querySelector('.cbi-section-create-name');ui.addValidator(nameEl,'uciname',true,(v)=>{let button=el.querySelector('.cbi-section-create > .cbi-button-add');let uciconfig=section.uciconfig||section.map.config;if(!v){button.disabled=true;return true;}else if(uci.get(uciconfig,v)){button.disabled=true;return _('Expecting: %s').format(_('unique UCI identifier'));}else{button.disabled=null;return true;}},'blur','keyup');return el;},uploadCertificate(_option,type,filename,ev){const callWriteCertificate=rpc.declare({object:'luci.homeproxy',method:'certificate_write',params:['filename'],expect:{'':{}}});return ui.uploadFile('/tmp/homeproxy_cert_' + filename + '.tmp',ev.target).then(L.bind((_btn,res)=>{return L.resolveDefault(callWriteCertificate(filename),{}).then((ret)=>{if(ret.result===true)
 __HP_EOF__
 hp_diff /www/luci-static/resources/view/homeproxy/client.js <<'__HP_EOF__'
+@@ -1 +1 @@
+-'use strict';'require dom';'require form';'require network';'require poll';'require rpc';'require uci';'require validation';'require view';'require homeproxy as hp';'require tools.firewall as fwtool';'require tools.widgets as widgets';const callServiceList=rpc.declare({object:'service',method:'list',params:['name'],expect:{'':{}}});const callReadDomainList=rpc.declare({object:'luci.homeproxy',method:'acllist_read',params:['type'],expect:{'':{}}});const callWriteDomainList=rpc.declare({object:'luci.homeproxy',method:'acllist_write',params:['type','content'],expect:{'':{}}});const callCurrentNode=rpc.declare({object:'luci.homeproxy',method:'current_node_get',expect:{'':{}}});const callTailscaleStatus=rpc.declare({object:'luci.homeproxy',method:'tailscale_status',expect:{'':{}}});function renderTailscaleStatus(status){if(status?.state==='Running')
++'use strict';'require dom';'require form';'require network';'require poll';'require rpc';'require uci';'require validation';'require view';'require homeproxy-theme';'require homeproxy-fastdeps';'require homeproxy as hp';'require homeproxy-cards as hpCards';'require homeproxy-score as hpScore';'require homeproxy-netq as hpNetq';'require homeproxy-urltest-selector as hpUrltestSelector';'require tools.firewall as fwtool';'require tools.widgets as widgets';const callServiceList=rpc.declare({object:'service',method:'list',params:['name'],expect:{'':{}}});const callReadDomainList=rpc.declare({object:'luci.homeproxy',method:'acllist_read',params:['type'],expect:{'':{}}});const callWriteDomainList=rpc.declare({object:'luci.homeproxy',method:'acllist_write',params:['type','content'],expect:{'':{}}});const callCurrentNode=rpc.declare({object:'luci.homeproxy',method:'current_node_get',expect:{'':{}}});const callTailscaleStatus=rpc.declare({object:'luci.homeproxy',method:'tailscale_status',expect:{'':{}}});function renderTailscaleStatus(status){if(status?.state==='Running')
+@@ -25 +25 @@
+-let proxy_nodes={};uci.sections(data[0],'node',(res)=>{let nodeaddr=((res.type==='direct')?res.override_address:res.address)||'',nodeport=((res.type==='direct')?res.override_port:res.port)||'';proxy_nodes[res['.name']]=String.format('[%s] %s',res.type,res.label||((stubValidator.apply('ip6addr',nodeaddr)?String.format('[%s]',nodeaddr):nodeaddr)+':'+nodeport));});m=new form.Map('homeproxy',_('HomeProxy'),_('The modern ImmortalWrt proxy platform for ARM64/AMD64. Powered by Hiddify-Core'));let statusNode,statusHTML='',serviceRunning=false;s=m.section(form.TypedSection);s.render=function(){statusNode=E('p',{id:'service_status'},_('Collecting data...'));if(statusHTML)
++let proxy_nodes={};uci.sections(data[0],'node',(res)=>{let nodeaddr=((res.type==='direct')?res.override_address:res.address)||'',nodeport=((res.type==='direct')?res.override_port:res.port)||'';proxy_nodes[res['.name']]=String.format('[%s] %s',res.type,res.label||((stubValidator.apply('ip6addr',nodeaddr)?String.format('[%s]',nodeaddr):nodeaddr)+':'+nodeport));});void hpUrltestSelector.fixNodeLabels(proxy_nodes, data[0]), m=new form.Map('homeproxy',_('HomeProxy'),_('The modern ImmortalWrt proxy platform for ARM64/AMD64. Powered by Hiddify-Core'));let statusNode,statusHTML='',serviceRunning=false;s=m.section(form.TypedSection);s.render=function(){statusNode=E('p',{id:'service_status'},_('Collecting data...'));if(statusHTML)
+@@ -31 +31,128 @@
+-o.value(i,proxy_nodes[i]);o.depends('main_node','balancer');o.rmempty=false;o.retain=true;o=s.taboption('routing',form.ListValue,'main_balancer_strategy',_('Strategy'),_('How a node is picked for a new connection.'));o.value('round-robin',_('Round-robin'));o.value('lowest-delay',_('Lowest delay'));o.value('consistent-hashing',_('Consistent hashing'));o.value('sticky-sessions',_('Sticky sessions'));o.value('pool',_('Pool'));o.default='round-robin';o.depends('main_node','balancer');o.retain=true;o=s.taboption('routing',form.Flag,'main_balancer_interrupt_exist_connections',_('Interrupt existing connections'));o.default=o.disabled;o.depends('main_node','balancer');o.retain=true;o=s.taboption('dns',form.DynamicList,'dns_server',_('DNS server'),_('Support UDP, TCP, DoH, DoQ, DoT. TCP protocol will be used if not specified. Multiple servers are queried as one group.'));o.value('wan',_('WAN DNS (read from interface)'));o.value('8.8.8.8',_('Google Public DNS (8.8.8.8)'));o.value('1.1.1.1',_('CloudFlare Public DNS (1.1.1.1)'));o.value('9.9.9.9',_('Quad9 Public DNS (9.9.9.9)'));o.value('94.140.14.14',_('AdGuard Public DNS (94.140.14.14)'));o.value('https://dns.google/dns-query',_('Google Public DNS (DoH)'));o.value('https://cloudflare-dns.com/dns-query',_('CloudFlare Public DNS (DoH)'));o.value('https://dns.quad9.net/dns-query',_('Quad9 Public DNS (DoH)'));o.value('https://dns.adguard-dns.com/dns-query',_('AdGuard Public DNS (DoH)'));o.rmempty=false;o.validate=validateDnsServer;o=s.taboption('dns',form.DynamicList,'china_dns_server',_('China DNS server'),_('The dns server for resolving China domains. Support UDP, TCP, DoH, DoQ, DoT. Multiple servers are queried as one group.'));o.value('wan',_('WAN DNS (read from interface)'));o.value('223.5.5.5',_('Aliyun Public DNS (223.5.5.5)'));o.value('119.29.29.29',_('Tencent Public DNS (119.29.29.29)'));o.value('180.184.1.1',_('TrafficRoute Public DNS (180.184.1.1)'));o.value('117.50.10.10',_('ThreatBook Public DNS (117.50.10.10)'));o.value('https://dns.alidns.com/dns-query',_('Aliyun Public DNS (DoH)'));o.value('https://doh.pub/dns-query',_('Tencent Public DNS (DoH)'));o.value('https://doh.360.cn/dns-query',_('360 Public DNS (DoH)'));o.value('https://doh-pure.onedns.net/dns-query',_('ThreatBook Public DNS (DoH)'));o.depends('routing_mode','bypass_mainland_china');o.rmempty=false;o.retain=true;o.validate=validateDnsServer;o=s.taboption('dns',form.ListValue,'dns_fallback_strategy',_('DNS group strategy'),_('How the servers listed above are queried.'));o.value('parallel',_('Parallel (query all at once)'));o.value('sequential',_('Sequential (try in order)'));o.value('fastest',_('Fastest (re-test periodically)'));o.value('stable',_('Stable (keep the working server)'));o.default='parallel';o.rmempty=false;o=s.taboption('routing',form.ListValue,'routing_mode',_('Routing mode'));o.value('bypass_mainland_china',_('Bypass mainland China'));o.value('global',_('Global'));o.default='bypass_mainland_china';o.rmempty=false;o=s.taboption('routing',form.Value,'routing_port',_('Routing ports'),_('Specify target ports to be proxied. Multiple ports must be separated by commas.'));o.value('',_('All ports'));o.value('common',_('Common ports only (bypass P2P traffic)'));o.validate=function(section_id,value){if(section_id&&value&&value!=='common'){let ports=[];for(let i of value.split(',')){if(!stubValidator.apply('port',i)&&!stubValidator.apply('portrange',i))
++o.value(i,proxy_nodes[i]);o.depends('main_node','balancer');o.rmempty=false;o.retain=true;o=s.taboption('routing',form.ListValue,'main_balancer_strategy',_('Strategy'),_('How a node is picked for a new connection.'));o.value('round-robin',_('Round-robin'));o.value('lowest-delay',_('Lowest delay'));o.value('consistent-hashing',_('Consistent hashing'));o.value('sticky-sessions',_('Sticky sessions'));o.value('pool',_('Pool'));o.default='round-robin';o.depends('main_node','balancer');o.retain=true;o=s.taboption('routing',form.Flag,'main_balancer_interrupt_exist_connections',_('Interrupt existing connections'));o.default=o.disabled;o.depends('main_node','balancer');o.retain=true;o=s.taboption('dns',form.DynamicList,'dns_server',_('DNS server'),_('Support UDP, TCP, DoH, DoQ, DoT. TCP protocol will be used if not specified. Multiple servers are queried as one group.'));o.value('wan',_('WAN DNS (read from interface)'));o.value('8.8.8.8',_('Google Public DNS (8.8.8.8)'));o.value('1.1.1.1',_('CloudFlare Public DNS (1.1.1.1)'));o.value('9.9.9.9',_('Quad9 Public DNS (9.9.9.9)'));o.value('94.140.14.14',_('AdGuard Public DNS (94.140.14.14)'));o.value('https://dns.google/dns-query',_('Google Public DNS (DoH)'));o.value('https://cloudflare-dns.com/dns-query',_('CloudFlare Public DNS (DoH)'));o.value('https://dns.quad9.net/dns-query',_('Quad9 Public DNS (DoH)'));o.value('https://dns.adguard-dns.com/dns-query',_('AdGuard Public DNS (DoH)'));o.rmempty=false;o.validate=validateDnsServer;o=s.taboption('dns',form.DynamicList,'china_dns_server',_('China DNS server'),_('The dns server for resolving China domains. Support UDP, TCP, DoH, DoQ, DoT. Multiple servers are queried as one group.'));o.value('wan',_('WAN DNS (read from interface)'));o.value('223.5.5.5',_('Aliyun Public DNS (223.5.5.5)'));o.value('119.29.29.29',_('Tencent Public DNS (119.29.29.29)'));o.value('180.184.1.1',_('TrafficRoute Public DNS (180.184.1.1)'));o.value('117.50.10.10',_('ThreatBook Public DNS (117.50.10.10)'));o.value('https://dns.alidns.com/dns-query',_('Aliyun Public DNS (DoH)'));o.value('https://doh.pub/dns-query',_('Tencent Public DNS (DoH)'));o.value('https://doh.360.cn/dns-query',_('360 Public DNS (DoH)'));o.value('https://doh-pure.onedns.net/dns-query',_('ThreatBook Public DNS (DoH)'));o.depends('routing_mode','bypass_mainland_china');o.rmempty=false;o.retain=true;o.validate=validateDnsServer;o=s.taboption('dns',form.ListValue,'dns_fallback_strategy',_('DNS group strategy'),_('How the servers listed above are queried.'));o.value('parallel',_('Parallel (query all at once)'));o.value('sequential',_('Sequential (try in order)'));o.value('fastest',_('Fastest (re-test periodically)'));o.value('stable',_('Stable (keep the working server)'));o.default='parallel';o.rmempty=false;
++/* HP_OVPN_UI_V1 global */ o = s.taboption('routing', form.Value, 'hp_ovpn_auto_interval', 'OpenVPN 自动测速组：测速间隔（秒）',
++			'分流规则的节点选「OpenVPN 自动测速组」时使用（几条规则共用一个测速组）。统一 1800 秒（30 分钟）测一次、60 分钟没流量停测，省 CF 请求额度；旧的短间隔安装时自动改成 1800，生成配置也统一按 30 分钟。');
++		o.datatype = 'uinteger';
++		o.placeholder = '1800';
++
++		o = s.taboption('routing', form.Value, 'hp_ovpn_auto_tolerance', 'OpenVPN 自动测速组：容差（毫秒）',
++			'延迟相差不超过这个值就不切换节点。默认 150。');
++		o.datatype = 'uinteger';
++		o.placeholder = '150';
++
++		o = s.taboption('routing', form.Flag, 'hp_ovpn_relay', 'OpenVPN 前置本机中转',
++			'OpenVPN 节点经 VLESS/WS 前置时，先进本机 socks 中转再交给前置（兼容未打 HP_OVPN_DEADLINE 补丁的 hiddify-core；已打补丁的核心可以关）。默认开。');
++		o.default = '1';
++		o.rmempty = false;
++
++		o = s.taboption('routing', form.Value, 'hp_ovpn_front_exclude', 'OpenVPN 前置排除（名称关键字）',
++			'前置是测速组时，名字含这些关键字的前置不给 OpenVPN 用（只放行 443/80 端口的前置，如 CFAPEX1.6）。空格或逗号分隔；默认 CFAPEX1.6。');
++		o.placeholder = 'CFAPEX1.6';
++		o.depends('hp_ovpn_relay', '1');
++
++		
++/* HP_OVPN_REFILL_UI */ o = s.taboption('routing', form.Flag, 'hp_ovpn_refill', 'OpenVPN 节点自动补充',
++			'「OpenVPN 自动测速组」保持满员：测得通的少于下面的个数、或组里有测不通的节点、或组没满员又没有可换的节点时，自动补充：先换上还没用过的 OpenVPN 节点（核心热重载）；没有可换的就重新拉取这些节点所在的订阅，换新的 VPNGate 服务器（更新完自动应用，不断网）。每 5 分钟检查一次。组里最多放几个由「隧道节点上限」决定。默认开。');
++		o.default = '1';
++		o.rmempty = false;
++
++		o = s.taboption('routing', form.Value, 'hp_ovpn_refill_min', 'OpenVPN 自动补充：测得通少于几个时补充',
++			'默认 2。0 = 只记录不补充。');
++		o.datatype = 'uinteger';
++		o.placeholder = '2';
++		o.depends('hp_ovpn_refill', '1');
++
++		o = s.taboption('routing', form.Value, 'hp_ovpn_refill_interval', 'OpenVPN 自动补充：重新拉取订阅最短间隔（分钟）',
++			'换不出可用节点时多久最多重新拉一次订阅。默认 30，最小 10。');
++		o.datatype = 'uinteger';
++		o.placeholder = '30';
++		o.depends('hp_ovpn_refill', '1');
++
++		
++/* HP_OVPN_STABLE_UI */ o = s.taboption('routing', form.Flag, 'hp_ovpn_prefer_stable', '隧道节点优先放「🛡稳定」榜节点',
++			'测速组 / 分流节点组的隧道节点有数量上限（隧道节点上限）。开（默认）：同样是测得通或同样没测过时，本地双跳订阅里名字带「🛡稳定#」的节点（运行时长长、纯净、速度快）先占名额。关：按节点列表顺序。');
++		o.default = '1';
++		o.rmempty = false;
++
++		o = s.taboption('routing', form.Flag, 'hp_ovpn_refill_cache', 'OpenVPN 自动补充：前置用缓存',
++			'开（默认）：自动补充重新拉本地双跳订阅时，前置节点沿用上次下载的，不再请求各个前置订阅，只拉 1 次 VPNGate 列表（省 CF 免费请求额度，前置节点也不会变）。关：每次都重新下载全部前置订阅。手动点更新、定时更新不受影响，照常全部重新下载。');
++		o.default = '1';
++		o.rmempty = false;
++		o.depends('hp_ovpn_refill', '1');
++
++		
++/* HP_FRONT_IV_UI */ o = s.taboption('routing', form.Value, 'hp_front_test_interval', '隧道前置测速间隔（分钟）',
++			'「隧道前置」测速组（OpenVPN / 链式节点经过的 CF 前置）多久测一次。统一 30 分钟测一次、60 分钟没流量停测，省 CF 请求（每次测速每个前置 1 个请求）；旧的短间隔安装时自动改成 30，生成配置也统一按 30 分钟。');
++		o.datatype = 'range(1,1440)';
++		o.placeholder = '30';
++
++		o = s.taboption('routing', form.Value, 'hp_tunnel_fail_n', '隧道节点连续几次测不通才算不通',
++			'直连保护每 5 分钟读一次隧道节点（OpenVPN / MASQUE / WireGuard）的测速结果。连续这么多次测不通才记为不通、排到最后，偶尔一次超时不换节点；OpenVPN 自动补充也等确认后再动。默认 2，1 = 一次就算。');
++		o.datatype = 'range(1,10)';
++		o.placeholder = '2';
++
++		s.children.filter(function(c) { return c.option === 'hp_ovpn_refill_interval'; }).forEach(function(c) {
++			c.placeholder = '60';
++			c.description = '换不出可用节点时多久最多重新拉一次订阅。默认 60，最小 10。';
++		});
++
++		
++/* HP_OVPN_GRP_UI global */ o = s.taboption('routing', form.Flag, 'hp_ovpn_groups', '多个 OpenVPN 自动测速组',
++			'按内容分开用不同的 OpenVPN 节点：例如 AI / 对 IP 敏感的网站走「家宽」，YouTube 走「视频」，备用走本地「双跳」。' +
++			'分流规则的节点里选「OpenVPN 自动测速组-家宽 / -视频 / -双跳」。每组按<b>订阅</b>或<b>名称关键字</b>挑节点，两样都不填 = 其它组挑剩下的 OpenVPN 节点。' +
++			'某组关掉或一个节点都没挑到时，用到它的规则自动改用「OpenVPN 自动测速组」（全部 OpenVPN 节点），不会断。改完点「保存并应用」。默认开。');
++		o.default = '1';
++		o.rmempty = false;
++
++		[ 1, 2, 3 ].forEach(function(i) {
++			var dn = [ '家宽', '视频', '双跳' ][i - 1];
++			var dk = [ '', 'YT YouTube 油管 视频', '纯净# 速度# 稳定# 在线# 评分# 延迟#' ][i - 1];
++			var dd = [ '默认空 = 其它两组挑剩下的（例如 CFNext 家宽订阅里的 OpenVPN）', '默认 YT YouTube 油管 视频（YouTube 列表的节点名带 YT）', '默认 纯净# 速度# 稳定# 在线# 评分# 延迟#（本地双跳订阅的节点名都带这些）' ][i - 1];
++			o = s.taboption('routing', form.Flag, 'hp_ovpn_g' + i + '_on', '测速组 ' + i + '：开',
++				'关掉后分流规则里的「OpenVPN 自动测速组-' + (uci.get('homeproxy', 'config', 'hp_ovpn_g' + i + '_name') || dn) + '」暂按全部 OpenVPN 节点。');
++			o.default = '1';
++			o.rmempty = false;
++			o.depends('hp_ovpn_groups', '1');
++
++			o = s.taboption('routing', form.Value, 'hp_ovpn_g' + i + '_name', '测速组 ' + i + '：名称',
++				'显示成「OpenVPN 自动测速组-名称」，Clash 面板里的组名是「OpenVPN自动测速组-名称」。');
++			o.placeholder = dn;
++			o.depends({ hp_ovpn_groups: '1', ['hp_ovpn_g' + i + '_on']: '1' });
++
++			o = s.taboption('routing', form.MultiValue, 'hp_ovpn_g' + i + '_sub', '测速组 ' + i + '：按订阅挑',
++				'选中的订阅里的 OpenVPN 节点都放进这一组（和下面的关键字是「或」的关系）。');
++			(uci.get('homeproxy', 'subscription', 'subscription_url') || []).forEach(function(u) {
++				var t; try { var x = new URL(u); t = x.hash ? decodeURIComponent(x.hash.slice(1)) : x.hostname + (x.pathname.length > 1 ? x.pathname.slice(0, 24) : ''); } catch (e) { return; }
++				o.value(hp.calcStringMD5(u.replace(/#.*$/, '')), t);
++			});
++			var hpOrigTransformChoices = o.transformChoices;
++			o.transformChoices = function() { return hpOrigTransformChoices.call(this) || {}; };
++			o.placeholder = '不按订阅';
++			o.depends({ hp_ovpn_groups: '1', ['hp_ovpn_g' + i + '_on']: '1' });
++
++			o = s.taboption('routing', form.Value, 'hp_ovpn_g' + i + '_kw', '测速组 ' + i + '：按名称关键字挑',
++				'节点名里含有其中任意一个就放进这一组，空格分隔，不分大小写。' + dd + '。填 - 表示不按关键字。');
++			o.placeholder = dk || '不按关键字';
++			o.depends({ hp_ovpn_groups: '1', ['hp_ovpn_g' + i + '_on']: '1' });
++		});
++
++		
++/* HP_OVPN_BAK2 global */ [ 1, 2, 3 ].forEach(function(i) {
++			var o = s.taboption('routing', hp.CBIStaticList, 'hp_ovpn_g' + i + '_bak', '测速组 ' + i + '：备用节点',
++				'这里选的节点自成一个备用测速组，和这一组的 OpenVPN 一起测速、谁快走谁（不再是全挂才顶上）；两个组都连不上，才退回主节点（规则里关了「退回主节点」就只在两组之间选）。可以选任意节点，建议选 MASQUE。同样受「隧道节点上限」限制。不选 = 照旧直接退回主节点。');
++			Object.keys(proxy_nodes).forEach(function(k) { o.value(k, proxy_nodes[k]); });
++			o.rmempty = true;
++			o.retain = true;
++			o.depends({ hp_ovpn_groups: '1', ['hp_ovpn_g' + i + '_on']: '1' });
++		});
++/* HP_OVPN_BAK3 fix */ s.children.filter(function(c) { return /^hp_ovpn_g[1-3]_bak$/.test(c.option || ''); }).forEach(function(c) {
++			c.write = function() {};
++			c.remove = function() {};
++		});
++
++		
++/* HP_RULE_SEL_UI global */ o = s.taboption('routing', form.Flag, 'hp_rule_sel', 'Clash 面板按规则显示',
++			'分流规则的节点选了「OpenVPN 自动测速组」时，Clash 面板里每条规则一张自己的卡片「规则·规则名」（例如「规则·油管视频」）：' +
++			'第一个是自动（默认，走法不变），后面是这条规则能用的节点和延迟；点某个节点 = 这条规则固定用它，点回第一个恢复自动，不影响其它规则，重启后还在。不放直连。改完点「保存并应用」。默认开。');
++		o.default = '1';
++		o.rmempty = false;
++o=s.taboption('routing',form.ListValue,'routing_mode',_('Routing mode'));o.value('bypass_mainland_china',_('Bypass mainland China'));o.value('global',_('Global'));o.default='bypass_mainland_china';o.rmempty=false;o=s.taboption('routing',form.Value,'routing_port',_('Routing ports'),_('Specify target ports to be proxied. Multiple ports must be separated by commas.'));o.value('',_('All ports'));o.value('common',_('Common ports only (bypass P2P traffic)'));o.validate=function(section_id,value){if(section_id&&value&&value!=='common'){let ports=[];for(let i of value.split(',')){if(!stubValidator.apply('port',i)&&!stubValidator.apply('portrange',i))
+@@ -42,2 +169,61 @@
+-return true;};so=ss.option(form.ListValue,'node',_('Node'));so.value('main-out',_('Same as main node'));so.value('urltest',_('Separate URLTest'));so.value('fallback',_('Separate Fallback'));so.value('balancer',_('Separate Balancer'));so.value('direct-out',_('Direct'));so.value('reject-out',_('Reject'));so.value('tailscale',_('[Tailscale] Tailscale'));for(let i in proxy_nodes)
+-so.value(i,proxy_nodes[i]);so.default='main-out';so.rmempty=false;so.editable=true;so=ss.option(hp.CBIStaticList,'urltest_nodes',_('URLTest nodes'),_('List of nodes to test.'));for(let i in proxy_nodes)
++return true;};so=ss.option(form.ListValue,'node',_('Node'));so.value('main-out',_('Same as main node'));so.value('urltest',_('Separate URLTest'));so.value('fallback',_('Separate Fallback'));so.value('balancer',_('Separate Balancer'));so.value('hp-ovpn-auto', 'OpenVPN 自动测速组（订阅自动同步）');/* HP_OVPN_GRP_DD */ [ 1, 2, 3 ].forEach(function(i) { var nm = uci.get('homeproxy', 'config', 'hp_ovpn_g' + i + '_name') || [ '家宽', '视频', '双跳' ][i - 1], on = uci.get('homeproxy', 'config', 'hp_ovpn_groups') !== '0' && uci.get('homeproxy', 'config', 'hp_ovpn_g' + i + '_on') !== '0'; so.value('hp-ovpn-auto-' + i, 'OpenVPN 自动测速组-' + nm + (on ? '' : '（已关，暂按全部 OpenVPN 节点）')); });so.value('direct-out',_('Direct'));so.value('reject-out',_('Reject'));so.value('tailscale',_('[Tailscale] Tailscale'));for(let i in proxy_nodes)
++so.value(i,proxy_nodes[i]);so.default='main-out';so.rmempty=false;so.editable=true;
++/* HP_OVPN_UI_V1 rule */ so = ss.option(form.DummyValue, '_hp_ovpn_count', 'OpenVPN 节点');
++		so.modalonly = true;
++		so.depends('node', 'hp-ovpn-auto');
++		so.cfgvalue = function() {
++			var n = 0;
++			uci.sections('homeproxy', 'node', function(x) { if (/openvpn-client/.test(x.masque_json || '')) n++; });
++			return n ? (n + ' 个（每次生成配置自动收集，订阅更新后自动同步；实际启用个数受「隧道节点上限」限制，几条规则共用一个测速组）') :
++				'当前没有 OpenVPN 节点：这条规则会自动走主节点';
++		};
++		so = ss.option(form.Flag, 'hp_ovpn_fallback', 'OpenVPN 全部不可用时退回主节点',
++			'开（默认）：OpenVPN 都连不上时这条规则的流量改走主节点，不断网（第一次切换要等十几秒，之后 2 分钟内直接走主节点）。关：只走 OpenVPN。');
++		so.default = '1';
++		so.rmempty = false;
++		so.modalonly = true;
++		so.depends('node', 'hp-ovpn-auto');
++
++		
++/* HP_OVPN_GRP_UI rule */ ss.children.filter(function(c) { return c.option === '_hp_ovpn_count' || c.option === 'hp_ovpn_fallback'; }).forEach(function(c) {
++			[ 1, 2, 3 ].forEach(function(i) { c.depends('node', 'hp-ovpn-auto-' + i); });
++			if (c.option !== '_hp_ovpn_count') return;
++			c.cfgvalue = function() {
++				var G = function(k) { return uci.get('homeproxy', 'config', k); }, all = [], gs = [];
++				uci.sections('homeproxy', 'node', function(x) { if (/openvpn-client/.test(x.masque_json || '')) all.push({ lb: String(x.label || '').toLowerCase(), gh: x.grouphash || '' }); });
++				if (!all.length) return '当前没有 OpenVPN 节点：这条规则会自动走主节点';
++				[ 1, 2, 3 ].forEach(function(i) {
++					var kw = G('hp_ovpn_g' + i + '_kw'), sub = G('hp_ovpn_g' + i + '_sub');
++					if (kw == null) kw = [ '', 'YT YouTube 油管 视频', '纯净# 速度# 稳定# 在线# 评分# 延迟#' ][i - 1];
++					kw = String(kw).toLowerCase().split(/[ ,，、;|]+/).filter(function(k) { return k && k !== '-'; });
++					sub = L.toArray(sub).join(' ').split(/[ ,]+/).filter(function(h) { return /^[0-9a-f]{32}$/.test(h); });
++					gs.push({ i: i, name: G('hp_ovpn_g' + i + '_name') || [ '家宽', '视频', '双跳' ][i - 1], kw: kw, sub: sub,
++						on: G('hp_ovpn_groups') !== '0' && G('hp_ovpn_g' + i + '_on') !== '0', filt: kw.length > 0 || sub.length > 0 });
++				});
++				var hit = function(g, n) { return g.sub.indexOf(n.gh) >= 0 || g.kw.some(function(k) { return n.lb.indexOf(k) >= 0; }); };
++				var parts = gs.map(function(g) {
++					var n = all.filter(function(x) { return g.filt ? hit(g, x) : !gs.some(function(o) { return o.i !== g.i && o.on && o.filt && hit(o, x); }); }).length;
++					return g.name + ' ' + n + ' 个' + (g.on ? '' : '（已关）');
++				});
++				return '全部 ' + all.length + ' 个；' + parts.join('，') + '（每次生成配置自动挑选；每组实际启用个数受「隧道节点上限」限制；某组一个都没有时改用全部）';
++			};
++		});
++
++		
++/* HP_OVPN_BAK_UI rule */ ss.children.filter(function(c) { return c.option === 'hp_ovpn_fallback'; }).forEach(function(c) {
++			c.description = '开（默认）：OpenVPN 都连不上时这条规则的流量改走主节点，不断网（第一次切换要等十几秒，之后 2 分钟内直接走主节点）。关：只走 OpenVPN。选了「OpenVPN 自动测速组-家宽 / -视频 / -双跳」且在「路由设置 → 测速组：备用节点」里选了备用节点时：OpenVPN 全挂先切备用节点，备用节点也都不通才走主节点；这里关掉则只走 OpenVPN + 备用节点。';
++		});
++		ss.children.filter(function(c) { return c.option === '_hp_ovpn_count'; }).forEach(function(c) {
++			var old = c.cfgvalue;
++			c.cfgvalue = function() {
++				var r = old.apply(this, arguments), G = function(k) { return uci.get('homeproxy', 'config', k); }, p = [];
++				if (typeof r !== 'string' || r.indexOf('当前没有 OpenVPN 节点') === 0) return r;
++				[ 1, 2, 3 ].forEach(function(i) {
++					var n = L.toArray(G('hp_ovpn_g' + i + '_bak')).length;
++					if (n) p.push((G('hp_ovpn_g' + i + '_name') || [ '家宽', '视频', '双跳' ][i - 1]) + ' ' + n + ' 个');
++				});
++				return r + (p.length ? '；备用节点：' + p.join('，') : '；备用节点：未设置（挂了直接退回主节点）');
++			};
++		});
++		
++so=ss.option(hp.CBIStaticList,'urltest_nodes',_('URLTest nodes'),_('List of nodes to test.'));for(let i in proxy_nodes)
+@@ -46 +232,32 @@
+-so.value(i,proxy_nodes[i]);so.depends('node','balancer');so.rmempty=false;so.modalonly=true;so.retain=true;so=ss.option(form.ListValue,'balancer_strategy',_('Strategy'),_('How a node is picked for a new connection.'));so.value('round-robin',_('Round-robin'));so.value('lowest-delay',_('Lowest delay'));so.value('consistent-hashing',_('Consistent hashing'));so.value('sticky-sessions',_('Sticky sessions'));so.value('pool',_('Pool'));so.default='round-robin';so.depends('node','balancer');so.modalonly=true;so.retain=true;so=ss.option(form.Flag,'balancer_interrupt_exist_connections',_('Interrupt existing connections'));so.default=so.disabled;so.depends('node','balancer');so.modalonly=true;so.retain=true;s.tab('dashboard',_('Dashboard'));o=s.taboption('dashboard',form.Value,'dashboard_port',_('Listen port'));o.default='9096';o.datatype='port';o.rmempty=false;o=s.taboption('dashboard',form.Value,'dashboard_secret',_('API secret'));o.password=true;o.rmempty=true;o=s.taboption('dashboard',form.Button,'_open_dashboard',_('Dashboard'));o.inputtitle=_('Open dashboard');o.inputstyle='apply';o.onclick=function(){if(!serviceRunning)
++so.value(i,proxy_nodes[i]);so.depends('node','balancer');so.rmempty=false;so.modalonly=true;so.retain=true;so=ss.option(form.ListValue,'balancer_strategy',_('Strategy'),_('How a node is picked for a new connection.'));so.value('round-robin',_('Round-robin'));so.value('lowest-delay',_('Lowest delay'));so.value('consistent-hashing',_('Consistent hashing'));so.value('sticky-sessions',_('Sticky sessions'));so.value('pool',_('Pool'));so.default='round-robin';so.depends('node','balancer');so.modalonly=true;so.retain=true;so=ss.option(form.Flag,'balancer_interrupt_exist_connections',_('Interrupt existing connections'));so.default=so.disabled;so.depends('node','balancer');so.modalonly=true;so.retain=true;
++/* HP_RULE_SEL_UI rule */ (function() {
++			if (uci.get('homeproxy', 'config', 'hp_rule_sel') === '0') return;
++			var OV = [ 'hp-ovpn-auto', 'hp-ovpn-auto-1', 'hp-ovpn-auto-2', 'hp-ovpn-auto-3' ];
++			var nodeOf = function(o, sid) {
++				try { var l = o.map.lookupOption('node', sid); var v = l ? l[0].formvalue(l[1]) : null; if (v != null) return v; } catch (e) {}
++				return uci.get('homeproxy', sid, 'node');
++			};
++			var isOv = function(o, sid) { return /^hp-ovpn-auto(-[1-3])?$/.test(nodeOf(o, sid) || ''); };
++			var asOptional = function(fn) {
++				return function(sid) {
++					if (!isOv(this, sid)) return fn.apply(this, arguments);
++					var o = this.optional; this.optional = true;
++					try { return fn.apply(this, arguments); } finally { this.optional = o; }
++				};
++			};
++			var first = ss.children.filter(function(c) { return c.option === 'urltest_nodes'; })[0];
++			if (!first) return;
++			OV.forEach(function(v) { first.depends('node', v); });
++			first.parse = asOptional(first.parse);
++			first.renderWidget = asOptional(first.renderWidget);
++			var d = ss.option(form.DummyValue, '_hp_rule_sel_note', '面板卡片里的额外节点');
++			d.modalonly = true;
++			OV.forEach(function(v) { d.depends('node', v); });
++			d.cfgvalue = function() {
++				return 'Clash 面板里这条规则有自己的卡片「规则·规则名」：第一个是自动（默认），后面是测速组 / 备用节点里的节点，点哪个就固定用哪个。' +
++					'下面的列表<b>可以不填</b>；填了的节点也放进这张卡片里可点（平时不用，不多测速）。';
++			};
++			d.rawhtml = true;
++			ss.children.splice(ss.children.indexOf(first), 0, ss.children.pop());
++		})();
++s.tab('dashboard',_('Dashboard'));o=s.taboption('dashboard',form.Value,'dashboard_port',_('Listen port'));o.default='9096';o.datatype='port';o.rmempty=false;o=s.taboption('dashboard',form.Value,'dashboard_secret',_('API secret'));o.password=true;o.rmempty=true;o=s.taboption('dashboard',form.Button,'_open_dashboard',_('Dashboard'));o.inputtitle=_('Open dashboard');o.inputstyle='apply';o.onclick=function(){if(!serviceRunning)
+@@ -61,0 +279,28 @@
++/* HP ipv4-only domain list UI */
++const extraDomainLists = [
++  ['proxy_ipv4_domain_list', '代理_仅IPv4域名'],
++  ['direct_ipv4_domain_list', '直连_仅IPv4域名']
++];
++for (const [type, title] of extraDomainLists) {
++  ss.tab(type, title);
++  so = ss.taboption(type, form.TextValue, '_' + type);
++  so.rows = 10;
++  so.monospace = true;
++  so.datatype = 'hostname';
++  so.load = function() {
++    return L.resolveDefault(callReadDomainList(type)).then((res) => res.content || '', {});
++  };
++  so.write = function(_section_id, value) {
++    return callWriteDomainList(type, value);
++  };
++  so.remove = function() {
++    return callWriteDomainList(type, '');
++  };
++  so.validate = function(section_id, value) {
++    if (section_id && value)
++      for (const domain of value.split('\n'))
++        if (domain && !stubValidator.apply('hostname', domain.trim()))
++          return _('Expecting: %s').format(_('valid hostname'));
++    return true;
++  };
++}
+@@ -69 +314 @@
+-return _('An exit node cannot be used and advertised at the same time.');return true;};so=ss.option(form.Value,'listen_port',_('Listen port'),_('UDP port used for WireGuard and peer-to-peer traffic. A port is chosen automatically when empty.'));so.datatype='port';so.rmempty=true;so.retain=true;so.depends('enabled','1');return m.render().then((node)=>{poll.add(refreshStatus);return refreshStatus().then(()=>node);});}});
++return _('An exit node cannot be used and advertised at the same time.');return true;};so=ss.option(form.Value,'listen_port',_('Listen port'),_('UDP port used for WireGuard and peer-to-peer traffic. A port is chosen automatically when empty.'));so.datatype='port';so.rmempty=true;so.retain=true;so.depends('enabled','1');return m.render().then((node)=>{ hpCards.attach(node); hpScore.attach(node); hpNetq.attach(node); hpUrltestSelector.attach(node, data[0], m, proxy_nodes, hp.calcStringMD5);poll.add(refreshStatus);return refreshStatus().then(()=>node);});}});
 __HP_EOF__
 hp_diff /www/luci-static/resources/view/homeproxy/node.js <<'__HP_EOF__'
+@@ -1 +1 @@
+-'use strict';'require form';'require fs';'require uci';'require ui';'require view';'require homeproxy as hp';'require tools.widgets as widgets';function allowInsecureConfirm(ev,_section_id,value){if(value==='1'&&!confirm(_('Are you sure to allow insecure?')))
++'use strict';'require form';'require fs';'require uci';'require ui';'require view';'require homeproxy-theme';'require homeproxy-fastdeps';'require homeproxy as hp';'require homeproxy-node-extras as hpNodeExtras';'require tools.widgets as widgets';function allowInsecureConfirm(ev,_section_id,value){if(value==='1'&&!confirm(_('Are you sure to allow insecure?')))
+@@ -3 +3,22 @@
+-function parseShareLink(uri,features){let config,url,params;uri=uri.split('://');if(uri[0]&&uri[1]){switch(uri[0]){case'anytls':url=new URL('http://'+uri[1]);params=url.searchParams;if(!url.username)
++function parseShareLink(uri,features){
++	/* HP MASQUE share link */
++	if (typeof uri === 'string' && /^masque:\/\//i.test(uri.trim())) {
++		const link = uri.trim();
++		let name = '', body = link.slice(9);
++		const hi = body.indexOf('#');
++		if (hi >= 0) {
++			try { name = decodeURIComponent(body.slice(hi + 1).replace(/\+/g, ' ')); } catch (e) { name = body.slice(hi + 1); }
++			body = body.slice(0, hi);
++		}
++		body = body.split('?')[0].replace(/\/+$/, '');
++		if (body.lastIndexOf('@') >= 0) body = body.slice(body.lastIndexOf('@') + 1);
++		const m = body.match(/^\[([^\]]+)\](?::(\d+))?$/) || body.match(/^([^:\/]+)(?::(\d+))?$/);
++		return {
++			label: name || (m ? m[1] : 'MASQUE'),
++			type: 'masque',
++			address: m ? m[1] : null,
++			port: (m && m[2]) ? m[2] : '443',
++			masque_link: link
++		};
++	}
++let config,url,params;uri=uri.split('://');if(uri[0]&&uri[1]){switch(uri[0]){case'anytls':url=new URL('http://'+uri[1]);params=url.searchParams;if(!url.username)
+@@ -53 +74,54 @@
+-o.value('wireguard',_('WireGuard'));o.value('vless',_('VLESS'));o.value('vmess',_('VMess'));o.rmempty=false;o=s.option(form.Value,'address',_('Address'));o.datatype='host';o.depends({'type':'direct','!reverse':true});o.rmempty=false;o=s.option(form.Value,'port',_('Port'));o.datatype='port';o.depends({'type':'direct','!reverse':true});o.rmempty=false;o=s.option(form.Value,'username',_('Username'));o.depends('type','http');o.depends('type','socks');o.depends('type','ssh');o.modalonly=true;o=s.option(form.Value,'password',_('Password'));o.password=true;o.depends('type','anytls');o.depends('type','http');o.depends('type','hysteria2');o.depends('type','shadowsocks');o.depends('type','ssh');o.depends('type','trojan');o.depends('type','tuic');o.depends({'type':'shadowtls','shadowtls_version':'2'});o.depends({'type':'shadowtls','shadowtls_version':'3'});o.depends({'type':'socks','socks_version':'5'});o.validate=function(section_id,value){if(section_id){let type=this.section.formvalue(section_id,'type');let required_type=['anytls','shadowsocks','shadowtls','trojan'];if(required_type.includes(type)){if(type==='shadowsocks'){let encmode=this.section.formvalue(section_id,'shadowsocks_encrypt_method');if(encmode==='none')
++o.value('wireguard',_('WireGuard'));
++o.value('masque', 'MASQUE / 叠加协议');
++o.value('vless',_('VLESS'));o.value('vmess',_('VMess'));o.rmempty=false;
++/* HP_NODE_REALTYPE */ s.children.filter(function(c) { return c.option === 'type'; }).forEach(function(c) { c.textvalue = function(sid) {
++		var t = uci.get('homeproxy', sid, 'type');
++		if (t !== 'masque') return form.ListValue.prototype.textvalue.apply(this, arguments);
++		var j = uci.get('homeproxy', sid, 'masque_json'), x = j ? '' : 'masque';
++		if (j) { try { x = String(JSON.parse(j).type || ''); } catch (e) { x = ''; } }
++		var names = { 'openvpn-client': 'OpenVPN', 'openvpn-server': 'OpenVPN', vless: 'VLESS', vmess: 'VMess', trojan: 'Trojan',
++			shadowsocks: 'Shadowsocks', hysteria: 'Hysteria', hysteria2: 'Hysteria2', tuic: 'TUIC', anytls: 'AnyTLS', socks: 'Socks', http: 'HTTP',
++			wireguard: 'WireGuard', warp: 'WARP', awg: 'AmneziaWG', amneziawg: 'AmneziaWG', tailscale: 'Tailscale', 'masque-client': 'MASQUE', masque: 'MASQUE' };
++		var n = names[x] || x || 'MASQUE';
++		return '%h'.format(n);
++	}; });
++	
++	/* HP MASQUE options */
++	o = s.option(form.TextValue, 'masque_link', _('MASQUE 链接'),
++		_('masque:// 分享链接（与下方 JSON 二选一）。WARP 的 MASQUE 会生成 warp 端点（mode=masque，可自动注册设备）；自建 MASQUE 服务器需要链接里带设备私钥。'));
++	o.depends('type', 'masque');
++	o.rows = 3;
++	o.monospace = true;
++	o.modalonly = true;
++	o.validate = function(section_id, value) {
++		if (!value) return true;
++		return /^masque:\/\//i.test(value.trim()) ? true : _('需要以 masque:// 开头');
++	};
++
++	o = s.option(form.TextValue, 'masque_json', _('MASQUE 出站 JSON'),
++		_('hiddify-core 的 masque 出站 / warp 端点 / masque-client 端点 JSON，订阅导入时自动填写；tag 会自动替换，可留空改用上面的链接。'));
++	o.depends('type', 'masque');
++	o.rows = 8;
++	o.monospace = true;
++	o.modalonly = true;
++	o.validate = function(section_id, value) {
++		if (!value) {
++			const link = this.section.formvalue(section_id, 'masque_link');
++			if (link && link.trim()) return true;
++			let pk = null;
++			try { pk = this.section.formvalue(section_id, 'masque_private_key'); } catch (e) { pk = null; }
++			return (pk && String(pk).trim()) ? true : _('请填写 MASQUE 链接或 JSON 其中之一');
++		}
++		try {
++			const j = JSON.parse(value);
++			return (j && typeof j === 'object' && !Array.isArray(j) && j.type) ? true : _('需要一个带 type 字段的 JSON 对象');
++		} catch (e) {
++			return _('JSON 格式错误：') + e.message;
++		}
++	};
++o=s.option(form.Value,'address',_('Address'));o.datatype='host';o.depends({'type': /^(direct|masque)$/, '!reverse': true});o.rmempty=false;
++/* HP_NODE_LABEL_TABLE_V1 */ s.children.forEach(function(c) {
++  if (c.option === 'label') c.modalonly = false;
++  else if (c.option === 'address') c.modalonly = true;
++});
++o=s.option(form.Value,'port',_('Port'));o.datatype='port';o.depends({'type': /^(direct|masque)$/, '!reverse': true});o.rmempty=false;o=s.option(form.Value,'username',_('Username'));o.depends('type','http');o.depends('type','socks');o.depends('type','ssh');o.modalonly=true;o=s.option(form.Value,'password',_('Password'));o.password=true;o.depends('type','anytls');o.depends('type','http');o.depends('type','hysteria2');o.depends('type','shadowsocks');o.depends('type','ssh');o.depends('type','trojan');o.depends('type','tuic');o.depends({'type':'shadowtls','shadowtls_version':'2'});o.depends({'type':'shadowtls','shadowtls_version':'3'});o.depends({'type':'socks','socks_version':'5'});o.validate=function(section_id,value){if(section_id){let type=this.section.formvalue(section_id,'type');let required_type=['anytls','shadowsocks','shadowtls','trojan'];if(required_type.includes(type)){if(type==='shadowsocks'){let encmode=this.section.formvalue(section_id,'shadowsocks_encrypt_method');if(encmode==='none')
+@@ -91 +165 @@
+-return view.extend({load(){return Promise.all([uci.load('homeproxy'),hp.getBuiltinFeatures()]);},render(data){let m,s,o,ss,so;let main_node=uci.get(data[0],'config','main_node');let routing_mode=uci.get(data[0],'config','routing_mode');let features=data[1];let subinfo=[];for(let suburl of(uci.get(data[0],'subscription','subscription_url')||[])){const url=new URL(suburl);const urlhash=hp.calcStringMD5(suburl.replace(/#.*$/,''));const title=url.hash?decodeURIComponent(url.hash.slice(1)):url.hostname;subinfo.push({'hash':urlhash,'title':title});}
++return view.extend({load(){return Promise.all([uci.load('homeproxy'),hp.getBuiltinFeatures()]);},render(data){let m,s,o,ss,so;let main_node=uci.get(data[0],'config','main_node');let routing_mode=uci.get(data[0],'config','routing_mode');let features=data[1];let subinfo=[];for(let suburl of(uci.get(data[0],'subscription','subscription_url')||[])){let url;try{url=new URL(suburl);}catch(e){continue;}const urlhash=hp.calcStringMD5(suburl.replace(/#.*$/,''));const title=url.hash?decodeURIComponent(url.hash.slice(1)):url.hostname;if(!subinfo.some((i)=>i.hash===urlhash))subinfo.push({'hash':urlhash,'title':title});}
+@@ -102 +176 @@
+-ss.renderSectionAdd=function(){let el=form.GridSection.prototype.renderSectionAdd.apply(this,arguments),nameEl=el.querySelector('.cbi-section-create-name');ui.addValidator(nameEl,'uciname',true,(v)=>{let button=el.querySelector('.cbi-section-create > .cbi-button-add');let uciconfig=this.uciconfig||this.map.config;if(!v){button.disabled=true;return true;}else if(uci.get(uciconfig,v)){button.disabled=true;return _('Expecting: %s').format(_('unique UCI identifier'));}else{button.disabled=null;return true;}},'blur','keyup');el.appendChild(E('button',{'class':'cbi-button cbi-button-add','title':_('Import share links'),'click':ui.createHandlerFn(this,'handleLinkImport')},[_('Import share links')]));return el;}
++hpNodeExtras.installLinkImport(ss, data[0], features, parseShareLink, hp.calcStringMD5);ss.renderSectionAdd=function(){let el=form.GridSection.prototype.renderSectionAdd.apply(this,arguments),nameEl=el.querySelector('.cbi-section-create-name');ui.addValidator(nameEl,'uciname',true,(v)=>{let button=el.querySelector('.cbi-section-create > .cbi-button-add');let uciconfig=this.uciconfig||this.map.config;if(!v){button.disabled=true;return true;}else if(uci.get(uciconfig,v)){button.disabled=true;return _('Expecting: %s').format(_('unique UCI identifier'));}else{button.disabled=null;return true;}},'blur','keyup');el.appendChild(E('button',{'class':'cbi-button cbi-button-add','title':_('Import share links'),'click':ui.createHandlerFn(this,'handleLinkImport')},[_('Import share links')]));return el;}
+@@ -110 +184,117 @@
+-_('This is <strong>DANGEROUS</strong>, your traffic is almost like <strong>PLAIN TEXT</strong>! Use at your own risk!'));o.rmempty=false;o.onchange=allowInsecureConfirm;o=s.taboption('subscription',form.ListValue,'packet_encoding',_('Default packet encoding'));o.value('',_('none'));o.value('packetaddr',_('packet addr (v2ray-core v5+)'));o.value('xudp',_('Xudp (Xray-core)'));o=s.taboption('subscription',form.Button,'_save_subscriptions',_('Save subscriptions settings'),_('NOTE: Save current settings before updating subscriptions.'));o.inputstyle='apply';o.inputtitle=_('Save current settings');o.onclick=function(){return this.map.save(null,true).then(()=>{ui.changes.apply(true);});}
++_('This is <strong>DANGEROUS</strong>, your traffic is almost like <strong>PLAIN TEXT</strong>! Use at your own risk!'));o.rmempty=false;o.onchange=allowInsecureConfirm;o=s.taboption('subscription',form.ListValue,'packet_encoding',_('Default packet encoding'));o.value('',_('none'));o.value('packetaddr',_('packet addr (v2ray-core v5+)'));o.value('xudp',_('Xudp (Xray-core)'));
++/* HP_CHAIN_STABLE_UI */ o = s.taboption('subscription', form.ListValue, 'hp_chain_stable', '本地双跳订阅：稳定节点优先',
++		'只对 http://127.0.0.1/hp-chain?... 这种本地双跳订阅生效。按 VPNGate 列表里的<b>运行时长</b>（45%）、<b>纯净度</b>（35%）、<b>速度</b>（20%）综合打分选落地，运行时长越长越不容易突然下线。<br/>' +
++		'关（默认）：保持订阅地址里的榜单（如 list=clean,speed）。追加：先放一份「🛡稳定」榜，再接原来的榜单。只用稳定榜：只要稳定榜（节点最少、最省内存）。<br/>' +
++		'订阅地址里写了 stable=… / minup=… 时以订阅地址为准。改完点「保存当前设置」再更新这个订阅。');
++	o.value('off', '关');
++	o.value('add', '追加稳定榜（放最前）');
++	o.value('only', '只用稳定榜');
++	o.default = 'off';
++
++	o = s.taboption('subscription', form.Value, 'hp_chain_minup', '稳定榜：最短运行天数',
++		'这次连续运行不到这么多天的服务器不要（不够 n 个时自动放宽到 1 天、再到不限）。默认 2，范围 0-60。');
++	o.datatype = 'range(0,60)';
++	o.placeholder = '2';
++	o.depends({ hp_chain_stable: 'off', '!reverse': true });
++
++	o = s.taboption('subscription', form.Value, 'hp_chain_minclean', '稳定榜：最低纯净度',
++		'默认 50。填 0 不限：会选上 219.100.37.x（筑波大学官方 public-vpn）这类运行 40 多天的节点，非常稳，但纯净 40、被标为代理，AI 网站可能拒绝。');
++	o.datatype = 'range(0,100)';
++	o.placeholder = '50';
++	o.depends({ hp_chain_stable: 'off', '!reverse': true });
++
++	o = s.taboption('subscription', form.Value, 'hp_chain_per24', '稳定榜：同一网段最多几台',
++		'同一 /24 网段的服务器通常一起掉线，限制数量能分散风险。默认 2，范围 1-10。');
++	o.datatype = 'range(1,10)';
++	o.placeholder = '2';
++	o.depends({ hp_chain_stable: 'off', '!reverse': true });
++
++	
++/* HP_CHAIN_LIST_UI */ o = s.taboption('subscription', form.MultiValue, 'hp_chain_list', '本地双跳订阅：榜单',
++		'订阅地址只写 <code>http://127.0.0.1/hp-chain</code> 时，按这里的设置挑 OpenVPN 落地；订阅地址里写了 list=… / cc=… / n=… 的，以订阅地址为准。' +
++		'每份榜单各取前 n 名，重复的只建一次。<br/>纯净=纯净度最高；在线=这次连续运行最久（不容易突然下线）；稳定=在线时长 45% + 纯净 35% + 速度 20% 综合。改完点「保存当前设置」再更新订阅。');
++	o.value('clean', '🧼 纯净度榜');
++	o.value('uptime', '⏱ 在线时长榜');
++	o.value('stable', '🛡 稳定榜（在线+纯净+速度）');
++	o.value('speed', '⚡ 速度榜');
++	o.value('score', '🏆 综合评分榜');
++	o.value('ping', '📶 延迟榜');
++	o.placeholder = '纯净度榜 + 速度榜（默认）';
++	o.cfgvalue = function(sid) { var v = uci.get('homeproxy', sid, 'hp_chain_list'); return v ? String(v).split(/[ ,]+/).filter(function(x) { return x; }) : null; };
++	o.write = function(sid, v) { return uci.set('homeproxy', sid, 'hp_chain_list', L.toArray(v).join(',')); };
++
++	o = s.taboption('subscription', form.Value, 'hp_chain_cc', '本地双跳订阅：国家',
++		'两位国家代码，逗号分隔，例如 JP,KR（多个国家时轮流取）。空 = 不限。');
++	o.placeholder = 'JP,KR';
++
++	o = s.taboption('subscription', form.Value, 'hp_chain_n', '本地双跳订阅：每份榜单取几名',
++		'默认 6，范围 1-30。落地总数 ≈ 榜单份数 × n（去重后更少），每个 OpenVPN 节点都占内存，AC42U 建议总数不超过 12。');
++	o.datatype = 'range(1,30)';
++	o.placeholder = '6';
++
++	o = s.taboption('subscription', form.Value, 'hp_chain_maxrisk', '本地双跳订阅：最高风险值',
++		'boat 列表里每台服务器的风险值（= 100 − 纯净度）：0 = 纯净 100，45 = 纯净 55，60 = 纯净 40（被标为代理）。填 30 ≈ 只要纯净 100 的；空 = 不限。对所有榜单生效，筛完一个不剩时自动忽略。');
++	o.datatype = 'range(0,100)';
++	o.placeholder = '不限';
++
++	o = s.taboption('subscription', form.Flag, 'hp_chain_clean', '本地双跳订阅：只要纯净住宅',
++		'只要没被标成代理 / 机房、纯净度 50 以上的服务器。');
++	o.default = '0';
++
++	
++/* HP_CHAIN_IPQ_UI */ o = s.taboption('subscription', form.ListValue, 'hp_chain_ipq', '本地双跳订阅：本机纯净度检测',
++		'boat 列表打不开时会改用 vpngate.net 官方列表，那份列表<b>没有纯净度</b>，纯净度榜、最高风险值、只要纯净住宅都会失效。' +
++		'打开后路由器自己向 ip-api.com 查这些服务器是不是机房 / VPN 公司 / 代理，算出纯净度（结果存在路由器上，几天内不重复查）。<br/>' +
++		'只补缺的（默认）：只给没有纯净度的服务器查；全部重测：boat 给了纯净度也用本机结果；关：不查。');
++	o.value('auto', '只补缺的（默认）');
++	o.value('always', '全部重测');
++	o.value('off', '关');
++	o.default = 'auto';
++
++	o = s.taboption('subscription', form.Value, 'hp_chain_ipq_days', '本机纯净度：结果保留几天',
++		'同一台服务器几天内不重复查。默认 3，范围 1-30。');
++	o.datatype = 'range(1,30)';
++	o.placeholder = '3';
++	o.depends({ hp_chain_ipq: 'off', '!reverse': true });
++
++	
++/* HP_CLASH_YAML_UI */ o = s.taboption('subscription', form.Flag, 'hp_clash_yaml', '导入 Clash / Mihomo 订阅',
++		'订阅返回的是 Clash / Mihomo 配置（YAML，例如 CFNext 家宽订阅 …/woo/sub/clash）时也能导入：VLESS / VMess / Trojan / SS / Hysteria2 / TUIC 变成普通节点，OpenVPN / WireGuard 变成隧道节点。' +
++		'写了 dialer-proxy（前置）的 OpenVPN 会自动经本订阅的普通节点组成的「隧道前置」测速组出去，和本地双跳订阅一样。策略组和分流规则不导入，用 HomeProxy 自己的「OpenVPN 自动测速组」、节点组代替。默认开。');
++	o.default = '1';
++	o.rmempty = false;
++
++	o = s.taboption('subscription', form.Flag, 'hp_clash_udp_chain', 'Clash 订阅：经前置的 UDP 节点也导入',
++		'CF 前置一般只转发 TCP，经前置的 UDP OpenVPN（例如 CFNext 的 XX-5）连不上，默认跳过。确定前置能转 UDP 时再打开。');
++	o.default = '0';
++	o.rmempty = false;
++	o.depends('hp_clash_yaml', '1');
++
++	
++/* HP_CHAIN_FRONT_UI */ o = s.taboption('subscription', form.DynamicList, 'front', '本地双跳订阅：前置订阅',
++		'本地双跳订阅（http://127.0.0.1/hp-chain?...）用的 CF 前置订阅，一行一个，可写成 名称|订阅地址。删掉一行就不再用这个前置。');
++	o.ucisection = 'hp_chain';
++
++	o = s.taboption('subscription', form.Value, 'hp_chain_front_exclude', '本地双跳订阅：前置排除（名称关键字）',
++		'名字或地址含这些关键字的前置订阅直接跳过、不下载，例如 CFAPEX1.3 CFAPEX1.6 NZN。空格或逗号分隔。');
++	o.placeholder = 'CFAPEX1.3 CFAPEX1.6 NZN';
++
++	o = s.taboption('subscription', form.ListValue, 'hp_chain_front_mode', '本地双跳订阅：前置更新方式',
++		'一直用缓存：前置节点只在第一次（或新加的前置订阅）下载一次，之后每次更新只拉 boat / VPNGate 列表换 OpenVPN 落地；适合前置优选域名已经由 DNS 优选维护的情况，前置节点不变、也不耗前置的请求额度。想重新下载前置时临时切回「自动」更新一次。');
++	o.value('auto', '自动（手动 / 定时更新重新下载，自动补充时用缓存）');
++	o.value('cache', '一直用缓存（只更新 boat 列表）');
++	o.default = 'auto';
++
++	
++/* HP_CHAIN_FRONT_FMT_UI */ o = s.taboption('subscription', form.Flag, 'hp_chain_front_fallback', '本地双跳订阅：前置换格式重试',
++		'前置订阅下载回来认不出节点时，依次换成 Clash、Shadowrocket、浏览器的身份再下载一次。能认：sing-box JSON、Clash / Mihomo YAML、' +
++		'VLESS / VMess / Trojan / SS / Hysteria2 / TUIC / AnyTLS 分享链接（含 Base64）。记住上次成功的方式，下次直接用。服务器连不上时不会反复重试。默认开。');
++	o.default = '1';
++	o.rmempty = false;
++
++	o = s.taboption('subscription', form.Value, 'hp_chain_front_ua', '本地双跳订阅：前置自定义 UA',
++		'某个前置订阅只认特定客户端时填，例如 <code>clash.meta</code>、<code>v2rayN/6.45</code>。空 = 自动。');
++	o.placeholder = '自动';
++
++	
++o=s.taboption('subscription',form.Button,'_save_subscriptions',_('Save subscriptions settings'),_('NOTE: Save current settings before updating subscriptions.'));o.inputstyle='apply';o.inputtitle=_('Save current settings');o.onclick=function(){return this.map.save(null,true).then(()=>{ui.changes.apply(true);});}
+@@ -112,3 +302,3 @@
+-o.onclick=function(){return fs.exec_direct('/etc/homeproxy/scripts/update_subscriptions.sh').then((res)=>{return location.reload();}).catch((err)=>{ui.addNotification(null,E('p',_('An error occurred during updating subscriptions: %s').format(err)));return this.map.reset();});}
+-o=s.taboption('subscription',form.Button,'_remove_subscriptions',_('Remove all nodes from subscriptions'));o.inputstyle='reset';o.inputtitle=function(){let subnodes=[];uci.sections(data[0],'node',(res)=>{if(res.grouphash)
+-subnodes=subnodes.concat(res['.name'])});if(subnodes.length>0){return _('Remove %s nodes').format(subnodes.length);}else{this.readonly=true;return _('No subscription node');}}
++o.onclick=function(){return hpNodeExtras.startAllUpdate().then((res)=>{}).catch((err)=>{console.error('[homeproxy-ui] update all',err);});}
++hpNodeExtras.addSubscriptionControls(s, subinfo);o=s.taboption('subscription',form.Button,'_remove_subscriptions',_('Remove all nodes from subscriptions'));o.inputstyle='reset';o.inputtitle=function(){let subnodes=[];uci.sections(data[0],'node',(res)=>{if(res.grouphash)
++subnodes=subnodes.concat(res['.name'])});if(subnodes.length>0){return '移除全部订阅的节点（所有订阅合计 %s 个）'.format(subnodes.length);}else{this.readonly=true;return _('No subscription node');}}
+@@ -119 +309 @@
+-return m.render();}});
++return m.render().then((root) => { hpNodeExtras.attach(root, data[0], m); return root; });}});
 __HP_EOF__
 hp_diff /www/luci-static/resources/view/homeproxy/server.js <<'__HP_EOF__'
 @@ -1 +1 @@
@@ -14387,6 +18781,146 @@ hp_diff /www/luci-static/resources/view/homeproxy/server.js <<'__HP_EOF__'
 +'use strict';'require form';'require poll';'require rpc';'require uci';'require ui';'require view';'require homeproxy-theme';'require homeproxy-fastdeps';'require homeproxy as hp';'require tools.widgets as widgets';const callServiceList=rpc.declare({object:'service',method:'list',params:['name'],expect:{'':{}}});const CBIGenValue=form.Value.extend({__name__:'CBI.GenValue',renderWidget(){let node=form.Value.prototype.renderWidget.apply(this,arguments);if(!this.password)
 __HP_EOF__
 hp_diff /www/luci-static/resources/view/homeproxy/status.js <<'__HP_EOF__'
+@@ -1 +1 @@
+-'use strict';'require dom';'require form';'require fs';'require poll';'require rpc';'require uci';'require ui';'require view';const css='    \
++'use strict';'require dom';'require form';'require fs';'require poll';'require rpc';'require uci';'require ui';'require view';'require homeproxy-theme';'require homeproxy-fastdeps';const css='    \
+@@ -14,2 +14,134 @@
+-function getResVersion(o,type){const callResVersion=rpc.declare({object:'luci.homeproxy',method:'resources_get_version',params:['type'],expect:{'':{}}});const callResUpdate=rpc.declare({object:'luci.homeproxy',method:'resources_update',params:['type'],expect:{'':{}}});return L.resolveDefault(callResVersion(type),{}).then((res)=>{let spanTemp=E('div',{'style':'cbi-value-field'},[E('button',{'class':'btn cbi-button cbi-button-action','click':ui.createHandlerFn(this,()=>{return L.resolveDefault(callResUpdate(type),{}).then((res)=>{switch(res.status){case 0:o.description=_('Successfully updated.');break;case 1:o.description=_('Update failed.');break;case 2:o.description=_('Already in updating.');break;case 3:o.description=_('Already at the latest version.');break;default:o.description=_('Unknown error.');break;}
+-return o.map.reset();});})},[_('Check update')]),' ',E('strong',{'style':(res.error?'color:red':'color:green')},[res.error?'not found':res.version]),]);o.default=spanTemp;});}
++function getResVersion(o, type) { /* HP_RESFIX10_V1 本地时间+明确成功文案 (含resfix9轮询) */
++	const callResVersion = rpc.declare({ object: 'luci.homeproxy', method: 'resources_get_version', params: [ 'type' ], expect: { '': {} } });
++	const callResUpdate = rpc.declare({ object: 'luci.homeproxy', method: 'resources_update', params: [ 'type' ], expect: { '': {} } });
++	const pollMs = (typeof HP_RES_POLL_MS !== 'undefined') ? HP_RES_POLL_MS : 5000;
++	const deadlineMs = (typeof HP_RES_DEADLINE_MS !== 'undefined') ? HP_RES_DEADLINE_MS : 360000;
++	let busy = false;
++	let curVer = '';
++	const verSpan = E('span', { 'style': 'color:green' }, [ '…' ]);
++	const descSpan = E('span', {}, [ '' ]);
++	const btn = E('button', { 'class': 'btn cbi-button cbi-button-action' }, [ _('Check update') ]);
++	function pad(n) { return (n < 10 ? '0' : '') + n; }
++	function fmtLocal(d) {
++		return d.getFullYear() + '年' + pad(d.getMonth() + 1) + '月' + pad(d.getDate()) + '日 ' +
++			pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
++	}
++	/* 版本原始值不改, 只换显示: 带时区(Z/+08:00)按浏览器本地时区换算;
++	   无时区标记(仪表盘紧凑时间戳等)只排版不移时, 防错位。 */
++	function fmtVer(v) {
++		v = String(v == null ? '' : v).trim();
++		let m = v.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(Z|[+-]\d{2}:?\d{2})?$/);
++		if (m) {
++			if (m[7]) {
++				const d = new Date(v.replace(' ', 'T'));
++				if (!isNaN(d.getTime()))
++					return fmtLocal(d);
++			}
++			return m[1] + '年' + m[2] + '月' + m[3] + '日 ' + m[4] + ':' + m[5] + ':' + m[6];
++		}
++		m = v.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/);
++		if (m)
++			return m[1] + '年' + m[2] + '月' + m[3] + '日 ' + m[4] + ':' + m[5] + ':' + m[6];
++		m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
++		if (m)
++			return m[1] + '年' + m[2] + '月' + m[3] + '日';
++		if (/^\d{10}$/.test(v) || /^\d{13}$/.test(v)) {
++			const d = new Date(v.length == 10 ? Number(v) * 1000 : Number(v));
++			if (!isNaN(d.getTime()))
++				return fmtLocal(d);
++		}
++		return v;
++	}
++	function showVer(res) {
++		if (res && res.version && res.version != '未安装') {
++			curVer = res.version;
++			verSpan.style.color = 'green';
++			verSpan.textContent = fmtVer(res.version);
++		} else {
++			verSpan.style.color = 'red';
++			verSpan.textContent = (res && res.error) ? res.error : '版本文件缺失，点检查更新重建';
++		}
++	}
++	function showDesc(text) {
++		descSpan.textContent = text;
++		o.description = text;
++	}
++	function refresh() {
++		return L.resolveDefault(callResVersion(type), {}).then(showVer);
++	}
++	function wait(ms) {
++		return new Promise(function(resolve) { setTimeout(resolve, ms); });
++	}
++	function finish(text) {
++		showDesc(text);
++		return refresh().then(function() {
++			busy = false;
++			btn.disabled = false;
++		});
++	}
++	/* 成功文案明确: 带本地完成时间和当前版本, 一眼确认 */
++	function finishOk(kind) {
++		return refresh().then(function() {
++			showDesc('✓ ' + kind + '（' + fmtLocal(new Date()) + '），当前版本：' + fmtVer(curVer));
++			busy = false;
++			btn.disabled = false;
++		});
++	}
++	function poll(startedAt, verBefore, verOnly) {
++		const waited = Math.round((Date.now() - startedAt) / 1000);
++		if (Date.now() - startedAt >= deadlineMs)
++			return finish('更新未确认：后台可能仍在跑，稍后刷新看版本号，旧库未动。当前版本：' + fmtVer(curVer));
++		showDesc('正在更新…已等 ' + waited + ' 秒（更新要几分钟，别关页面）');
++		return wait(pollMs).then(function() {
++			if (verOnly)
++				return L.resolveDefault(callResVersion(type), {}).then(function(res) {
++					if (res && res.version && res.version != '未安装' && res.version != verBefore) {
++						showVer(res);
++						return finishOk('更新成功');
++					}
++					return poll(startedAt, verBefore, true);
++				});
++			return L.resolveDefault(callResUpdate(type), {}).then(function(res) {
++				res = res || {};
++				if (res.status == 2)
++					return poll(startedAt, verBefore, false);
++				if (res.status == 0)
++					return finishOk('更新成功');
++				if (res.status == 3)
++					return finishOk('已是最新，无需更新');
++				if (res.status == 1)
++					return finish(res.reason || '更新失败：下载源直连和代理都未通，旧库已保留。');
++				return poll(startedAt, verBefore, true);
++			});
++		});
++	}
++	btn.addEventListener('click', function(ev) {
++		ev.preventDefault();
++		if (busy)
++			return;
++		busy = true;
++		btn.disabled = true;
++		const verBefore = curVer;
++		const startedAt = Date.now();
++		showDesc('正在更新…');
++		L.resolveDefault(callResUpdate(type), {}).then(function(res) {
++			res = res || {};
++			if (res.status == 2)
++				return poll(startedAt, verBefore, false);
++			if (res.status == 0)
++				return finishOk('更新成功');
++			if (res.status == 3)
++				return finishOk('已是最新，无需更新');
++			if (res.status == 1)
++				return finish(res.reason || '更新失败：下载源直连和代理都未通，旧库已保留。');
++			return poll(startedAt, verBefore, true);
++		}).then(null, function() {
++			return poll(startedAt, verBefore, true);
++		});
++	});
++	const node = E('div', { 'style': 'cbi-value-field' }, [
++		btn, ' ', verSpan,
++		E('div', { 'class': 'cbi-value-description' }, [ descSpan ])
++	]);
++	return refresh().then(function() { return node; });
++}
 __HP_EOF__
 }
 # <<< HP-LAYER-GENERATED <<<
