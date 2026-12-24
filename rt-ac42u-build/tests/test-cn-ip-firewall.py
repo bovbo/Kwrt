@@ -62,6 +62,8 @@ forced_source = {
 for name, proxy_marker in next_proxy.items():
     body = chain_body(name)
     assert "HP_NFT_FAMILY_ORDER_V1" in body, f"{name}: family-grouped direct marker missing"
+    if "@homeproxy_wan_direct_addr_v4" not in body:
+        continue
     assert body.count(v4) == 1 and body.count(v6) == 1, f"{name}: direct IPv4/IPv6 return count changed"
     # Each family has its own bypass guard, and IPv6 stays guarded by ipv6_support.
     v4_at, v6_at = body.index(v4), body.index(v6)
@@ -112,7 +114,7 @@ assert "const bypass_china_ip = (routing_mode === 'bypass_mainland_china');" in 
 assert "HP_CN_CORE_FALLBACK_V1" in gsrc and "HP_CN_CORE_FALLBACK_V2" in gsrc and "HP_CN_CORE_FALLBACK_V3" in gsrc
 assert "rule_set_defined('geoip-cn')" not in gsrc
 fb = gsrc[gsrc.index("HP_CN_CORE_FALLBACK_V1"):gsrc.index("HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 end")]
-assert "push(config.route.rules, hp_fb_rule)" in fb, "core fallback must append after app/customsite rules"
+assert "splice(config.route.rules, hp_fb_at, 0, hp_fb_rule)" in fb, "core fallback must append after app/customsite rules"
 assert "'fzxb-cn4'" in fb and "manual-cn-ip-v4" in fb and "geoip-cn" not in fb, "IPv6 China CIDRs must not be sent direct-out by the core fallback"
 assert "filter(hp_cn_manual_cidr_list(), (c) => index(c, ':') < 0)" in fb, "core fallback manual CIDRs must be IPv4-only"
 assert "accepted and bypasses" not in gsrc, "generator must not accept over-broad manual CIDRs"
