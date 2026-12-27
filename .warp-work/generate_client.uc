@@ -1503,7 +1503,8 @@ function hp_tun_key(cfg) {
 	}
 	return join('&', k);
 }
-function hp_ep_cap(list, where) {
+/* full=true（仅 WARP 载体组）：全量启用，不按测速记录/上限截断；完全重复去重与 CN 出口排除仍保留。 */
+function hp_ep_cap(list, where, full) {
 	if (type(list) !== 'array')
 		return list;
 	let tun = [], seen_key = {}, dup = {}, ndup = 0, idx = 0, ncn = 0;
@@ -1532,7 +1533,7 @@ function hp_ep_cap(list, where) {
 	if (!length(tun) && !ndup && !ncn)
 		return list;
 	sort(tun, (a, b) => (a.r - b.r) || (a.p - b.p) || ((a.r === 0) ? (a.d - b.d) : 0) || (a.i - b.i));
-	const max = (hp_scan_all || !hp_ep_cap_max) ? length(tun) : hp_ep_cap_max;
+	const max = (full || hp_scan_all || !hp_ep_cap_max) ? length(tun) : hp_ep_cap_max;
 	/* 测不通的不占名额：有测得通 / 没测过的、或组里还有别的（非隧道）节点时，测不通的一个都不启用；
 	   只有组里除此之外什么都没有时才留 1 个，免得整个组变空 */
 	let others = 0;
@@ -1545,7 +1546,7 @@ function hp_ep_cap(list, where) {
 	for (let x in tun) if (x.r < 2) usable++;
 	let keep = {}, cnt = [ 0, 0, 0 ], spare = 0, n = 0;
 	for (let j = 0; j < length(tun); j++) {
-		const allow = hp_scan_all || tun[j].r < 2 || (!usable && !others && n === 0);
+		const allow = full || hp_scan_all || tun[j].r < 2 || (!usable && !others && n === 0);
 		if (n < max && allow) {
 			keep[tun[j].id] = true;
 			cnt[tun[j].r]++;
@@ -1554,7 +1555,7 @@ function hp_ep_cap(list, where) {
 		} else if (tun[j].r < 2)
 			spare++;
 	}
-	hp_tun_state.spare[where] = spare;
+	hp_tun_state.spare[where] = full ? 0 : spare;
 	let out = [];
 	for (let id in list) {
 		if (dup[id])
@@ -1570,8 +1571,11 @@ function hp_ep_cap(list, where) {
 	const skipped = length(tun) - (cnt[0] + cnt[1] + cnt[2]);
 	if ((skipped || ndup || ncn) && !hp_ep_cap_seen[where] && !hp_scan_all) {
 		hp_ep_cap_seen[where] = true;
-		hp_ep_cap_log(sprintf('%s：%d 个 MASQUE/WARP/WireGuard/OpenVPN 隧道节点（完全重复的 %d 个已去掉，出口在中国 / 名字带 CN 的 %d 个已排除），按测速记录启用 %d 个：测得通 %d、没测过 %d、测不通 %d；其余 %d 个跳过（上限 hp_tunnel_cap=%d）。',
-			where, length(tun), ndup, ncn, cnt[0] + cnt[1] + cnt[2], cnt[0], cnt[1], cnt[2], skipped, hp_ep_cap_max));
+		hp_ep_cap_log(full
+			? sprintf('%s：%d 个 MASQUE/WARP/WireGuard/OpenVPN 隧道节点全量启用 %d 个（完全重复的 %d 个已去掉，出口在中国 / 名字带 CN 的 %d 个已排除），不按测速记录截断。',
+				where, length(tun), cnt[0] + cnt[1] + cnt[2], ndup, ncn)
+			: sprintf('%s：%d 个 MASQUE/WARP/WireGuard/OpenVPN 隧道节点（完全重复的 %d 个已去掉，出口在中国 / 名字带 CN 的 %d 个已排除），按测速记录启用 %d 个：测得通 %d、没测过 %d、测不通 %d；其余 %d 个跳过（上限 hp_tunnel_cap=%d）。',
+				where, length(tun), ndup, ncn, cnt[0] + cnt[1] + cnt[2], cnt[0], cnt[1], cnt[2], skipped, hp_ep_cap_max));
 	}
 	return out;
 }
@@ -3012,7 +3016,8 @@ if (api_console_enabled)
 		 * 混进来只会被下面过滤掉，是死分支。 */
 		let raw_c = gh_eps[wgh] || [];
 		if (!length(raw_c)) for (let gh in keys(gh_eps)) raw_c = [ ...raw_c, ...gh_eps[gh] ];
-		const car_ids = length(raw_c) ? hp_ep_cap(raw_c, 'WARP 节点选择（WARP 载体）') : [];
+		/* lee 2026-12-27：WARP 载体全量（AWG/H2/H3 全部进组全量扫描测），不再被 hp_tunnel_cap 挤掉任何协议。 */
+		const car_ids = length(raw_c) ? hp_ep_cap(raw_c, 'WARP 节点选择（WARP 载体）', true) : [];
 		let car_tags = [];
 		for (let id in car_ids) {
 			const cfg = uci.get_all(uciconfig, id) || {};
@@ -3035,9 +3040,9 @@ if (api_console_enabled)
 				default: hp_warp_auto_tag, interrupt_exist_connections: true
 			});
 			emitted_tags[hp_warp_carrier_tag] = true;
-			/* 测速 / 故障转移组里的隧道节点上限由 hp_ep_cap 控制；落地节点本身不进入载体组 */
+			/* 载体全量进 ⚡自动选择/🚀节点选择；落地节点本身不进入载体组 */
 		}
-		let land_tags = [];
+		let land_tags = [], auto_tags = [], res_total = 0;
 		if (length(hp_warp_carrier_tag)) {
 			for (let x in hp_warp_landings) {
 				const t = ensure_node_emitted(x.id);
@@ -3046,26 +3051,37 @@ if (api_console_enabled)
 				for (let it in [ ...config.endpoints, ...config.outbounds ])
 					if (it && it.tag === t) { it.detour = hp_warp_auto_tag; break; }
 				if (index(land_tags, t) < 0) push(land_tags, t);
+				/* lee 2026-12-27：自动组固定 24 个住宅落地（排序后前 24），机房不进自动组、只留手动选。 */
+				if (x.kind === 0) {
+					res_total++;
+					if (length(auto_tags) < 24 && index(auto_tags, t) < 0) push(auto_tags, t);
+				}
 			}
 		}
 		if (length(hp_warp_carrier_tag) && length(land_tags)) {
-			/* 24 个住宅落地的自动测速组：自动切到当前可用的最快落地，AI 服务规则也走它。 */
-			hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
-			push(config.outbounds, {
-				type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: land_tags,
-				url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 100, idle_timeout: '60m'
-			});
-			emitted_tags[hp_warp_land_auto_tag] = true;
+			/* 固定 24 个住宅落地的自动测速组：自动切到当前可用的最快住宅落地，AI 服务规则也走它；
+			 * 无住宅落地时不建自动组，🏠落地选择 默认 🚀节点选择。 */
+			if (length(auto_tags)) {
+				hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
+				push(config.outbounds, {
+					type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: auto_tags,
+					url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 100, idle_timeout: '60m'
+				});
+				emitted_tags[hp_warp_land_auto_tag] = true;
+				if (res_total > length(auto_tags))
+					hp_ep_cap_log(sprintf('⚡ 自动住宅出口：住宅落地共 %d 个，自动组固定取排序前 %d 个，其余 %d 个住宅与全部机房落地只在「🏠 落地选择」手动选。',
+						res_total, length(auto_tags), res_total - length(auto_tags)));
+			}
 			hp_warp_landing_tag = hp_uniq_out_tag('🏠 落地选择');
-			let mem = [ hp_warp_land_auto_tag, hp_warp_carrier_tag ];
+			let mem = length(auto_tags) ? [ hp_warp_land_auto_tag, hp_warp_carrier_tag ] : [ hp_warp_carrier_tag ];
 			for (let t in land_tags) push(mem, t);
 			push(config.outbounds, {
 				type: 'selector', tag: hp_warp_landing_tag, outbounds: mem,
-				default: hp_warp_land_auto_tag, interrupt_exist_connections: true
+				default: length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag, interrupt_exist_connections: true
 			});
 			emitted_tags[hp_warp_landing_tag] = true;
 			/* AI 服务（hp_ai_noncn）改用同一个住宅落地自动组，不再重复测速。 */
-			if (hp_warp_optin && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
+			if (hp_warp_optin && length(auto_tags) && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
 				let hp_ai_hits = 0;
 				for (let r in config.route.rules)
 					if (r && r.outbound === 'app-ai_noncn-out') { r.outbound = hp_warp_land_auto_tag; hp_ai_hits++; }
@@ -3075,19 +3091,18 @@ if (api_console_enabled)
 						if (!(o && o.tag === 'app-ai_noncn-out')) push(hp_outs, o);
 					config.outbounds = hp_outs;
 					delete emitted_tags['app-ai_noncn-out'];
-					hp_ep_cap_log(sprintf('AI 服务组改用「%s」（%d 个住宅落地自动选择）。', hp_warp_land_auto_tag, length(land_tags)));
+					hp_ep_cap_log(sprintf('AI 服务组改用「%s」（%d 个住宅落地自动选择）。', hp_warp_land_auto_tag, length(auto_tags)));
 				}
 			}
-			hp_ep_cap_log(sprintf('WARP 落地选择：载体 %d 个（%s），落地 %d 个，自动组 %s；「%s」首项 %s。',
-				length(car_tags), hp_warp_auto_tag, length(land_tags), hp_warp_land_auto_tag, hp_warp_landing_tag, hp_warp_land_auto_tag));
+			hp_ep_cap_log(sprintf('WARP 落地选择：载体 %d 个（%s），落地 %d 个（住宅 %d），自动组 %s（%d 个）；「%s」首项 %s。',
+				length(car_tags), hp_warp_auto_tag, length(land_tags), res_total, hp_warp_land_auto_tag || '无', length(auto_tags), hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
 			/* opt-in 后：主节点是自动测速/故障转移/负载均衡时，主流量走自动住宅出口。
 			 * 在 HomeProxy 选具体落地节点作为主节点时 main_node 是节点 ID，保留该选择不被覆盖。 */
 			const hp_main_auto = (main_node === 'urltest' || main_node === 'fallback' || main_node === 'balancer');
 			if (hp_warp_optin && hp_main_auto && config.route) {
 				config.route.final = hp_warp_landing_tag;
 				hp_ep_cap_log(sprintf('主流量出口已切到「%s」（默认首项「%s」；hp_warp_landing=0 可关闭）。',
-					hp_warp_landing_tag, hp_warp_land_auto_tag));
-			}
+					hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
 		}
 	}
 

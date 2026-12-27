@@ -810,7 +810,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f d071235d1417c48a339452913fff686ce4c0426ea36bdca8e62029f50815d59f
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f add75ee8f8a521a79e565a6f88dbe2f331be133ae7f4ede294f4ecff61002f87
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -14760,7 +14760,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  /* HP_PROXY_IPV4_DNS_V3_END */
 @@ -841,0 +1264 @@
 +	push(config.dns.rules, { _hp_app_dns_anchor: true });
-@@ -1008,0 +1432,154 @@
+@@ -1008,0 +1432,158 @@
 +/* HP_EP_PICK2：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
 + * 测速组 / 分流节点组里放几十上百个，会把路由器 CPU / 内存拖垮：服务显示“运行中”，但 DNS 和所有连接都超时（国内外全断）。
 + * 每个在用的组最多启用 N 个（默认 3：RT-AC42U 只有 256MB 内存；homeproxy.config.hp_tunnel_cap 可改，0 = 不限）。
@@ -14835,7 +14835,8 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	}
 +	return join('&', k);
 +}
-+function hp_ep_cap(list, where) {
++/* full=true（仅 WARP 载体组）：全量启用，不按测速记录/上限截断；完全重复去重与 CN 出口排除仍保留。 */
++function hp_ep_cap(list, where, full) {
 +	if (type(list) !== 'array')
 +		return list;
 +	let tun = [], seen_key = {}, dup = {}, ndup = 0, idx = 0, ncn = 0;
@@ -14864,7 +14865,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	if (!length(tun) && !ndup && !ncn)
 +		return list;
 +	sort(tun, (a, b) => (a.r - b.r) || (a.p - b.p) || ((a.r === 0) ? (a.d - b.d) : 0) || (a.i - b.i));
-+	const max = (hp_scan_all || !hp_ep_cap_max) ? length(tun) : hp_ep_cap_max;
++	const max = (full || hp_scan_all || !hp_ep_cap_max) ? length(tun) : hp_ep_cap_max;
 +	/* 测不通的不占名额：有测得通 / 没测过的、或组里还有别的（非隧道）节点时，测不通的一个都不启用；
 +	   只有组里除此之外什么都没有时才留 1 个，免得整个组变空 */
 +	let others = 0;
@@ -14877,7 +14878,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	for (let x in tun) if (x.r < 2) usable++;
 +	let keep = {}, cnt = [ 0, 0, 0 ], spare = 0, n = 0;
 +	for (let j = 0; j < length(tun); j++) {
-+		const allow = hp_scan_all || tun[j].r < 2 || (!usable && !others && n === 0);
++		const allow = full || hp_scan_all || tun[j].r < 2 || (!usable && !others && n === 0);
 +		if (n < max && allow) {
 +			keep[tun[j].id] = true;
 +			cnt[tun[j].r]++;
@@ -14886,7 +14887,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		} else if (tun[j].r < 2)
 +			spare++;
 +	}
-+	hp_tun_state.spare[where] = spare;
++	hp_tun_state.spare[where] = full ? 0 : spare;
 +	let out = [];
 +	for (let id in list) {
 +		if (dup[id])
@@ -14902,8 +14903,11 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	const skipped = length(tun) - (cnt[0] + cnt[1] + cnt[2]);
 +	if ((skipped || ndup || ncn) && !hp_ep_cap_seen[where] && !hp_scan_all) {
 +		hp_ep_cap_seen[where] = true;
-+		hp_ep_cap_log(sprintf('%s：%d 个 MASQUE/WARP/WireGuard/OpenVPN 隧道节点（完全重复的 %d 个已去掉，出口在中国 / 名字带 CN 的 %d 个已排除），按测速记录启用 %d 个：测得通 %d、没测过 %d、测不通 %d；其余 %d 个跳过（上限 hp_tunnel_cap=%d）。',
-+			where, length(tun), ndup, ncn, cnt[0] + cnt[1] + cnt[2], cnt[0], cnt[1], cnt[2], skipped, hp_ep_cap_max));
++		hp_ep_cap_log(full
++			? sprintf('%s：%d 个 MASQUE/WARP/WireGuard/OpenVPN 隧道节点全量启用 %d 个（完全重复的 %d 个已去掉，出口在中国 / 名字带 CN 的 %d 个已排除），不按测速记录截断。',
++				where, length(tun), cnt[0] + cnt[1] + cnt[2], ndup, ncn)
++			: sprintf('%s：%d 个 MASQUE/WARP/WireGuard/OpenVPN 隧道节点（完全重复的 %d 个已去掉，出口在中国 / 名字带 CN 的 %d 个已排除），按测速记录启用 %d 个：测得通 %d、没测过 %d、测不通 %d；其余 %d 个跳过（上限 hp_tunnel_cap=%d）。',
++				where, length(tun), ndup, ncn, cnt[0] + cnt[1] + cnt[2], cnt[0], cnt[1], cnt[2], skipped, hp_ep_cap_max));
 +	}
 +	return out;
 +}
@@ -14915,19 +14919,19 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
 +/* HP_EP_PICK2 end */
 +
-@@ -1053 +1630 @@
+@@ -1053 +1634 @@
 -		if (main_node_cfg.type === 'wireguard') {
 +		if (hp_node_is_endpoint(main_node_cfg)) {
-@@ -1069 +1646 @@
+@@ -1069 +1650 @@
 -		if (group_node.type === 'wireguard') {
 +		if (hp_node_is_endpoint(group_node)) {
-@@ -1127 +1704 @@
+@@ -1127 +1708 @@
 -	if (cfg.type === 'wireguard')
 +	if (hp_node_is_endpoint(cfg))
-@@ -1133 +1710 @@
+@@ -1133 +1714 @@
 -function valid_node_list(list) {
 +function hp_vnl_raw(list) {
-@@ -1145,0 +1723,324 @@
+@@ -1145,0 +1727,324 @@
 +/* HP_EP_CAP：分流规则的测速 / 故障转移 / 负载均衡组同样限制隧道节点数量 */
 +function valid_node_list(list) {
 +	return hp_ep_cap(hp_vnl_raw(list), '分流规则节点组');
@@ -15252,11 +15256,11 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +}
 +/* HP_RULE_SEL end */
 +
-@@ -1155,0 +2057,3 @@
+@@ -1155,0 +2061,3 @@
 +	if (hp_rule_sel_want(cfg)) return hp_rule_sel_outbound(cfg, app_rule_outbound({ ...cfg, hp_rule_sel_skip: true })); /* HP_RULE_SEL_HOOK */
 +	if (match(cfg.node || '', /^hp-ovpn-auto-[0-9]$/)) return hp_ovpn_grp_outbound(cfg); /* HP_OVPN_GRP_HOOK */
 +	if (cfg.node === 'hp-ovpn-auto') return hp_ovpn_auto_outbound(cfg); /* HP_OVPN_AUTO_HOOK */
-@@ -1303,0 +2208,58 @@
+@@ -1303,0 +2212,58 @@
 +  /* HP_PROXY_IPV4_ROUTE_V3 四个域名列表：用户显式列入，优先于分流规则与 CF 直连。
 +     直连_仅IPv4/代理_仅IPv4/代理域名列表在此统一出口；直连域名列表由上游紧随其后
 +     （direct-domain → direct-out，同样在分流规则之前）。
@@ -15315,7 +15319,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	return res;
 +}
 +
-@@ -1341 +2303,17 @@
+@@ -1341 +2307,17 @@
 -	/* Application based routing rules */
 +	
 +
@@ -15334,16 +15338,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      rules: [ { domain_keyword: direct_ipv4_domain_list } ]
 +    });
 +/* Application based routing rules */
-@@ -1358 +2336,2 @@
+@@ -1358 +2340,2 @@
 -				url
 +				url,
 +				update_interval: '1d' /* HP_RULESET_UPDATE_1D 每日更新 */
-@@ -1368 +2347,3 @@
+@@ -1368 +2351,3 @@
 -				for (let d in split(trim(cfg.custom_domains || ''), /\r?\n/)) {
 +				/* HP_CUSTOM_DOMAINS_WS_V1: one per line, but any whitespace separates (older
 +				   ensure-muse wrote one space-separated line; a domain never contains blanks) */
 +				for (let d in split(trim(cfg.custom_domains || ''), /[ \t\r\n]+/)) {
-@@ -1431 +2412,17 @@
+@@ -1431 +2416,17 @@
 -		if (!length(all_tags))
 +		
 +		/* HP_RULESET_V2 merge-enhance: QuixoticHeart srs attached to an existing
@@ -15362,16 +15366,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			}
 +		}
 +if (!length(all_tags))
-@@ -1440,0 +2438,2 @@
+@@ -1440,0 +2442,2 @@
 +		if (cfg.source === 'custom' && (cfg.custom_mode || 'url_domain') === 'domains' && index(domain_tags, base_tag) < 0)
 +			push(domain_tags, base_tag);
-@@ -1445 +2444 @@
+@@ -1445 +2448 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
-@@ -1450 +2449 @@
+@@ -1450 +2453 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
-@@ -1482,0 +2482,29 @@
+@@ -1482,0 +2486,29 @@
 +  /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
 +  if (!rule_set_defined('fzxb-cn4'))
 +    push(config.route.rule_set, {
@@ -15401,14 +15405,14 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      });
 +    push(hp_cn_direct_rule_sets, 'manual-cn-ip');
 +  }
-@@ -1496,0 +2525,6 @@
+@@ -1496,0 +2529,6 @@
 +			/* HP_CN_ROUTE_ORDER_V2: keep proxy endpoints above; China IP direct before forced source-MAC/IP proxy. */
 +			push(config.route.rules, {
 +				rule_set: hp_cn_direct_rule_sets,
 +				action: 'route',
 +				outbound: 'direct-out'
 +			});
-@@ -1522,7 +2555,0 @@
+@@ -1522,7 +2559,0 @@
 -			/* the proxy domain list wins over the China rule sets */
 -			if (length(proxy_domain_list))
 -				push(config.route.rules, {
@@ -15416,13 +15420,13 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 -					action: 'route',
 -					outbound: main_out_tag
 -				});
-@@ -1530,5 +2556,0 @@
+@@ -1530,5 +2560,0 @@
 -			push(config.route.rules, {
 -				rule_set: [ 'geosite-cn', 'geoip-cn' ],
 -				action: 'route',
 -				outbound: 'direct-out'
 -			});
-@@ -1541,0 +2564,256 @@
+@@ -1541,0 +2568,256 @@
 +/* HP_AI_DOMAINS_V4: muse.ai via hp_muse dedicated egress FIRST (dual-stack DNS+route,
 +   before proxy-ipv4-domain/proxy-domain/direct lists & ai_noncn); arena.ai via AI
 +   service group; huaren.live / huavod.com via foreign-video rule; no clone group. */
@@ -15679,7 +15683,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2905,636 @@
+@@ -1626,0 +2909,647 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -15790,7 +15794,8 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		 * 混进来只会被下面过滤掉，是死分支。 */
 +		let raw_c = gh_eps[wgh] || [];
 +		if (!length(raw_c)) for (let gh in keys(gh_eps)) raw_c = [ ...raw_c, ...gh_eps[gh] ];
-+		const car_ids = length(raw_c) ? hp_ep_cap(raw_c, 'WARP 节点选择（WARP 载体）') : [];
++		/* lee 2026-12-27：WARP 载体全量（AWG/H2/H3 全部进组全量扫描测），不再被 hp_tunnel_cap 挤掉任何协议。 */
++		const car_ids = length(raw_c) ? hp_ep_cap(raw_c, 'WARP 节点选择（WARP 载体）', true) : [];
 +		let car_tags = [];
 +		for (let id in car_ids) {
 +			const cfg = uci.get_all(uciconfig, id) || {};
@@ -15813,9 +15818,9 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				default: hp_warp_auto_tag, interrupt_exist_connections: true
 +			});
 +			emitted_tags[hp_warp_carrier_tag] = true;
-+			/* 测速 / 故障转移组里的隧道节点上限由 hp_ep_cap 控制；落地节点本身不进入载体组 */
++			/* 载体全量进 ⚡自动选择/🚀节点选择；落地节点本身不进入载体组 */
 +		}
-+		let land_tags = [];
++		let land_tags = [], auto_tags = [], res_total = 0;
 +		if (length(hp_warp_carrier_tag)) {
 +			for (let x in hp_warp_landings) {
 +				const t = ensure_node_emitted(x.id);
@@ -15824,26 +15829,37 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				for (let it in [ ...config.endpoints, ...config.outbounds ])
 +					if (it && it.tag === t) { it.detour = hp_warp_auto_tag; break; }
 +				if (index(land_tags, t) < 0) push(land_tags, t);
++				/* lee 2026-12-27：自动组固定 24 个住宅落地（排序后前 24），机房不进自动组、只留手动选。 */
++				if (x.kind === 0) {
++					res_total++;
++					if (length(auto_tags) < 24 && index(auto_tags, t) < 0) push(auto_tags, t);
++				}
 +			}
 +		}
 +		if (length(hp_warp_carrier_tag) && length(land_tags)) {
-+			/* 24 个住宅落地的自动测速组：自动切到当前可用的最快落地，AI 服务规则也走它。 */
-+			hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
-+			push(config.outbounds, {
-+				type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: land_tags,
-+				url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 100, idle_timeout: '60m'
-+			});
-+			emitted_tags[hp_warp_land_auto_tag] = true;
++			/* 固定 24 个住宅落地的自动测速组：自动切到当前可用的最快住宅落地，AI 服务规则也走它；
++			 * 无住宅落地时不建自动组，🏠落地选择 默认 🚀节点选择。 */
++			if (length(auto_tags)) {
++				hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
++				push(config.outbounds, {
++					type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: auto_tags,
++					url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 100, idle_timeout: '60m'
++				});
++				emitted_tags[hp_warp_land_auto_tag] = true;
++				if (res_total > length(auto_tags))
++					hp_ep_cap_log(sprintf('⚡ 自动住宅出口：住宅落地共 %d 个，自动组固定取排序前 %d 个，其余 %d 个住宅与全部机房落地只在「🏠 落地选择」手动选。',
++						res_total, length(auto_tags), res_total - length(auto_tags)));
++			}
 +			hp_warp_landing_tag = hp_uniq_out_tag('🏠 落地选择');
-+			let mem = [ hp_warp_land_auto_tag, hp_warp_carrier_tag ];
++			let mem = length(auto_tags) ? [ hp_warp_land_auto_tag, hp_warp_carrier_tag ] : [ hp_warp_carrier_tag ];
 +			for (let t in land_tags) push(mem, t);
 +			push(config.outbounds, {
 +				type: 'selector', tag: hp_warp_landing_tag, outbounds: mem,
-+				default: hp_warp_land_auto_tag, interrupt_exist_connections: true
++				default: length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag, interrupt_exist_connections: true
 +			});
 +			emitted_tags[hp_warp_landing_tag] = true;
 +			/* AI 服务（hp_ai_noncn）改用同一个住宅落地自动组，不再重复测速。 */
-+			if (hp_warp_optin && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
++			if (hp_warp_optin && length(auto_tags) && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
 +				let hp_ai_hits = 0;
 +				for (let r in config.route.rules)
 +					if (r && r.outbound === 'app-ai_noncn-out') { r.outbound = hp_warp_land_auto_tag; hp_ai_hits++; }
@@ -15853,19 +15869,18 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +						if (!(o && o.tag === 'app-ai_noncn-out')) push(hp_outs, o);
 +					config.outbounds = hp_outs;
 +					delete emitted_tags['app-ai_noncn-out'];
-+					hp_ep_cap_log(sprintf('AI 服务组改用「%s」（%d 个住宅落地自动选择）。', hp_warp_land_auto_tag, length(land_tags)));
++					hp_ep_cap_log(sprintf('AI 服务组改用「%s」（%d 个住宅落地自动选择）。', hp_warp_land_auto_tag, length(auto_tags)));
 +				}
 +			}
-+			hp_ep_cap_log(sprintf('WARP 落地选择：载体 %d 个（%s），落地 %d 个，自动组 %s；「%s」首项 %s。',
-+				length(car_tags), hp_warp_auto_tag, length(land_tags), hp_warp_land_auto_tag, hp_warp_landing_tag, hp_warp_land_auto_tag));
++			hp_ep_cap_log(sprintf('WARP 落地选择：载体 %d 个（%s），落地 %d 个（住宅 %d），自动组 %s（%d 个）；「%s」首项 %s。',
++				length(car_tags), hp_warp_auto_tag, length(land_tags), res_total, hp_warp_land_auto_tag || '无', length(auto_tags), hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
 +			/* opt-in 后：主节点是自动测速/故障转移/负载均衡时，主流量走自动住宅出口。
 +			 * 在 HomeProxy 选具体落地节点作为主节点时 main_node 是节点 ID，保留该选择不被覆盖。 */
 +			const hp_main_auto = (main_node === 'urltest' || main_node === 'fallback' || main_node === 'balancer');
 +			if (hp_warp_optin && hp_main_auto && config.route) {
 +				config.route.final = hp_warp_landing_tag;
 +				hp_ep_cap_log(sprintf('主流量出口已切到「%s」（默认首项「%s」；hp_warp_landing=0 可关闭）。',
-+					hp_warp_landing_tag, hp_warp_land_auto_tag));
-+			}
++					hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
 +		}
 +	}
 +
