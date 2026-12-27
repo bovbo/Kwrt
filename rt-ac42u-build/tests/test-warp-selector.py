@@ -42,7 +42,7 @@ assert 'HP_OVPN_RELAY_V1' not in layer and 'hp-ovr-in-' not in layer and 'hp_ovp
 assert 'OpenVPN本机中转' not in layer and 'hp_ovpn_front_exclude' not in layer
 assert 'it.detour = hp_warp_carrier_tag' in added
 assert 'it.detour = hp_warp_auto_tag' not in added
-assert 'index(auto_tags, it.tag) >= 0) it.on_demand = false' in added
+assert 'index(resident_tags, it.tag) >= 0) it.on_demand = false' in added
 u = layer.index('hp_diff /etc/homeproxy/scripts/update_subscriptions.uc')
 uadded = '\n'.join(l[1:] for l in layer[u:].splitlines() if l.startswith('+'))
 assert "type: 'tls_crypt_v2'" in uadded
@@ -61,7 +61,7 @@ assert hc.count("type: 'tls_crypt_v2'") == 2, 'hp_chain both paths need tls-cryp
 assert "'tls-crypt-v2': 'tls_crypt_v2'" in hc and 'tls-crypt-v2|tls-crypt' in hc
 assert hc.count('ep.ping_interval') == 2 and hc.count('ep.ping_restart') == 2
 assert 'on_demand: false' not in hc, 'hp_chain landings stay on-demand; only auto group resident'
-assert layer.count('lee-20261227.10') >= 3 and 'lee-20261227.9' not in layer
+assert layer.count('lee-20261227.11') >= 3 and 'lee-20261227.10' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],
 # residential priority kept (not urltest-mixed), AI + landing default via gate
 assert "type: 'fallback', tag: hp_warp_gate_tag" in added
@@ -70,7 +70,7 @@ assert "blacklist_timeout: '2m'" in added
 assert 'r.outbound = hp_warp_gate_tag' in added
 assert 'default: length(auto_tags) ? hp_warp_gate_tag' in added
 # probe stagger + probe DNS direct to main-dns
-assert 'HP_PROBE_STAGGER_V1' in added and '30 + (hp_uti_h % 15)' in added
+assert 'HP_PROBE_STAGGER_V1' in added and '45 + (hp_uti_h % 26)' in added
 assert 'HP_PROBE_DNS_V2' in added and "'www.gstatic.com'" in added
 assert "push_dns_group('probe-dns', [ '8.8.8.8', '1.1.1.1' ], 'tcp', hp_warp_carrier_tag, 'ipv4_only')" in added
 assert 'query_type: [28, 64, 65], action: \'reject\'' in added
@@ -85,3 +85,10 @@ assert 'HP_AI_DOMAINS_V5' in added
 assert "if (!hp_muse_out && hp_ai_domains_out" in added, 'arena AI fallback only without Muse group'
 assert "domain_suffix: [ 'arena.ai' ]" in added
 print('PASS test-warp-selector')
+
+# lee 2026-12-28 smooth: carrier cap 24 protocol round-robin, resident 8
+assert 'HP_WARP_CARRIER_CAP_V1' in added and "hp_warp_carrier_cap" in added
+assert 'outbounds: auto_car_tags' in added and 'buckets[pr][round].t' in added
+assert 'HP_WARP_RESIDENT_V1' in added and "hp_warp_resident" in added
+assert 'hp_warp_carrier_cap' in layer and '载体自动组上限' in layer
+assert 'hp_warp_resident' in layer and '住宅常驻数' in layer

@@ -1,5 +1,12 @@
 # 更新说明
 
+## lee-20261227.11（2026-12-28，无感流畅优化）
+
+- 载体自动组上限默认 24（UCI `hp_warp_carrier_cap`，0=全量）：按测速记录优选、AWG/MASQUE_H2/H3 轮转保底各协议；手动节点选择保留全部载体。
+- 住宅自动组仍 24（日韩优先补满），常驻仅优先国家前 8（UCI `hp_warp_resident`，0=全常驻），其余 on_demand 选中唤醒。
+- urltest 探活间隔拉长错峰 45–70 分钟、idle 120 分钟；fallback 健康门控保留。
+- 面板新增载体上限/住宅常驻数输入框。
+
 ## lee-20261227.10（2026-12-28，arena.ai 分到 Muse AI 专组）
 
 - arena.ai 及子域改走 Muse AI 专组（与 muse.ai 同组，DNS+路由双优先于 AI 服务住宅改写/AI_仅IPV4/CF 直连）；住宅日本出口被 Cloudflare 拦截。无 Muse 组时回退 AI 服务组。

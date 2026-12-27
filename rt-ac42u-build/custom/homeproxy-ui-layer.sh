@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.10'
+HP_LAYER_VERSION='lee-20261227.11'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -810,7 +810,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 98915b2124cb9746e4f1ef8ed5aa801289a6859fd814b727433888c5254e87d1
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 3ff76dab94034605a2ff795360274dff112b2e2d5b5d20d63eb21bfdf5837beb
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -848,15 +848,15 @@ new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - f2aa461d9595f211c188812128a4ee24e18e824d7c52a9f4e77c270e55ced96a
-new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 1fd48a80b9266dab22030ffc0ab27d434dff911173cdbe354188e433c68c7f47
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - e83e5f29c5911f4089b62636540a4f4d6a0386f6d0f49ff5e3cab0ae31162296
+new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - af45a29e4908ee82c60340d3e1914684f72cf137e9128521cfc19d0e0607164c
 new 644 /www/luci-static/resources/homeproxy-cards.js - 7776609415812685eec28dc27b05c0fd54c0eb147143ad80dbe5e066b467b83e
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - f2aa461d9595f211c188812128a4ee24e18e824d7c52a9f4e77c270e55ced96a
-new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 1fd48a80b9266dab22030ffc0ab27d434dff911173cdbe354188e433c68c7f47
+new 644 /www/luci-static/resources/homeproxy-theme.js - e83e5f29c5911f4089b62636540a4f4d6a0386f6d0f49ff5e3cab0ae31162296
+new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - af45a29e4908ee82c60340d3e1914684f72cf137e9128521cfc19d0e0607164c
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
 patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a39012ff7e9f8120e1a431c912ba6785753e3b69938815 30102b6bdbcb22b2390075832151aaf5f2878f08b10ea052a0c2d5aff1b89906
@@ -8037,7 +8037,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.10';
+const HP_LAYER_VERSION='lee-20261227.11';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -9284,7 +9284,7 @@ function buildUI(data, ad) {
   ccInput.style.cssText = 'width:140px;padding:4px 8px;border-radius:8px;border:2px solid rgba(80,160,255,.6)';
   const ccCur = uci.get(ST.config || 'homeproxy', 'config', 'hp_warp_cc');
   ccInput.value = ccCur == null ? 'JP,KR' : String(ccCur);
-  const ccHint = el('span', '', '（指定国家住宅优先，不足补满 24 个常驻；改完点页面底部“保存并应用”）');
+  const ccHint = el('span', '', '（指定国家住宅优先，不足补满 24 个自动组；改完点页面底部“保存并应用”）');
   ccInput.addEventListener('change', () => {
     const v = ccInput.value.trim().toUpperCase();
     ccInput.value = v;
@@ -9294,6 +9294,19 @@ function buildUI(data, ad) {
   ccRow.append(ccLabel, ccInput, ccHint);
   ccBox.append(ccRow);
   details.appendChild(ccBox);
+  /* HP_WARP_CAP_UI：载体自动组上限/住宅常驻数，写 hp_warp_carrier_cap/hp_warp_resident */
+  [['载体自动组上限（默认 24，0=全量；手动保留全部）：','hp_warp_carrier_cap','24'],
+   ['住宅常驻数（默认 8，0=自动组全常驻；其余按需唤醒）：','hp_warp_resident','8']].forEach(([label,key,def]) => {
+    const box = el('div', 'hp-us-warpcap', ''); box.style.cssText = capBox.style.cssText;
+    const row = el('div', '', ''); row.style.cssText = capRow.style.cssText;
+    const input = document.createElement('input'); input.type = 'number';
+    input.style.cssText = 'width:90px;padding:4px 8px;border-radius:8px;border:2px solid rgba(80,160,255,.6)';
+    const cur = uci.get(ST.config || 'homeproxy', 'config', key);
+    input.value = /^[0-9]+$/.test(String(cur == null ? '' : cur)) ? String(cur) : def;
+    const hint = el('span', '', '（改完点页面底部“保存并应用”生效）');
+    input.addEventListener('change', () => { let v = parseInt(input.value, 10); if (!(v >= 0)) v = parseInt(def, 10); if (v > 106) v = 106; input.value = String(v); uci.set(ST.config || 'homeproxy', 'config', key, String(v)); hint.textContent = '（已记下 ' + v + '，保存并应用后生效）'; });
+    row.append(el('span', '', label), input, hint); box.append(row); details.appendChild(box);
+  });
   details.appendChild(el('div', 'hp-us-foot', ad.foot));
   root.appendChild(details);
 
@@ -12280,7 +12293,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.10';
+const HP_LAYER_VERSION='lee-20261227.11';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -13527,7 +13540,7 @@ function buildUI(data, ad) {
   ccInput.style.cssText = 'width:140px;padding:4px 8px;border-radius:8px;border:2px solid rgba(80,160,255,.6)';
   const ccCur = uci.get(ST.config || 'homeproxy', 'config', 'hp_warp_cc');
   ccInput.value = ccCur == null ? 'JP,KR' : String(ccCur);
-  const ccHint = el('span', '', '（指定国家住宅优先，不足补满 24 个常驻；改完点页面底部“保存并应用”）');
+  const ccHint = el('span', '', '（指定国家住宅优先，不足补满 24 个自动组；改完点页面底部“保存并应用”）');
   ccInput.addEventListener('change', () => {
     const v = ccInput.value.trim().toUpperCase();
     ccInput.value = v;
@@ -13537,6 +13550,19 @@ function buildUI(data, ad) {
   ccRow.append(ccLabel, ccInput, ccHint);
   ccBox.append(ccRow);
   details.appendChild(ccBox);
+  /* HP_WARP_CAP_UI：载体自动组上限/住宅常驻数，写 hp_warp_carrier_cap/hp_warp_resident */
+  [['载体自动组上限（默认 24，0=全量；手动保留全部）：','hp_warp_carrier_cap','24'],
+   ['住宅常驻数（默认 8，0=自动组全常驻；其余按需唤醒）：','hp_warp_resident','8']].forEach(([label,key,def]) => {
+    const box = el('div', 'hp-us-warpcap', ''); box.style.cssText = capBox.style.cssText;
+    const row = el('div', '', ''); row.style.cssText = capRow.style.cssText;
+    const input = document.createElement('input'); input.type = 'number';
+    input.style.cssText = 'width:90px;padding:4px 8px;border-radius:8px;border:2px solid rgba(80,160,255,.6)';
+    const cur = uci.get(ST.config || 'homeproxy', 'config', key);
+    input.value = /^[0-9]+$/.test(String(cur == null ? '' : cur)) ? String(cur) : def;
+    const hint = el('span', '', '（改完点页面底部“保存并应用”生效）');
+    input.addEventListener('change', () => { let v = parseInt(input.value, 10); if (!(v >= 0)) v = parseInt(def, 10); if (v > 106) v = 106; input.value = String(v); uci.set(ST.config || 'homeproxy', 'config', key, String(v)); hint.textContent = '（已记下 ' + v + '，保存并应用后生效）'; });
+    row.append(el('span', '', label), input, hint); box.append(row); details.appendChild(box);
+  });
   details.appendChild(el('div', 'hp-us-foot', ad.foot));
   root.appendChild(details);
 
@@ -15731,7 +15757,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2910,633 @@
+@@ -1626,0 +2910,674 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -15844,17 +15870,44 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		if (!length(raw_c)) for (let gh in keys(gh_eps)) raw_c = [ ...raw_c, ...gh_eps[gh] ];
 +		/* lee 2026-12-27：WARP 载体全量（AWG/H2/H3 全部进组全量扫描测），不再被 hp_tunnel_cap 挤掉任何协议。 */
 +		const car_ids = length(raw_c) ? hp_ep_cap(raw_c, 'WARP 节点选择（WARP 载体）', true) : [];
-+		let car_tags = [];
++		let car_tags = [], car_meta = [];
 +		for (let id in car_ids) {
 +			const cfg = uci.get_all(uciconfig, id) || {};
 +			if (!hp_node_is_endpoint(cfg)) continue;
 +			const t = ensure_node_emitted(id);
-+			if (t && index(car_tags, t) < 0) push(car_tags, t);
++			if (t && index(car_tags, t) < 0) {
++				push(car_tags, t);
++				const lbl = '' + (cfg.label || t);
++				const proto = match(lbl, /AmneziaWG/i) ? 'AWG' : (match(lbl, /MASQUE_H2/i) ? 'H2' : (match(lbl, /MASQUE_H3/i) ? 'H3' : ('' + (cfg.type || 'other'))));
++				const hc = hp_tun_rec(id, hp_tun_state.keys[id] || '');
++				push(car_meta, { t: t, proto: proto, r: hp_tun_rank(hc), d: +hc.d || 99999, i: length(car_meta) });
++			}
++		}
++		/* HP_WARP_CARRIER_CAP_V1 lee 2026-12-28 无感流畅：⚡自动选择上限默认24
++		 * (hp_warp_carrier_cap，0=全量)，按测速记录优选、AWG/H2/H3 轮转保底各协议；
++		 * 🚀节点选择手动仍保留全部载体。实际同时只用1条载体，其余待命测速白烧CPU。 */
++		const hp_car_cap_raw = uci.get(uciconfig, 'config', 'hp_warp_carrier_cap');
++		const hp_car_cap = (hp_car_cap_raw != null && match('' + hp_car_cap_raw, /^[0-9]+$/)) ? +hp_car_cap_raw : 24;
++		let auto_car_tags = car_tags;
++		if (hp_car_cap > 0 && length(car_meta) > hp_car_cap) {
++			let buckets = {}, protos = [];
++			for (let m in car_meta) { if (!buckets[m.proto]) { buckets[m.proto] = []; push(protos, m.proto); } push(buckets[m.proto], m); }
++			for (let pr in protos) sort(buckets[pr], (a, b) => (a.r - b.r) || ((a.r === 0) ? (a.d - b.d) : 0) || (a.i - b.i));
++			auto_car_tags = [];
++			for (let round = 0; length(auto_car_tags) < hp_car_cap; round++) {
++				let progressed = false;
++				for (let pr in protos) {
++					if (length(auto_car_tags) >= hp_car_cap) break;
++					if (round < length(buckets[pr])) { push(auto_car_tags, buckets[pr][round].t); progressed = true; }
++				}
++				if (!progressed) break;
++			}
++			hp_ep_cap_log(sprintf('⚡ 自动选择：载体共 %d 个，自动组上限 %d 个（测速优选、AWG/H2/H3 轮转保底），手动节点选择保留全部。', length(car_tags), length(auto_car_tags)));
 +		}
 +		if (length(car_tags)) {
 +			hp_warp_auto_tag = hp_uniq_out_tag('⚡ 自动选择');
 +			push(config.outbounds, {
-+				type: 'urltest', tag: hp_warp_auto_tag, outbounds: car_tags,
++				type: 'urltest', tag: hp_warp_auto_tag, outbounds: auto_car_tags,
 +				url: 'https://www.gstatic.com/generate_204', interval: hp_front_iv + 'm', tolerance: 80, idle_timeout: '60m'
 +			});
 +			emitted_tags[hp_warp_auto_tag] = true;
@@ -15906,9 +15959,23 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				/* lee 2026-12-27：自动组 24 个住宅常驻（on_demand=false，如 FlClash 常驻隧道），
 +				 * 不再 24 路按需并发握手被探活判死；其余落地保持 on_demand。24 条常驻
 +				 * OpenVPN 隧道占内存，真机盯可用内存（刷机时 43MB）。 */
++				/* HP_WARP_RESIDENT_V1：自动组仍24，常驻仅优先国家前N（默认8，
++				 * hp_warp_resident，0=全常驻），其余 on_demand 选中唤醒，降握手/保活CPU。 */
++				const hp_res_raw = uci.get(uciconfig, 'config', 'hp_warp_resident');
++				const hp_res_cap = (hp_res_raw != null && match('' + hp_res_raw, /^[0-9]+$/)) ? +hp_res_raw : 8;
++				let resident_tags = [];
++				if (hp_res_cap === 0) resident_tags = auto_tags;
++				else {
++					for (let t in auto_tags) {
++						if (length(resident_tags) >= hp_res_cap) break;
++						let cc = ''; for (let r in res_list) if (r.t === t) cc = r.cc;
++						if (!length(hp_warp_cc) || index(hp_warp_cc, cc) >= 0) push(resident_tags, t);
++					}
++					for (let t in auto_tags) { if (length(resident_tags) >= hp_res_cap) break; if (index(resident_tags, t) < 0) push(resident_tags, t); }
++				}
 +				for (let it in config.endpoints)
-+					if (it && index(auto_tags, it.tag) >= 0) it.on_demand = false;
-+				hp_ep_cap_log(sprintf('⚡ 自动住宅出口：%d 个住宅落地常驻连接（on_demand=false），其余落地按需连接。', length(auto_tags)));
++					if (it && index(resident_tags, it.tag) >= 0) it.on_demand = false;
++				hp_ep_cap_log(sprintf('⚡ 自动住宅出口：自动组 %d 个，常驻 %d 个（优先国家前 %d），其余按需唤醒。', length(auto_tags), length(resident_tags), hp_res_cap));
 +				hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
 +				push(config.outbounds, {
 +					type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: auto_tags,
@@ -16099,8 +16166,8 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      压垮 RT-AC42U/DNS 造成 65535 假死；idle 90m ≥ 间隔。 */
 +   let hp_uti_h = 0;
 +   for (let hp_uti_i = 0; hp_uti_i < length(hp_uti_o.tag || ''); hp_uti_i++) hp_uti_h += ord(hp_uti_o.tag, hp_uti_i);
-+   hp_uti_o.interval = (30 + (hp_uti_h % 15)) + 'm';
-+   hp_uti_o.idle_timeout = '90m';
++   hp_uti_o.interval = (45 + (hp_uti_h % 26)) + 'm'; /* HP_PROBE_STAGGER_V2 45-70m */
++   hp_uti_o.idle_timeout = '120m';
 +  }
 + }
 +}

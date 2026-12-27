@@ -1,5 +1,5 @@
 --- .warp-work/generate_client.orig.uc	2026-12-27 10:54:38.556038182 +0000
-+++ .warp-work/generate_client.uc	2026-12-27 18:40:28.633338907 +0000
++++ .warp-work/generate_client.uc	2026-12-27 18:52:53.742208029 +0000
 @@ -8,0 +9 @@
 +import { md5 } from 'digest';
 @@ -76,3 +77,3 @@
@@ -1380,7 +1380,7 @@
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2910,633 @@
+@@ -1626,0 +2910,674 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -1493,17 +1493,44 @@
 +		if (!length(raw_c)) for (let gh in keys(gh_eps)) raw_c = [ ...raw_c, ...gh_eps[gh] ];
 +		/* lee 2026-12-27：WARP 载体全量（AWG/H2/H3 全部进组全量扫描测），不再被 hp_tunnel_cap 挤掉任何协议。 */
 +		const car_ids = length(raw_c) ? hp_ep_cap(raw_c, 'WARP 节点选择（WARP 载体）', true) : [];
-+		let car_tags = [];
++		let car_tags = [], car_meta = [];
 +		for (let id in car_ids) {
 +			const cfg = uci.get_all(uciconfig, id) || {};
 +			if (!hp_node_is_endpoint(cfg)) continue;
 +			const t = ensure_node_emitted(id);
-+			if (t && index(car_tags, t) < 0) push(car_tags, t);
++			if (t && index(car_tags, t) < 0) {
++				push(car_tags, t);
++				const lbl = '' + (cfg.label || t);
++				const proto = match(lbl, /AmneziaWG/i) ? 'AWG' : (match(lbl, /MASQUE_H2/i) ? 'H2' : (match(lbl, /MASQUE_H3/i) ? 'H3' : ('' + (cfg.type || 'other'))));
++				const hc = hp_tun_rec(id, hp_tun_state.keys[id] || '');
++				push(car_meta, { t: t, proto: proto, r: hp_tun_rank(hc), d: +hc.d || 99999, i: length(car_meta) });
++			}
++		}
++		/* HP_WARP_CARRIER_CAP_V1 lee 2026-12-28 无感流畅：⚡自动选择上限默认24
++		 * (hp_warp_carrier_cap，0=全量)，按测速记录优选、AWG/H2/H3 轮转保底各协议；
++		 * 🚀节点选择手动仍保留全部载体。实际同时只用1条载体，其余待命测速白烧CPU。 */
++		const hp_car_cap_raw = uci.get(uciconfig, 'config', 'hp_warp_carrier_cap');
++		const hp_car_cap = (hp_car_cap_raw != null && match('' + hp_car_cap_raw, /^[0-9]+$/)) ? +hp_car_cap_raw : 24;
++		let auto_car_tags = car_tags;
++		if (hp_car_cap > 0 && length(car_meta) > hp_car_cap) {
++			let buckets = {}, protos = [];
++			for (let m in car_meta) { if (!buckets[m.proto]) { buckets[m.proto] = []; push(protos, m.proto); } push(buckets[m.proto], m); }
++			for (let pr in protos) sort(buckets[pr], (a, b) => (a.r - b.r) || ((a.r === 0) ? (a.d - b.d) : 0) || (a.i - b.i));
++			auto_car_tags = [];
++			for (let round = 0; length(auto_car_tags) < hp_car_cap; round++) {
++				let progressed = false;
++				for (let pr in protos) {
++					if (length(auto_car_tags) >= hp_car_cap) break;
++					if (round < length(buckets[pr])) { push(auto_car_tags, buckets[pr][round].t); progressed = true; }
++				}
++				if (!progressed) break;
++			}
++			hp_ep_cap_log(sprintf('⚡ 自动选择：载体共 %d 个，自动组上限 %d 个（测速优选、AWG/H2/H3 轮转保底），手动节点选择保留全部。', length(car_tags), length(auto_car_tags)));
 +		}
 +		if (length(car_tags)) {
 +			hp_warp_auto_tag = hp_uniq_out_tag('⚡ 自动选择');
 +			push(config.outbounds, {
-+				type: 'urltest', tag: hp_warp_auto_tag, outbounds: car_tags,
++				type: 'urltest', tag: hp_warp_auto_tag, outbounds: auto_car_tags,
 +				url: 'https://www.gstatic.com/generate_204', interval: hp_front_iv + 'm', tolerance: 80, idle_timeout: '60m'
 +			});
 +			emitted_tags[hp_warp_auto_tag] = true;
@@ -1555,9 +1582,23 @@
 +				/* lee 2026-12-27：自动组 24 个住宅常驻（on_demand=false，如 FlClash 常驻隧道），
 +				 * 不再 24 路按需并发握手被探活判死；其余落地保持 on_demand。24 条常驻
 +				 * OpenVPN 隧道占内存，真机盯可用内存（刷机时 43MB）。 */
++				/* HP_WARP_RESIDENT_V1：自动组仍24，常驻仅优先国家前N（默认8，
++				 * hp_warp_resident，0=全常驻），其余 on_demand 选中唤醒，降握手/保活CPU。 */
++				const hp_res_raw = uci.get(uciconfig, 'config', 'hp_warp_resident');
++				const hp_res_cap = (hp_res_raw != null && match('' + hp_res_raw, /^[0-9]+$/)) ? +hp_res_raw : 8;
++				let resident_tags = [];
++				if (hp_res_cap === 0) resident_tags = auto_tags;
++				else {
++					for (let t in auto_tags) {
++						if (length(resident_tags) >= hp_res_cap) break;
++						let cc = ''; for (let r in res_list) if (r.t === t) cc = r.cc;
++						if (!length(hp_warp_cc) || index(hp_warp_cc, cc) >= 0) push(resident_tags, t);
++					}
++					for (let t in auto_tags) { if (length(resident_tags) >= hp_res_cap) break; if (index(resident_tags, t) < 0) push(resident_tags, t); }
++				}
 +				for (let it in config.endpoints)
-+					if (it && index(auto_tags, it.tag) >= 0) it.on_demand = false;
-+				hp_ep_cap_log(sprintf('⚡ 自动住宅出口：%d 个住宅落地常驻连接（on_demand=false），其余落地按需连接。', length(auto_tags)));
++					if (it && index(resident_tags, it.tag) >= 0) it.on_demand = false;
++				hp_ep_cap_log(sprintf('⚡ 自动住宅出口：自动组 %d 个，常驻 %d 个（优先国家前 %d），其余按需唤醒。', length(auto_tags), length(resident_tags), hp_res_cap));
 +				hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
 +				push(config.outbounds, {
 +					type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: auto_tags,
@@ -1748,8 +1789,8 @@
 +      压垮 RT-AC42U/DNS 造成 65535 假死；idle 90m ≥ 间隔。 */
 +   let hp_uti_h = 0;
 +   for (let hp_uti_i = 0; hp_uti_i < length(hp_uti_o.tag || ''); hp_uti_i++) hp_uti_h += ord(hp_uti_o.tag, hp_uti_i);
-+   hp_uti_o.interval = (30 + (hp_uti_h % 15)) + 'm';
-+   hp_uti_o.idle_timeout = '90m';
++   hp_uti_o.interval = (45 + (hp_uti_h % 26)) + 'm'; /* HP_PROBE_STAGGER_V2 45-70m */
++   hp_uti_o.idle_timeout = '120m';
 +  }
 + }
 +}
