@@ -3042,7 +3042,12 @@ if (api_console_enabled)
 			emitted_tags[hp_warp_carrier_tag] = true;
 			/* 载体全量进 ⚡自动选择/🚀节点选择；落地节点本身不进入载体组 */
 		}
-		let land_tags = [], auto_tags = [], res_total = 0;
+		let land_tags = [], auto_tags = [], res_total = 0, res_list = [];
+		/* lee 2026-12-28：hp_warp_cc 指定国家优先（默认 JP,KR，空=全部原排序），
+		 * 指定国家住宅全取优先，不足按原排序补其他住宅到 24。 */
+		const hp_warp_cc_raw = uci.get(uciconfig, 'config', 'hp_warp_cc');
+		const hp_warp_cc = (hp_warp_cc_raw == null ? 'JP,KR' : hp_warp_cc_raw)
+			.split(',').map((c) => trim(uc(c))).filter((c) => length(c));
 		if (length(hp_warp_carrier_tag)) {
 			for (let x in hp_warp_landings) {
 				const t = ensure_node_emitted(x.id);
@@ -3055,10 +3060,19 @@ if (api_console_enabled)
 				/* lee 2026-12-27：自动组固定 24 个住宅落地（排序后前 24），机房不进自动组、只留手动选。 */
 				if (x.kind === 0) {
 					res_total++;
-					if (length(auto_tags) < 24 && index(auto_tags, t) < 0) push(auto_tags, t);
+					let seen_r=false; for (let r0 in res_list) if (r0.t===t) seen_r=true; if (!seen_r) push(res_list, { t: t, cc: x.cc });
 				}
 			}
 		}
+		for (let pass = 0; pass < 2 && length(auto_tags) < 24; pass++)
+			for (let r in res_list) {
+				if (length(auto_tags) >= 24) break;
+				const pref = !length(hp_warp_cc) || index(hp_warp_cc, r.cc) >= 0;
+				if ((pass === 0) === pref && index(auto_tags, r.t) < 0) push(auto_tags, r.t);
+			}
+		if (length(auto_tags))
+			hp_ep_cap_log(sprintf('⚡ 自动住宅出口：优先国家 %s，自动组 %d 个（指定国家优先、不足补满 24）。',
+				length(hp_warp_cc) ? join(',', hp_warp_cc) : '全部', length(auto_tags)));
 		if (length(hp_warp_carrier_tag) && length(land_tags)) {
 			/* 固定 24 个住宅落地的自动测速组：自动切到当前可用的最快住宅落地，AI 服务规则也走它；
 			 * 无住宅落地时不建自动组，🏠落地选择 默认 🚀节点选择。 */
