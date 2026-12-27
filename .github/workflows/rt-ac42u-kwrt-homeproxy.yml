@@ -94,6 +94,7 @@ jobs:
           python3 rt-ac42u-build/tests/test-ui-layer.py
           python3 rt-ac42u-build/tests/test-muse-rule.py
           python3 rt-ac42u-build/tests/test-cn-direct-order.py
+          python3 rt-ac42u-build/tests/test-warp-residential.py
           sh rt-ac42u-build/tests/test-cfip-overlay.sh
           echo "Fast precheck passed: rule lists / UI layer / China CIDR / dashboard / CFIP overlay"
 
