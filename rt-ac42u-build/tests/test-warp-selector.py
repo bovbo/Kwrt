@@ -61,12 +61,14 @@ assert hc.count("type: 'tls_crypt_v2'") == 2, 'hp_chain both paths need tls-cryp
 assert "'tls-crypt-v2': 'tls_crypt_v2'" in hc and 'tls-crypt-v2|tls-crypt' in hc
 assert hc.count('ep.ping_interval') == 2 and hc.count('ep.ping_restart') == 2
 assert 'on_demand: false' not in hc, 'hp_chain landings stay on-demand; only auto group resident'
-assert layer.count('lee-20261227.11') >= 3 and 'lee-20261227.10' not in layer
+assert layer.count('lee-20261227.12') >= 3 and 'lee-20261227.11' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],
 # residential priority kept (not urltest-mixed), AI + landing default via gate
 assert "type: 'fallback', tag: hp_warp_gate_tag" in added
 assert 'outbounds: [ hp_warp_land_auto_tag, hp_warp_carrier_tag ]' in added
-assert "blacklist_timeout: '2m'" in added
+assert "blacklist_timeout: '45s'" in added
+assert 'HP_WARP_LANDING_UI' in layer and 'hp_residential_health.sh.disabled-by-layer' in layer
+assert "interval: '10m', tolerance: 50" in added
 assert 'r.outbound = hp_warp_gate_tag' in added
 assert 'default: length(auto_tags) ? hp_warp_gate_tag' in added
 # probe stagger + probe DNS direct to main-dns

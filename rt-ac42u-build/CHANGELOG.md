@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261227.12（2026-12-28，一次性收尾优化）
+
+- 面板新增住宅落地总开关（`hp_warp_landing`，默认开）。
+- 安装时停用旧 `hp_residential_health.sh` guard（改名保留），fallback 门控接管防打架。
+- 住宅 urltest 10 分钟/tolerance 50/interrupt，fallback blacklist 45 秒，假死恢复更快。
+
 ## lee-20261227.11（2026-12-28，无感流畅优化）
 
 - 载体自动组上限默认 24（UCI `hp_warp_carrier_cap`，0=全量）：按测速记录优选、AWG/MASQUE_H2/H3 轮转保底各协议；手动节点选择保留全部载体。

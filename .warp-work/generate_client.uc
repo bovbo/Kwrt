@@ -3128,18 +3128,18 @@ if (api_console_enabled)
 				hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
 				push(config.outbounds, {
 					type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: auto_tags,
-					url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 100, idle_timeout: '60m'
+					url: 'https://www.gstatic.com/generate_204', interval: '10m', tolerance: 50, idle_timeout: '60m', interrupt_exist_connections: true
 				});
 				emitted_tags[hp_warp_land_auto_tag] = true;
 				/* HP_WARP_GATE_V1 健康门控：fallback[住宅自动组, 🚀节点选择]。
 				 * 住宅优先不变（fallback 按序试，住宅通就永远走住宅，不像 urltest 混组
-				 * 按延迟选载体）；住宅全死拨号失败才切节点选择，blacklist 2m 后重试住宅，
+				 * 按延迟选载体）；住宅全死拨号失败才切节点选择，blacklist 45s 后重试住宅，
 				 * 恢复自动切回。主出口/AI 走门控组，不再走死链。 */
 				hp_warp_gate_tag = hp_uniq_out_tag('🏠 住宅优先出口');
 				push(config.outbounds, {
 					type: 'fallback', tag: hp_warp_gate_tag,
 					outbounds: [ hp_warp_land_auto_tag, hp_warp_carrier_tag ],
-					blacklist_timeout: '2m'
+					blacklist_timeout: '45s'
 				});
 				emitted_tags[hp_warp_gate_tag] = true;
 				if (res_total > length(auto_tags))
