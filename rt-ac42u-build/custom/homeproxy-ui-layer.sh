@@ -810,7 +810,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 25b845656f623d36d1b8a44cb193eaa88f56faae143c8ca372daeda44f12dd89
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f b73521adca591e62f0d4401a399df3ea43dc522947339452c6b11d5c5f50dc0b
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -15683,7 +15683,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2909,647 @@
+@@ -1626,0 +2909,648 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -15881,6 +15881,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				config.route.final = hp_warp_landing_tag;
 +				hp_ep_cap_log(sprintf('主流量出口已切到「%s」（默认首项「%s」；hp_warp_landing=0 可关闭）。',
 +					hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
++			}
 +		}
 +	}
 +

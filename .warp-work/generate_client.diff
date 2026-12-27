@@ -1,5 +1,5 @@
 --- .warp-work/generate_client.orig.uc	2026-12-27 11:36:41.098618304 +0000
-+++ .warp-work/generate_client.uc	2026-12-27 11:36:52.028692151 +0000
++++ .warp-work/generate_client.uc	2026-12-27 11:57:45.367356386 +0000
 @@ -8,0 +9 @@
 +import { md5 } from 'digest';
 @@ -76,3 +77,3 @@
@@ -1379,7 +1379,7 @@
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2909,647 @@
+@@ -1626,0 +2909,648 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -1577,6 +1577,7 @@
 +				config.route.final = hp_warp_landing_tag;
 +				hp_ep_cap_log(sprintf('主流量出口已切到「%s」（默认首项「%s」；hp_warp_landing=0 可关闭）。',
 +					hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
++			}
 +		}
 +	}
 +

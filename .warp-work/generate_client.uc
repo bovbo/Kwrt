@@ -3103,6 +3103,7 @@ if (api_console_enabled)
 				config.route.final = hp_warp_landing_tag;
 				hp_ep_cap_log(sprintf('主流量出口已切到「%s」（默认首项「%s」；hp_warp_landing=0 可关闭）。',
 					hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
+			}
 		}
 	}
 
