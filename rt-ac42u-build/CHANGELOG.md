@@ -1,5 +1,21 @@
 # 更新说明
 
+## lee-20261227.2（2026-12-27，住宅自动出口与 AI 组两跳链）
+
+- `generate_client.uc` 新增 `⚡ 自动住宅出口` URLTest 组，自动选择 24 个住宅落地节点（`https://www.gstatic.com/generate_204`，30 分钟间隔）；所有落地节点经 `⚡ 自动选择`（WARP 载体）形成两跳链。
+- AI 服务规则改走 `⚡ 自动住宅出口`，移除重复的 `app-ai_noncn-out` 组；`🏠 落地选择` 默认选 `⚡ 自动住宅出口`，其成员顺序为 `⚡ 自动住宅出口` → `🚀 节点选择` → 24 个具体落地节点。
+- HomeProxy 节点列表可直接选择具体落地节点作为主节点；主节点为 URLTest/故障转移/负载均衡且未显式关闭 `hp_warp_landing` 时，主流量出口使用 `🏠 落地选择`。
+- 修复 OpenVPN 落地 endpoint 泄漏内部字段 `hp_landing_cc`（`hp_masque_node` 清理 `hp_*` 字段，`hp_masque_from_object` 跳过该字段），避免核心报 `unknown field "hp_landing_cc"`。
+- 界面层版本升到 `lee-20261227.2`，清单目标哈希同步更新：`generate_client.uc` 为 `cf634a922740fcf6c56cedd3804df56cdf787ff787893b82c0c06a10004e6c23`，`update_subscriptions.uc` 为 `3f2efdb1a70c56c1a013e880b81f0beb3625e64ee2a146c6aa835749f13a84c3`，两个 `homeproxy-theme.js` 副本为 `3a73f1e8fa8aa5e5ae7b78cfd4ab29d75a344b35833ba4d0308a2c65d7be91cc`。
+
+## lee-20261227.1（2026-12-27，WARP.yaml 订阅导入与落地链）
+
+- 修复 `update_subscriptions.uc` 内嵌补丁的语法损坏：`/* HP CLASH YAML end *` 未闭合、残留冲突标记 `>>>>>>> ...`，导致订阅更新脚本自 12 月 23 日起无法解析；同步修正 Clash 行内映射解析中 `:]` 字符类导致 `amnezia-wg-option` 键解析失败的问题。
+- Clash YAML 导入支持 `peers:` 列表和 `amnezia-wg-option`，生成 hiddify-core 的 `awg` 端点（含 `awg` 参数）；WARP.yaml 中 64 个 AmneziaWG 节点不再被跳过。
+- 落地节点（OpenVPN）导入时统一改名并排序：`<国旗> <中文国名>-<住宅|机房>-<序号>`，按国家代码升序 → 住宅先于机房 → 序号数值升序；保留 `hp_landing_cc`。
+- `generate_client.uc` 新增 WARP 选择器：`⚡ 自动选择`（WARP 载体，受 `hp_tunnel_cap` 限制）、`🚀 节点选择`（默认 `⚡ 自动选择`）、`🏠 落地选择`（首项 `🚀 节点选择`，之后按排序列出落地节点）；同订阅无 detour 的 WARP/AmneziaWG 端点可作链式前置载体。
+- 界面层版本升到 `lee-20261227.1`，清单目标哈希同步更新：`generate_client.uc` 为 `8daf8399add4a715aee60ff2be4683bc23519106092abc7e50ebb4cdef72c5c4`，`update_subscriptions.uc` 为 `c6bff8f2a94d93e1683abdec226a5f8fb586e3c495ca76c4acad30b92b96ce61`。
+
 ## lee-20261224.3（2026-12-24，恢复节点域名下划线校验）
 
 - CF 优选 IP 页面新增「增强选项（15 项）」页签：`custom/cfip-overlay/ui/16-enhance-tab.pl` 在构建时把 15 项叠加功能的开关和参数加到 `main.js`，可在页面手动选择，保存并应用后生效；`build.sh` 与 `tests/test-cfip-overlay.sh` 同步应用界面补丁并检查 15 项键名。
