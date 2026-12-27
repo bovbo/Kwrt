@@ -61,7 +61,7 @@ assert hc.count("type: 'tls_crypt_v2'") == 2, 'hp_chain both paths need tls-cryp
 assert "'tls-crypt-v2': 'tls_crypt_v2'" in hc and 'tls-crypt-v2|tls-crypt' in hc
 assert hc.count('ep.ping_interval') == 2 and hc.count('ep.ping_restart') == 2
 assert 'on_demand: false' not in hc, 'hp_chain landings stay on-demand; only auto group resident'
-assert layer.count('lee-20261227.9') >= 3 and 'lee-20261227.8' not in layer
+assert layer.count('lee-20261227.10') >= 3 and 'lee-20261227.9' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],
 # residential priority kept (not urltest-mixed), AI + landing default via gate
 assert "type: 'fallback', tag: hp_warp_gate_tag" in added
@@ -79,4 +79,9 @@ assert "hp_probe_srv = 'main-dns'" in added, 'no carrier selector must fall back
 assert "hp_warp_cc" in added and "'JP,KR'" in added
 assert 'index(hp_warp_cc, r.cc) >= 0' in added
 assert 'hp_warp_cc' in layer and '住宅自动出口优先国家' in layer
+# lee 2026-12-28 arena.ai -> Muse AI dedicated group (residential exit CF-blocked)
+assert "hp_muse_domains = [ 'muse.ai', 'arena.ai' ]" in added
+assert 'HP_AI_DOMAINS_V5' in added
+assert "if (!hp_muse_out && hp_ai_domains_out" in added, 'arena AI fallback only without Muse group'
+assert "domain_suffix: [ 'arena.ai' ]" in added
 print('PASS test-warp-selector')

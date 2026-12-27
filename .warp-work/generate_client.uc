@@ -2565,10 +2565,11 @@ if (!length(all_tags))
 		config.route.rule_set = null;
 }
 
-/* HP_AI_DOMAINS_V4: muse.ai via hp_muse dedicated egress FIRST (dual-stack DNS+route,
-   before proxy-ipv4-domain/proxy-domain/direct lists & ai_noncn); arena.ai via AI
-   service group; huaren.live / huavod.com via foreign-video rule; no clone group. */
-let hp_muse_out = null, hp_muse_domains = [ 'muse.ai' ];
+/* HP_AI_DOMAINS_V5: muse.ai + arena.ai (incl. subdomains) via hp_muse dedicated
+   egress FIRST (dual-stack DNS+route, before proxy-ipv4-domain/proxy-domain/
+   direct lists, ai_noncn & AI residential rewrite; arena residential exit is
+   Cloudflare-blocked); huaren.live / huavod.com via foreign-video rule. */
+let hp_muse_out = null, hp_muse_domains = [ 'muse.ai', 'arena.ai' ];
 let hp_ai_domains_out = null;
 let hp_video_domains_out = null;
 uci.foreach(uciconfig, uciapprule, (cfg) => {
@@ -2619,10 +2620,10 @@ if (hp_muse_out && outbound_tag_defined(hp_muse_out)) {
 		config.dns.rules = hp_new_dns;
 	}
 }
-if (hp_ai_domains_out && hp_ai_domains_out !== 'direct-out' && hp_ai_domains_out !== 'block-out' && outbound_tag_defined(hp_ai_domains_out)) {
+if (!hp_muse_out && hp_ai_domains_out && hp_ai_domains_out !== 'direct-out' && hp_ai_domains_out !== 'block-out' && outbound_tag_defined(hp_ai_domains_out)) {
 	if (!config.route.rule_set) config.route.rule_set = [];
 	if (!rule_set_defined('ai-domains-proxy'))
-		push(config.route.rule_set, { type: 'inline', tag: 'ai-domains-proxy', rules: [ { domain: [ 'arena.ai' ] } ] });
+		push(config.route.rule_set, { type: 'inline', tag: 'ai-domains-proxy', rules: [ { domain_suffix: [ 'arena.ai' ] } ] });
 	push(hp_domains_new, { rule_set: 'ai-domains-proxy', ip_version: 4, action: 'route', outbound: hp_ai_domains_out });
 }
 if (hp_video_domains_out && hp_video_domains_out !== 'direct-out' && hp_video_domains_out !== 'block-out' && outbound_tag_defined(hp_video_domains_out)) {
@@ -2640,7 +2641,7 @@ if (length(hp_domains_new)) {
 		let hp_ai_hit = false;
 		if (type(hp_ai_rs) === 'array')
 			for (let hp_ai_t in hp_ai_rs)
-				if (hp_ai_t === 'proxy-ipv4-domain' || hp_ai_t === 'direct-ipv4-domain' || hp_ai_t === 'proxy-domain' || hp_ai_t === 'direct-domain' || index(hp_ai_t, 'app-rule-Muse AI-') === 0 || index(hp_ai_t, 'app-rule-ai_noncn') === 0 || index(hp_ai_t, 'app-rule-cloudflare') === 0)
+				if (hp_ai_t === 'proxy-ipv4-domain' || hp_ai_t === 'direct-ipv4-domain' || hp_ai_t === 'proxy-domain' || hp_ai_t === 'direct-domain' || index(hp_ai_t, 'app-rule-Muse AI-') === 0 || index(hp_ai_t, 'app-rule-ai_noncn') === 0 || index(hp_ai_t, 'app-rule-AI') === 0 || index(hp_ai_t, 'app-rule-cloudflare') === 0)
 					hp_ai_hit = true;
 		if (hp_ai_hit) { hp_ai_at = hp_ai_i; break; }
 	}
@@ -2654,7 +2655,7 @@ if (length(hp_domains_new)) {
 		for (let hp_domains_r in hp_domains_new) push(hp_ai_rules, hp_domains_r);
 	config.route.rules = hp_ai_rules;
 }
-/* HP_AI_DOMAINS_V4 end */
+/* HP_AI_DOMAINS_V5 end */
 /* HP_AI_DUAL_PROBE_V1: Hiddify URLTest tests url + urls concurrently; any success keeps a node healthy.
  * A node blocked by every configured probe URL fails this round and is re-tested on the next interval.
  * Muse is allowed in generic AI probes; the Muse-only outbound stays restricted to muse.ai.
