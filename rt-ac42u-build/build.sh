@@ -636,7 +636,7 @@ apply_ui_layer() { # stage_dir
   grep -Fq 'HP_CN_IP_RULE_PRIORITY_V2' "$s/firewall_post.ut" || { echo "防火墙中国目的地址直连优先级 V2 缺失"; fail=1; }
   grep -Fq 'HP_CN_ROUTE_ORDER_V2' "$s/generate_client.uc" || { echo "核心路由中国目的地址优先级 V2 缺失"; fail=1; }
   [ "$(grep -Fc 'HP_FETCH_WGET_V1' "$s/update_resources.sh")" = 1 ] || { echo "资源下载 wget 兼容修复缺失"; fail=1; }
-  grep -Fq 'HP_AI_DOMAINS_V4' "$s/generate_client.uc" || { echo "muse 独立出口 V4 未接入生成器"; fail=1; }
+  grep -Fq 'HP_AI_DOMAINS_V5' "$s/generate_client.uc" || { echo "muse 独立出口 V5 未接入生成器"; fail=1; }
   grep -Fq 'HP_IPV6_DNS_V1' "$s/firewall_post.ut" || { echo "IPv6 DNS 劫持未接入防火墙模板"; fail=1; }
   grep -Fq 'HP_RESFIX11' "$s/update_resources.sh" || { echo "资源下载竞速版未接入"; fail=1; }
   grep -Fq 'HP_RESFIX13' "$s/update_resources.sh" || { echo "资源下载第二梯队兜底(RESFIX13)未接入"; fail=1; }
@@ -1260,7 +1260,7 @@ stage_verify() {
    chk "双栈国内 CIDR：宽前缀策略与防泄漏优先级" 'grep -Fq HP_CN_IP_MANUAL_V3 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_CN_IP_RULE_PRIORITY_V2 "$r/etc/homeproxy/scripts/firewall_post.ut" && grep -Fq HP_CN_ROUTE_ORDER_V2 "$r/etc/homeproxy/scripts/generate_client.uc"'
    chk "双栈国内 CIDR：每日定时与运行态 nft 刷新"   '[ -L "$r/etc/rc.d/S99homeproxy-cn-schedule" ] && [ -x "$r/usr/libexec/homeproxy-custom-layer/homeproxy-cn-schedule.sh" ] && grep -Fq HP_CN_IP_LIVE_V1 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_CN_IP_MANUAL_V3 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh"'
   chk "Muse AI 独立分流规则与优先级"               'grep -Fq "HP_MUSE_RULE_V1" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh" && grep -Fq "muse-domains-route" "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq HP_MUSE_POOL_SEED "$r/etc/init.d/homeproxy" && awk "/^config app_rule/{s=\$3; gsub(/\047/,\"\",s); if(s==\"hp_muse\")m=NR; if(s==\"hp_ai_noncn\")a=NR} END{exit !(m && a && m<a)}" "$r/etc/config/homeproxy"'
-  chk "国内直连 + IPv6 DNS + Muse 独立出口" 'grep -Fq HP_IPV6_DNS_V1 "$r/etc/homeproxy/scripts/firewall_post.ut" && grep -Fq HP_AI_DOMAINS_V4 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq bypass_china_ip "$r/etc/homeproxy/scripts/firewall_post.ut"'
+  chk "国内直连 + IPv6 DNS + Muse 独立出口" 'grep -Fq HP_IPV6_DNS_V1 "$r/etc/homeproxy/scripts/firewall_post.ut" && grep -Fq HP_AI_DOMAINS_V5 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq bypass_china_ip "$r/etc/homeproxy/scripts/firewall_post.ut"'
   chk "资源更新异步竞速" 'grep -Fq HP_RESFIX11 "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq HP_RESFIX11 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX12 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX13 "$r/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh" && grep -Fq HP_RESFIX13 "$r/etc/homeproxy/scripts/update_resources.sh" && grep -Fq HP_RESFIX9_V1 "$r/usr/share/rpcd/ucode/luci.homeproxy" && grep -Fq HP_RESFIX10_V1 "$r/www/luci-static/resources/view/homeproxy/status.js" && [ -x "$r/etc/homeproxy/scripts/hp-res-async.sh" ]'
   chk "应用分流 DNS 优先级与资源下载兼容"         'grep -Fq HP_APP_DNS_ORDER_V1_END "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq HP_FETCH_WGET_V1 "$r/etc/homeproxy/scripts/update_resources.sh"'
   chk "HomeProxy 一体化：开机自检服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-ui-layer >/dev/null 2>&1'
