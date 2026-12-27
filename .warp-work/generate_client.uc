@@ -3554,5 +3554,10 @@ if (type(config.dns?.rules) === 'array')
 		}
 	}
 /* HP_DNS_STRIP_NODROP_V1 end */
+/* HP_CHAIN_DETOUR_V1 re-created config.endpoints after upstream normalized an
+ * empty list to null; restore that normalization so a no-endpoint config stays
+ * byte-identical to pristine upstream. */
+if (config.endpoints && isEmpty(config.endpoints))
+	config.endpoints = null;
 system('mkdir -p ' + RUN_DIR);
 writefile(RUN_DIR + '/hiddify-core-c.json', sprintf('%.J\n', removeBlankAttrs(config)));

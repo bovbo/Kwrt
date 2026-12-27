@@ -5,6 +5,7 @@
 - WARP 审查补丁（未发布）：🚀节点选择/⚡自动选择 载体全量启用（AmneziaWG/MASQUE_H2/MASQUE_H3 全部进组，不再被 `hp_tunnel_cap` 按测速记录挤掉，完全重复与 CN 出口仍排除）；⚡自动住宅出口 固定取排序前 24 个住宅落地，机房落地只在 🏠落地选择 手动选；AI 组/主出口改写保持默认开（lee 2026-12-27 决定还原 opt-in，显式 `hp_warp_landing=0` 才关闭）；界面层清单同步上游 `homeproxy-2026.12.26-r1` 的 `client.js`（新版 LuCI Hosts 兼容块）。
 - 修复载体全量改动误删 `generate_client.uc` 中主出口改写 `if (hp_warp_on && hp_main_auto && config.route)` 的闭合大括号（CI run 52102820508 stage 测试 `Muse AI 独立出口 stage 测试失败`，生成器语法错误 `Expecting '}'`）；恢复大括号并同步界面层 diff 与清单哈希（`generate_client.uc` 目标 `b73521adca591e62f0d4401a399df3ea43dc522947339452c6b11d5c5f50dc0b`）。
 - CI precheck 新增 ucode 语法门（`HP_UCODE_SYNTAX_GATE_V1`）：现编 host ucode（pin `c26214c6`）对 `generate_client.uc`/`update_subscriptions.uc` 做 parse-only 校验（import 用自动生成 stub 满足），语法错误在 precheck 直接失败，不再等 build stage 才爆。
+- 修复 `HP_CHAIN_DETOUR_V1` 在上游把空 `config.endpoints` 归一化为 `null` 之后又重建为 `[]`，无端点配置（`main_node=nil`）与上游原版不再逐字节一致（CI run 52105521236 stage 测试 `安装后生成器/DNS loopback stage 测试失败`，断言 `run(db)==run(db,scripts=baseline)`）；写 `hiddify-core-c.json` 前恢复空 endpoints 归一化，同步界面层 diff 与清单哈希（`generate_client.uc` 目标 `0bdccd2982177a47306d7050dbb1636a49d783a1e827bb18c70848fd82a3f0aa`）。
 
 - `generate_client.uc` 新增 `⚡ 自动住宅出口` URLTest 组，自动选择 24 个住宅落地节点（`https://www.gstatic.com/generate_204`，30 分钟间隔）；所有落地节点经 `⚡ 自动选择`（WARP 载体）形成两跳链。
 - AI 服务规则改走 `⚡ 自动住宅出口`，移除重复的 `app-ai_noncn-out` 组；`🏠 落地选择` 默认选 `⚡ 自动住宅出口`，其成员顺序为 `⚡ 自动住宅出口` → `🚀 节点选择` → 24 个具体落地节点。
