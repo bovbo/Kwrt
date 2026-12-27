@@ -1,5 +1,5 @@
 --- .warp-work/update_subscriptions.orig.uc	2026-12-27 10:54:38.557264634 +0000
-+++ .warp-work/update_subscriptions.uc	2026-12-27 15:11:28.710195601 +0000
++++ .warp-work/update_subscriptions.uc	2026-12-27 16:49:03.056472809 +0000
 @@ -18,2 +18,2 @@
 -	wGET, decodeBase64Str, getTime, isEmpty, parseURL,
 -	reconcileUrltestNodes, validation, HP_DIR, RUN_DIR
@@ -991,8 +991,8 @@
 +		};
 +		if (length(hp_cy_s(p.username))) { ep.username = hp_cy_s(p.username); ep.password = hp_cy_s(p.password); }
 +		const ping = int(p.ping || 0), ping_restart = int(p['ping-restart'] || 0);
-+		if (ping >= 1 && ping <= 3600) ep.ping_interval = ping + 's';
-+		if (ping_restart >= 1 && ping_restart <= 86400) ep.ping_restart = ping_restart + 's';
++		ep.ping_interval = (ping >= 1 && ping <= 3600 ? ping : 10) + 's';
++		ep.ping_restart = (ping_restart >= 1 && ping_restart <= 86400 ? ping_restart : 60) + 's';
 +		const hs = int(p['handshake-timeout'] || p['hand-window'] || 0);
 +		if (hs >= 5 && hs <= 300) ep.handshake_window = hs + 's';
 +		const mtu = int(p.mtu || p['tun-mtu'] || 0);

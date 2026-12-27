@@ -48,4 +48,19 @@ uadded = '\n'.join(l[1:] for l in layer[u:].splitlines() if l.startswith('+'))
 assert "type: 'tls_crypt_v2'" in uadded
 assert 'ep.ping_interval' in uadded and 'ep.ping_restart' in uadded
 
+
+# merged from rules test-warp-residential (lee 2026-12-28): rename refs, WG
+# branches agree, nil identity, hp_chain ping/tls-crypt-v2, ping fallback
+assert 'renamed[x.orig] = x.p.name' in uadded and 'renamed[hp_cy_s(m)]' in uadded
+assert 'hp_cy_peer' in uadded and uadded.count('persistent_keepalive_interval') >= 1  # unified peer builder
+assert 'config.endpoints = null' in added
+assert ": 10) + 's'" in uadded and ": 60) + 's'" in uadded  # ping fallback, not hardcoded override
+hc = layer[layer.index('hp_put /etc/homeproxy/scripts/hp_chain_sub.uc'):]
+hc = hc[:hc.index('\n__HP_EOF__')]
+assert hc.count("type: 'tls_crypt_v2'") == 2, 'hp_chain both paths need tls-crypt-v2'
+assert "'tls-crypt-v2': 'tls_crypt_v2'" in hc and 'tls-crypt-v2|tls-crypt' in hc
+assert hc.count('ep.ping_interval') == 2 and hc.count('ep.ping_restart') == 2
+assert 'on_demand: false' not in hc, 'hp_chain landings stay on-demand; only auto group resident'
+assert layer.count('lee-20261227.6') >= 3 and 'lee-20261227.3' not in layer
+
 print('PASS test-warp-selector')

@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.3'
+HP_LAYER_VERSION='lee-20261227.6'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -820,7 +820,7 @@ new 755 /etc/homeproxy/scripts/hp-res-async.sh - acdbb196b48eb640c29709ee2000b27
 new 755 /etc/homeproxy/scripts/hp-score.sh - 0178a09cb9907e6f2c07b14b1ac274efe4b6248e9c6314559ad5d987cf27fbbf
 new 644 /etc/homeproxy/scripts/hp-score.uc - eef54a46b2868c1ee2b11a6d70f2a413b7212d82c3706a82d50109788ca4f147
 new 755 /etc/homeproxy/scripts/hp_blackhole.sh - d59c4abacc0248696e032c84de7891a5bb5abf6ad527d3374fb6a04801454301
-new 755 /etc/homeproxy/scripts/hp_chain_sub.uc - 9f3a5120cf57e76913c3367c3f1b44a785b5e14d3bfef3ffa1ecebf62016c855
+new 755 /etc/homeproxy/scripts/hp_chain_sub.uc - 6881aea56c4d39741d46dfbb176b7cd89873e1995a44ccfa73ea8372e317aac8
 new 755 /etc/homeproxy/scripts/hp_deferred_restart.sh - d6d6b44c3fac9ae7a929f0b54bbb9fafb8379bb8f8652f649279d887a9711ac2
 new 755 /etc/homeproxy/scripts/hp_guard.sh - 90582004305b60e515cdb3f7f825c2dfe018a7be23dbc054b241abf44be790d1
 new 755 /etc/homeproxy/scripts/hp_node_sets.uc - b547b609333fd226ce1d7d71b1f33bad2e4b2ab0b576f6e56ea12979170e1690
@@ -834,7 +834,7 @@ patch 755 /etc/homeproxy/scripts/update_crond.sh bea6204dde9e1e4cbc58fb26020e9ac
 patch 755 /etc/homeproxy/scripts/update_resources.sh 2a4c34b4eee8548670e5135d23813f706f6b37e86c4905a1679a95b5cc7f9f3b de60dbbdd5ce363e975fcf123d09cc24047faaa33f987bbf548d44d34eca4680
 new 755 /etc/homeproxy/scripts/update_subscription_one.sh - 9c588598411b4b7d46b18a2319b56615d60184b513e386b95d11d68caf97ef3d
 new 755 /etc/homeproxy/scripts/update_subscription_schedule.sh - 445ee3e671397f7346875309a09b964f66dc60f1314fe17f474ce8de79483ea0
-patch 755 /etc/homeproxy/scripts/update_subscriptions.uc 5b6e48911c0d4935ba90929ce48dacf15bb1fa03b5b25bad713daaa6c40fdf88 060d2b370e047d6688b2cdd56ab55d0012a61707fe3493c14907e3574eeebd75
+patch 755 /etc/homeproxy/scripts/update_subscriptions.uc 5b6e48911c0d4935ba90929ce48dacf15bb1fa03b5b25bad713daaa6c40fdf88 c0fc4f4bbf87b0d67782f70694829d73f38b3cacab8c4875548fa8a6c2324a9f
 patch 755 /etc/init.d/homeproxy 57b8b7e53c0437b61e647f226257e852dc224bcf41d24e40e58306e79968fdfa 4e356959182383d512c3844fd8be4b06ecaccc33725da10e5225cd55d01d4b12
 new 755 /etc/init.d/homeproxy-subscription-scheduler - 37d4eb058f70e14b752401665736c042d92c8cc8a128d55a5ebc3b383297a63d
 new 755 /etc/init.d/homeproxy-ui-layer - b062a4a59e0d56b65080cfe4834782cb7608cee6754d530a178ddeb99a9b0c9e
@@ -848,14 +848,14 @@ new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - b019bd09a0197b1168debb6f1773da6168f096f03801558aabf3a40088f4dfec
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 55254e2c463627ec039374f6453082f90ba6932be9b044ecda3bb77e3107c3d7
 new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 new 644 /www/luci-static/resources/homeproxy-cards.js - 7776609415812685eec28dc27b05c0fd54c0eb147143ad80dbe5e066b467b83e
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - b019bd09a0197b1168debb6f1773da6168f096f03801558aabf3a40088f4dfec
+new 644 /www/luci-static/resources/homeproxy-theme.js - 55254e2c463627ec039374f6453082f90ba6932be9b044ecda3bb77e3107c3d7
 new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
@@ -3283,10 +3283,11 @@ function hp_cy_proxy(p) {
 		}
 		let tls = { certificate: ca, certificate_profile: 'legacy',
 			remote_certificate_tls: (p['remote-cert-tls'] === 'server') ? 'server' : 'none' };
-		const cert = hp_cy_pem(p.cert), key = hp_cy_pem(p.key), tc = hp_cy_pem(p['tls-crypt']), ta = hp_cy_pem(p['tls-auth']);
+		const cert = hp_cy_pem(p.cert), key = hp_cy_pem(p.key), tc = hp_cy_pem(p['tls-crypt']), ta = hp_cy_pem(p['tls-auth']), tc2 = hp_cy_pem(p['tls-crypt-v2']);
 		if (length(cert)) tls.client_certificate = cert;
 		if (length(key)) tls.client_key = key;
-		if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
+		if (length(tc2)) tls.control_wrap = { type: 'tls_crypt_v2', key: tc2 };
+		else if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
 		else if (length(ta)) {
 			tls.control_wrap = { type: 'tls_auth', key: ta };
 			const kd = hp_cy_s(p['key-direction']);
@@ -3302,6 +3303,9 @@ function hp_cy_proxy(p) {
 			tls: tls
 		};
 		if (length(hp_cy_s(p.username))) { ep.username = hp_cy_s(p.username); ep.password = hp_cy_s(p.password); }
+		const ping1 = int(p.ping || 0), pr1 = int(p['ping-restart'] || 0);
+		ep.ping_interval = (ping1 >= 1 && ping1 <= 3600 ? ping1 : 10) + 's';
+		ep.ping_restart = (pr1 >= 1 && pr1 <= 86400 ? pr1 : 60) + 's';
 		const hs = int(p['handshake-timeout'] || p['hand-window'] || 0);
 		if (hs >= 5 && hs <= 300) ep.handshake_window = hs + 's';
 		const mtu = int(p.mtu || p['tun-mtu'] || 0);
@@ -3781,10 +3785,10 @@ per_front = null;
 function parse_ovpn(raw) {
 	let r = { proto: null, dev: null, auth_user_pass: false };
 	let block = null, bl = [];
-	const tags = { ca: 'ca', cert: 'cert', key: 'key', 'tls-crypt': 'tls_crypt', 'tls-auth': 'tls_auth' };
+	const tags = { ca: 'ca', cert: 'cert', key: 'key', 'tls-crypt': 'tls_crypt', 'tls-auth': 'tls_auth', 'tls-crypt-v2': 'tls_crypt_v2' };
 	for (let line in split(raw || '', /\r\n|\r|\n/)) {
 		const t = trim(line), tl = lc(t);
-		let m = match(tl, /^<(\/?)(ca|cert|key|tls-crypt|tls-auth)>$/);
+		let m = match(tl, /^<(\/?)(ca|cert|key|tls-crypt-v2|tls-crypt|tls-auth)>$/);
 		if (m) {
 			if (m[1] === '') { block = tags[m[2]]; bl = []; }
 			else { r[tags[m[2]]] = trim(join('\n', bl)); block = null; }
@@ -4133,10 +4137,11 @@ function build_endpoint(s, ranks) {
 		if (length(c) && !seen[c]) { seen[c] = 1; push(ciphers, c); }
 	}
 	let tls = { certificate: ca, certificate_profile: 'legacy', remote_certificate_tls: (p.remote_cert_tls === 'server') ? 'server' : 'none' };
-	const cert = pem_lines(p.cert), key = pem_lines(p.key), tc = pem_lines(p.tls_crypt), ta = pem_lines(p.tls_auth);
+	const cert = pem_lines(p.cert), key = pem_lines(p.key), tc = pem_lines(p.tls_crypt), ta = pem_lines(p.tls_auth), tc2 = pem_lines(p.tls_crypt_v2);
 	if (length(cert)) tls.client_certificate = cert;
 	if (length(key)) tls.client_key = key;
-	if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
+	if (length(tc2)) tls.control_wrap = { type: 'tls_crypt_v2', key: tc2 };
+	else if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
 	else if (length(ta)) {
 		tls.control_wrap = { type: 'tls_auth', key: ta };
 		const kd = lc(trim(p.key_direction || ''));
@@ -4164,8 +4169,8 @@ function build_endpoint(s, ranks) {
 	}
 	const mtu = int(p.mtu || 0), ping = int(p.ping || 0), pr = int(p.ping_restart || 0);
 	if (mtu >= 576 && mtu <= 9000) ep.mtu = mtu;
-	if (ping > 0 && ping <= 3600) ep.ping_interval = ping + 's';
-	if (pr > 0 && pr <= 86400) ep.ping_restart = pr + 's';
+	ep.ping_interval = (ping > 0 && ping <= 3600 ? ping : 10) + 's';
+	ep.ping_restart = (pr > 0 && pr <= 86400 ? pr : 60) + 's';
 	return ep;
 }
 
@@ -8032,7 +8037,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.3';
+const HP_LAYER_VERSION='lee-20261227.6';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12254,7 +12259,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.3';
+const HP_LAYER_VERSION='lee-20261227.6';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -17479,8 +17484,8 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		};
 +		if (length(hp_cy_s(p.username))) { ep.username = hp_cy_s(p.username); ep.password = hp_cy_s(p.password); }
 +		const ping = int(p.ping || 0), ping_restart = int(p['ping-restart'] || 0);
-+		if (ping >= 1 && ping <= 3600) ep.ping_interval = ping + 's';
-+		if (ping_restart >= 1 && ping_restart <= 86400) ep.ping_restart = ping_restart + 's';
++		ep.ping_interval = (ping >= 1 && ping <= 3600 ? ping : 10) + 's';
++		ep.ping_restart = (ping_restart >= 1 && ping_restart <= 86400 ? ping_restart : 60) + 's';
 +		const hs = int(p['handshake-timeout'] || p['hand-window'] || 0);
 +		if (hs >= 5 && hs <= 300) ep.handshake_window = hs + 's';
 +		const mtu = int(p.mtu || p['tun-mtu'] || 0);

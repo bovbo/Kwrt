@@ -1067,8 +1067,8 @@ function hp_cy_proxy(p) {
 		};
 		if (length(hp_cy_s(p.username))) { ep.username = hp_cy_s(p.username); ep.password = hp_cy_s(p.password); }
 		const ping = int(p.ping || 0), ping_restart = int(p['ping-restart'] || 0);
-		if (ping >= 1 && ping <= 3600) ep.ping_interval = ping + 's';
-		if (ping_restart >= 1 && ping_restart <= 86400) ep.ping_restart = ping_restart + 's';
+		ep.ping_interval = (ping >= 1 && ping <= 3600 ? ping : 10) + 's';
+		ep.ping_restart = (ping_restart >= 1 && ping_restart <= 86400 ? ping_restart : 60) + 's';
 		const hs = int(p['handshake-timeout'] || p['hand-window'] || 0);
 		if (hs >= 5 && hs <= 300) ep.handshake_window = hs + 's';
 		const mtu = int(p.mtu || p['tun-mtu'] || 0);

@@ -1,5 +1,12 @@
 # 更新说明
 
+## lee-20261227.6（2026-12-28，合并 hp_chain 映射与 ping 兜底）
+
+- 以 feature `02965515` 为基吸收对方路由器侧改动：`hp_chain_sub.uc` 两条 OpenVPN 路径补 `tls-crypt-v2` 映射（Clash YAML 与 .ovpn 解析）与 ping/ping-restart 映射；`update_subscriptions.uc` ping 改为订阅值映射、缺失兜底 10s/60s，不写死覆盖。
+- on_demand 口径统一：仅自动住宅组 24 个常驻，其余落地（含 hp_chain）保持按需，不全关。
+- 对方 .5 未推仓库（rules 仍 `5c834485`），按描述在 feature 侧实现；层号升 `.6` 避开两边 .3/.5，manifest/theme 哈希同步，diff 保持 `-U0`。
+- test-warp-residential 断言适配并入 test-warp-selector。
+
 ## lee-20261227.3（2026-12-27，去除 OpenVPN 本机中转、住宅落地常驻）
 
 - lee 真机验证：面板「OpenVPN 前置本机中转」没开、24 个住宅落地仍全 65535ms，同一订阅在 FlClash 客户端住宅 OpenVPN 全活（139–397ms）。按 lee 指令全部去除冲突层，只保证 WARP 订阅链路与上游一致：删除 `HP_OVPN_RELAY_V1` 本机 socks 中转整段、面板 `hp_ovpn_relay`/`hp_ovpn_front_exclude` 开关与卡片行引用（核心已打 `HP_OVPN_DEADLINE` 补丁，detour 直连前置；只保留 `auth_retry=nointeract` 默认）。
