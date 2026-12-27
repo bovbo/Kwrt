@@ -810,7 +810,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f cf634a922740fcf6c56cedd3804df56cdf787ff787893b82c0c06a10004e6c23
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f d071235d1417c48a339452913fff686ce4c0426ea36bdca8e62029f50815d59f
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -834,7 +834,7 @@ patch 755 /etc/homeproxy/scripts/update_crond.sh bea6204dde9e1e4cbc58fb26020e9ac
 patch 755 /etc/homeproxy/scripts/update_resources.sh 2a4c34b4eee8548670e5135d23813f706f6b37e86c4905a1679a95b5cc7f9f3b de60dbbdd5ce363e975fcf123d09cc24047faaa33f987bbf548d44d34eca4680
 new 755 /etc/homeproxy/scripts/update_subscription_one.sh - 9c588598411b4b7d46b18a2319b56615d60184b513e386b95d11d68caf97ef3d
 new 755 /etc/homeproxy/scripts/update_subscription_schedule.sh - 445ee3e671397f7346875309a09b964f66dc60f1314fe17f474ce8de79483ea0
-patch 755 /etc/homeproxy/scripts/update_subscriptions.uc 5b6e48911c0d4935ba90929ce48dacf15bb1fa03b5b25bad713daaa6c40fdf88 3f2efdb1a70c56c1a013e880b81f0beb3625e64ee2a146c6aa835749f13a84c3
+patch 755 /etc/homeproxy/scripts/update_subscriptions.uc 5b6e48911c0d4935ba90929ce48dacf15bb1fa03b5b25bad713daaa6c40fdf88 a6918f63de7c3e5467b13b25d030a6c83f1496b0851560dfc410d8d9d538ed5e
 patch 755 /etc/init.d/homeproxy 57b8b7e53c0437b61e647f226257e852dc224bcf41d24e40e58306e79968fdfa 4e356959182383d512c3844fd8be4b06ecaccc33725da10e5225cd55d01d4b12
 new 755 /etc/init.d/homeproxy-subscription-scheduler - 37d4eb058f70e14b752401665736c042d92c8cc8a128d55a5ebc3b383297a63d
 new 755 /etc/init.d/homeproxy-ui-layer - b062a4a59e0d56b65080cfe4834782cb7608cee6754d530a178ddeb99a9b0c9e
@@ -15679,7 +15679,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2905,626 @@
+@@ -1626,0 +2905,636 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -15772,14 +15772,24 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		while (emitted_tags[t] || outbound_tag_defined(t)) t = base + ' ' + (n++);
 +		return t;
 +	};
++	/* opt-in：只有显式 hp_warp_landing=1 才改 AI 服务组与主流量出口；默认只生成选择器供手动选，
++	 * 导入订阅本身不改变现有主节点 / AI 路由。 */
++	const hp_warp_optin = uci.get(uciconfig, 'config', 'hp_warp_landing') === '1';
 +	if (length(hp_warp_landings)) {
 +		sort(hp_warp_landings, (a, b) => (a.cc < b.cc ? -1 : (a.cc > b.cc ? 1 : 0)) || (a.kind - b.kind) || (a.num - b.num) ||
 +			(a.label < b.label ? -1 : (a.label > b.label ? 1 : 0)));
-+		const wgh = hp_warp_landings[0].gh;
-+		let raw_c = [];
-+		for (let id in (gh_fronts[wgh] || [])) push(raw_c, id);
-+		for (let id in (gh_eps[wgh] || [])) push(raw_c, id);
-+		if (!length(raw_c)) for (let id in all_fronts) push(raw_c, id);
++		/* 载体与落地必须同订阅：取落地最多的订阅为 WARP 订阅，其余订阅的落地不进自动组
++		 * （detour 仍由下面 HP_CHAIN_DETOUR 改写到载体选择器，可手动用）。 */
++		let gh_cnt = {}, wgh = hp_warp_landings[0].gh;
++		for (let x in hp_warp_landings) {
++			gh_cnt[x.gh] = (gh_cnt[x.gh] || 0) + 1;
++			if (gh_cnt[x.gh] > gh_cnt[wgh]) wgh = x.gh;
++		}
++		hp_warp_landings = filter(hp_warp_landings, (x) => x.gh === wgh);
++		/* 载体只认同订阅无 detour 端点；普通节点（gh_fronts/all_fronts）不是端点，
++		 * 混进来只会被下面过滤掉，是死分支。 */
++		let raw_c = gh_eps[wgh] || [];
++		if (!length(raw_c)) for (let gh in keys(gh_eps)) raw_c = [ ...raw_c, ...gh_eps[gh] ];
 +		const car_ids = length(raw_c) ? hp_ep_cap(raw_c, 'WARP 节点选择（WARP 载体）') : [];
 +		let car_tags = [];
 +		for (let id in car_ids) {
@@ -15813,7 +15823,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				/* HP_WARP_LANDING_AUTO_V1: 每个落地都经「自动选择」WARP 载体（两跳链）。 */
 +				for (let it in [ ...config.endpoints, ...config.outbounds ])
 +					if (it && it.tag === t) { it.detour = hp_warp_auto_tag; break; }
-+				push(land_tags, t);
++				if (index(land_tags, t) < 0) push(land_tags, t);
 +			}
 +		}
 +		if (length(hp_warp_carrier_tag) && length(land_tags)) {
@@ -15833,7 +15843,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			});
 +			emitted_tags[hp_warp_landing_tag] = true;
 +			/* AI 服务（hp_ai_noncn）改用同一个住宅落地自动组，不再重复测速。 */
-+			if (emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
++			if (hp_warp_optin && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
 +				let hp_ai_hits = 0;
 +				for (let r in config.route.rules)
 +					if (r && r.outbound === 'app-ai_noncn-out') { r.outbound = hp_warp_land_auto_tag; hp_ai_hits++; }
@@ -15848,10 +15858,10 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			}
 +			hp_ep_cap_log(sprintf('WARP 落地选择：载体 %d 个（%s），落地 %d 个，自动组 %s；「%s」首项 %s。',
 +				length(car_tags), hp_warp_auto_tag, length(land_tags), hp_warp_land_auto_tag, hp_warp_landing_tag, hp_warp_land_auto_tag));
-+			/* 主节点是自动测速/故障转移/负载均衡时，主流量默认走自动住宅出口；设 hp_warp_landing=0 可关闭。
++			/* opt-in 后：主节点是自动测速/故障转移/负载均衡时，主流量走自动住宅出口。
 +			 * 在 HomeProxy 选具体落地节点作为主节点时 main_node 是节点 ID，保留该选择不被覆盖。 */
 +			const hp_main_auto = (main_node === 'urltest' || main_node === 'fallback' || main_node === 'balancer');
-+			if (hp_main_auto && uci.get(uciconfig, 'config', 'hp_warp_landing') !== '0' && config.route) {
++			if (hp_warp_optin && hp_main_auto && config.route) {
 +				config.route.final = hp_warp_landing_tag;
 +				hp_ep_cap_log(sprintf('主流量出口已切到「%s」（默认首项「%s」；hp_warp_landing=0 可关闭）。',
 +					hp_warp_landing_tag, hp_warp_land_auto_tag));
@@ -16710,7 +16720,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +	} catch (e) {
 +		return null;
 +	}
-@@ -92,0 +261,980 @@
+@@ -92,0 +261,985 @@
 +function hp_has_subscription_uri(source) {
 +	return match(source || '', /(^|\n)[ \t]*(masque|vless|vmess|trojan|ss|shadowsocks|hysteria|hysteria2|hy2|tuic|anytls|socks4a?|socks5h?|http|https):\/\//i) != null;
 +}
@@ -17534,30 +17544,30 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		if (p.ipv6) push(addr, index(hp_cy_s(p.ipv6), '/') >= 0 ? hp_cy_s(p.ipv6) : (hp_cy_s(p.ipv6) + '/128'));
 +		if (!length(hp_cy_s(p['private-key'])) || !length(addr))
 +			return { skip: 'wireguard missing keys/ip' };
++		/* peers 列表（WARP.yaml / AmneziaWG）与顶层 server/public-key 两种写法统一成一份 peer 构造 */
++		const hp_cy_peer = function(server, port, pub, psk, allowed, reserved, keepalive) {
++			if (!length(server) || port < 1 || port > 65535 || !length(pub)) return null;
++			let peer = { address: server, port: port, public_key: pub,
++				allowed_ips: (type(allowed) === 'array' && length(allowed)) ? allowed : [ '0.0.0.0/0', '::/0' ] };
++			if (length(psk)) peer.pre_shared_key = psk;
++			if (type(reserved) === 'array') peer.reserved = reserved;
++			if (keepalive > 0) peer.persistent_keepalive_interval = keepalive;
++			return peer;
++		};
 +		let peers = [];
 +		if (has_peers) {
-+			/* HP_WARP_AWG_PEERS_V1: Clash / WARP.yaml 的 peers 列表（AmneziaWG 也用它） */
 +			for (let cp in p.peers) {
 +				if (type(cp) !== 'object') continue;
-+				const pa = hp_cy_s(cp.server), pp = int(cp.port || 0), pk = hp_cy_s(cp['public-key']);
-+				if (!length(pa) || pp < 1 || pp > 65535 || !length(pk)) continue;
-+				let peer = { address: pa, port: pp, public_key: pk };
-+				let al = cp['allowed-ips'];
-+				peer.allowed_ips = (type(al) === 'array' && length(al)) ? al : [ '0.0.0.0/0', '::/0' ];
-+				const ka = int(cp['persistent-keepalive'] || 0);
-+				if (ka > 0) peer.persistent_keepalive_interval = ka;
-+				if (length(hp_cy_s(cp['pre-shared-key']))) peer.pre_shared_key = hp_cy_s(cp['pre-shared-key']);
-+				if (type(cp.reserved) === 'array') peer.reserved = cp.reserved;
-+				push(peers, peer);
++				const peer = hp_cy_peer(hp_cy_s(cp.server), int(cp.port || 0), hp_cy_s(cp['public-key']),
++					hp_cy_s(cp['pre-shared-key']), cp['allowed-ips'], cp.reserved,
++					int(cp['persistent-keepalive'] || p['persistent-keepalive'] || 0));
++				if (peer) push(peers, peer);
 +			}
 +		} else {
-+			if (!length(hp_cy_s(p['public-key'])))
-+				return { skip: 'wireguard missing keys/ip' };
-+			let peer = { address: hp_cy_s(p.server), port: port, public_key: hp_cy_s(p['public-key']),
-+				allowed_ips: (type(p['allowed-ips']) === 'array') ? p['allowed-ips'] : [ '0.0.0.0/0', '::/0' ] };
-+			if (p['pre-shared-key']) peer.pre_shared_key = hp_cy_s(p['pre-shared-key']);
-+			if (type(p.reserved) === 'array') peer.reserved = p.reserved;
-+			push(peers, peer);
++			const peer = hp_cy_peer(hp_cy_s(p.server), port, hp_cy_s(p['public-key']),
++				hp_cy_s(p['pre-shared-key']), p['allowed-ips'], p.reserved,
++				int(p['persistent-keepalive'] || 0));
++			if (peer) push(peers, peer);
 +		}
 +		if (!length(peers))
 +			return { skip: 'wireguard missing peer' };
@@ -17617,7 +17627,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +	const y = hp_cy_parse(text);
 +	let nodes = [], outbounds = [], endpoints = [], names = {}, groups = {}, st = { links: 0, objs: 0, skipped: 0, chained: 0 };
 +	/* HP_WARP_LANDING_V1: 落地节点统一改名并排序（国家代码升序 → 住宅先于机房 → 序号数值升序），WARP 节点保持原顺序在前 */
-+	let ordered = [], landing = [];
++	let ordered = [], landing = [], renamed = {};
 +	for (let i = 0; i < length(y.proxies); i++) {
 +		const p = y.proxies[i];
 +		if (type(p) !== 'object') continue;
@@ -17634,12 +17644,17 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			const k = x.cc + '|' + x.kind;
 +			seq[k] = (seq[k] || 0) + 1;
 +			x.p.name = hp_cy_flag_emoji(x.cc) + ' ' + x.place + '-' + x.kind + '-' + seq[k];
++			renamed[x.orig] = x.p.name;
 +			x.p.hp_landing_cc = x.cc;
 +			push(ordered, x.p);
 +		}
 +		log(sprintf('Clash YAML: normalized %d landing nodes (country code -> residential before datacenter -> numeric index).', length(landing)));
 +		y.proxies = ordered;
 +	}
++	/* 改名后同步策略组成员引用，否则组里引用的旧名（JP住宅-1）对不上新名 */
++	for (let g in y.groups)
++		if (type(g) === 'object' && type(g.proxies) === 'array')
++			g.proxies = map(g.proxies, (m) => renamed[hp_cy_s(m)] || m);
 +	for (let g in y.groups)
 +		if (type(g) === 'object' && length(hp_cy_s(g.name))) groups[hp_cy_s(g.name)] = g;
 +	for (let p in y.proxies)
@@ -17691,7 +17706,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		proxies: length(y.proxies), groups: length(y.groups) };
 +}
 +/* HP CLASH YAML end */
-@@ -93,0 +1242,10 @@
+@@ -93,0 +1247,10 @@
 +	/* HP CLASH YAML parse */
 +	if (type(uri) === 'object' && uri.nodetype === 'hp_clash_uri') {
 +		const hp_cyc = parse_uri(uri.link);
@@ -17702,7 +17717,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		return hp_masque_from_link(trim(uri));
 +	if (type(uri) === 'string' && match(trim(uri), /^ss:\/\//i))
 +		return hp_parse_shadowsocks_uri(trim(uri));
-@@ -109,0 +1268,11 @@
+@@ -109,0 +1273,11 @@
 +		else if (uri.nodetype === 'hp_singbox') {
 +			config = hp_masque_from_object(uri);
 +			if (config && length(uri.hp_landing_cc)) config.hp_landing_cc = uri.hp_landing_cc;
@@ -17714,10 +17729,10 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		else if (uri.v == '2') {
 +			config = hp_parse_vmess_json(uri);
 +		}
-@@ -115 +1284 @@
+@@ -115 +1289 @@
 -	} else if (type(uri) === 'string') {
 +} else if (type(uri) === 'string') {
-@@ -583,4 +1752,11 @@
+@@ -583,4 +1757,11 @@
 -	if (via_proxy !== '1') {
 -		log('Stopping service...');
 -		service_action('stop');
@@ -17733,14 +17748,14 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			hp_other_core[key][cfg.grouphash] = true;
 +		}
 +	});
-@@ -594,3 +1770,3 @@
+@@ -594,3 +1775,3 @@
 -		const res = wGET(url, user_agent);
 -		if (isEmpty(res)) {
 -			log(sprintf('Failed to fetch resources from %s.', url));
 +		const fetch_result = fetch_subscription(url, user_agent);
 +		if (isEmpty(fetch_result.content)) {
 +			log(sprintf('Failed to fetch resources from %s: %s.', url, fetch_result.error || 'unknown error'));
-@@ -598,0 +1775,13 @@
+@@ -598,0 +1780,13 @@
 +		const res = fetch_result.content;
 +		let nodes = [], parsed = null, parsed_ok = false;
 +		let body = trim(res), decoded = null;
@@ -17754,7 +17769,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		} catch (e) {
 +			parsed_ok = false;
 +		}
-@@ -600 +1789,18 @@
+@@ -600 +1794,18 @@
 -		const nodes = extract_nodes(trim(res));
 +		/* Next try URL-safe / wrapped Base64. It may decode to JSON or URI lines. */
 +		if (!parsed_ok) {
@@ -17774,7 +17789,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				}
 +			}
 +		}
-@@ -601,0 +1808,52 @@
+@@ -601,0 +1813,52 @@
 +		if (parsed_ok) {
 +			if (type(parsed) === 'array')
 +				nodes = parsed;
@@ -17827,7 +17842,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +/* SIP008 JSON entries need a marker understood by parse_uri(). */
 +		if (length(nodes) && type(nodes[0]) === 'object' && nodes[0].server && nodes[0].method)
 +			map(nodes, (_, i) => nodes[i].nodetype = 'sip008');
-@@ -610 +1868,23 @@
+@@ -610 +1873,23 @@
 -			const label = config.label;
 +			
 +			const hp_key = hp_core_key(config);
@@ -17852,26 +17867,26 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				}
 +			}
 +const label = config.label;
-@@ -639,0 +1920 @@
+@@ -639,0 +1925 @@
 +				hp_run_core[hp_key] = true;
-@@ -646 +1927 @@
+@@ -646 +1932 @@
 -			log(sprintf('No valid node found in %s.', url));
 +			log(sprintf('No valid node found in %s (response format: %s, lines: %s).', url, hp_payload_format, length(nodes)));
-@@ -651 +1932 @@
+@@ -651 +1937 @@
 -	if (isEmpty(node_result)) {
 +	if (isEmpty(node_result) && !hp_has_duplicate_nodes) {
-@@ -654,4 +1934,0 @@
+@@ -654,4 +1939,0 @@
 -		if (via_proxy !== '1') {
 -			log('Starting service...');
 -			service_action('start');
 -		}
-@@ -672 +1949 @@
+@@ -672 +1954 @@
 -		if (!cfg.grouphash || (node_cache[cfg.grouphash] && length(node_cache[cfg.grouphash]) === 0))
 +		if (!cfg.grouphash || !node_cache[cfg.grouphash] || length(node_cache[cfg.grouphash]) === 0)
-@@ -680 +1957 @@
+@@ -680 +1962 @@
 -	let added = 0, removed = 0;
 +	let added = 0, removed = 0, modified = 0;
-@@ -686,2 +1963,5 @@
+@@ -686,2 +1968,5 @@
 -		/* Empty object - failed to fetch nodes */
 -		if (length(node_cache[cfg.grouphash]) === 0)
 +		
@@ -17879,7 +17894,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			return null;
 +/* Empty object - failed to fetch nodes */
 +		if (cfg.grouphash in node_cache && length(node_cache[cfg.grouphash]) === 0)
-@@ -696,7 +1976,29 @@
+@@ -696,7 +1981,29 @@
 -			map(keys(cfg), (v) => {
 -				if (v in node_cache[cfg.grouphash][cfg['.name']])
 -					uci.set(uciconfig, cfg['.name'], v, node_cache[cfg.grouphash][cfg['.name']][v]);
@@ -17916,29 +17931,29 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				modified++;
 +			}
 +			refreshed_node.isExisting = true;
-@@ -722 +2024 @@
+@@ -722 +2029 @@
 -	let need_restart = true;
 +	let need_restart = (added > 0 || removed > 0 || modified > 0);
-@@ -734 +2036 @@
+@@ -734 +2041 @@
 -		log('Restarting service...');
 +		log((getenv('HP_DEFER_RESTART') === '1') ? 'Changes saved; HomeProxy restart deferred until all queued subscription updates finish.' : 'Restarting service...'); /* HP_DEFER_RESTART */
-@@ -739 +2041 @@
+@@ -739 +2046 @@
 -	log(sprintf('%s nodes added, %s removed.', added, removed));
 +	log(sprintf('%s nodes added, %s removed, %s modified.', added, removed, modified));
-@@ -743 +2045,4 @@
+@@ -743 +2050,4 @@
 -if (!isEmpty(subscription_urls))
 +if (length(update_target) && isEmpty(subscription_urls)) {
 +	log('[FATAL ERROR] Requested subscription group was not found.');
 +	exit(1);
 +} else if (!isEmpty(subscription_urls)) {
-@@ -745 +2050,5 @@
+@@ -745 +2055,5 @@
 -		call(main);
 +		const update_result = call(main);
 +		if (update_result === false) {
 +			log('Update failed; no valid subscription node was fetched. Existing nodes were preserved.');
 +			exit(1);
 +		}
-@@ -748,6 +2057,5 @@
+@@ -748,6 +2062,5 @@
 -		log(sprintf('%s: %s', e.type, e.message));
 -		log(e.stacktrace[0].context);
 -
@@ -17950,7 +17965,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			log(e.stacktrace[0].context || '');
 +		log('Update failed; HomeProxy service state was not changed by the fetch phase.');
 +		exit(1);
-@@ -754,0 +2063 @@
+@@ -754,0 +2068 @@
 +}
 __HP_EOF__
 hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'

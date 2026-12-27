@@ -1081,30 +1081,30 @@ function hp_cy_proxy(p) {
 		if (p.ipv6) push(addr, index(hp_cy_s(p.ipv6), '/') >= 0 ? hp_cy_s(p.ipv6) : (hp_cy_s(p.ipv6) + '/128'));
 		if (!length(hp_cy_s(p['private-key'])) || !length(addr))
 			return { skip: 'wireguard missing keys/ip' };
+		/* peers 列表（WARP.yaml / AmneziaWG）与顶层 server/public-key 两种写法统一成一份 peer 构造 */
+		const hp_cy_peer = function(server, port, pub, psk, allowed, reserved, keepalive) {
+			if (!length(server) || port < 1 || port > 65535 || !length(pub)) return null;
+			let peer = { address: server, port: port, public_key: pub,
+				allowed_ips: (type(allowed) === 'array' && length(allowed)) ? allowed : [ '0.0.0.0/0', '::/0' ] };
+			if (length(psk)) peer.pre_shared_key = psk;
+			if (type(reserved) === 'array') peer.reserved = reserved;
+			if (keepalive > 0) peer.persistent_keepalive_interval = keepalive;
+			return peer;
+		};
 		let peers = [];
 		if (has_peers) {
-			/* HP_WARP_AWG_PEERS_V1: Clash / WARP.yaml 的 peers 列表（AmneziaWG 也用它） */
 			for (let cp in p.peers) {
 				if (type(cp) !== 'object') continue;
-				const pa = hp_cy_s(cp.server), pp = int(cp.port || 0), pk = hp_cy_s(cp['public-key']);
-				if (!length(pa) || pp < 1 || pp > 65535 || !length(pk)) continue;
-				let peer = { address: pa, port: pp, public_key: pk };
-				let al = cp['allowed-ips'];
-				peer.allowed_ips = (type(al) === 'array' && length(al)) ? al : [ '0.0.0.0/0', '::/0' ];
-				const ka = int(cp['persistent-keepalive'] || 0);
-				if (ka > 0) peer.persistent_keepalive_interval = ka;
-				if (length(hp_cy_s(cp['pre-shared-key']))) peer.pre_shared_key = hp_cy_s(cp['pre-shared-key']);
-				if (type(cp.reserved) === 'array') peer.reserved = cp.reserved;
-				push(peers, peer);
+				const peer = hp_cy_peer(hp_cy_s(cp.server), int(cp.port || 0), hp_cy_s(cp['public-key']),
+					hp_cy_s(cp['pre-shared-key']), cp['allowed-ips'], cp.reserved,
+					int(cp['persistent-keepalive'] || p['persistent-keepalive'] || 0));
+				if (peer) push(peers, peer);
 			}
 		} else {
-			if (!length(hp_cy_s(p['public-key'])))
-				return { skip: 'wireguard missing keys/ip' };
-			let peer = { address: hp_cy_s(p.server), port: port, public_key: hp_cy_s(p['public-key']),
-				allowed_ips: (type(p['allowed-ips']) === 'array') ? p['allowed-ips'] : [ '0.0.0.0/0', '::/0' ] };
-			if (p['pre-shared-key']) peer.pre_shared_key = hp_cy_s(p['pre-shared-key']);
-			if (type(p.reserved) === 'array') peer.reserved = p.reserved;
-			push(peers, peer);
+			const peer = hp_cy_peer(hp_cy_s(p.server), port, hp_cy_s(p['public-key']),
+				hp_cy_s(p['pre-shared-key']), p['allowed-ips'], p.reserved,
+				int(p['persistent-keepalive'] || 0));
+			if (peer) push(peers, peer);
 		}
 		if (!length(peers))
 			return { skip: 'wireguard missing peer' };
@@ -1164,7 +1164,7 @@ function hp_cy_convert(text, opts) {
 	const y = hp_cy_parse(text);
 	let nodes = [], outbounds = [], endpoints = [], names = {}, groups = {}, st = { links: 0, objs: 0, skipped: 0, chained: 0 };
 	/* HP_WARP_LANDING_V1: 落地节点统一改名并排序（国家代码升序 → 住宅先于机房 → 序号数值升序），WARP 节点保持原顺序在前 */
-	let ordered = [], landing = [];
+	let ordered = [], landing = [], renamed = {};
 	for (let i = 0; i < length(y.proxies); i++) {
 		const p = y.proxies[i];
 		if (type(p) !== 'object') continue;
@@ -1181,12 +1181,17 @@ function hp_cy_convert(text, opts) {
 			const k = x.cc + '|' + x.kind;
 			seq[k] = (seq[k] || 0) + 1;
 			x.p.name = hp_cy_flag_emoji(x.cc) + ' ' + x.place + '-' + x.kind + '-' + seq[k];
+			renamed[x.orig] = x.p.name;
 			x.p.hp_landing_cc = x.cc;
 			push(ordered, x.p);
 		}
 		log(sprintf('Clash YAML: normalized %d landing nodes (country code -> residential before datacenter -> numeric index).', length(landing)));
 		y.proxies = ordered;
 	}
+	/* 改名后同步策略组成员引用，否则组里引用的旧名（JP住宅-1）对不上新名 */
+	for (let g in y.groups)
+		if (type(g) === 'object' && type(g.proxies) === 'array')
+			g.proxies = map(g.proxies, (m) => renamed[hp_cy_s(m)] || m);
 	for (let g in y.groups)
 		if (type(g) === 'object' && length(hp_cy_s(g.name))) groups[hp_cy_s(g.name)] = g;
 	for (let p in y.proxies)

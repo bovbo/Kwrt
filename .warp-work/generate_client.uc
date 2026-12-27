@@ -2994,14 +2994,24 @@ if (api_console_enabled)
 		while (emitted_tags[t] || outbound_tag_defined(t)) t = base + ' ' + (n++);
 		return t;
 	};
+	/* opt-in：只有显式 hp_warp_landing=1 才改 AI 服务组与主流量出口；默认只生成选择器供手动选，
+	 * 导入订阅本身不改变现有主节点 / AI 路由。 */
+	const hp_warp_optin = uci.get(uciconfig, 'config', 'hp_warp_landing') === '1';
 	if (length(hp_warp_landings)) {
 		sort(hp_warp_landings, (a, b) => (a.cc < b.cc ? -1 : (a.cc > b.cc ? 1 : 0)) || (a.kind - b.kind) || (a.num - b.num) ||
 			(a.label < b.label ? -1 : (a.label > b.label ? 1 : 0)));
-		const wgh = hp_warp_landings[0].gh;
-		let raw_c = [];
-		for (let id in (gh_fronts[wgh] || [])) push(raw_c, id);
-		for (let id in (gh_eps[wgh] || [])) push(raw_c, id);
-		if (!length(raw_c)) for (let id in all_fronts) push(raw_c, id);
+		/* 载体与落地必须同订阅：取落地最多的订阅为 WARP 订阅，其余订阅的落地不进自动组
+		 * （detour 仍由下面 HP_CHAIN_DETOUR 改写到载体选择器，可手动用）。 */
+		let gh_cnt = {}, wgh = hp_warp_landings[0].gh;
+		for (let x in hp_warp_landings) {
+			gh_cnt[x.gh] = (gh_cnt[x.gh] || 0) + 1;
+			if (gh_cnt[x.gh] > gh_cnt[wgh]) wgh = x.gh;
+		}
+		hp_warp_landings = filter(hp_warp_landings, (x) => x.gh === wgh);
+		/* 载体只认同订阅无 detour 端点；普通节点（gh_fronts/all_fronts）不是端点，
+		 * 混进来只会被下面过滤掉，是死分支。 */
+		let raw_c = gh_eps[wgh] || [];
+		if (!length(raw_c)) for (let gh in keys(gh_eps)) raw_c = [ ...raw_c, ...gh_eps[gh] ];
 		const car_ids = length(raw_c) ? hp_ep_cap(raw_c, 'WARP 节点选择（WARP 载体）') : [];
 		let car_tags = [];
 		for (let id in car_ids) {
@@ -3035,7 +3045,7 @@ if (api_console_enabled)
 				/* HP_WARP_LANDING_AUTO_V1: 每个落地都经「自动选择」WARP 载体（两跳链）。 */
 				for (let it in [ ...config.endpoints, ...config.outbounds ])
 					if (it && it.tag === t) { it.detour = hp_warp_auto_tag; break; }
-				push(land_tags, t);
+				if (index(land_tags, t) < 0) push(land_tags, t);
 			}
 		}
 		if (length(hp_warp_carrier_tag) && length(land_tags)) {
@@ -3055,7 +3065,7 @@ if (api_console_enabled)
 			});
 			emitted_tags[hp_warp_landing_tag] = true;
 			/* AI 服务（hp_ai_noncn）改用同一个住宅落地自动组，不再重复测速。 */
-			if (emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
+			if (hp_warp_optin && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
 				let hp_ai_hits = 0;
 				for (let r in config.route.rules)
 					if (r && r.outbound === 'app-ai_noncn-out') { r.outbound = hp_warp_land_auto_tag; hp_ai_hits++; }
@@ -3070,10 +3080,10 @@ if (api_console_enabled)
 			}
 			hp_ep_cap_log(sprintf('WARP 落地选择：载体 %d 个（%s），落地 %d 个，自动组 %s；「%s」首项 %s。',
 				length(car_tags), hp_warp_auto_tag, length(land_tags), hp_warp_land_auto_tag, hp_warp_landing_tag, hp_warp_land_auto_tag));
-			/* 主节点是自动测速/故障转移/负载均衡时，主流量默认走自动住宅出口；设 hp_warp_landing=0 可关闭。
+			/* opt-in 后：主节点是自动测速/故障转移/负载均衡时，主流量走自动住宅出口。
 			 * 在 HomeProxy 选具体落地节点作为主节点时 main_node 是节点 ID，保留该选择不被覆盖。 */
 			const hp_main_auto = (main_node === 'urltest' || main_node === 'fallback' || main_node === 'balancer');
-			if (hp_main_auto && uci.get(uciconfig, 'config', 'hp_warp_landing') !== '0' && config.route) {
+			if (hp_warp_optin && hp_main_auto && config.route) {
 				config.route.final = hp_warp_landing_tag;
 				hp_ep_cap_log(sprintf('主流量出口已切到「%s」（默认首项「%s」；hp_warp_landing=0 可关闭）。',
 					hp_warp_landing_tag, hp_warp_land_auto_tag));
