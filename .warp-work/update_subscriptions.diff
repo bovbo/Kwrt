@@ -1,26 +1,14 @@
 --- .warp-work/update_subscriptions.orig.uc	2026-12-27 10:54:38.557264634 +0000
 +++ .warp-work/update_subscriptions.uc	2026-12-27 15:11:28.710195601 +0000
-@@ -15,8 +15,8 @@
- import { urldecode, urlencode } from 'luci.http';
- 
- import {
+@@ -18,2 +18,2 @@
 -	wGET, decodeBase64Str, getTime, isEmpty, parseURL,
 -	reconcileUrltestNodes, validation, HP_DIR, RUN_DIR
 +	wGETResult, decodeBase64Str, getTime, isEmpty, parseURL,
 +	reconcileUrltestNodes, validation, executeCommand, shellQuote, HP_DIR, RUN_DIR
- } from 'homeproxy';
- 
- import { apply_xhttp_extra, parse_object_node, parse_clash_yaml } from 'subscription_formats';
-@@ -35,11 +35,24 @@
-       filter_mode = uci.get(uciconfig, ucisubscription, 'filter_nodes') || 'disabled',
-       filter_keywords = uci.get(uciconfig, ucisubscription, 'filter_keywords') || [],
-       packet_encoding = uci.get(uciconfig, ucisubscription, 'packet_encoding') || 'xudp',
+@@ -38 +38 @@
 -      subscription_urls = uci.get(uciconfig, ucisubscription, 'subscription_url') || [],
 +      all_subscription_urls = uci.get(uciconfig, ucisubscription, 'subscription_url') || [],
-       user_agent = uci.get(uciconfig, ucisubscription, 'user_agent'),
-       via_proxy = uci.get(uciconfig, ucisubscription, 'update_via_proxy') || '0';
- 
- /* UCI config end */
+@@ -42,0 +43,13 @@
 +let update_target = '';
 +try {
 +  const target_fd = open(`${RUN_DIR}/subscription-update-target`, 'r');
@@ -34,22 +22,10 @@
 +  if (!length(update_target) || md5(replace(url, /#.*$/, '')) === update_target)
 +    push(subscription_urls, url);
 +}
- 
- /* String helper start */
- function reserve_label(used, label, fallback) {
-@@ -73,6 +86,8 @@
- /* Common var start */
- const node_cache = {},
-       node_result = [];
+@@ -75,0 +89,2 @@
 +const hp_manual_core = {}, hp_other_core = {}, hp_run_core = {};
 +let hp_has_duplicate_nodes = false;
- 
- const ubus = connect();
- const core_features = ubus.call('luci.homeproxy', 'core_get_features', {}) || {};
-@@ -87,10 +102,1162 @@
- }
- 
- function service_action(action) {
+@@ -90 +105,154 @@
 -	return system([ '/etc/init.d/homeproxy', action ]);
 +	if (getenv('HP_DEFER_RESTART') === '1') { if (action === 'start') { const hpf = open(RUN_DIR + '/subscription-update.restart-pending', 'w'); if (hpf) { hpf.write('' + time()); hpf.close(); } } return 0; } return system([ '/etc/init.d/homeproxy', action ]);
 +}
@@ -205,8 +181,7 @@
 +	} catch (e) {
 +		return null;
 +	}
- }
- 
+@@ -92,0 +261,989 @@
 +function hp_has_subscription_uri(source) {
 +	return match(source || '', /(^|\n)[ \t]*(masque|vless|vmess|trojan|ss|shadowsocks|hysteria|hysteria2|hy2|tuic|anytls|socks4a?|socks5h?|http|https):\/\//i) != null;
 +}
@@ -1196,7 +1171,7 @@
 +		proxies: length(y.proxies), groups: length(y.groups) };
 +}
 +/* HP CLASH YAML end */
- function parse_uri(uri) {
+@@ -93,0 +1251,10 @@
 +	/* HP CLASH YAML parse */
 +	if (type(uri) === 'object' && uri.nodetype === 'hp_clash_uri') {
 +		const hp_cyc = parse_uri(uri.link);
@@ -1207,13 +1182,7 @@
 +		return hp_masque_from_link(trim(uri));
 +	if (type(uri) === 'string' && match(trim(uri), /^ss:\/\//i))
 +		return hp_parse_shadowsocks_uri(trim(uri));
- 	let config, url, params;
- 
- 	if (type(uri) === 'object') {
-@@ -107,12 +1274,23 @@
- 				shadowsocks_plugin_opts: uri.plugin_opts
- 			};
- 		}
+@@ -109,0 +1277,11 @@
 +		else if (uri.nodetype === 'hp_singbox') {
 +			config = hp_masque_from_object(uri);
 +			if (config && length(uri.hp_landing_cc)) config.hp_landing_cc = uri.hp_landing_cc;
@@ -1225,20 +1194,10 @@
 +		else if (uri.v == '2') {
 +			config = hp_parse_vmess_json(uri);
 +		}
- 		else if (uri.nodetype in ['mihomo', 'singbox']) {
- 			config = parse_object_node(uri, core_features);
- 			if (!config)
- 				log(sprintf('Skipping unsupported node: %s.', uri.name || uri.tag || 'NULL'));
- 		}
+@@ -115 +1293 @@
 -	} else if (type(uri) === 'string') {
 +} else if (type(uri) === 'string') {
- 		uri = split(trim(uri), '://');
- 
- 		switch (uri[0]) {
-@@ -580,10 +1758,17 @@
- }
- 
- function main() {
+@@ -583,4 +1761,11 @@
 -	if (via_proxy !== '1') {
 -		log('Stopping service...');
 -		service_action('stop');
@@ -1254,21 +1213,14 @@
 +			hp_other_core[key][cfg.grouphash] = true;
 +		}
 +	});
- 
- 	for (let url in subscription_urls) {
- 		url = replace(url, /#.*$/, '');
-@@ -591,14 +1776,96 @@
- 		node_cache[groupHash] = {};
- 		const label_occurrences = {};
- 
+@@ -594,3 +1779,3 @@
 -		const res = wGET(url, user_agent);
 -		if (isEmpty(res)) {
 -			log(sprintf('Failed to fetch resources from %s.', url));
 +		const fetch_result = fetch_subscription(url, user_agent);
 +		if (isEmpty(fetch_result.content)) {
 +			log(sprintf('Failed to fetch resources from %s: %s.', url, fetch_result.error || 'unknown error'));
- 			continue;
- 		}
+@@ -598,0 +1784,13 @@
 +		const res = fetch_result.content;
 +		let nodes = [], parsed = null, parsed_ok = false;
 +		let body = trim(res), decoded = null;
@@ -1282,7 +1234,7 @@
 +		} catch (e) {
 +			parsed_ok = false;
 +		}
- 
+@@ -600 +1798,18 @@
 -		const nodes = extract_nodes(trim(res));
 +		/* Next try URL-safe / wrapped Base64. It may decode to JSON or URI lines. */
 +		if (!parsed_ok) {
@@ -1302,7 +1254,7 @@
 +				}
 +			}
 +		}
- 
+@@ -601,0 +1817,52 @@
 +		if (parsed_ok) {
 +			if (type(parsed) === 'array')
 +				nodes = parsed;
@@ -1355,13 +1307,7 @@
 +/* SIP008 JSON entries need a marker understood by parse_uri(). */
 +		if (length(nodes) && type(nodes[0]) === 'object' && nodes[0].server && nodes[0].method)
 +			map(nodes, (_, i) => nodes[i].nodetype = 'sip008');
- 		let count = 0;
- 		for (let node in nodes) {
- 			let config;
-@@ -607,7 +1874,29 @@
- 			if (isEmpty(config))
- 				continue;
- 
+@@ -610 +1877,23 @@
 -			const label = config.label;
 +			
 +			const hp_key = hp_core_key(config);
@@ -1386,57 +1332,26 @@
 +				}
 +			}
 +const label = config.label;
- 			config.label = null;
- 			const confHash = md5(sprintf('%J', config));
- 			config.label = label;
-@@ -637,24 +1926,21 @@
- 				push(node_result[length(node_result)-1], config);
- 				node_cache[groupHash][confHash] = config;
- 				node_cache[groupHash][nameHash] = config;
+@@ -639,0 +1929 @@
 +				hp_run_core[hp_key] = true;
- 
- 				count++;
- 			}
- 		}
- 
- 		if (count == 0)
+@@ -646 +1936 @@
 -			log(sprintf('No valid node found in %s.', url));
 +			log(sprintf('No valid node found in %s (response format: %s, lines: %s).', url, hp_payload_format, length(nodes)));
- 		else
- 			log(sprintf('Successfully fetched %s nodes of total %s from %s.', count, length(nodes), url));
- 	}
- 
+@@ -651 +1941 @@
 -	if (isEmpty(node_result)) {
 +	if (isEmpty(node_result) && !hp_has_duplicate_nodes) {
- 		log('Failed to update subscriptions: no valid node found.');
- 
+@@ -654,4 +1943,0 @@
 -		if (via_proxy !== '1') {
 -			log('Starting service...');
 -			service_action('start');
 -		}
- 
- 		return false;
- 	}
-@@ -669,7 +1955,7 @@
- 		'tailscale-out': true
- 	};
- 	uci.foreach(uciconfig, ucinode, (cfg) => {
+@@ -672 +1958 @@
 -		if (!cfg.grouphash || (node_cache[cfg.grouphash] && length(node_cache[cfg.grouphash]) === 0))
 +		if (!cfg.grouphash || !node_cache[cfg.grouphash] || length(node_cache[cfg.grouphash]) === 0)
- 			reserve_label(used_labels, cfg.label, cfg['.name']);
- 	});
- 	for (let nodes in node_result)
-@@ -677,14 +1963,17 @@
- 			node.label = reserve_label(used_labels, node.label, node.__section_id);
- 		});
- 
+@@ -680 +1966 @@
 -	let added = 0, removed = 0;
 +	let added = 0, removed = 0, modified = 0;
- 	uci.foreach(uciconfig, ucinode, (cfg) => {
- 		/* Nodes created by the user */
- 		if (!cfg.grouphash)
- 			return null;
- 
+@@ -686,2 +1972,5 @@
 -		/* Empty object - failed to fetch nodes */
 -		if (length(node_cache[cfg.grouphash]) === 0)
 +		
@@ -1444,13 +1359,7 @@
 +			return null;
 +/* Empty object - failed to fetch nodes */
 +		if (cfg.grouphash in node_cache && length(node_cache[cfg.grouphash]) === 0)
- 			return null;
- 
- 		if (!node_cache[cfg.grouphash] || !node_cache[cfg.grouphash][cfg['.name']]) {
-@@ -693,13 +1982,35 @@
- 
- 			log(sprintf('Removing node: %s.', cfg.label || cfg['name']));
- 		} else {
+@@ -696,7 +1985,29 @@
 -			map(keys(cfg), (v) => {
 -				if (v in node_cache[cfg.grouphash][cfg['.name']])
 -					uci.set(uciconfig, cfg['.name'], v, node_cache[cfg.grouphash][cfg['.name']][v]);
@@ -1487,47 +1396,29 @@
 +				modified++;
 +			}
 +			refreshed_node.isExisting = true;
- 		}
- 	});
- 	for (let nodes in node_result)
-@@ -719,7 +2030,7 @@
- 		});
- 	uci.commit(uciconfig);
- 
+@@ -722 +2033 @@
 -	let need_restart = true;
 +	let need_restart = (added > 0 || removed > 0 || modified > 0);
- 
- 	/* Drop references to nodes that disappeared with this update: the URLTest
- 	   lists of the main node and of the routing rules, and stale main nodes. */
-@@ -731,24 +2042,31 @@
- 	}
- 
- 	if (need_restart) {
+@@ -734 +2045 @@
 -		log('Restarting service...');
 +		log((getenv('HP_DEFER_RESTART') === '1') ? 'Changes saved; HomeProxy restart deferred until all queued subscription updates finish.' : 'Restarting service...'); /* HP_DEFER_RESTART */
- 		service_action('stop');
- 		service_action('start');
- 	}
- 
+@@ -739 +2050 @@
 -	log(sprintf('%s nodes added, %s removed.', added, removed));
 +	log(sprintf('%s nodes added, %s removed, %s modified.', added, removed, modified));
- 	log('Successfully updated subscriptions.');
- }
- 
+@@ -743 +2054,4 @@
 -if (!isEmpty(subscription_urls))
 +if (length(update_target) && isEmpty(subscription_urls)) {
 +	log('[FATAL ERROR] Requested subscription group was not found.');
 +	exit(1);
 +} else if (!isEmpty(subscription_urls)) {
- 	try {
+@@ -745 +2059,5 @@
 -		call(main);
 +		const update_result = call(main);
 +		if (update_result === false) {
 +			log('Update failed; no valid subscription node was fetched. Existing nodes were preserved.');
 +			exit(1);
 +		}
- 	} catch(e) {
- 		log('[FATAL ERROR] An error occurred during updating subscriptions:');
+@@ -748,6 +2066,5 @@
 -		log(sprintf('%s: %s', e.type, e.message));
 -		log(e.stacktrace[0].context);
 -
@@ -1539,5 +1430,5 @@
 +			log(e.stacktrace[0].context || '');
 +		log('Update failed; HomeProxy service state was not changed by the fetch phase.');
 +		exit(1);
- 	}
+@@ -754,0 +2072 @@
 +}

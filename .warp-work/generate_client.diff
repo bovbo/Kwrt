@@ -1,44 +1,23 @@
 --- .warp-work/generate_client.orig.uc	2026-12-27 10:54:38.556038182 +0000
 +++ .warp-work/generate_client.uc	2026-12-27 15:11:28.705769739 +0000
-@@ -6,6 +6,7 @@
-  */
- 
- 'use strict';
+@@ -8,0 +9 @@
 +import { md5 } from 'digest';
- 
- import { readfile, writefile } from 'fs';
- import { isnan } from 'math';
-@@ -73,12 +74,12 @@
- 	routing_mode = 'bypass_mainland_china';
- 
- /*
+@@ -76,3 +77,3 @@
 - * When on, the firewall returns mainland China IPs before the core sees them.
 - * When off, all traffic enters the core, which sends the China domains and
 - * China IPs (geosite-cn / geoip-cn) direct on its own.
 + * HP_CN_NEVER_CORE_V1: in bypass_mainland_china mode the firewall always returns
 + * mainland IPv4/IPv6 before the core. Mainland IPv6 direct traffic must never
 + * enter the core; the legacy bypass_china_ip switch is ignored.
-  */
+@@ -80,2 +81,2 @@
 -const bypass_china_ip = (routing_mode === 'bypass_mainland_china') &&
 -	(uci.get(uciconfig, ucimain, 'bypass_china_ip') !== '0');
 +/* HP_CN_NEVER_CORE_V1: ignore the legacy bypass_china_ip switch in bypass mode. */
 +const bypass_china_ip = (routing_mode === 'bypass_mainland_china');
- 
- let wan_dns = ubus.call('network.interface', 'status', {'interface': 'wan'})?.['dns-server']?.[0];
- if (!wan_dns)
-@@ -119,7 +120,7 @@
- const ipv6_support = uci.get(uciconfig, ucimain, 'ipv6_support') || '0';
- 
- let main_node, dns_server, china_dns_server,
+@@ -122 +123 @@
 -    dns_default_strategy, direct_domain_list, proxy_domain_list;
 +    dns_default_strategy, direct_domain_list, proxy_domain_list, direct_ipv4_domain_list, proxy_ipv4_domain_list;
- 
- main_node = uci.get(uciconfig, ucimain, 'main_node') || 'nil';
- 
-@@ -128,18 +129,75 @@
-     main_node !== 'balancer' && type(uci.get_all(uciconfig, main_node)) !== 'object')
- 	main_node = 'nil';
- 
+@@ -131 +132,58 @@
 -const main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));
 +let main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));
 +const hp_selector_enabled = uci.get(uciconfig, ucimain, 'hp_urltest_selector_enabled') === '1';
@@ -98,31 +77,15 @@
 +  }
 +  main_urltest_nodes = hp_effective_nodes;
 +}
- 
- /* a group without members cannot be generated */
- if (main_node === 'urltest' && !length(main_urltest_nodes))
- 	main_node = 'nil';
- 
+@@ -137 +195 @@
 -const main_fallback_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_fallback_nodes'));
 +let main_fallback_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_fallback_nodes'));
- 
- if (main_node === 'fallback' && !length(main_fallback_nodes))
- 	main_node = 'nil';
- 
+@@ -142 +200 @@
 -const main_balancer_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_balancer_nodes'));
 +let main_balancer_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_balancer_nodes'));
- 
- if (main_node === 'balancer' && !length(main_balancer_nodes))
- 	main_node = 'nil';
-@@ -158,10 +216,23 @@
- direct_domain_list = trim(readfile(HP_DIR + '/resources/direct_list.txt'));
- if (direct_domain_list)
- 	direct_domain_list = split(direct_domain_list, /[\r\n]/);
+@@ -160,0 +219 @@
 +if (type(direct_domain_list) === 'array') direct_domain_list = filter(map(direct_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
- 
- proxy_domain_list = trim(readfile(HP_DIR + '/resources/proxy_list.txt'));
- if (proxy_domain_list)
- 	proxy_domain_list = split(proxy_domain_list, /[\r\n]/);
+@@ -164,0 +224,12 @@
 +if (type(proxy_domain_list) === 'array') proxy_domain_list = filter(map(proxy_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
 +
 +/* HP ipv4-only domain list load */
@@ -135,13 +98,7 @@
 +if (proxy_ipv4_domain_list)
 +  proxy_ipv4_domain_list = split(proxy_ipv4_domain_list, /[\r\n]/);
 +if (type(proxy_ipv4_domain_list) === 'array') proxy_ipv4_domain_list = filter(map(proxy_ipv4_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
- const proxy_mode = uci.get(uciconfig, ucimain, 'proxy_mode') || 'redirect_tproxy',
-       default_interface = uci.get(uciconfig, ucicontrol, 'bind_interface');
- 
-@@ -318,7 +389,328 @@
- 	return xmux;
- }
- 
+@@ -320,0 +392,318 @@
 +/* HP MASQUE helper start: masque:// 链接 / sing-box JSON → hiddify-core 出站或 WARP 端点（照 hiddify ray2sing MasqueLinkSingbox 移植） */
 +const hp_mq_endpoint_types = { 'wireguard': true, 'warp': true, 'tailscale': true, 'masque-client': true, 'awg': true, 'amneziawg': true, 'openvpn-client': true, 'openvpn-server': true };
 +const hp_chain_meta = {};
@@ -460,35 +417,17 @@
 +	return (type(o) === 'object' && hp_mq_endpoint_types[o.type]) ? true : false;
 +}
 +/* HP MASQUE helper end */
- function generate_endpoint(node) {
+@@ -321,0 +711,3 @@
 +	/* HP MASQUE hook */
 +	if (type(node) === 'object' && node.type === 'masque')
 +		return hp_masque_node(node, node_out_tag(node['.name']));
- 	if (type(node) !== 'object' || isEmpty(node))
- 		return null;
- 
-@@ -395,6 +787,9 @@
- }
- 
- function generate_outbound(node) {
+@@ -397,0 +790,3 @@
 +	/* HP MASQUE hook */
 +	if (type(node) === 'object' && node.type === 'masque')
 +		return hp_masque_node(node, node_out_tag(node['.name']));
- 	if (type(node) !== 'object' || isEmpty(node))
- 		return null;
- 
-@@ -730,6 +1125,7 @@
- 		domain_resolver: 'default-dns',
- 	};
- 
+@@ -732,0 +1128 @@
 +let hp_app_dns_rules = [];
- /* DNS start */
- /* Default settings */
- config.dns = {
-@@ -823,6 +1219,32 @@
- 	push_dns_group('main-dns', dns_server, 'tcp', main_out_tag,
- 		(ipv6_support !== '1') ? 'ipv4_only' : null);
- 	config.dns.final = 'main-dns';
+@@ -825,0 +1222,26 @@
 +  /* HP_PROXY_IPV4_DNS_V3 仅IPv4域名：必须在兜底 evaluate/respond 之前，否则 AAAA 先被回答、reject 轮不到。 */
 +  if (length(proxy_ipv4_domain_list)) {
 +    push(config.dns.rules, {
@@ -515,21 +454,9 @@
 +    });
 +  }
 +  /* HP_PROXY_IPV4_DNS_V3_END */
- 
- 	if (length(direct_domain_list))
- 		push(config.dns.rules, {
-@@ -839,6 +1261,7 @@
- 			action: 'reject'
- 		});
- 
+@@ -841,0 +1264 @@
 +	push(config.dns.rules, { _hp_app_dns_anchor: true });
- 	if (routing_mode === 'bypass_mainland_china') {
- 		push_dns_group('china-dns', china_dns_server, 'udp',
- 			self_mark ? 'direct-out' : null, 'prefer_ipv6');
-@@ -1006,6 +1429,164 @@
- 	}
- ];
- 
+@@ -1008,0 +1432,158 @@
 +/* HP_EP_PICK2：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
 + * 测速组 / 分流节点组里放几十上百个，会把路由器 CPU / 内存拖垮：服务显示“运行中”，但 DNS 和所有连接都超时（国内外全断）。
 + * 每个在用的组最多启用 N 个（默认 3：RT-AC42U 只有 256MB 内存；homeproxy.config.hp_tunnel_cap 可改，0 = 不限）。
@@ -688,47 +615,19 @@
 +	main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
 +/* HP_EP_PICK2 end */
 +
- /* Main outbounds */
- if (!isEmpty(main_node)) {
- 	let group_nodes = [];
-@@ -1050,7 +1631,7 @@
- 		group_nodes = main_balancer_nodes;
- 	} else {
- 		const main_node_cfg = uci.get_all(uciconfig, main_node) || {};
+@@ -1053 +1634 @@
 -		if (main_node_cfg.type === 'wireguard') {
 +		if (hp_node_is_endpoint(main_node_cfg)) {
- 			push(config.endpoints, generate_endpoint(main_node_cfg));
- 			config.endpoints[length(config.endpoints)-1].tag = main_out_tag;
- 		} else {
-@@ -1066,7 +1647,7 @@
- 		if (isEmpty(group_node.type) || outbound_tag_defined(node_out_tag(i)))
- 			continue;
- 
+@@ -1069 +1650 @@
 -		if (group_node.type === 'wireguard') {
 +		if (hp_node_is_endpoint(group_node)) {
- 			push(config.endpoints, generate_endpoint(group_node));
- 			config.endpoints[length(config.endpoints)-1].tag = node_out_tag(i);
- 		} else {
-@@ -1124,13 +1705,13 @@
- 	if (isEmpty(cfg.type))
- 		return;
- 
+@@ -1127 +1708 @@
 -	if (cfg.type === 'wireguard')
 +	if (hp_node_is_endpoint(cfg))
- 		push(config.endpoints, generate_endpoint(cfg));
- 	else
- 		push(config.outbounds, generate_outbound(cfg));
- }
- 
+@@ -1133 +1714 @@
 -function valid_node_list(list) {
 +function hp_vnl_raw(list) {
- 	let nodes = [];
- 
- 	for (let id in normalizeList(list)) {
-@@ -1143,6 +1724,330 @@
- 	return nodes;
- }
- 
+@@ -1145,0 +1727,324 @@
 +/* HP_EP_CAP：分流规则的测速 / 故障转移 / 负载均衡组同样限制隧道节点数量 */
 +function valid_node_list(list) {
 +	return hp_ep_cap(hp_vnl_raw(list), '分流规则节点组');
@@ -1053,23 +952,11 @@
 +}
 +/* HP_RULE_SEL end */
 +
- function app_rule_label(cfg) {
- 	if (cfg.source !== 'custom')
- 		return cfg.source;
-@@ -1153,6 +2058,9 @@
- 
- /* Resolve the outbound an application rule should use */
- function app_rule_outbound(cfg) {
+@@ -1155,0 +2061,3 @@
 +	if (hp_rule_sel_want(cfg)) return hp_rule_sel_outbound(cfg, app_rule_outbound({ ...cfg, hp_rule_sel_skip: true })); /* HP_RULE_SEL_HOOK */
 +	if (match(cfg.node || '', /^hp-ovpn-auto-[0-9]$/)) return hp_ovpn_grp_outbound(cfg); /* HP_OVPN_GRP_HOOK */
 +	if (cfg.node === 'hp-ovpn-auto') return hp_ovpn_auto_outbound(cfg); /* HP_OVPN_AUTO_HOOK */
- 	const node = cfg.node || 'main-out';
- 
- 	switch (node) {
-@@ -1301,6 +2209,64 @@
- }
- 
- /* Routing rules */
+@@ -1303,0 +2212,58 @@
 +  /* HP_PROXY_IPV4_ROUTE_V3 四个域名列表：用户显式列入，优先于分流规则与 CF 直连。
 +     直连_仅IPv4/代理_仅IPv4/代理域名列表在此统一出口；直连域名列表由上游紧随其后
 +     （direct-domain → direct-out，同样在分流规则之前）。
@@ -1128,13 +1015,7 @@
 +	return res;
 +}
 +
- if (!isEmpty(main_node)) {
- 
- 	/* Direct list */
-@@ -1338,7 +2304,23 @@
- 			]
- 		});
- 
+@@ -1341 +2307,17 @@
 -	/* Application based routing rules */
 +	
 +
@@ -1153,34 +1034,16 @@
 +      rules: [ { domain_keyword: direct_ipv4_domain_list } ]
 +    });
 +/* Application based routing rules */
- 	uci.foreach(uciconfig, uciapprule, (cfg) => {
- 		if (cfg.enabled !== '1' || isEmpty(cfg.source))
- 			return;
-@@ -1355,7 +2337,8 @@
- 				type: 'remote',
- 				tag,
- 				format,
+@@ -1358 +2340,2 @@
 -				url
 +				url,
 +				update_interval: '1d' /* HP_RULESET_UPDATE_1D 每日更新 */
- 			});
- 		};
- 
-@@ -1365,7 +2348,9 @@
- 			if (mode === 'domains') {
- 				let domains = [];
- 
+@@ -1368 +2351,3 @@
 -				for (let d in split(trim(cfg.custom_domains || ''), /\r?\n/)) {
 +				/* HP_CUSTOM_DOMAINS_WS_V1: one per line, but any whitespace separates (older
 +				   ensure-muse wrote one space-separated line; a domain never contains blanks) */
 +				for (let d in split(trim(cfg.custom_domains || ''), /[ \t\r\n]+/)) {
- 					d = trim(d);
- 					if (!isEmpty(d))
- 						push(domains, d);
-@@ -1428,7 +2413,23 @@
- 			}
- 		}
- 
+@@ -1431 +2416,17 @@
 -		if (!length(all_tags))
 +		
 +		/* HP_RULESET_V2 merge-enhance: QuixoticHeart srs attached to an existing
@@ -1199,34 +1062,16 @@
 +			}
 +		}
 +if (!length(all_tags))
- 			return;
- 
- 		push(config.route.rules, {
-@@ -1438,16 +2439,18 @@
- 		});
- 
- 		/* Let the corresponding DNS server resolve these domains */
+@@ -1440,0 +2442,2 @@
 +		if (cfg.source === 'custom' && (cfg.custom_mode || 'url_domain') === 'domains' && index(domain_tags, base_tag) < 0)
 +			push(domain_tags, base_tag);
- 		if (!length(domain_tags))
- 			return;
- 
- 		if (outbound === 'block-out')
+@@ -1445 +2448 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
- 				rule_set: domain_tags,
- 				action: 'reject'
- 			});
- 		else
+@@ -1450 +2453 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
- 				rule_set: domain_tags,
- 				action: 'route',
- 				server: (outbound === 'direct-out') ?
-@@ -1480,6 +2483,35 @@
- 		 * traffic. Order matters: the forced proxy entries first, then China
- 		 * domains and China IPs go direct, everything else falls to the main node.
- 		 */
+@@ -1482,0 +2486,29 @@
 +  /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
 +  if (!rule_set_defined('fzxb-cn4'))
 +    push(config.route.rule_set, {
@@ -1256,26 +1101,14 @@
 +      });
 +    push(hp_cn_direct_rule_sets, 'manual-cn-ip');
 +  }
- 		if (!bypass_china_ip) {
- 			/* proxy destinations of the access control tab: the firewall sends them
- 			   to the core regardless of the China IP list */
-@@ -1494,6 +2526,12 @@
- 					outbound: main_out_tag
- 				});
- 
+@@ -1496,0 +2529,6 @@
 +			/* HP_CN_ROUTE_ORDER_V2: keep proxy endpoints above; China IP direct before forced source-MAC/IP proxy. */
 +			push(config.route.rules, {
 +				rule_set: hp_cn_direct_rule_sets,
 +				action: 'route',
 +				outbound: 'direct-out'
 +			});
- 			/* global proxy devices by MAC: the core resolves the device from the
- 			   neighbor table (or the DHCP leases) on its own, no IP mapping */
- 			const force_mac = filter(
-@@ -1519,19 +2557,7 @@
- 					outbound: main_out_tag
- 				});
- 
+@@ -1522,7 +2559,0 @@
 -			/* the proxy domain list wins over the China rule sets */
 -			if (length(proxy_domain_list))
 -				push(config.route.rules, {
@@ -1283,19 +1116,13 @@
 -					action: 'route',
 -					outbound: main_out_tag
 -				});
- 
+@@ -1530,5 +2560,0 @@
 -			push(config.route.rules, {
 -				rule_set: [ 'geosite-cn', 'geoip-cn' ],
 -				action: 'route',
 -				outbound: 'direct-out'
 -			});
- 		}
- 	}
- 
-@@ -1539,6 +2565,262 @@
- 		config.route.rule_set = null;
- }
- 
+@@ -1541,0 +2568,256 @@
 +/* HP_AI_DOMAINS_V4: muse.ai via hp_muse dedicated egress FIRST (dual-stack DNS+route,
 +   before proxy-ipv4-domain/proxy-domain/direct lists & ai_noncn); arena.ai via AI
 +   service group; huaren.live / huavod.com via foreign-video rule; no clone group. */
@@ -1552,13 +1379,7 @@
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
- /* Routing rules end */
- 
- /* Normalize empty collections */
-@@ -1624,5 +2906,586 @@
- 	];
- /* API service end */
- 
+@@ -1626,0 +2909,581 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -2140,5 +1961,3 @@
 + * byte-identical to pristine upstream. */
 +if (config.endpoints && isEmpty(config.endpoints))
 +	config.endpoints = null;
- system('mkdir -p ' + RUN_DIR);
- writefile(RUN_DIR + '/hiddify-core-c.json', sprintf('%.J\n', removeBlankAttrs(config)));

@@ -6,7 +6,8 @@
 - 落地 detour 改回上游 `dialer-proxy` 原值 `🚀 节点选择`（selector，默认 `⚡ 自动选择`），不再改写到 urltest 组。
 - `⚡ 自动住宅出口` 固定 24 个住宅落地改为常驻连接（`on_demand=false`，如 FlClash），不再 24 路按需并发握手被探活判死；其余落地保持按需。24 条常驻隧道占内存，真机需盯可用内存。
 - OpenVPN 导入补字段映射：`ping`→`ping_interval`、`ping-restart`→`ping_restart`、`tls-crypt-v2`→`tls.control_wrap.type=tls_crypt_v2`（sing-box openvpn-client 选项均支持）。
-- 界面层版本升到 `lee-20261227.3`；清单哈希同步：`generate_client.uc` `cf1bde4b…`、`update_subscriptions.uc` `060d2b37…`、`client.js` 目标 `df1ffa1b…`、cards `77766094…`、theme `b019bd09…`。本地提交，未推送未编译，真机住宅是否通待验证。
+- 界面层版本升到 `lee-20261227.3`；清单哈希同步：`generate_client.uc` `cf1bde4b…`、`update_subscriptions.uc` `060d2b37…`、`client.js` 目标 `9d63dcbf…`、cards `77766094…`、theme `b019bd09…`。真机住宅是否通待验证。
+- 修复 CI run 52129223523 界面层应用失败：`generate_client.uc`/`update_subscriptions.uc` 内嵌 diff 误用带 context 的格式（引擎只认 `-U0`，context 行直接判补丁应用失败），重新生成 `-U0` diff；`client.js` 清单目标哈希误算为无尾换行版 `df1ffa1b…`，引擎生成结果带尾换行，改为 `9d63dcbf…`。上游仍为 `homeproxy-2026.12.26-r1`，原版哈希全部复现无漂移；本地完整 stage 模拟 fresh install（55 文件）/repeat（0 更新）/verify 全过。
 
 ## lee-20261227.2（2026-12-27，住宅自动出口与 AI 组两跳链）
 

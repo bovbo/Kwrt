@@ -858,7 +858,7 @@ new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838
 new 644 /www/luci-static/resources/homeproxy-theme.js - b019bd09a0197b1168debb6f1773da6168f096f03801558aabf3a40088f4dfec
 new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
-patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d df1ffa1b1746d8e0bdecf1cd6195a897d1cb722b5a3d6f11594f2a9e552b4341
+patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
 patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a39012ff7e9f8120e1a431c912ba6785753e3b69938815 30102b6bdbcb22b2390075832151aaf5f2878f08b10ea052a0c2d5aff1b89906
 patch 644 /www/luci-static/resources/view/homeproxy/server.js dfff9f67b8eac6caeb605a2beaab00fa872bcc0627d3fd3ab4aaa2fb5956b0ab 2eeac9d7d043c7dc6d2bd9236bfb059510c00ca8dcf96a928433b7e99ce9735c
 patch 644 /www/luci-static/resources/view/homeproxy/status.js 3a1b6c29e74dbefe849a2e4ff4df50dcf1f6697088c4cad9289cb43a53879e97 bee4a094f2bd8ebce7f4435a9c4fe13031de9315f2cce98483529ad70c074405
@@ -14304,45 +14304,24 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 __HP_EOF__
 
 hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
-@@ -6,6 +6,7 @@
-  */
- 
- 'use strict';
+@@ -8,0 +9 @@
 +import { md5 } from 'digest';
- 
- import { readfile, writefile } from 'fs';
- import { isnan } from 'math';
-@@ -73,12 +74,12 @@
- 	routing_mode = 'bypass_mainland_china';
- 
- /*
+@@ -76,3 +77,3 @@
 - * When on, the firewall returns mainland China IPs before the core sees them.
 - * When off, all traffic enters the core, which sends the China domains and
 - * China IPs (geosite-cn / geoip-cn) direct on its own.
 + * HP_CN_NEVER_CORE_V1: in bypass_mainland_china mode the firewall always returns
 + * mainland IPv4/IPv6 before the core. Mainland IPv6 direct traffic must never
 + * enter the core; the legacy bypass_china_ip switch is ignored.
-  */
+@@ -80,2 +81,2 @@
 -const bypass_china_ip = (routing_mode === 'bypass_mainland_china') &&
 -	(uci.get(uciconfig, ucimain, 'bypass_china_ip') !== '0');
 +/* HP_CN_NEVER_CORE_V1: ignore the legacy bypass_china_ip switch in bypass mode. */
 +const bypass_china_ip = (routing_mode === 'bypass_mainland_china');
- 
- let wan_dns = ubus.call('network.interface', 'status', {'interface': 'wan'})?.['dns-server']?.[0];
- if (!wan_dns)
-@@ -119,7 +120,7 @@
- const ipv6_support = uci.get(uciconfig, ucimain, 'ipv6_support') || '0';
- 
- let main_node, dns_server, china_dns_server,
+@@ -122 +123 @@
 -    dns_default_strategy, direct_domain_list, proxy_domain_list;
 +    dns_default_strategy, direct_domain_list, proxy_domain_list, direct_ipv4_domain_list, proxy_ipv4_domain_list;
- 
- main_node = uci.get(uciconfig, ucimain, 'main_node') || 'nil';
- 
-@@ -128,18 +129,75 @@
-     main_node !== 'balancer' && type(uci.get_all(uciconfig, main_node)) !== 'object')
- 	main_node = 'nil';
- 
+@@ -131 +132,58 @@
 -const main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));
 +let main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));
 +const hp_selector_enabled = uci.get(uciconfig, ucimain, 'hp_urltest_selector_enabled') === '1';
@@ -14402,31 +14381,15 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  }
 +  main_urltest_nodes = hp_effective_nodes;
 +}
- 
- /* a group without members cannot be generated */
- if (main_node === 'urltest' && !length(main_urltest_nodes))
- 	main_node = 'nil';
- 
+@@ -137 +195 @@
 -const main_fallback_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_fallback_nodes'));
 +let main_fallback_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_fallback_nodes'));
- 
- if (main_node === 'fallback' && !length(main_fallback_nodes))
- 	main_node = 'nil';
- 
+@@ -142 +200 @@
 -const main_balancer_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_balancer_nodes'));
 +let main_balancer_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_balancer_nodes'));
- 
- if (main_node === 'balancer' && !length(main_balancer_nodes))
- 	main_node = 'nil';
-@@ -158,10 +216,23 @@
- direct_domain_list = trim(readfile(HP_DIR + '/resources/direct_list.txt'));
- if (direct_domain_list)
- 	direct_domain_list = split(direct_domain_list, /[\r\n]/);
+@@ -160,0 +219 @@
 +if (type(direct_domain_list) === 'array') direct_domain_list = filter(map(direct_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
- 
- proxy_domain_list = trim(readfile(HP_DIR + '/resources/proxy_list.txt'));
- if (proxy_domain_list)
- 	proxy_domain_list = split(proxy_domain_list, /[\r\n]/);
+@@ -164,0 +224,12 @@
 +if (type(proxy_domain_list) === 'array') proxy_domain_list = filter(map(proxy_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
 +
 +/* HP ipv4-only domain list load */
@@ -14439,13 +14402,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +if (proxy_ipv4_domain_list)
 +  proxy_ipv4_domain_list = split(proxy_ipv4_domain_list, /[\r\n]/);
 +if (type(proxy_ipv4_domain_list) === 'array') proxy_ipv4_domain_list = filter(map(proxy_ipv4_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
- const proxy_mode = uci.get(uciconfig, ucimain, 'proxy_mode') || 'redirect_tproxy',
-       default_interface = uci.get(uciconfig, ucicontrol, 'bind_interface');
- 
-@@ -318,7 +389,328 @@
- 	return xmux;
- }
- 
+@@ -320,0 +392,318 @@
 +/* HP MASQUE helper start: masque:// 链接 / sing-box JSON → hiddify-core 出站或 WARP 端点（照 hiddify ray2sing MasqueLinkSingbox 移植） */
 +const hp_mq_endpoint_types = { 'wireguard': true, 'warp': true, 'tailscale': true, 'masque-client': true, 'awg': true, 'amneziawg': true, 'openvpn-client': true, 'openvpn-server': true };
 +const hp_chain_meta = {};
@@ -14764,35 +14721,17 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	return (type(o) === 'object' && hp_mq_endpoint_types[o.type]) ? true : false;
 +}
 +/* HP MASQUE helper end */
- function generate_endpoint(node) {
+@@ -321,0 +711,3 @@
 +	/* HP MASQUE hook */
 +	if (type(node) === 'object' && node.type === 'masque')
 +		return hp_masque_node(node, node_out_tag(node['.name']));
- 	if (type(node) !== 'object' || isEmpty(node))
- 		return null;
- 
-@@ -395,6 +787,9 @@
- }
- 
- function generate_outbound(node) {
+@@ -397,0 +790,3 @@
 +	/* HP MASQUE hook */
 +	if (type(node) === 'object' && node.type === 'masque')
 +		return hp_masque_node(node, node_out_tag(node['.name']));
- 	if (type(node) !== 'object' || isEmpty(node))
- 		return null;
- 
-@@ -730,6 +1125,7 @@
- 		domain_resolver: 'default-dns',
- 	};
- 
+@@ -732,0 +1128 @@
 +let hp_app_dns_rules = [];
- /* DNS start */
- /* Default settings */
- config.dns = {
-@@ -823,6 +1219,32 @@
- 	push_dns_group('main-dns', dns_server, 'tcp', main_out_tag,
- 		(ipv6_support !== '1') ? 'ipv4_only' : null);
- 	config.dns.final = 'main-dns';
+@@ -825,0 +1222,26 @@
 +  /* HP_PROXY_IPV4_DNS_V3 仅IPv4域名：必须在兜底 evaluate/respond 之前，否则 AAAA 先被回答、reject 轮不到。 */
 +  if (length(proxy_ipv4_domain_list)) {
 +    push(config.dns.rules, {
@@ -14819,21 +14758,9 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +    });
 +  }
 +  /* HP_PROXY_IPV4_DNS_V3_END */
- 
- 	if (length(direct_domain_list))
- 		push(config.dns.rules, {
-@@ -839,6 +1261,7 @@
- 			action: 'reject'
- 		});
- 
+@@ -841,0 +1264 @@
 +	push(config.dns.rules, { _hp_app_dns_anchor: true });
- 	if (routing_mode === 'bypass_mainland_china') {
- 		push_dns_group('china-dns', china_dns_server, 'udp',
- 			self_mark ? 'direct-out' : null, 'prefer_ipv6');
-@@ -1006,6 +1429,164 @@
- 	}
- ];
- 
+@@ -1008,0 +1432,158 @@
 +/* HP_EP_PICK2：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
 + * 测速组 / 分流节点组里放几十上百个，会把路由器 CPU / 内存拖垮：服务显示“运行中”，但 DNS 和所有连接都超时（国内外全断）。
 + * 每个在用的组最多启用 N 个（默认 3：RT-AC42U 只有 256MB 内存；homeproxy.config.hp_tunnel_cap 可改，0 = 不限）。
@@ -14992,47 +14919,19 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
 +/* HP_EP_PICK2 end */
 +
- /* Main outbounds */
- if (!isEmpty(main_node)) {
- 	let group_nodes = [];
-@@ -1050,7 +1631,7 @@
- 		group_nodes = main_balancer_nodes;
- 	} else {
- 		const main_node_cfg = uci.get_all(uciconfig, main_node) || {};
+@@ -1053 +1634 @@
 -		if (main_node_cfg.type === 'wireguard') {
 +		if (hp_node_is_endpoint(main_node_cfg)) {
- 			push(config.endpoints, generate_endpoint(main_node_cfg));
- 			config.endpoints[length(config.endpoints)-1].tag = main_out_tag;
- 		} else {
-@@ -1066,7 +1647,7 @@
- 		if (isEmpty(group_node.type) || outbound_tag_defined(node_out_tag(i)))
- 			continue;
- 
+@@ -1069 +1650 @@
 -		if (group_node.type === 'wireguard') {
 +		if (hp_node_is_endpoint(group_node)) {
- 			push(config.endpoints, generate_endpoint(group_node));
- 			config.endpoints[length(config.endpoints)-1].tag = node_out_tag(i);
- 		} else {
-@@ -1124,13 +1705,13 @@
- 	if (isEmpty(cfg.type))
- 		return;
- 
+@@ -1127 +1708 @@
 -	if (cfg.type === 'wireguard')
 +	if (hp_node_is_endpoint(cfg))
- 		push(config.endpoints, generate_endpoint(cfg));
- 	else
- 		push(config.outbounds, generate_outbound(cfg));
- }
- 
+@@ -1133 +1714 @@
 -function valid_node_list(list) {
 +function hp_vnl_raw(list) {
- 	let nodes = [];
- 
- 	for (let id in normalizeList(list)) {
-@@ -1143,6 +1724,330 @@
- 	return nodes;
- }
- 
+@@ -1145,0 +1727,324 @@
 +/* HP_EP_CAP：分流规则的测速 / 故障转移 / 负载均衡组同样限制隧道节点数量 */
 +function valid_node_list(list) {
 +	return hp_ep_cap(hp_vnl_raw(list), '分流规则节点组');
@@ -15357,23 +15256,11 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +}
 +/* HP_RULE_SEL end */
 +
- function app_rule_label(cfg) {
- 	if (cfg.source !== 'custom')
- 		return cfg.source;
-@@ -1153,6 +2058,9 @@
- 
- /* Resolve the outbound an application rule should use */
- function app_rule_outbound(cfg) {
+@@ -1155,0 +2061,3 @@
 +	if (hp_rule_sel_want(cfg)) return hp_rule_sel_outbound(cfg, app_rule_outbound({ ...cfg, hp_rule_sel_skip: true })); /* HP_RULE_SEL_HOOK */
 +	if (match(cfg.node || '', /^hp-ovpn-auto-[0-9]$/)) return hp_ovpn_grp_outbound(cfg); /* HP_OVPN_GRP_HOOK */
 +	if (cfg.node === 'hp-ovpn-auto') return hp_ovpn_auto_outbound(cfg); /* HP_OVPN_AUTO_HOOK */
- 	const node = cfg.node || 'main-out';
- 
- 	switch (node) {
-@@ -1301,6 +2209,64 @@
- }
- 
- /* Routing rules */
+@@ -1303,0 +2212,58 @@
 +  /* HP_PROXY_IPV4_ROUTE_V3 四个域名列表：用户显式列入，优先于分流规则与 CF 直连。
 +     直连_仅IPv4/代理_仅IPv4/代理域名列表在此统一出口；直连域名列表由上游紧随其后
 +     （direct-domain → direct-out，同样在分流规则之前）。
@@ -15432,13 +15319,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	return res;
 +}
 +
- if (!isEmpty(main_node)) {
- 
- 	/* Direct list */
-@@ -1338,7 +2304,23 @@
- 			]
- 		});
- 
+@@ -1341 +2307,17 @@
 -	/* Application based routing rules */
 +	
 +
@@ -15457,34 +15338,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      rules: [ { domain_keyword: direct_ipv4_domain_list } ]
 +    });
 +/* Application based routing rules */
- 	uci.foreach(uciconfig, uciapprule, (cfg) => {
- 		if (cfg.enabled !== '1' || isEmpty(cfg.source))
- 			return;
-@@ -1355,7 +2337,8 @@
- 				type: 'remote',
- 				tag,
- 				format,
+@@ -1358 +2340,2 @@
 -				url
 +				url,
 +				update_interval: '1d' /* HP_RULESET_UPDATE_1D 每日更新 */
- 			});
- 		};
- 
-@@ -1365,7 +2348,9 @@
- 			if (mode === 'domains') {
- 				let domains = [];
- 
+@@ -1368 +2351,3 @@
 -				for (let d in split(trim(cfg.custom_domains || ''), /\r?\n/)) {
 +				/* HP_CUSTOM_DOMAINS_WS_V1: one per line, but any whitespace separates (older
 +				   ensure-muse wrote one space-separated line; a domain never contains blanks) */
 +				for (let d in split(trim(cfg.custom_domains || ''), /[ \t\r\n]+/)) {
- 					d = trim(d);
- 					if (!isEmpty(d))
- 						push(domains, d);
-@@ -1428,7 +2413,23 @@
- 			}
- 		}
- 
+@@ -1431 +2416,17 @@
 -		if (!length(all_tags))
 +		
 +		/* HP_RULESET_V2 merge-enhance: QuixoticHeart srs attached to an existing
@@ -15503,34 +15366,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			}
 +		}
 +if (!length(all_tags))
- 			return;
- 
- 		push(config.route.rules, {
-@@ -1438,16 +2439,18 @@
- 		});
- 
- 		/* Let the corresponding DNS server resolve these domains */
+@@ -1440,0 +2442,2 @@
 +		if (cfg.source === 'custom' && (cfg.custom_mode || 'url_domain') === 'domains' && index(domain_tags, base_tag) < 0)
 +			push(domain_tags, base_tag);
- 		if (!length(domain_tags))
- 			return;
- 
- 		if (outbound === 'block-out')
+@@ -1445 +2448 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
- 				rule_set: domain_tags,
- 				action: 'reject'
- 			});
- 		else
+@@ -1450 +2453 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
- 				rule_set: domain_tags,
- 				action: 'route',
- 				server: (outbound === 'direct-out') ?
-@@ -1480,6 +2483,35 @@
- 		 * traffic. Order matters: the forced proxy entries first, then China
- 		 * domains and China IPs go direct, everything else falls to the main node.
- 		 */
+@@ -1482,0 +2486,29 @@
 +  /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
 +  if (!rule_set_defined('fzxb-cn4'))
 +    push(config.route.rule_set, {
@@ -15560,26 +15405,14 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      });
 +    push(hp_cn_direct_rule_sets, 'manual-cn-ip');
 +  }
- 		if (!bypass_china_ip) {
- 			/* proxy destinations of the access control tab: the firewall sends them
- 			   to the core regardless of the China IP list */
-@@ -1494,6 +2526,12 @@
- 					outbound: main_out_tag
- 				});
- 
+@@ -1496,0 +2529,6 @@
 +			/* HP_CN_ROUTE_ORDER_V2: keep proxy endpoints above; China IP direct before forced source-MAC/IP proxy. */
 +			push(config.route.rules, {
 +				rule_set: hp_cn_direct_rule_sets,
 +				action: 'route',
 +				outbound: 'direct-out'
 +			});
- 			/* global proxy devices by MAC: the core resolves the device from the
- 			   neighbor table (or the DHCP leases) on its own, no IP mapping */
- 			const force_mac = filter(
-@@ -1519,19 +2557,7 @@
- 					outbound: main_out_tag
- 				});
- 
+@@ -1522,7 +2559,0 @@
 -			/* the proxy domain list wins over the China rule sets */
 -			if (length(proxy_domain_list))
 -				push(config.route.rules, {
@@ -15587,19 +15420,13 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 -					action: 'route',
 -					outbound: main_out_tag
 -				});
- 
+@@ -1530,5 +2560,0 @@
 -			push(config.route.rules, {
 -				rule_set: [ 'geosite-cn', 'geoip-cn' ],
 -				action: 'route',
 -				outbound: 'direct-out'
 -			});
- 		}
- 	}
- 
-@@ -1539,6 +2565,262 @@
- 		config.route.rule_set = null;
- }
- 
+@@ -1541,0 +2568,256 @@
 +/* HP_AI_DOMAINS_V4: muse.ai via hp_muse dedicated egress FIRST (dual-stack DNS+route,
 +   before proxy-ipv4-domain/proxy-domain/direct lists & ai_noncn); arena.ai via AI
 +   service group; huaren.live / huavod.com via foreign-video rule; no clone group. */
@@ -15856,13 +15683,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
- /* Routing rules end */
- 
- /* Normalize empty collections */
-@@ -1624,5 +2906,586 @@
- 	];
- /* API service end */
- 
+@@ -1626,0 +2909,581 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -16444,8 +16265,6 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 + * byte-identical to pristine upstream. */
 +if (config.endpoints && isEmpty(config.endpoints))
 +	config.endpoints = null;
- system('mkdir -p ' + RUN_DIR);
- writefile(RUN_DIR + '/hiddify-core-c.json', sprintf('%.J\n', removeBlankAttrs(config)));
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/homeproxy.uc <<'__HP_EOF__'
 @@ -76 +76 @@
@@ -16669,27 +16488,15 @@ hp_diff /etc/homeproxy/scripts/update_resources.sh <<'__HP_EOF__'
 +	/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 6
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
-@@ -15,8 +15,8 @@
- import { urldecode, urlencode } from 'luci.http';
- 
- import {
+@@ -18,2 +18,2 @@
 -	wGET, decodeBase64Str, getTime, isEmpty, parseURL,
 -	reconcileUrltestNodes, validation, HP_DIR, RUN_DIR
 +	wGETResult, decodeBase64Str, getTime, isEmpty, parseURL,
 +	reconcileUrltestNodes, validation, executeCommand, shellQuote, HP_DIR, RUN_DIR
- } from 'homeproxy';
- 
- import { apply_xhttp_extra, parse_object_node, parse_clash_yaml } from 'subscription_formats';
-@@ -35,11 +35,24 @@
-       filter_mode = uci.get(uciconfig, ucisubscription, 'filter_nodes') || 'disabled',
-       filter_keywords = uci.get(uciconfig, ucisubscription, 'filter_keywords') || [],
-       packet_encoding = uci.get(uciconfig, ucisubscription, 'packet_encoding') || 'xudp',
+@@ -38 +38 @@
 -      subscription_urls = uci.get(uciconfig, ucisubscription, 'subscription_url') || [],
 +      all_subscription_urls = uci.get(uciconfig, ucisubscription, 'subscription_url') || [],
-       user_agent = uci.get(uciconfig, ucisubscription, 'user_agent'),
-       via_proxy = uci.get(uciconfig, ucisubscription, 'update_via_proxy') || '0';
- 
- /* UCI config end */
+@@ -42,0 +43,13 @@
 +let update_target = '';
 +try {
 +  const target_fd = open(`${RUN_DIR}/subscription-update-target`, 'r');
@@ -16703,22 +16510,10 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +  if (!length(update_target) || md5(replace(url, /#.*$/, '')) === update_target)
 +    push(subscription_urls, url);
 +}
- 
- /* String helper start */
- function reserve_label(used, label, fallback) {
-@@ -73,6 +86,8 @@
- /* Common var start */
- const node_cache = {},
-       node_result = [];
+@@ -75,0 +89,2 @@
 +const hp_manual_core = {}, hp_other_core = {}, hp_run_core = {};
 +let hp_has_duplicate_nodes = false;
- 
- const ubus = connect();
- const core_features = ubus.call('luci.homeproxy', 'core_get_features', {}) || {};
-@@ -87,10 +102,1162 @@
- }
- 
- function service_action(action) {
+@@ -90 +105,154 @@
 -	return system([ '/etc/init.d/homeproxy', action ]);
 +	if (getenv('HP_DEFER_RESTART') === '1') { if (action === 'start') { const hpf = open(RUN_DIR + '/subscription-update.restart-pending', 'w'); if (hpf) { hpf.write('' + time()); hpf.close(); } } return 0; } return system([ '/etc/init.d/homeproxy', action ]);
 +}
@@ -16874,8 +16669,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +	} catch (e) {
 +		return null;
 +	}
- }
- 
+@@ -92,0 +261,989 @@
 +function hp_has_subscription_uri(source) {
 +	return match(source || '', /(^|\n)[ \t]*(masque|vless|vmess|trojan|ss|shadowsocks|hysteria|hysteria2|hy2|tuic|anytls|socks4a?|socks5h?|http|https):\/\//i) != null;
 +}
@@ -17865,7 +17659,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		proxies: length(y.proxies), groups: length(y.groups) };
 +}
 +/* HP CLASH YAML end */
- function parse_uri(uri) {
+@@ -93,0 +1251,10 @@
 +	/* HP CLASH YAML parse */
 +	if (type(uri) === 'object' && uri.nodetype === 'hp_clash_uri') {
 +		const hp_cyc = parse_uri(uri.link);
@@ -17876,13 +17670,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		return hp_masque_from_link(trim(uri));
 +	if (type(uri) === 'string' && match(trim(uri), /^ss:\/\//i))
 +		return hp_parse_shadowsocks_uri(trim(uri));
- 	let config, url, params;
- 
- 	if (type(uri) === 'object') {
-@@ -107,12 +1274,23 @@
- 				shadowsocks_plugin_opts: uri.plugin_opts
- 			};
- 		}
+@@ -109,0 +1277,11 @@
 +		else if (uri.nodetype === 'hp_singbox') {
 +			config = hp_masque_from_object(uri);
 +			if (config && length(uri.hp_landing_cc)) config.hp_landing_cc = uri.hp_landing_cc;
@@ -17894,20 +17682,10 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		else if (uri.v == '2') {
 +			config = hp_parse_vmess_json(uri);
 +		}
- 		else if (uri.nodetype in ['mihomo', 'singbox']) {
- 			config = parse_object_node(uri, core_features);
- 			if (!config)
- 				log(sprintf('Skipping unsupported node: %s.', uri.name || uri.tag || 'NULL'));
- 		}
+@@ -115 +1293 @@
 -	} else if (type(uri) === 'string') {
 +} else if (type(uri) === 'string') {
- 		uri = split(trim(uri), '://');
- 
- 		switch (uri[0]) {
-@@ -580,10 +1758,17 @@
- }
- 
- function main() {
+@@ -583,4 +1761,11 @@
 -	if (via_proxy !== '1') {
 -		log('Stopping service...');
 -		service_action('stop');
@@ -17923,21 +17701,14 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			hp_other_core[key][cfg.grouphash] = true;
 +		}
 +	});
- 
- 	for (let url in subscription_urls) {
- 		url = replace(url, /#.*$/, '');
-@@ -591,14 +1776,96 @@
- 		node_cache[groupHash] = {};
- 		const label_occurrences = {};
- 
+@@ -594,3 +1779,3 @@
 -		const res = wGET(url, user_agent);
 -		if (isEmpty(res)) {
 -			log(sprintf('Failed to fetch resources from %s.', url));
 +		const fetch_result = fetch_subscription(url, user_agent);
 +		if (isEmpty(fetch_result.content)) {
 +			log(sprintf('Failed to fetch resources from %s: %s.', url, fetch_result.error || 'unknown error'));
- 			continue;
- 		}
+@@ -598,0 +1784,13 @@
 +		const res = fetch_result.content;
 +		let nodes = [], parsed = null, parsed_ok = false;
 +		let body = trim(res), decoded = null;
@@ -17951,7 +17722,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		} catch (e) {
 +			parsed_ok = false;
 +		}
- 
+@@ -600 +1798,18 @@
 -		const nodes = extract_nodes(trim(res));
 +		/* Next try URL-safe / wrapped Base64. It may decode to JSON or URI lines. */
 +		if (!parsed_ok) {
@@ -17971,7 +17742,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				}
 +			}
 +		}
- 
+@@ -601,0 +1817,52 @@
 +		if (parsed_ok) {
 +			if (type(parsed) === 'array')
 +				nodes = parsed;
@@ -18024,13 +17795,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +/* SIP008 JSON entries need a marker understood by parse_uri(). */
 +		if (length(nodes) && type(nodes[0]) === 'object' && nodes[0].server && nodes[0].method)
 +			map(nodes, (_, i) => nodes[i].nodetype = 'sip008');
- 		let count = 0;
- 		for (let node in nodes) {
- 			let config;
-@@ -607,7 +1874,29 @@
- 			if (isEmpty(config))
- 				continue;
- 
+@@ -610 +1877,23 @@
 -			const label = config.label;
 +			
 +			const hp_key = hp_core_key(config);
@@ -18055,57 +17820,26 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				}
 +			}
 +const label = config.label;
- 			config.label = null;
- 			const confHash = md5(sprintf('%J', config));
- 			config.label = label;
-@@ -637,24 +1926,21 @@
- 				push(node_result[length(node_result)-1], config);
- 				node_cache[groupHash][confHash] = config;
- 				node_cache[groupHash][nameHash] = config;
+@@ -639,0 +1929 @@
 +				hp_run_core[hp_key] = true;
- 
- 				count++;
- 			}
- 		}
- 
- 		if (count == 0)
+@@ -646 +1936 @@
 -			log(sprintf('No valid node found in %s.', url));
 +			log(sprintf('No valid node found in %s (response format: %s, lines: %s).', url, hp_payload_format, length(nodes)));
- 		else
- 			log(sprintf('Successfully fetched %s nodes of total %s from %s.', count, length(nodes), url));
- 	}
- 
+@@ -651 +1941 @@
 -	if (isEmpty(node_result)) {
 +	if (isEmpty(node_result) && !hp_has_duplicate_nodes) {
- 		log('Failed to update subscriptions: no valid node found.');
- 
+@@ -654,4 +1943,0 @@
 -		if (via_proxy !== '1') {
 -			log('Starting service...');
 -			service_action('start');
 -		}
- 
- 		return false;
- 	}
-@@ -669,7 +1955,7 @@
- 		'tailscale-out': true
- 	};
- 	uci.foreach(uciconfig, ucinode, (cfg) => {
+@@ -672 +1958 @@
 -		if (!cfg.grouphash || (node_cache[cfg.grouphash] && length(node_cache[cfg.grouphash]) === 0))
 +		if (!cfg.grouphash || !node_cache[cfg.grouphash] || length(node_cache[cfg.grouphash]) === 0)
- 			reserve_label(used_labels, cfg.label, cfg['.name']);
- 	});
- 	for (let nodes in node_result)
-@@ -677,14 +1963,17 @@
- 			node.label = reserve_label(used_labels, node.label, node.__section_id);
- 		});
- 
+@@ -680 +1966 @@
 -	let added = 0, removed = 0;
 +	let added = 0, removed = 0, modified = 0;
- 	uci.foreach(uciconfig, ucinode, (cfg) => {
- 		/* Nodes created by the user */
- 		if (!cfg.grouphash)
- 			return null;
- 
+@@ -686,2 +1972,5 @@
 -		/* Empty object - failed to fetch nodes */
 -		if (length(node_cache[cfg.grouphash]) === 0)
 +		
@@ -18113,13 +17847,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			return null;
 +/* Empty object - failed to fetch nodes */
 +		if (cfg.grouphash in node_cache && length(node_cache[cfg.grouphash]) === 0)
- 			return null;
- 
- 		if (!node_cache[cfg.grouphash] || !node_cache[cfg.grouphash][cfg['.name']]) {
-@@ -693,13 +1982,35 @@
- 
- 			log(sprintf('Removing node: %s.', cfg.label || cfg['name']));
- 		} else {
+@@ -696,7 +1985,29 @@
 -			map(keys(cfg), (v) => {
 -				if (v in node_cache[cfg.grouphash][cfg['.name']])
 -					uci.set(uciconfig, cfg['.name'], v, node_cache[cfg.grouphash][cfg['.name']][v]);
@@ -18156,47 +17884,29 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				modified++;
 +			}
 +			refreshed_node.isExisting = true;
- 		}
- 	});
- 	for (let nodes in node_result)
-@@ -719,7 +2030,7 @@
- 		});
- 	uci.commit(uciconfig);
- 
+@@ -722 +2033 @@
 -	let need_restart = true;
 +	let need_restart = (added > 0 || removed > 0 || modified > 0);
- 
- 	/* Drop references to nodes that disappeared with this update: the URLTest
- 	   lists of the main node and of the routing rules, and stale main nodes. */
-@@ -731,24 +2042,31 @@
- 	}
- 
- 	if (need_restart) {
+@@ -734 +2045 @@
 -		log('Restarting service...');
 +		log((getenv('HP_DEFER_RESTART') === '1') ? 'Changes saved; HomeProxy restart deferred until all queued subscription updates finish.' : 'Restarting service...'); /* HP_DEFER_RESTART */
- 		service_action('stop');
- 		service_action('start');
- 	}
- 
+@@ -739 +2050 @@
 -	log(sprintf('%s nodes added, %s removed.', added, removed));
 +	log(sprintf('%s nodes added, %s removed, %s modified.', added, removed, modified));
- 	log('Successfully updated subscriptions.');
- }
- 
+@@ -743 +2054,4 @@
 -if (!isEmpty(subscription_urls))
 +if (length(update_target) && isEmpty(subscription_urls)) {
 +	log('[FATAL ERROR] Requested subscription group was not found.');
 +	exit(1);
 +} else if (!isEmpty(subscription_urls)) {
- 	try {
+@@ -745 +2059,5 @@
 -		call(main);
 +		const update_result = call(main);
 +		if (update_result === false) {
 +			log('Update failed; no valid subscription node was fetched. Existing nodes were preserved.');
 +			exit(1);
 +		}
- 	} catch(e) {
- 		log('[FATAL ERROR] An error occurred during updating subscriptions:');
+@@ -748,6 +2066,5 @@
 -		log(sprintf('%s: %s', e.type, e.message));
 -		log(e.stacktrace[0].context);
 -
@@ -18208,7 +17918,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			log(e.stacktrace[0].context || '');
 +		log('Update failed; HomeProxy service state was not changed by the fetch phase.');
 +		exit(1);
- 	}
+@@ -754,0 +2072 @@
 +}
 __HP_EOF__
 hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'
