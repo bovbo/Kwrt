@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.6'
+HP_LAYER_VERSION='lee-20261227.7'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -810,7 +810,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f cf1bde4b4b3b0c8f4af131d5047918a30b0aaf72925b429a88ece3e8226a4b0e
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 74eebb489fe826e1b72bc22e7f959ffbd853ccab13af4789f7749291adceda85
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -848,14 +848,14 @@ new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 55254e2c463627ec039374f6453082f90ba6932be9b044ecda3bb77e3107c3d7
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 6205a285901eb85d1c315bb344baa1d5216808baede930c981b1a780414a5b9c
 new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 new 644 /www/luci-static/resources/homeproxy-cards.js - 7776609415812685eec28dc27b05c0fd54c0eb147143ad80dbe5e066b467b83e
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - 55254e2c463627ec039374f6453082f90ba6932be9b044ecda3bb77e3107c3d7
+new 644 /www/luci-static/resources/homeproxy-theme.js - 6205a285901eb85d1c315bb344baa1d5216808baede930c981b1a780414a5b9c
 new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
@@ -8037,7 +8037,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.6';
+const HP_LAYER_VERSION='lee-20261227.7';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12259,7 +12259,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.6';
+const HP_LAYER_VERSION='lee-20261227.7';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -15688,7 +15688,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2909,581 @@
+@@ -1626,0 +2909,604 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -15760,7 +15760,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +
 +	/* HP_WARP_SELECTOR_V1: WARP.yaml 订阅的「🚀 节点选择」（WARP 载体）和「🏠 落地选择」
 +	 * 落地默认首项「🚀 节点选择」= 不套落地；其余落地按国家代码 → 住宅先于机房 → 序号数值排序。 */
-+	let hp_warp_carrier_tag = '', hp_warp_auto_tag = '', hp_warp_landing_tag = '', hp_warp_land_auto_tag = '';
++	let hp_warp_carrier_tag = '', hp_warp_auto_tag = '', hp_warp_landing_tag = '', hp_warp_land_auto_tag = '', hp_warp_gate_tag = '';
 +	let hp_warp_landings = [];
 +	uci.foreach(uciconfig, ucinode, (ncfg) => {
 +		if (!hp_node_is_endpoint(ncfg) || hp_ep_detour(ncfg) !== '🚀 节点选择') return;
@@ -15858,23 +15858,42 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +					url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 100, idle_timeout: '60m'
 +				});
 +				emitted_tags[hp_warp_land_auto_tag] = true;
++				/* HP_WARP_GATE_V1 健康门控：fallback[住宅自动组, 🚀节点选择]。
++				 * 住宅优先不变（fallback 按序试，住宅通就永远走住宅，不像 urltest 混组
++				 * 按延迟选载体）；住宅全死拨号失败才切节点选择，blacklist 2m 后重试住宅，
++				 * 恢复自动切回。主出口/AI 走门控组，不再走死链。 */
++				hp_warp_gate_tag = hp_uniq_out_tag('🏠 住宅优先出口');
++				push(config.outbounds, {
++					type: 'fallback', tag: hp_warp_gate_tag,
++					outbounds: [ hp_warp_land_auto_tag, hp_warp_carrier_tag ],
++					blacklist_timeout: '2m'
++				});
++				emitted_tags[hp_warp_gate_tag] = true;
 +				if (res_total > length(auto_tags))
 +					hp_ep_cap_log(sprintf('⚡ 自动住宅出口：住宅落地共 %d 个，自动组固定取排序前 %d 个，其余 %d 个住宅与全部机房落地只在「🏠 落地选择」手动选。',
 +						res_total, length(auto_tags), res_total - length(auto_tags)));
 +			}
 +			hp_warp_landing_tag = hp_uniq_out_tag('🏠 落地选择');
-+			let mem = length(auto_tags) ? [ hp_warp_land_auto_tag, hp_warp_carrier_tag ] : [ hp_warp_carrier_tag ];
++			let mem = length(auto_tags) ? [ hp_warp_gate_tag, hp_warp_land_auto_tag, hp_warp_carrier_tag ] : [ hp_warp_carrier_tag ];
 +			for (let t in land_tags) push(mem, t);
 +			push(config.outbounds, {
 +				type: 'selector', tag: hp_warp_landing_tag, outbounds: mem,
-+				default: length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag, interrupt_exist_connections: true
++				default: length(auto_tags) ? hp_warp_gate_tag : hp_warp_carrier_tag, interrupt_exist_connections: true
 +			});
 +			emitted_tags[hp_warp_landing_tag] = true;
-+			/* AI 服务（hp_ai_noncn）改用同一个住宅落地自动组，不再重复测速。 */
++			/* HP_PROBE_DNS_V1：探活域名 DNS 直走 main-dns，不经国内 evaluate 链
++			 * （gstatic 被国内解析空结果时全体探活 65535 假死）。只限公共探活域名。 */
++			if (config.dns && type(config.dns.rules) === 'array') {
++				let hp_has_main_dns = false;
++				for (let srv in config.dns.servers || []) if (srv && srv.tag === 'main-dns') hp_has_main_dns = true;
++				if (hp_has_main_dns)
++					config.dns.rules = [ { domain: [ 'www.gstatic.com', 'www.google.com', 'www.youtube.com', 'cp.cloudflare.com' ], action: 'route', server: 'main-dns' }, ...config.dns.rules ];
++			}
++			/* AI 服务（hp_ai_noncn）改用住宅门控组（住宅优先、全死回退节点选择）。 */
 +			if (hp_warp_on && length(auto_tags) && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
 +				let hp_ai_hits = 0;
 +				for (let r in config.route.rules)
-+					if (r && r.outbound === 'app-ai_noncn-out') { r.outbound = hp_warp_land_auto_tag; hp_ai_hits++; }
++					if (r && r.outbound === 'app-ai_noncn-out') { r.outbound = hp_warp_gate_tag; hp_ai_hits++; }
 +				if (hp_ai_hits) {
 +					let hp_outs = [];
 +					for (let o in config.outbounds)
@@ -16004,8 +16023,12 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +if (config.outbounds) {
 + for (let hp_uti_o in config.outbounds) {
 +  if (hp_uti_o && hp_uti_o.type == 'urltest') {
-+   hp_uti_o.interval = '30m';
-+   hp_uti_o.idle_timeout = '60m';
++   /* HP_PROBE_STAGGER_V1：各组间隔按组名错峰 30-44m，避免整点数百节点同步探活
++      压垮 RT-AC42U/DNS 造成 65535 假死；idle 90m ≥ 间隔。 */
++   let hp_uti_h = 0;
++   for (let hp_uti_i = 0; hp_uti_i < length(hp_uti_o.tag || ''); hp_uti_i++) hp_uti_h += ord(hp_uti_o.tag, hp_uti_i);
++   hp_uti_o.interval = (30 + (hp_uti_h % 15)) + 'm';
++   hp_uti_o.idle_timeout = '90m';
 +  }
 + }
 +}

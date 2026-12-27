@@ -2977,7 +2977,7 @@ if (api_console_enabled)
 
 	/* HP_WARP_SELECTOR_V1: WARP.yaml 订阅的「🚀 节点选择」（WARP 载体）和「🏠 落地选择」
 	 * 落地默认首项「🚀 节点选择」= 不套落地；其余落地按国家代码 → 住宅先于机房 → 序号数值排序。 */
-	let hp_warp_carrier_tag = '', hp_warp_auto_tag = '', hp_warp_landing_tag = '', hp_warp_land_auto_tag = '';
+	let hp_warp_carrier_tag = '', hp_warp_auto_tag = '', hp_warp_landing_tag = '', hp_warp_land_auto_tag = '', hp_warp_gate_tag = '';
 	let hp_warp_landings = [];
 	uci.foreach(uciconfig, ucinode, (ncfg) => {
 		if (!hp_node_is_endpoint(ncfg) || hp_ep_detour(ncfg) !== '🚀 节点选择') return;
@@ -3075,23 +3075,42 @@ if (api_console_enabled)
 					url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 100, idle_timeout: '60m'
 				});
 				emitted_tags[hp_warp_land_auto_tag] = true;
+				/* HP_WARP_GATE_V1 健康门控：fallback[住宅自动组, 🚀节点选择]。
+				 * 住宅优先不变（fallback 按序试，住宅通就永远走住宅，不像 urltest 混组
+				 * 按延迟选载体）；住宅全死拨号失败才切节点选择，blacklist 2m 后重试住宅，
+				 * 恢复自动切回。主出口/AI 走门控组，不再走死链。 */
+				hp_warp_gate_tag = hp_uniq_out_tag('🏠 住宅优先出口');
+				push(config.outbounds, {
+					type: 'fallback', tag: hp_warp_gate_tag,
+					outbounds: [ hp_warp_land_auto_tag, hp_warp_carrier_tag ],
+					blacklist_timeout: '2m'
+				});
+				emitted_tags[hp_warp_gate_tag] = true;
 				if (res_total > length(auto_tags))
 					hp_ep_cap_log(sprintf('⚡ 自动住宅出口：住宅落地共 %d 个，自动组固定取排序前 %d 个，其余 %d 个住宅与全部机房落地只在「🏠 落地选择」手动选。',
 						res_total, length(auto_tags), res_total - length(auto_tags)));
 			}
 			hp_warp_landing_tag = hp_uniq_out_tag('🏠 落地选择');
-			let mem = length(auto_tags) ? [ hp_warp_land_auto_tag, hp_warp_carrier_tag ] : [ hp_warp_carrier_tag ];
+			let mem = length(auto_tags) ? [ hp_warp_gate_tag, hp_warp_land_auto_tag, hp_warp_carrier_tag ] : [ hp_warp_carrier_tag ];
 			for (let t in land_tags) push(mem, t);
 			push(config.outbounds, {
 				type: 'selector', tag: hp_warp_landing_tag, outbounds: mem,
-				default: length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag, interrupt_exist_connections: true
+				default: length(auto_tags) ? hp_warp_gate_tag : hp_warp_carrier_tag, interrupt_exist_connections: true
 			});
 			emitted_tags[hp_warp_landing_tag] = true;
-			/* AI 服务（hp_ai_noncn）改用同一个住宅落地自动组，不再重复测速。 */
+			/* HP_PROBE_DNS_V1：探活域名 DNS 直走 main-dns，不经国内 evaluate 链
+			 * （gstatic 被国内解析空结果时全体探活 65535 假死）。只限公共探活域名。 */
+			if (config.dns && type(config.dns.rules) === 'array') {
+				let hp_has_main_dns = false;
+				for (let srv in config.dns.servers || []) if (srv && srv.tag === 'main-dns') hp_has_main_dns = true;
+				if (hp_has_main_dns)
+					config.dns.rules = [ { domain: [ 'www.gstatic.com', 'www.google.com', 'www.youtube.com', 'cp.cloudflare.com' ], action: 'route', server: 'main-dns' }, ...config.dns.rules ];
+			}
+			/* AI 服务（hp_ai_noncn）改用住宅门控组（住宅优先、全死回退节点选择）。 */
 			if (hp_warp_on && length(auto_tags) && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
 				let hp_ai_hits = 0;
 				for (let r in config.route.rules)
-					if (r && r.outbound === 'app-ai_noncn-out') { r.outbound = hp_warp_land_auto_tag; hp_ai_hits++; }
+					if (r && r.outbound === 'app-ai_noncn-out') { r.outbound = hp_warp_gate_tag; hp_ai_hits++; }
 				if (hp_ai_hits) {
 					let hp_outs = [];
 					for (let o in config.outbounds)
@@ -3221,8 +3240,12 @@ if (hp_netq_out) {
 if (config.outbounds) {
  for (let hp_uti_o in config.outbounds) {
   if (hp_uti_o && hp_uti_o.type == 'urltest') {
-   hp_uti_o.interval = '30m';
-   hp_uti_o.idle_timeout = '60m';
+   /* HP_PROBE_STAGGER_V1：各组间隔按组名错峰 30-44m，避免整点数百节点同步探活
+      压垮 RT-AC42U/DNS 造成 65535 假死；idle 90m ≥ 间隔。 */
+   let hp_uti_h = 0;
+   for (let hp_uti_i = 0; hp_uti_i < length(hp_uti_o.tag || ''); hp_uti_i++) hp_uti_h += ord(hp_uti_o.tag, hp_uti_i);
+   hp_uti_o.interval = (30 + (hp_uti_h % 15)) + 'm';
+   hp_uti_o.idle_timeout = '90m';
   }
  }
 }

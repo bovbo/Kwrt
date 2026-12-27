@@ -1,5 +1,12 @@
 # 更新说明
 
+## lee-20261227.7（2026-12-28，住宅健康门控 + 探活错峰）
+
+- 健康门控回退：新增 fallback 组「🏠 住宅优先出口」=[⚡ 自动住宅出口, 🚀 节点选择]，🏠 落地选择默认与 AI 服务规则改走门控组。住宅通永远走住宅（fallback 按序，不像 urltest 混组按延迟选载体）；住宅全死拨号失败自动切节点选择，blacklist 2 分钟后重试住宅、恢复自动切回。主出口不再走死链。
+- 探活错峰：全部 urltest 组间隔按组名错峰 30–44 分钟（原统一 30 分钟同步探活），idle 90 分钟，减轻 RT-AC42U/DNS 同步风暴与 65535 假死。
+- 探活 DNS：www.gstatic.com/www.google.com/www.youtube.com/cp.cloudflare.com 解析直走 main-dns，不经国内 evaluate 链，避免国内解析空结果拖死全体探活。
+- 握手分批：核心 OpenVPN 端点无延迟启动字段，未硬改；24 常驻保留，靠探活错峰+门控兜底。面板断开统计：现有 sing-box 面板无断开次数数据源，本版不做。
+
 ## lee-20261227.6（2026-12-28，合并 hp_chain 映射与 ping 兜底）
 
 - 以 feature `02965515` 为基吸收对方路由器侧改动：`hp_chain_sub.uc` 两条 OpenVPN 路径补 `tls-crypt-v2` 映射（Clash YAML 与 .ovpn 解析）与 ping/ping-restart 映射；`update_subscriptions.uc` ping 改为订阅值映射、缺失兜底 10s/60s，不写死覆盖。
