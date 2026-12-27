@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261227.8（2026-12-28，探活 DNS 循环依赖修复）
+
+- 新增独立 `probe-dns`（8.8.8.8+1.1.1.1 TCP，detour 🚀 节点选择载体）：探活域名（gstatic/google/youtube/cp.cloudflare）解析不再走 main-dns（其 detour 为 main-out/住宅门控，urltest 探活先要解析、解析又等探活选出口，循环依赖致 empty result 全体 65535 假死）。
+- 探活域名 reject AAAA（query_type 28/64/65）强制 IPv4，避免住宅 block_ipv6 拒拨。
+- 无节点选择（无 WARP）时回退 main-dns，不生成悬空引用；probe-dns 已存在不重复添加。
+
 ## lee-20261227.7（2026-12-28，住宅健康门控 + 探活错峰）
 
 - 健康门控回退：新增 fallback 组「🏠 住宅优先出口」=[⚡ 自动住宅出口, 🚀 节点选择]，🏠 落地选择默认与 AI 服务规则改走门控组。住宅通永远走住宅（fallback 按序，不像 urltest 混组按延迟选载体）；住宅全死拨号失败自动切节点选择，blacklist 2 分钟后重试住宅、恢复自动切回。主出口不再走死链。

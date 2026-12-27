@@ -1,5 +1,5 @@
 --- .warp-work/generate_client.orig.uc	2026-12-27 10:54:38.556038182 +0000
-+++ .warp-work/generate_client.uc	2026-12-27 17:21:01.727909079 +0000
++++ .warp-work/generate_client.uc	2026-12-27 18:23:50.375928931 +0000
 @@ -8,0 +9 @@
 +import { md5 } from 'digest';
 @@ -76,3 +77,3 @@
@@ -1379,7 +1379,7 @@
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2909,604 @@
+@@ -1626,0 +2909,619 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -1572,13 +1572,28 @@
 +				default: length(auto_tags) ? hp_warp_gate_tag : hp_warp_carrier_tag, interrupt_exist_connections: true
 +			});
 +			emitted_tags[hp_warp_landing_tag] = true;
-+			/* HP_PROBE_DNS_V1：探活域名 DNS 直走 main-dns，不经国内 evaluate 链
-+			 * （gstatic 被国内解析空结果时全体探活 65535 假死）。只限公共探活域名。 */
-+			if (config.dns && type(config.dns.rules) === 'array') {
-+				let hp_has_main_dns = false;
-+				for (let srv in config.dns.servers || []) if (srv && srv.tag === 'main-dns') hp_has_main_dns = true;
-+				if (hp_has_main_dns)
-+					config.dns.rules = [ { domain: [ 'www.gstatic.com', 'www.google.com', 'www.youtube.com', 'cp.cloudflare.com' ], action: 'route', server: 'main-dns' }, ...config.dns.rules ];
++			/* HP_PROBE_DNS_V2：探活域名 DNS 走独立 probe-dns（8.8.8.8+1.1.1.1 TCP，
++			 * detour 🚀节点选择载体），不走 main-dns——main-dns 的 detour 是 main-out/
++			 * 住宅门控，urltest 探活先要解析 gstatic、解析又要等探活选出口，循环依赖
++			 * 致 empty result 全体 65535 假死。reject AAAA 强制 IPv4（住宅 block_ipv6，
++			 * AAAA 先答会让探活拨 IPv6 被拒）。无节点选择（无 WARP）回退 main-dns，
++			 * 不生成悬空引用。只限公共探活域名。 */
++			if (config.dns && type(config.dns.rules) === 'array' && type(config.dns.servers) === 'array') {
++				let hp_probe_srv = '';
++				if (length(hp_warp_carrier_tag) && emitted_tags[hp_warp_carrier_tag]) {
++					let hp_has_probe_dns = false;
++					for (let srv in config.dns.servers) if (srv && srv.tag === 'probe-dns') hp_has_probe_dns = true;
++					if (!hp_has_probe_dns)
++						push_dns_group('probe-dns', [ '8.8.8.8', '1.1.1.1' ], 'tcp', hp_warp_carrier_tag, 'ipv4_only');
++					hp_probe_srv = 'probe-dns';
++				} else {
++					for (let srv in config.dns.servers) if (srv && srv.tag === 'main-dns') hp_probe_srv = 'main-dns';
++				}
++				if (length(hp_probe_srv))
++					config.dns.rules = [
++						{ domain: [ 'www.gstatic.com', 'www.google.com', 'www.youtube.com', 'cp.cloudflare.com' ], query_type: [28, 64, 65], action: 'reject' },
++						{ domain: [ 'www.gstatic.com', 'www.google.com', 'www.youtube.com', 'cp.cloudflare.com' ], action: 'route', server: hp_probe_srv },
++						...config.dns.rules ];
 +			}
 +			/* AI 服务（hp_ai_noncn）改用住宅门控组（住宅优先、全死回退节点选择）。 */
 +			if (hp_warp_on && length(auto_tags) && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
