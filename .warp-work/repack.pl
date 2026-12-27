@@ -50,7 +50,7 @@ for my $name (keys %hashes) {
 	die "manifest not replaced: $name ($count)\n" unless $count == 1;
 }
 
-$text =~ s/lee-20261227\.1/lee-20261227.2/g;
+$text =~ s/lee-20261227\.2/lee-20261227.3/g;
 
 for my $path (
 	'/www/luci-static/custom-layer/homeproxy-theme.js',

@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261227.3（2026-12-27，适配 HomeProxy 2026.12.26 上游）
+
+- HomeProxy 上游 `homeproxy-2026.12.26-r1` 修改了 `client.js`（新增 `fwtool.transformHostHints` 兼容处理），界面层 `client.js` 补丁按上游新版重新生成：原版哈希 `83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d`，目标哈希 `e19d84831e663b4b39274e7c85b64c2d6c9b29ff31ee026531a6137ee86506ba`。
+- 界面层版本升到 `lee-20261227.3`，两个 `homeproxy-theme.js` 副本哈希同步为 `b019bd09a0197b1168debb6f1773da6168f096f03801558aabf3a40088f4dfec`；`generate_client.uc`、`update_subscriptions.uc` 补丁与哈希不变。
+- 删除 `.warp-work` 中旧临时副本 `v_gen.uc`、`v_upd.uc`；`repack.pl` 仍可重新生成两份 diff 与哈希。
+
 ## lee-20261227.2（2026-12-27，住宅自动出口与 AI 组两跳链）
 
 - `generate_client.uc` 新增 `⚡ 自动住宅出口` URLTest 组，自动选择 24 个住宅落地节点（`https://www.gstatic.com/generate_204`，30 分钟间隔）；所有落地节点经 `⚡ 自动选择`（WARP 载体）形成两跳链。
