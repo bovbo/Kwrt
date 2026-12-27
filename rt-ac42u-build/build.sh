@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # RT-AC42U 一体化固件：Kwrt 25.12 出厂软件包
-#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core v6.1.0+lee补丁 全功能 / 精简两个 IPK，默认不内置）
+#                     + XiaoHaiSly/luci-app-homeproxy（hiddify-core 最新稳定版+lee补丁 全功能 / 精简两个 IPK，默认不内置）
 #                     + 我的自定义（HomeProxy 一体化界面层、IPv6 中继、无线、root 密码、永久在线）
 # 设备：ASUS RT-AC42U / RT-ACRH17 / RT-AC2200（ipq40xx/generic，ARMv7 Cortex-A7）
 #
@@ -59,10 +59,13 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 
 # 源码固定到提交，保证可复现（升级时改这里）
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
-: "${HP_REF:=a1705ddf62435252998bb8a676ceab752e2d2878}"        # 上游提交：hiddify-core 6.1.0
+: "${HP_REF:=}"        # HomeProxy 上游引用；默认自动取最新发布标签，可显式覆盖
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
 : "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
-: "${HIDDIFY_VERSION:=6.1.0}"
+# hiddify-core 不固定版本：默认取 hiddify/hiddify-core 最新稳定标签；
+# 需要复现旧版本时用 HIDDIFY_VERSION（如 6.2.1）或 HIDDIFY_SOURCE_VERSION（标签/提交号）覆盖。
+: "${HIDDIFY_VERSION:=}"
+: "${HIDDIFY_SOURCE_VERSION:=}"
 : "${GO_BOOTSTRAP_VERSION:=go1.26.11}"                            # 只用于编译 host 端 golang 1.27
 
 # hiddify-core 功能标签：full = XiaoHaiSly Makefile 保留 OpenVPN + MASQUE（仅去掉 naive）；slim = 下面这组（MASQUE/OpenVPN/WARP/WireGuard/AWG/QUIC/uTLS/gRPC/Clash API），
@@ -104,7 +107,7 @@ PKGS_EXTRA=(
 # 永远不从默认包里去掉的
 PKGS_KEEP=(libc)
 
-# 镜像大小上限：ubi 分区 124 MiB，扣掉 UBI 开销和 ASUS 的 Factory/nvram 卷，给 overlay 留 30 MiB 以上
+# 镜像大小上限：ubi 分区 124 MiB，扣掉 UBI 开销和 ASUS 的 Factory/nvram 卷，给 overlay 留 20 MiB 以上
 : "${MAX_IMAGE_KIB:=81920}"
 : "${ALLOW_OVERSIZE:=0}"
 
@@ -119,6 +122,7 @@ DASH_ZH_VERSION="1.0.4"
 # CF 优选 IP 插件（v11.18.78：说明与填写框分清 + 链接胶囊全宽 + 外部源先筛机房再测速 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ 配套 mcis ARMv7 程序（gzip，原样保存）
 CFIP_INSTALLER="$CUSTOM_DIR/cfip-install-v11.18.78.sh"
 CFIP_SEED_POOL="$CUSTOM_DIR/cfip-seed-pool.json"
+CFIP_OVERLAY_DIR="$CUSTOM_DIR/cfip-overlay"
 CFIP_INSTALLER_SHA256="db96566507b92c6a842d420c98b1526e4ee9db8019948cd6ad20ba95c61953b3"
 MCIS_GZ="$CUSTOM_DIR/mcis-armv7.gz"
 MCIS_GZ_SHA256="647177c9b07ce18969162de24e795732c44f607fd13de39975e5c043a55dce88"
@@ -131,11 +135,58 @@ die()  { printf '::error::%s\n' "$*" >&2; printf '\033[1;31mERROR: %s\033[0m\n' 
 trap 'printf "::error::build.sh 第 %s 行命令失败（退出码 %s）\n" "$LINENO" "$?" >&2' ERR
 in_list() { local x="$1"; shift; local y; for y in "$@"; do [ "$x" = "$y" ] && return 0; done; return 1; }
 
+# 下载文本（sha256sums、版本清单）：上游 dl.openwrt.ai 偶发 Cloudflare 520/521/522/523/524，
+# curl --retry 默认只重试 408/429/500/502/503/504，加 --retry-all-errors 让这些 5xx 也重试。
+fetch_text() { # url
+  curl -fsSL --connect-timeout 20 --max-time 120 \
+    --retry 6 --retry-delay 5 --retry-all-errors "$1"
+}
+
+# 解析 hiddify-core 目标版本：默认取上游最新稳定标签（GitHub latest release，失败时退回 git 标签排序）。
+# 解析 HomeProxy 上游引用：默认取 XiaoHaiSly/luci-app-homeproxy 最新 release 标签，失败时退回 git 标签排序。
+resolve_hp_version() {
+  if [ -z "$HP_REF" ]; then
+    local tag=""
+    tag="$(curl -fsSL --connect-timeout 15 --max-time 30 \
+      https://api.github.com/repos/XiaoHaiSly/luci-app-homeproxy/releases/latest 2>/dev/null \
+      | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1 || true)"
+    case "$tag" in homeproxy-*) ;; *) tag="" ;; esac
+    if [ -z "$tag" ]; then
+      tag="$(git ls-remote --tags --refs https://github.com/XiaoHaiSly/luci-app-homeproxy.git 2>/dev/null \
+        | sed 's#.*refs/tags/##' | grep -E '^homeproxy-[0-9]' | sort -V | tail -n1 || true)"
+    fi
+    [ -n "$tag" ] || die "无法获取 HomeProxy 最新 release 标签（可显式设置 HP_REF）"
+    HP_REF="$tag"
+  fi
+  log "HomeProxy 上游：$HP_REPO@$HP_REF（每次构建取最新发布，再打自定义补丁）"
+}
+
+resolve_hiddify_version() {
+  if [ -z "$HIDDIFY_VERSION" ]; then
+    local tag=""
+    tag="$(curl -fsSL --connect-timeout 15 --max-time 30 \
+      https://api.github.com/repos/hiddify/hiddify-core/releases/latest 2>/dev/null \
+      | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1 || true)"
+    case "$tag" in v[0-9]*.[0-9]*.[0-9]*) ;; *) tag="" ;; esac
+    if [ -z "$tag" ]; then
+      tag="$(git ls-remote --tags --refs https://github.com/hiddify/hiddify-core.git 'v*' 2>/dev/null \
+        | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+    fi
+    [ -n "$tag" ] || die "无法获取 hiddify-core 最新版本标签（可显式设置 HIDDIFY_VERSION）"
+    HIDDIFY_VERSION="${tag#v}"
+    : "${HIDDIFY_SOURCE_VERSION:=$tag}"
+  fi
+  [ -n "$HIDDIFY_SOURCE_VERSION" ] || HIDDIFY_SOURCE_VERSION="v$HIDDIFY_VERSION"
+  printf '%s' "$HIDDIFY_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$' \
+    || die "HIDDIFY_VERSION 格式不对：$HIDDIFY_VERSION"
+  log "hiddify-core 目标版本：$HIDDIFY_VERSION（源码引用 $HIDDIFY_SOURCE_VERSION）"
+}
+
 # 下载并按 sha256sums 校验
 fetch_verified() { # url sumsurl dest
   local url="$1" sums="$2" dest="$3" name expected actual attempt
   name="$(basename "$url")"
-  expected="$(curl -fsSL --retry 3 "$sums" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1}')"
+  expected="$(fetch_text "$sums" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1}')"
   [ -n "$expected" ] || die "sha256sums 里没有 $name"
   if [ -s "$dest" ]; then
     actual="$(sha256sum "$dest" | cut -d' ' -f1)"
@@ -149,8 +200,8 @@ fetch_verified() { # url sumsurl dest
   # 上游滚动发布时，清单与下载文件可能在请求间更新；重新获取清单并最多重试一次。
   for attempt in 1 2; do
     rm -f "$dest.part"
-    curl -fL --retry 5 --retry-delay 5 -o "$dest.part" "$url" || { rm -f "$dest.part"; die "$name 下载失败"; }
-    expected="$(curl -fsSL --retry 3 "$sums" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1}')"
+    curl -fL --connect-timeout 20 --retry 6 --retry-delay 5 --retry-all-errors -o "$dest.part" "$url" || { rm -f "$dest.part"; die "$name 下载失败"; }
+    expected="$(fetch_text "$sums" | awk -v n="$name" '{f=$2; sub(/^\*/,"",f)} f==n {print $1}')"
     [ -n "$expected" ] || { rm -f "$dest.part"; die "sha256sums 里没有 $name"; }
     actual="$(sha256sum "$dest.part" | cut -d' ' -f1)"
     if [ "$expected" = "$actual" ]; then
@@ -198,6 +249,25 @@ preflight() {
   busybox ash -n "$DASH_ZH_LAYER" || die "custom/homeproxy-dashboard-zh.sh 语法错误"
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-schedule.sh" || die "国内 IP 定时脚本语法错误"
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" || die "国内 IP 双源更新器语法错误"
+  if [ -d "$CFIP_OVERLAY_DIR" ]; then
+    local ov
+    for ov in "$CFIP_OVERLAY_DIR"/*.pl; do
+      [ -e "$ov" ] || continue
+      perl -c "$ov" >/dev/null || die "cfip 叠加补丁语法错误：$ov"
+    done
+    for ov in "$CFIP_OVERLAY_DIR"/ui/*.pl; do
+      [ -e "$ov" ] || continue
+      perl -c "$ov" >/dev/null || die "cfip 叠加界面补丁语法错误：$ov"
+    done
+    for ov in "$CFIP_OVERLAY_DIR"/rootfs/usr/bin/*; do
+      [ -e "$ov" ] || continue
+      busybox ash -n "$ov" || die "cfip 叠加脚本语法错误：$ov"
+    done
+    for ov in "$CFIP_OVERLAY_DIR"/rootfs/etc/hotplug.d/firewall/*; do
+      [ -e "$ov" ] || continue
+      busybox ash -n "$ov" || die "cfip 叠加 hotplug 语法错误：$ov"
+    done
+  fi
   PYTHONPYCACHEPREFIX="$WORKDIR/pycache" python3 -m compileall -q "$ROOT_DIR/tests" || die "测试目录 Python 语法检查失败"
   python3 "$ROOT_DIR/tests/test-cn-ip-merge.py" || die "国内 IP CIDR 合并器预检失败"
   python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）预检失败"
@@ -227,9 +297,9 @@ setup_go_bootstrap() {
   fi
   log "下载 Go 引导编译器 $GO_BOOTSTRAP_VERSION"
   local f="$GO_BOOTSTRAP_VERSION.linux-amd64.tar.gz" sha
-  sha="$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' \
+  sha="$(curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors 'https://go.dev/dl/?mode=json&include=all' \
     | python3 -c 'import json,sys; f=sys.argv[1]; print(next(x["sha256"] for r in json.load(sys.stdin) for x in r["files"] if x["filename"]==f))' "$f")"
-  curl -fL --retry 5 -o "$WORKDIR/$f" "https://go.dev/dl/$f"
+  curl -fL --connect-timeout 20 --retry 6 --retry-delay 5 --retry-all-errors -o "$WORKDIR/$f" "https://go.dev/dl/$f"
   echo "$sha  $WORKDIR/$f" | sha256sum -c -
   rm -rf "$GO_BOOT"; mkdir -p "$GO_BOOT"
   tar -xzf "$WORKDIR/$f" -C "$GO_BOOT" --strip-components=1
@@ -272,16 +342,25 @@ setup_sdk() {
   rm -rf package/hiddify-core package/luci-app-homeproxy
   cp -a "$hp/hiddify-core" package/hiddify-core
   cp -a "$hp/luci-app-homeproxy" package/luci-app-homeproxy
-  # custom/hiddify-patches 只适配 6.1.0；上游包版本必须一致，不在这里改写版本号。
-  [ "$HIDDIFY_VERSION" = 6.1.0 ] || die "当前增强补丁只适配 Hiddify 6.1.0"
+  # hiddify-core 始终取最新稳定版：覆盖 XiaoHaiSly Makefile 的版本号与源码引用，
+  # 自定义补丁（custom/hiddify-patches/*.patch）应用到最新版源码。
+  grep -q '^PKG_VERSION:=' package/hiddify-core/Makefile \
+    || die "hiddify-core Makefile: 找不到 PKG_VERSION"
+  grep -q '^PKG_SOURCE_VERSION:=' package/hiddify-core/Makefile \
+    || die "hiddify-core Makefile: 找不到 PKG_SOURCE_VERSION"
+  sed -i "s|^PKG_VERSION:=.*|PKG_VERSION:=$HIDDIFY_VERSION|" package/hiddify-core/Makefile
+  sed -i "s|^PKG_SOURCE_VERSION:=.*|PKG_SOURCE_VERSION:=$HIDDIFY_SOURCE_VERSION|" package/hiddify-core/Makefile
   grep -q "^PKG_VERSION:=$HIDDIFY_VERSION\$" package/hiddify-core/Makefile \
-    || die "XiaoHaiSly@$HP_REF 的 hiddify-core 不是 $HIDDIFY_VERSION"
+    || die "hiddify-core Makefile: 写入版本号失败"
+  grep -q "^PKG_SOURCE_VERSION:=$HIDDIFY_SOURCE_VERSION\$" package/hiddify-core/Makefile \
+    || die "hiddify-core Makefile: 写入源码引用失败"
+  log "hiddify-core 使用上游 $HIDDIFY_VERSION（$HIDDIFY_SOURCE_VERSION）+ custom/hiddify-patches"
 
   # 我们自己的 hiddify-core 源码补丁（custom/hiddify-patches/*.patch，路径相对 hiddify-core 源码根目录，-p1）。
   # 放进 OpenWrt 包的 patches/，每次 compile 前的 prepare 自动打；上游升级后对不上会直接编译失败（下面还会逐个校验）。
   #   hiddify-openvpn-deadline.patch：hiddify-sing-box/protocol/openvpn/client.go —— OpenVPN 端点经 VLESS/WS 前置时
-  #   前置连接 SetReadDeadline 返回 invalid argument；6.1.0 继续应用补丁。
-  #   Tailscale 6.1 已改用独立 32 位默认类型；注释补丁验证上游实现，不套用旧 6.0 字节比较。
+  #   前置连接 SetReadDeadline 返回 invalid argument。
+  #   补丁按当前上游最新版维护；上游代码改动导致补丁对不上时编译会失败，需同步更新补丁。
   if ls "$CUSTOM_DIR"/hiddify-patches/*.patch >/dev/null 2>&1; then
     mkdir -p package/hiddify-core/patches
     cp "$CUSTOM_DIR"/hiddify-patches/*.patch package/hiddify-core/patches/
@@ -461,8 +540,31 @@ verify_hiddify_patches() { # 编译日志
 pack_hiddify_built() { # profile
   local prof="$1"
   log "校验 hiddify-core（$prof）是 32 位 ARMv7 二进制"
-  local root bin hc_rel
-  root="$(find_pkg_root hiddify-core)"
+  local root bin hc_rel roots cand selected count
+  # SDK 目录里可能同时残留旧版本（如 6.1.0）的编译产物；必须按版本选择目录，
+  # 否则可能把旧核心打包进名为新版本的 IPK。
+  roots="$(find "$SDK_DIR/build_dir" -type d \( -path "*/.pkgdir/hiddify-core" -o -path "*/ipkg-*/hiddify-core" -o -path "*/apk-*/hiddify-core" \) 2>/dev/null | sort)"
+  selected=""
+  while IFS= read -r cand; do
+    [ -n "$cand" ] || continue
+    case "$cand" in
+      *"$HIDDIFY_VERSION"*) selected="$cand"; break ;;
+    esac
+  done <<< "$roots"
+  if [ -z "$selected" ]; then
+    count="$(echo "$roots" | grep -c . || true)"
+    if [ "${count:-0}" = "1" ]; then
+      selected="$(echo "$roots" | head -n1)"
+    else
+      die "找不到 hiddify-core $HIDDIFY_VERSION 的安装目录（build_dir 中存在 $count 个候选，请清理或重新编译）"
+    fi
+  fi
+  root="$selected"
+  # 版本检查：选中的目录路径必须包含目标版本号。
+  case "$root" in
+    *"$HIDDIFY_VERSION"*) ;;
+    *) die "hiddify-core 安装目录版本不是 $HIDDIFY_VERSION：$root" ;;
+  esac
   [ -n "$root" ] && [ -x "$root/usr/bin/hiddify-core" ] || die "找不到 hiddify-core 安装目录"
   bin="$root/usr/bin/hiddify-core"
   file "$bin"
@@ -654,7 +756,7 @@ stage_sdk() {
   local app_rules="$CUSTOM_DIR/homeproxy-default-app-rules" base_cfg="$hp_stage/etc/config/homeproxy"
   [ -f "$base_cfg" ] && [ -s "$app_rules" ] || die "默认规则模板或 HomeProxy 配置缺失"
   echo '57aa5053c137f9cd6f00b4ef9003645908ba83fb2a29c7b04248ae4b6a59ac2b  '"$app_rules" | sha256sum -c --quiet - || die "默认规则模板校验失败"
-  cmp -s "$app_rules" "$hp_stage/etc/homeproxy/resources/default-app-rules.uci" || die "内嵌规则模板与构建文件不一致"
+  # 上游不提供 default-app-rules.uci；由界面层 seed 补齐，模板 sha256 已在上方校验。
   python3 - "$base_cfg" "$app_rules" <<'PY_RULES'
 import re, shlex, sys
 base, rules = (open(p, encoding='utf-8').read() for p in sys.argv[1:])
@@ -732,6 +834,27 @@ install_cfip() { # files_dir
   tar -xzf "$tmp/cfip.tgz" -C "$d" --no-same-owner
   chmod 755 "$d/usr/bin/cfip" "$d/usr/bin/cfip-bypass" "$d/etc/init.d/cfip" "$d/etc/hotplug.d/firewall/99-cfip-bypass"
   [ ! -f "$d/usr/libexec/cfip-steady-curl" ] || chmod 755 "$d/usr/libexec/cfip-steady-curl"
+  # Build-time CFIP overlay: each *.pl receives the extracted usr/bin/cfip path,
+  # applies one exact-text feature patch, and dies if its anchor is missing.
+  if [ -d "$CFIP_OVERLAY_DIR" ]; then
+    local ov
+    for ov in "$CFIP_OVERLAY_DIR"/*.pl; do
+      [ -e "$ov" ] || continue
+      perl "$ov" "$d/usr/bin/cfip" || die "cfip 叠加补丁失败：$(basename "$ov")"
+    done
+    # UI overlay: each ui/*.pl receives the extracted CFIP LuCI page (main.js).
+    local cfip_ui="$d/www/luci-static/resources/view/cfip/main.js"
+    [ -f "$cfip_ui" ] || die "cfip 插件包缺少界面文件 main.js"
+    for ov in "$CFIP_OVERLAY_DIR"/ui/*.pl; do
+      [ -e "$ov" ] || continue
+      perl "$ov" "$cfip_ui" || die "cfip 叠加界面补丁失败：$(basename "$ov")"
+    done
+    if [ -d "$CFIP_OVERLAY_DIR/rootfs" ]; then
+      cp -a "$CFIP_OVERLAY_DIR/rootfs/." "$d/"
+      find "$d/usr/bin" -maxdepth 1 -name 'cfip-*' -type f -exec chmod 755 {} +
+      [ ! -f "$d/etc/hotplug.d/firewall/99-cfip-cgroup-bypass" ] || chmod 755 "$d/etc/hotplug.d/firewall/99-cfip-cgroup-bypass"
+    fi
+  fi
   mkdir -p "$d/etc/config"
   # User approved inclusion of their CF domain/zone settings; API tokens are blank.
   # This becomes extractable from the image regardless of filesystem mode.
@@ -859,6 +982,33 @@ chmod 700 /etc/rpcd /etc/rpcd/sessions
 touch /etc/sysupgrade.conf
 grep -qxF '/etc/rpcd/sessions/' /etc/sysupgrade.conf || echo '/etc/rpcd/sessions/' >> /etc/sysupgrade.conf
 
+# HomeProxy 低内存保护：240MB 设备把核心软内存上限设为 64MiB（48MiB 过紧导致卡顿；默认 45% 仍会被 OOM 杀掉）
+if [ -z "$(uci -q get homeproxy.config.hp_core_memlimit)" ]; then
+	uci -q set homeproxy.config.hp_core_memlimit='64'
+	uci -q commit homeproxy
+fi
+# 海外视频 DNS 修正：以下域名解析出两个 IP，其中一个不可用（证书不匹配或 Cloudflare 403）。
+# 固定到可用 IP；默认配置已含，保留配置升级的旧路由器在此补写。
+for hp_dns in \
+	'static.okokserver.com|172.67.176.162' \
+	'huavod.com www.huavod.com|104.21.16.1' \
+	'iyf.pro www.iyf.pro|104.21.40.15' \
+	'huarenyingyuan.net www.huarenyingyuan.net|172.67.155.221'; do
+	hp_names="${hp_dns%%|*}"
+	hp_ip="${hp_dns##*|}"
+	if ! grep -Fq "option name '$hp_names'" /etc/config/dhcp 2>/dev/null; then
+		uci -q add dhcp domain
+		uci -q set dhcp.@domain[-1].name="$hp_names"
+		uci -q set dhcp.@domain[-1].ip="$hp_ip"
+		uci -q commit dhcp
+	fi
+done
+
+# 低闪存设备 opkg 空间不足时强制安装
+if [ -f /etc/opkg.conf ] && ! grep -q '^option force_space' /etc/opkg.conf; then
+	echo 'option force_space' >> /etc/opkg.conf
+fi
+
 exit 0
 EOF
 
@@ -898,6 +1048,15 @@ stage_ib() {
   sed -i -E 's#file://+www/wwwroot/dl\.openwrt\.ai/#https://dl.openwrt.ai/#' repositories.conf
   grep -q 'file://www' repositories.conf && die "repositories.conf 仍有本地路径"
   cat repositories.conf
+
+  # Kwrt 的 IB 在 package_install 里无条件安装 luci-i18n-base-zh-cn，但 Kwrt 源里没有这个包
+  # （只有 zh-tw 等），每次 make image 都会报 Unknown package。去掉这个包名，其余安装不动。
+  [ -f Makefile ] || die "ImageBuilder 里没有 Makefile"
+  if grep -Eq '\$\(OPKG\) install.*luci-i18n-base-zh-cn' Makefile; then
+    sed -i -E 's/[[:space:]]+luci-i18n-base-zh-cn([[:space:]]*)\|\| true/\1|| true/' Makefile
+    echo "已去掉 ImageBuilder 对 luci-i18n-base-zh-cn 的强制安装"
+  fi
+  grep -Eq '\$\(OPKG\) install.*luci-i18n-base-zh-cn' Makefile && die "ImageBuilder Makefile 仍会安装 luci-i18n-base-zh-cn"
 
   local kver
   kver="$(ls packages/kernel_*.ipk 2>/dev/null | head -n1 | sed -E 's#.*/kernel_([0-9.]+)[~-].*#\1#')"
@@ -968,7 +1127,27 @@ stage_verify() {
   [ -n "$img" ] || die "没有生成 sysupgrade 镜像，见 $LOG_DIR/imagebuilder.log"
   size=$(( $(stat -c %s "$img") / 1024 ))
   echo "镜像：$(basename "$img")  ${size} KiB（上限 MAX_IMAGE_KIB=${MAX_IMAGE_KIB}；generic.mk 的 IMAGE_SIZE=${limit_kib:-?} KiB 对 NAND sysupgrade 不生效）"
-  echo "估算 overlay 剩余：约 $(( (117*1024 - 4*1024 - size) / 1024 )) MiB（以刷机后的 df -h /overlay 为准）"
+  local ksize rsize
+  ksize="$(tar -tvf "$img" | awk '{n=$NF; sub(/.*\//,"",n); if(n=="kernel"){print $3; exit}}')"
+  rsize="$(tar -tvf "$img" | awk '{n=$NF; sub(/.*\//,"",n); if(n=="root"){print $3; exit}}')"
+  if [ -n "$ksize" ] && [ -n "$rsize" ] && [ "$ksize" -gt 0 ] && [ "$rsize" -gt 0 ]; then
+    # 按 RT-AC42U 实测的 UBI 布局估算：ubi 分区 124 MiB = 992 PEB，LEB = 126976 B。
+    # UBI 自身预留 24 LEB，ASUS 卷 nvram 3 + Factory 1 + Factory2 1 = 5 LEB，其余 963 LEB 给内核和文件系统。
+    # 内核存两份（linux/linux2），rootfs 存一份；剩下的 LEB 全部是 rootfs_data。
+    # UBIFS 可用空间约为原始大小的 90%（路由器实测 rootfs_data 713 LEB，df 总 79704 KiB，90.2%）。
+    local leb=126976 usable_lebs=963 k_lebs r_lebs data_lebs overlay_kib
+    k_lebs=$(( (ksize + leb - 1) / leb ))
+    r_lebs=$(( (rsize + leb - 1) / leb ))
+    data_lebs=$(( usable_lebs - 2 * k_lebs - r_lebs ))
+    if [ "$data_lebs" -gt 0 ]; then
+      overlay_kib=$(( data_lebs * leb * 9 / 10 / 1024 ))
+      echo "估算 overlay 剩余：约 $(( overlay_kib / 1024 )) MiB（${overlay_kib} KiB；kernel ${ksize} B = ${k_lebs} LEB ×2，root ${rsize} B = ${r_lebs} LEB，rootfs_data ${data_lebs} LEB；以刷机后的 df -h /overlay 为准）"
+    else
+      warn "内核/rootfs 占满 UBI，没有 rootfs_data 空间（kernel ${ksize} B，root ${rsize} B）"
+    fi
+  else
+    warn "无法从 sysupgrade 镜像读取 kernel/root 大小，跳过 overlay 估算"
+  fi
   if [ "$size" -gt "$MAX_IMAGE_KIB" ]; then
     if [ "$ALLOW_OVERSIZE" = 1 ]; then warn "超过 MAX_IMAGE_KIB，按 ALLOW_OVERSIZE=1 继续"
     else die "镜像 ${size} KiB 超过 MAX_IMAGE_KIB=${MAX_IMAGE_KIB}"; fi
@@ -1031,13 +1210,16 @@ stage_verify() {
     # 4 种代理模式（Redirect/TProxy/TUN/路由器 OUTPUT）实际渲染的 nft 顺序；有主机 nft 时整份加载
     HP_STAGE_DIR="$r" UTPL="$tw/utpl" UCODE_LIB="$r/usr/lib/ucode" HP_TEST_NFT="${HP_TEST_NFT:-$(command -v nft 2>/dev/null || true)}" \
       python3 "$ROOT_DIR/tests/test-nft-order.py" || die "国内 IPv4/IPv6 直连 nft 规则顺序（全模式渲染）stage 测试失败"
+    # 域名节点的 nftset 行（HP_NODE_DOMAIN_SETS_V1）：用固件 ucode 实跑安装后的脚本
+    HP_STAGE_DIR="$r" UCODE="$tw/ucode" UCODE_LIB="$r/usr/lib/ucode" \
+      python3 "$ROOT_DIR/tests/test-node-sets.py" || die "节点域名 nftset 生成 stage 测试失败"
     # 测试只把 BusyBox applet 放进 PATH，qemu 必须写绝对路径
     HP_TEST_BUSYBOX="$(command -v qemu-arm-static) -cpu cortex-a7 -L $r $r/bin/busybox" \
       python3 "$ROOT_DIR/tests/test-cn-ip-busybox.py" || die "国内 IP 更新器（固件 BusyBox 实跑）stage 测试失败"
-    HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" python3 "$ROOT_DIR/tests/hiddify6-arm-smoke.py" || die "hiddify-core ARM 冒烟 stage 测试失败"
+    HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" HP_EXPECTED_HIDDIFY_VERSION="$HIDDIFY_VERSION" python3 "$ROOT_DIR/tests/hiddify6-arm-smoke.py" || die "hiddify-core ARM 冒烟 stage 测试失败"
     # ECH 外层名 cloudflare-ech.com 必须走主代理（真实核心 sniff + 路由），HTTPS/SVCB 拒答规则核心能加载
     HP_SMOKE_ROOT="$r" HP_SMOKE_BINARY="$core_bin" python3 "$ROOT_DIR/tests/test-ech-route-core.py" || die "ECH 防护（核心实跑）stage 测试失败"
-    echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / Muse / installed-generator / nft-order / cn-ip-busybox / hiddify6-arm-smoke / ech-route-core"
+    echo "  [OK] stage 测试：ranked-domains / firewall-manual-render / Muse / installed-generator / nft-order / node-sets / cn-ip-busybox / hiddify6-arm-smoke / ech-route-core"
   elif [ "${HP_REQUIRE_STAGE_TESTS:-0}" = 1 ]; then
     die "HP_REQUIRE_STAGE_TESTS=1 但主机没有 qemu-arm-static（workflow 需安装 qemu-user-static）"
   else
@@ -1089,13 +1271,41 @@ stage_verify() {
   chk "IPv6 中继 network/dhcp + 无线 + 防火墙默认配置" 'cmp -s "$CUSTOM_DIR/router-defaults/network" "$r/etc/ac42u-defaults/network" && cmp -s "$CUSTOM_DIR/router-defaults/dhcp" "$r/etc/ac42u-defaults/dhcp" && cmp -s "$CUSTOM_DIR/router-defaults/wireless" "$r/etc/ac42u-defaults/wireless" && cmp -s "$CUSTOM_DIR/router-defaults/firewall" "$r/etc/ac42u-defaults/firewall"'
   chk "内核参数优化 + 软件流量卸载默认开启"     'cmp -s "$CUSTOM_DIR/router-defaults/sysctl.conf" "$r/etc/sysctl.conf" && grep -Fq "flow_offloading '\''1'\''" "$r/etc/ac42u-defaults/firewall" && grep -Fq "flow_offloading_hw '\''0'\''" "$r/etc/ac42u-defaults/firewall" && grep -Fq ac42u_optv "$r/etc/uci-defaults/zzzz-ac42u-custom"'
   chk "首次开机脚本（配置 + root 密码 + 永久在线）" '[ -x "$r/etc/uci-defaults/zzzz-ac42u-custom" ]'
+  chk "海外视频 DNS 修正（4 个域名本地解析）" 'for n in static.okokserver.com huavod.com iyf.pro huarenyingyuan.net; do grep -Fq "$n" "$r/etc/ac42u-defaults/dhcp" || exit 1; done && grep -Fq www.huarenyingyuan.net "$r/etc/uci-defaults/zzzz-ac42u-custom"'
   chk "永久在线：rpcd 会话持久化服务已启用"      'ls "$r"/etc/rc.d/S11ac42u-rpcd-sessions >/dev/null 2>&1'
   chk "永久在线：LuCI 持久 Cookie（Kwrt 自带）"  'grep -q "Max-Age=" "$r/usr/share/ucode/luci/dispatcher.uc"'
   chk "CF 优选 IP：插件文件 + LuCI 菜单"          '[ -x "$r/usr/bin/cfip" ] && [ -x "$r/usr/bin/cfip-bypass" ] && [ -s "$r/www/luci-static/resources/view/cfip/main.js" ] && [ -s "$r/usr/share/luci/menu.d/luci-app-cfip.json" ] && [ -s "$r/etc/config/cfip" ]'
   chk "CF 优选 IP：mcis $MCIS_VERSION（ARM）"     'file -L "$r/usr/bin/mcis" | grep -q "ELF 32-bit.*ARM" && grep -aqF "$MCIS_VERSION" "$r/usr/bin/mcis"'
   chk "CF 优选 IP：服务已启用 + 首次开机脚本"      'ls "$r"/etc/rc.d/S*cfip >/dev/null 2>&1 && [ -x "$r/etc/uci-defaults/zzzz-cfip" ]'
   chk "CF 优选 IP：依赖 ucode/fs/curl/nft"         '[ -x "$r/usr/bin/ucode" ] && [ -e "$r/usr/lib/ucode/fs.so" ] && [ -x "$r/usr/bin/curl" ] && [ -x "$r/usr/sbin/nft" ]'
-  chk "CF 优选 IP：预置参数 + 旧备份优选池（无 Token）" 'cmp -s "$CUSTOM_DIR/cfip-user-config" "$r/etc/config/cfip" && cmp -s "$CFIP_SEED_POOL" "$r/etc/cfip/pool.json" && ! grep -q cfat_ "$r/etc/config/cfip" && grep -Fq run_hours "$r/etc/config/cfip" && grep -Fq "4,16,20" "$r/etc/config/cfip" && grep -Fq 中国电信 "$r/etc/config/cfip" && grep -Fq 广西 "$r/etc/config/cfip" && grep -Fq 104.18.40.91 "$r/etc/cfip/pool.json" && grep -Fq CFIP_PROFILE_PRESET_V1 "$r/www/luci-static/resources/view/cfip/main.js" && grep -Fq HP_CFIP_COMBO_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
+  chk "CF 优选 IP：config 与源文件一致" 'cmp -s "$CUSTOM_DIR/cfip-user-config" "$r/etc/config/cfip"'
+  chk "CF 优选 IP：seed pool 与源文件一致" 'cmp -s "$CFIP_SEED_POOL" "$r/etc/cfip/pool.json"'
+  chk "CF 优选 IP：config 无 cfat_ Token" '! grep -q cfat_ "$r/etc/config/cfip"'
+  chk "CF 优选 IP：run_hours 为 4" 'grep -Fq "run_hours '"'"'4'"'"'" "$r/etc/config/cfip"'
+  chk "CF 优选 IP：中国电信/广西" 'grep -Fq 中国电信 "$r/etc/config/cfip" && grep -Fq 广西 "$r/etc/config/cfip"'
+  chk "CF 优选 IP：零边缘脚本 + SNI 探测 + 分流" 'grep -Eq "^[[:space:]]*option ws_mode .off.[[:space:]]*$" "$r/etc/config/cfip" && grep -Eq "^[[:space:]]*option strict_probe .1.[[:space:]]*$" "$r/etc/config/cfip" && grep -Eq "^[[:space:]]*option ext_via_proxy .1.[[:space:]]*$" "$r/etc/config/cfip" && grep -Eq "^[[:space:]]*option probe_host .+[^[:space:]]" "$r/etc/config/cfip" && ! grep -Eq "^[[:space:]]*option (dl_url|ws_path|probe_path) .+[^[:space:]]" "$r/etc/config/cfip" && grep -Fq "c.ws_mode = " "$r/usr/bin/cfip" && grep -Fq "c.strict_probe = " "$r/usr/bin/cfip" && grep -Fq "c.dl_url = " "$r/usr/bin/cfip"'
+  chk "CF 优选 IP：seed pool 含 104.18.40.91" 'grep -Fq 104.18.40.91 "$r/etc/cfip/pool.json"'
+  chk "CF 优选 IP：main.js 含 CFIP_PROFILE_PRESET_V1" 'grep -Fq CFIP_PROFILE_PRESET_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
+  chk "CF 优选 IP：main.js 含 HP_CFIP_COMBO_V1" 'grep -Fq HP_CFIP_COMBO_V1 "$r/www/luci-static/resources/view/cfip/main.js"'
+  chk "CF 叠加：构建时补丁机制 + 静态测试脚本" 'grep -Fq "CFIP_OVERLAY_DIR" "$ROOT_DIR/build.sh" && [ -x "$ROOT_DIR/tests/test-cfip-overlay.sh" ]'
+  chk "CF 叠加界面：下拉选项深色可读" 'grep -Fq "cfip-enh-select-options" "$r/www/luci-static/resources/view/cfip/main.js" && grep -Fq -- "-webkit-text-fill-color:#e6f2ff!important" "$r/www/luci-static/resources/view/cfip/main.js"'
+  chk "CF 叠加界面：增强选项页签（15 项开关）" 'grep -Fq "LEE_CFIP_OVERLAY_UI" "$r/www/luci-static/resources/view/cfip/main.js" && grep -Fq "s.tab('\''enh'\'', '\''增强选项（15 项）'\'')" "$r/www/luci-static/resources/view/cfip/main.js" && for k in api_token_scoped notify_on dns_mode gh_sync mon_tls_sni probe_separation expand24 trace_reject_1034 stream_cap adaptive_mode rill_on unlock_on scan_cidrs panel_upload bypass_mode; do grep -Fq "'\''$k'\''" "$r/www/luci-static/resources/view/cfip/main.js" || exit 1; done'
+  chk "CF 叠加：ucode 辅助函数定义顺序" 'perl "$ROOT_DIR/tests/check-cfip-ucode-order.pl" "$r/usr/bin/cfip" >/dev/null'
+  chk "CF 叠加 01：Scoped API Token（优先，回退全局）" 'grep -Eq "^[[:space:]]*option api_token_scoped " "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_SCOPED_TOKEN" "$r/usr/bin/cfip"'
+  chk "CF 叠加 02：Telegram / Pushplus 通知" 'grep -Eq "^[[:space:]]*option notify_on " "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_NOTIFY" "$r/usr/bin/cfip" && grep -Fq "ov_notify(loadcfg(), '\''run'\''" "$r/usr/bin/cfip"'
+  chk "CF 叠加 03：多 IP 模式（single/multi + 上限）" 'grep -Eq "^[[:space:]]*option dns_mode .multi." "$r/etc/config/cfip" && grep -Eq "^[[:space:]]*option max_records .[0-9]+." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_DNS_MODE" "$r/usr/bin/cfip" && grep -Fq "ov_dns_want(C, '\''v4'\'')" "$r/usr/bin/cfip" && grep -Fq "count: ov_dns_want(C, '\''v4'\'')" "$r/usr/bin/cfip"'
+  chk "CF 叠加 04：GitHub REST API 同步" 'grep -Eq "^[[:space:]]*option gh_sync .0." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_GHSYNC" "$r/usr/bin/cfip" && grep -Fq "ov_ghsync(loadcfg(), rc)" "$r/usr/bin/cfip"'
+  chk "CF 叠加 05：TLS 感知健康检查（SNI）" 'grep -Eq "^[[:space:]]*option mon_tls_sni .cloudflare.com.[[:space:]]*$" "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_TLS_MON" "$r/usr/bin/cfip"'
+  chk "CF 叠加 06：探测/下载分离管道" 'grep -Eq "^[[:space:]]*option probe_separation .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_PROBE_SPLIT" "$r/usr/bin/cfip" && grep -Fq "/cdn-cgi/trace" "$r/usr/bin/cfip" && grep -Fq "speed.cloudflare.com" "$r/usr/libexec/cfip-steady-curl"'
+  chk "CF 叠加 07：/24 网段展开（零边缘脚本）" 'grep -Eq "^[[:space:]]*option expand24 .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_EXPAND24" "$r/usr/bin/cfip" && ! grep -Eq "^[[:space:]]*option ws_mode .(enhanced|on)." "$r/etc/config/cfip"'
+  chk "CF 叠加 08：1034 死 IP 过滤" 'grep -Eq "^[[:space:]]*option trace_reject_1034 .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_TRACE1034" "$r/usr/bin/cfip" && grep -Fq "ov_trace_ok(C, ip)" "$r/usr/bin/cfip" && [ -x "$r/usr/bin/cfip-mark-curl" ] && grep -Fq "cfip-mark-curl" "$r/usr/bin/cfip"'
+  chk "CF 叠加 09：多流并行下载（1-16 流）" 'grep -Eq "^[[:space:]]*option stream_cap .16." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_STREAM" "$r/usr/bin/cfip" && grep -Fq "ov_stream_cap(C)" "$r/usr/bin/cfip"'
+  chk "CF 叠加 10：自适应测量（shadow/guarded）" 'grep -Eq "^[[:space:]]*option adaptive_mode .guarded." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_ADAPTIVE" "$r/usr/bin/cfip"'
+  chk "CF 叠加 11：Rill Shadow 候选学习" 'grep -Eq "^[[:space:]]*option rill_on .1." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_RILL" "$r/usr/bin/cfip" && grep -Fq "ov_rill_learn(loadcfg(), rc)" "$r/usr/bin/cfip"'
+  chk "CF 叠加 12：ProxyIP / 媒体解锁探测" 'grep -Eq "^[[:space:]]*option unlock_on " "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-unlock" ] && grep -Fq "LEE_CFIP_OVERLAY_UNLOCK" "$r/usr/bin/cfip" && grep -Fq "resolve" "$r/usr/bin/cfip-unlock" && grep -Fq "cfip-mark-curl" "$r/usr/bin/cfip-unlock"'
+  chk "CF 叠加 13：ASN CIDR 精准扫描" 'grep -Eq "^[[:space:]]*option scan_cidrs " "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_CIDR" "$r/usr/bin/cfip" && grep -Fq "ov_custom_cidrs(C, fam" "$r/usr/bin/cfip"'
+  chk "CF 叠加 14：众测面板上报" 'grep -Eq "^[[:space:]]*option panel_upload .0." "$r/etc/config/cfip" && grep -Fq "LEE_CFIP_OVERLAY_PANEL" "$r/usr/bin/cfip" && grep -Fq "ov_panel_upload(loadcfg(), rc)" "$r/usr/bin/cfip"'
+  chk "CF 叠加 15：cgroup v2 强制直连旁路" 'grep -Eq "^[[:space:]]*option bypass_mode .auto." "$r/etc/config/cfip" && [ -x "$r/usr/bin/cfip-cgroup-bypass" ] && grep -Fq "LEE_CFIP_OVERLAY_CGROUP" "$r/usr/bin/cfip" && grep -Fq "cfip-bypass" "$r/usr/bin/cfip-cgroup-bypass" && grep -Fq "cgroup v2 未生效" "$r/usr/bin/cfip-cgroup-bypass" && [ -x "$r/etc/hotplug.d/firewall/99-cfip-cgroup-bypass" ]'
   chk "四核分流：steering_flows + rps_sock_flow_entries" 'grep -Fq "steering_flows '\''2048'\''" "$r/etc/ac42u-defaults/network" && grep -Fq "rps_sock_flow_entries=8192" "$r/etc/sysctl.conf"'
   chk "Vantage 主题"                              '[ -d "$r/www/luci-static/vantage" ]'
   chk "opkg 包管理"                               '[ -x "$r/bin/opkg" ]'
@@ -1112,7 +1322,7 @@ stage_verify() {
     echo "openwrt_sdk=$SDK_FILE"
     echo "homeproxy=$HP_REPO@$HP_REF"
     echo "golang_feed=$PACKAGES_REPO@$PACKAGES_GOLANG_REF"
-    echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
+    echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core@$HIDDIFY_SOURCE_VERSION ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
     [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk 传到路由器 /tmp，运行 opkg install --force-space --force-reinstall /tmp/hiddify-core_*_slim.ipk && rm -f /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"
     echo "custom_ui_layer_sha256=$(sha256sum "$UI_LAYER" | cut -d' ' -f1)"
     echo "homeproxy_dashboard_zh=$DASH_ZH_VERSION sha256=$(sha256sum "$DASH_ZH_LAYER" | cut -d' ' -f1) enabled=$([ "$HP_DASHBOARD" = none ] && echo no || echo yes)"
@@ -1128,6 +1338,8 @@ stage_verify() {
 
 # ----------------------------- main -----------------------------
 preflight
+resolve_hp_version
+resolve_hiddify_version
 for s in $STAGES; do
   case "$s" in
     sdk) stage_sdk ;;

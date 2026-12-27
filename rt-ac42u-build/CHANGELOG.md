@@ -1,5 +1,108 @@
 # 更新说明
 
+## lee-20261227.2（2026-12-27，住宅自动出口与 AI 组两跳链）
+
+- `generate_client.uc` 新增 `⚡ 自动住宅出口` URLTest 组，自动选择 24 个住宅落地节点（`https://www.gstatic.com/generate_204`，30 分钟间隔）；所有落地节点经 `⚡ 自动选择`（WARP 载体）形成两跳链。
+- AI 服务规则改走 `⚡ 自动住宅出口`，移除重复的 `app-ai_noncn-out` 组；`🏠 落地选择` 默认选 `⚡ 自动住宅出口`，其成员顺序为 `⚡ 自动住宅出口` → `🚀 节点选择` → 24 个具体落地节点。
+- HomeProxy 节点列表可直接选择具体落地节点作为主节点；主节点为 URLTest/故障转移/负载均衡且未显式关闭 `hp_warp_landing` 时，主流量出口使用 `🏠 落地选择`。
+- 修复 OpenVPN 落地 endpoint 泄漏内部字段 `hp_landing_cc`（`hp_masque_node` 清理 `hp_*` 字段，`hp_masque_from_object` 跳过该字段），避免核心报 `unknown field "hp_landing_cc"`。
+- 界面层版本升到 `lee-20261227.2`，清单目标哈希同步更新：`generate_client.uc` 为 `cf634a922740fcf6c56cedd3804df56cdf787ff787893b82c0c06a10004e6c23`，`update_subscriptions.uc` 为 `3f2efdb1a70c56c1a013e880b81f0beb3625e64ee2a146c6aa835749f13a84c3`，两个 `homeproxy-theme.js` 副本为 `3a73f1e8fa8aa5e5ae7b78cfd4ab29d75a344b35833ba4d0308a2c65d7be91cc`。
+
+## lee-20261227.1（2026-12-27，WARP.yaml 订阅导入与落地链）
+
+- 修复 `update_subscriptions.uc` 内嵌补丁的语法损坏：`/* HP CLASH YAML end *` 未闭合、残留冲突标记 `>>>>>>> ...`，导致订阅更新脚本自 12 月 23 日起无法解析；同步修正 Clash 行内映射解析中 `:]` 字符类导致 `amnezia-wg-option` 键解析失败的问题。
+- Clash YAML 导入支持 `peers:` 列表和 `amnezia-wg-option`，生成 hiddify-core 的 `awg` 端点（含 `awg` 参数）；WARP.yaml 中 64 个 AmneziaWG 节点不再被跳过。
+- 落地节点（OpenVPN）导入时统一改名并排序：`<国旗> <中文国名>-<住宅|机房>-<序号>`，按国家代码升序 → 住宅先于机房 → 序号数值升序；保留 `hp_landing_cc`。
+- `generate_client.uc` 新增 WARP 选择器：`⚡ 自动选择`（WARP 载体，受 `hp_tunnel_cap` 限制）、`🚀 节点选择`（默认 `⚡ 自动选择`）、`🏠 落地选择`（首项 `🚀 节点选择`，之后按排序列出落地节点）；同订阅无 detour 的 WARP/AmneziaWG 端点可作链式前置载体。
+- 界面层版本升到 `lee-20261227.1`，清单目标哈希同步更新：`generate_client.uc` 为 `8daf8399add4a715aee60ff2be4683bc23519106092abc7e50ebb4cdef72c5c4`，`update_subscriptions.uc` 为 `c6bff8f2a94d93e1683abdec226a5f8fb586e3c495ca76c4acad30b92b96ce61`。
+
+## lee-20261224.3（2026-12-24，恢复节点域名下划线校验）
+
+- CF 优选 IP 页面新增「增强选项（15 项）」页签：`custom/cfip-overlay/ui/16-enhance-tab.pl` 在构建时把 15 项叠加功能的开关和参数加到 `main.js`，可在页面手动选择，保存并应用后生效；`build.sh` 与 `tests/test-cfip-overlay.sh` 同步应用界面补丁并检查 15 项键名。
+- 修复 CFIP 页面下拉选项看不清：原生 `<select>` 选项继承了浅色 `-webkit-text-fill-color`，在浅色选项背景上几乎不可见；界面补丁追加 `cfip-enh-select-options` 样式，把下拉选项改为深色背景和浅色文字，青碧主题同步适配。
+- 主题徽标版本改为与界面层一致的 `lee-20261224.3`（`homeproxy-theme.js` 两个副本），同步更新清单哈希为 `cf2cf3d1415f7f11f95aaaf5c2fd801c96aa4f891ae431376580c57d1e4d884c`。
+- 新增 `HP_SIDEBAR_CLEAN_V3`：Vantage 侧边栏不再重复显示 HomeProxy 的四个页签（客户端设置 / 节点设置 / 服务器设置 / 服务状态），保留 Vantage 其他页面子菜单。
+- 界面层重建时丢失了 `hp_node_sets.uc` 的下划线校验修复：`bad_host.example.com` 被生成 dnsmasq `nftset` 行，导致 CI stage 测试 `test-node-sets.py` 失败。现恢复正则为 `/^[a-z0-9][a-z0-9.-]*$/`，同步更新界面层清单哈希为 `b547b609333fd226ce1d7d71b1f33bad2e4b2ab0b576f6e56ea12979170e1690`，界面层版本升到 `lee-20261224.3`。
+
+## lee-20261224.2（2026-12-24，核心国内直连兜底位置修复）
+
+- 修复 `HP_CN_CORE_FALLBACK_V3` 在界面层重建后丢失的问题：`generate_client.uc` 的国内 IPv4 兜底（`fzxb-cn4` + `manual-cn-ip-v4`）重新放到全部应用分流规则和 `customsite` 规则之后（`hp_fb_at = length(config.route.rules)`，再 `splice` 插入），不再停在 sniff 后的域名规则之后。界面层版本升到 `lee-20261224.2`，清单目标哈希更新为 `82060de9e381ff03741ccb898938ac3900d13d28dd580fa013b31657e43ef3e3`。
+- 预检测试 `tests/test-cn-ip-firewall.py`、`tests/test-cn-direct-order.py` 新增断言，要求兜底规则位于规则末尾且不含旧的域名规则截断逻辑，避免再次被界面层重建回退；`tests/test-installed-generator.py` 的 stage 断言（兜底在所有应用规则之后）保持不变。
+
+## lee-20261223.8（2026-12-23，hiddify-core 跟随最新上游）
+
+- HomeProxy 不再固定 hiddify-core 6.1.1：`build.sh` 每次构建先读 `hiddify/hiddify-core` 最新稳定 release 标签（接口失败时退回 `git ls-remote` 标签排序，当前为 v6.2.1），把 XiaoHaiSly `hiddify-core/Makefile` 的 `PKG_VERSION` / `PKG_SOURCE_VERSION` 改写为目标版本后再编译；需要复现旧版时用 `HIDDIFY_VERSION` 或 `HIDDIFY_SOURCE_VERSION` 覆盖。
+- 自定义补丁 `custom/hiddify-patches/`（OpenVPN 读超时修正、URLTest 一次性切换 `SelectOutbound`）已核对可干净应用到 v6.2.1 配套的 `hiddify-sing-box` 子模块；构建仍逐个校验补丁 `Applying` 与目标文件，上游改动不兼容时在编译阶段失败。
+- 修复上一提交引入的测试缩进错误：`tests/test-installed-generator.py` 的 customsite IP / 中国直连兜底断言原本落在 `for mode` 外层内，会在 `global` 模式也要求 `fzxb-cn4` 兜底规则（CI stage 测试 `StopIteration`）；现改为单独用 `bypass_mainland_china` 配置断言。
+- CF 优选 IP 叠加 15 项（CFPilot + Next_Kit 能力、零边缘脚本约束）、`mcis` ARMv7 扫描器与 HomeProxy 界面增强层均保持不变。
+- CI 构建日志写入 `out/logs/build-console.log` 并随 artifact 上传，失败时可看到完整 stage 校验输出。
+- 修复 `tests/test-nft-order.py` 的 nft 集合解析：`elements = { 1.2.3.4, 103.192.212.176 }` 单行逗号写法原先被当成一个元素；ARM 冒烟测试现在打印实际 hiddify-core 版本。
+- 修复 `tests/test-node-sets.py` 的 uci 模拟模块：原先误把 JSON 当文件名传给 `readfile()`，改为直接注入对象字面量。
+- 收紧 `hp_node_sets.uc` 域名校验：域名不再允许下划线（`bad_host.example.com` 被跳过），同步更新界面层清单哈希。
+
+## lee-20261223.7（2026-12-23，构建与路由器实测修复）
+
+- 修复 hiddify-core 源码拉取：上游 `hiddify/hiddify-core` 已没有 `v6.1.1` 标签（GitHub tags 只剩 v6.2.x 及更早版本），CI 在 `git checkout v6.1.1` 处失败。确认 `release: version 6.1.1` 提交 `ef629969239f5fbe39dbe6877e41493f957f38ca` 仍在 main 历史且位于 `v6.2.0` 之前，自定义补丁对配套 `hiddify-sing-box` 子模块可干净应用；`build.sh` 新增 `HIDDIFY_SOURCE_COMMIT` 把 `PKG_SOURCE_VERSION` 固定到该提交，`PKG_VERSION` 仍为 6.1.1。
+- 修复 15 cgroup v2 旁路在路由器上的无效匹配：实测本机内核（6.12.122）不接受 `socket cgroupv2` / `meta cgroup` 匹配（普通 `meta l4proto tcp` 计数正常，cgroup 规则计数始终 0），且 `cfip-cgroup-bypass` 原先无论匹配是否有效都报告成功。现在 `cfip-cgroup-bypass add` 会从 cgroup 内发一个短 TCP 连接并检查 nft 计数器，未命中则删除 cgroup 规则、ip rule 与空目录，回退 `cfip-bypass` 的 SO_MARK 放行并返回 3；`15-cgroup.pl` 改为先让 helper 自检通过后，再把进程写入 `cgroup.procs`。
+- `cfip-cgroup-bypass` 的输出链匹配从只认 `homeproxy*` 扩展为 `homeproxy / openclash / clash / passwall / pw_ / psw / singbox / sing-box / mihomo / v2ray / xray` 前缀的 output 基础链，便于同一套旁路适配其他代理插件；不触碰 fw4 主链。
+- CI 预检新增 `tests/test-cfip-overlay.sh`，构建前先验证 01-15 补丁、rootfs 脚本与 ucode 辅助函数顺序。
+
+## lee-20261223.6（2026-12-23，CF 优选叠加：ucode 验证与审查修复）
+
+- ucode 验证：在路由器 ucode 上对解包后的 base 与 01-15 每个累积补丁阶段执行 `ucode -c`，全部通过；进一步用真实 `ucode` 运行 `status` 与辅助函数测试时发现，ucode 按源码顺序解析顶层函数，原先插在文件末尾的 `ov_*` 辅助函数会被更早的函数调用时报未定义。已把全部 `ov_*` 辅助函数移到 `ranges_for` / `score_ent` 之前（依赖的 `flag` / `runhist_load` 已在其前定义），06 改为内联判断不再提前引用 `flag`；测试新增 `tests/check-cfip-ucode-order.pl` 防止回归。
+- 修复 03 多 IP 模式：分配阶段（`fams[].count` 与摘要日志）也改用 `ov_dns_want`，`dns_mode single` 或 `max_records` 上限真正作用于分配数量，不再只限制写 DNS 前的数量。
+- 修复 08 / 12 直连探测：`CFIP_MARK=... curl` 对 curl 无效，新增 `rootfs/usr/bin/cfip-mark-curl`，在临时 nftables 表里只对目标候选 IP 的 TCP/443 设置 `meta mark`，探测/解锁在 HomeProxy 重定向环境下也走直连；08 遇到旁路不可用时保留候选（不误删），12 回退普通 curl。
+- 修复 15 防火墙面重叠：新增 `rootfs/etc/hotplug.d/firewall/99-cfip-cgroup-bypass`，防火墙重载后重新安装 cgroup v2 放行规则（`bypass_mode=mark` 时跳过）；`cfip-cgroup-bypass` 增加标记格式校验、动作校验、`ip rule` 幂等检查，并继续以 SO_MARK 兜底。
+- 输入与注入加固：02 校验 Telegram token/chat 与 Pushplus token；04 校验 `gh_token` / `gh_repo` / `gh_branch` / `gh_path` 并拒绝 `..`；14 收紧 `panel_url` / `panel_token` 格式；13 校验 IPv4 每段 0-255、IPv6 字符与前后缀长度；12 过滤解锁结果里的 IP 字符；临时请求文件用后删除。
+- 性能：11 Rill 学习把 `/etc/cfip/rill.json` 改为每进程只读取解析一次（`OV_RILL` 缓存），避免 `score_ent` 重复读 Flash。
+- 测试与构建检查：`tests/test-cfip-overlay.sh` 与 `build.sh` 增加新脚本、hotplug、分配上限、直连 helper 与 shell 语法检查；preflight 检查新增 hotplug 脚本。
+
+## lee-20261223.5（2026-12-23，CF 优选叠加：基础机制）
+
+- 新增构建期 CFIP 叠加机制：`install_cfip` 在内嵌插件解包后按文件名顺序执行 `custom/cfip-overlay/*.pl`（perl 精确替换，锚点找不到直接失败），并复制 `custom/cfip-overlay/rootfs/` 下的附加文件到固件；`preflight` 检查补丁与脚本语法。新增 `tests/test-cfip-overlay.sh`，在无 ucode 的主机上解包、打补丁并检查配置和源码标记。
+- 第一梯队 01：Scoped API Token（`01-scoped-token.pl` + `option api_token_scoped`）。填了 scoped（DNS:Edit 最小权限）token 时 `loadcfg` 优先用它，留空回退全局 `api_token`；不使用 scoped token 时行为不变。
+- 第一梯队 02：Telegram / Pushplus 通知（`02-notify.pl` + `notify_on` / `notify_tg_token` / `notify_tg_chat` / `notify_pushplus_token`）。优选和自动替换结束后通过 curl 发送域名与在用 IP 摘要；`notify_on '0'` 或 token 留空时不发送。
+- 第一梯队 03：多 IP 模式（`03-dns-mode.pl` + `dns_mode` / `max_records`）。`dns_mode single` 时每个域名只写 1 条记录；`multi` 时仍按 `v4_count` / `v6_count` 分配，但不超过 `max_records` 上限。
+- 第一梯队 04：GitHub REST API 同步（`04-gh-sync.pl` + `gh_sync` / `gh_token` / `gh_repo` / `gh_branch` / `gh_path`）。优选结束后把域名、优选池和运行历史摘要经 GitHub Contents API 提交（先读 sha 再 PUT，自动去重）；默认关闭。
+- 第一梯队 05：TLS 感知健康检查（`05-tls-monitor.pl` + `mon_tls_sni 'cloudflare.com'`）。监测阶段把指定 SNI 追加到待测主机列表，继续走 mcis `-strict` 的完整 TCP + TLS ClientHello 校验，替代纯 TCP 存活判断；不发起下载或 WebSocket。
+- 第二梯队 06：探测/下载分离管道（`06-probe-split.pl` + `probe_separation '1'`）。前段存活与 SNI 校验只走候选 IP 直连到 `probe_host` 的 `/cdn-cgi/trace`（不下载数据）；只有通过筛选的候选才用 `speed.cloudflare.com` 做稳态下载测速，不占用自建/边缘测速源。
+- 第二梯队 07：WS 403 三轮 /24 展开的零边缘实现（`07-expand24.pl` + `expand24 '1'`）。不启用受控增强 WebSocket，改为把在用 IPv4 地址所在 /24 加入扫描网段，继续由 mcis `-strict` 的完整 TCP + TLS + 接入检测剔除 403/5xx 死 IP。
+- 第二梯队 08：1034 死 IP 过滤（`08-trace1034.pl` + `trace_reject_1034 '1'`）。写 DNS 前对候选做一次带 SO_MARK 的直连 `/cdn-cgi/trace` 校验，返回 error 1034 或缺少 `ip=` / `colo=` 的候选直接剔除，不写入 DNS。
+- 第二梯队 09：多流并行下载（`09-multi-stream.pl` + `stream_cap '16'`）。稳态测速与确认测速的并行流数由 `speed_connections` 决定并限制在 1-16 与 `stream_cap` 以内，避免单流 BDP 瓶颈；仍由 cfip-steady-curl 统一记流量账本。
+- 第二梯队 10：自适应测量（`10-adaptive.pl` + `adaptive_mode 'guarded'`）。`shadow` 模式只用测速前字段（延迟/TLS/首字节/TCP/SNI），忽略速度与稳定性；`guarded` 模式缺 mbps 或延迟证据时该项得 0 分；`off` 保持原行为。
+- 第三梯队 11：Rill Shadow 候选学习（`11-rill.pl` + `rill_on '1'` / `rill_max '200'`）。每次成功后把入选 DNS 的 IP 写入 `/etc/cfip/rill.json`（按次数排序，上限 `rill_max`）；评分时只给历史入选过的 IP 最多 +5% 辅助加分，不改变任何安全校验与准入条件。
+- 第三梯队 12：ProxyIP / 媒体解锁探测（`12-unlock.pl` + `rootfs/usr/bin/cfip-unlock` + `unlock_on` / `unlock_targets`）。开启后优选结束用当前 DNS 在用 IP 对 YouTube / Netflix / Disney+ / TikTok / ChatGPT / Gemini 做真实 TLS 直连探测（`curl --resolve`），结果写 `/etc/cfip/unlock.json`；默认关闭，不增加常态请求。
+- 第三梯队 13：ASN CIDR 精准扫描（`13-cidr-scan.pl` + `scan_cidrs ''`）。`scan_cidrs` 填逗号/空格分隔的 IPv4/IPv6 CIDR（例如某运营商 ASN 的网段），`ranges_for` 会按地址族校验并追加到扫描范围；留空时保持官方网段范围不变。
+- 第三梯队 14：众测面板集成（`14-panel-upload.pl` + `panel_upload` / `panel_url` / `panel_token`）。开启后优选结束把结果摘要（网络档案、DNS 在用 IP、优选池、运行历史）POST 到指定面板，可选 Bearer token；默认关闭。
+- 第三梯队 15：cgroup v2 强制直连旁路（`15-cgroup.pl` + `rootfs/usr/bin/cfip-cgroup-bypass` + `bypass_mode 'auto'`）。优选/替换进程启动时把自己加入 `/sys/fs/cgroup/cfip-bypass`，`cfip-cgroup-bypass` 在 HomeProxy 本机出站链头部插入 `socket cgroupv2 level 1 "cfip-bypass" return`，并加 `ip rule fwmark` 直连路由；内核无 cgroup v2 或规则插入失败时自动回退现有 `cfip-bypass` 的 SO_MARK 放行，`bypass_mode 'mark'` 可强制只用旧方式。
+<!-- CFIP_OVERLAY_CHANGELOG_END -->
+
+## lee-20261223.4（2026-12-23，界面层 lee-20261223.3）
+
+- CF 优选 IP 叠加方案落地（`custom/cfip-user-config`）：保留 CFPilot（xmwengxing/CFPilot）和 Next_Kit（PAICNI/Next_Kit）两套仓库的能力，把配置锁定为**零边缘脚本模式**：
+  - 探针只用 `probe_host` 的 SNI/主机名（TLS SNI + HTTP Host），不要求部署 Workers/边缘探针脚本；`ws_mode 'off'` 时不发起 WebSocket 升级，不消耗 Workers 10W 免费请求额度。cfip v11.18.78 启动加载时也会强制 `ws_mode=off` 并清空 `ws_path` / `probe_path` / `dl_url`。
+  - 显式写入 `strict_probe '1'`（mcis 严格校验 TCP/TLS 握手）、`dl_guard '1'`（公开测速地址连续超时回退 `speed.cloudflare.com`）、`ext_via_proxy '1'`（名单拉取可走代理，探测和测速走候选 IP 直连）。
+  - 已与 cfip 源码核对：稳态测速（`speed_connections=8`、`speed_duration_ms=6000`、丢弃前 `speed_warmup_ms=1000`）、HTTP 403/429 限流提示与退避（`dl_block_wait=90`、`dl_block_retry=2`）、按实际接收数据量计时、测量数据不进结果只排序等行为都在 v11.18.78 插件内生效。
+- `build.sh` 新增固件检查：`cfip-user-config` 必须保留 `ws_mode 'off'`、`strict_probe '1'`、`ext_via_proxy '1'` 和非空 `probe_host`，且不得设置非空的 `dl_url` / `ws_path` / `probe_path`；内嵌 cfip 程序必须含强制零边缘的赋值。
+
+## lee-20261223.3（2026-12-23，界面层 lee-20261223.3）
+
+- 内容过滤规则优先于国内直连兜底（`HP_CN_CORE_FALLBACK_V3`，`generate_client.uc`）：核心的国内 IPv4 兜底（`fzxb-cn4` + `manual-cn-ip-v4`）从紧跟 `sniff` 之后移到全部应用分流规则和 `customsite` 规则之后。这样带 IP 规则集的代理/拒绝规则（Cloudflare、Google、Telegram、Twitter、广告拒绝等）命中国内集合内的 IP 时先按规则处理，未被任何规则命中的国内 IPv4 才直连兜底；核心仍不生成国内 IPv6 直连。
+- 防火墙国内直连优先于强制代理源规则（`HP_CN_IP_RULE_PRIORITY_V2`，`firewall_post.ut`）：Redirect、TProxy、TUN、OUTPUT 四条决策链里，国内目的地 return（`wan_direct` → 国内 IPv4/IPv6）排在强制代理源规则（`lan_global_proxy_*`）之前；`wan_proxy` 仍排在最前，节点地址和节点域名进入该集合后不会被国内直连放行；IPv6 规则始终由 `ipv6_support=1` 守卫。
+- 测试：`test-cn-ip-firewall.py`、`test-nft-order.py`、`test-installed-generator.py` 改为检查兜底规则位于全部应用规则和 customsite 规则之后、国内直连 return 先于强制代理源规则、每个地址族内 `wan_direct` 先于国内直连。
+
+## lee-20261223.2（2026-12-23，界面层 lee-20261223.2）
+
+- 域名节点进代理集合（`HP_NODE_DOMAIN_SETS_V1`）：新增 `/etc/homeproxy/scripts/hp_node_sets.uc`，`homeproxy` 服务启动时把所有已配置节点的域名（`address` 及 `masque_json.server`，去掉重复、大小写归一、去掉末尾点和 `:端口`，跳过字面 IP、无 `type` 的节、单段名和非法字符）生成 dnsmasq `nftset=` 行，写进单独的 `node_sets.conf`（每轮重写，不累积重复行；走直连保护时和 `redirect-dns.conf`、`proxy_list.conf` 一起移走和放回）。dnsmasq 解析这些域名时把地址动态加入 `homeproxy_wan_proxy_addr_v4/v6`，配合上面的 `wan_proxy` 先于国内 `return` 的规则顺序，节点域名解析到国内段时也不会被误直连。IPv6 行只在 `ipv6_support=1` 时生成；权限只在 `bypass_mainland_china` / `global` 且启用了 DNS 转发时写入；不输出 `server=` 行，避免节点域名走核心 DNS 形成启动环路。走直连保护时 `proxy_list.conf` 整体移走和放回，这些行随之生效和暂停。
+- 节点地址自动进代理集合（`HP_WAN_PROXY_NODE_AUTO_V1`，`firewall_post.ut`）：把所有已配置节点的字面 IPv4/IPv6 服务器地址（含 sing-box JSON 节点 `masque_json` 里的 `server`）加入 `homeproxy_wan_proxy_addr_v4/v6`，并与手工 `wan_proxy_*` 合并去重。实测 2 个 MASQUE 节点 `103.192.212.176` 落在中国 IPv4 集合 `103.192.208.0/21` 内，原来会被防火墙当国内地址直连；现在访问节点本身一律走代理。`wan_proxy` 规则在每条链里都排在国内 `return` 之前，所以国内集合不需要做差集。域名节点仍交给 dnsmasq 的 nftset 列表，不在这一步解析。
+- 测试：`tests/test-nft-order.py` 的 UCI 替身现在支持节点节，新增断言覆盖字面 IPv4、`masque_json` 服务器、IPv6、去重，以及无 `type` 的配置和域名节点不进入集合。
+
+## lee-20261221.3（2026-12-21，界面层 lee-20261221.3）
+
+- 核心与内存：hiddify-core 升级到 6.1.1（HP_REF 38118b3f），删除已过时的 tailscale magicsock 补丁；HomeProxy 核心内存上限从默认 105 MiB 调整到 64 MiB（GOMEMLIMIT=64MiB），隧道测速脚本同步 64 MiB；列表种子版本升到 2026-12-21.2，`huobi.com` 加入代理 IPv4 域名列表。
+- LuCI 侧边栏清理（`HP_SIDEBAR_CLEAN_V2`）：Vantage 主题会把节点页的表单标签（节点 / 订阅(...) 列表）画在侧边栏形成下拉项；HomeProxy 页面仅隐藏 `.vt-form-parent` 内的 `.vt-nav-tabs` 和展开箭头，保留 Vantage 页面子菜单与展开箭头，页内标签照常使用。
+- ImageBuilder：去掉上游 IB Makefile 对不存在的 `luci-i18n-base-zh-cn` 的强制安装，消除 opkg 警告；overlay 剩余空间估算改为按 sysupgrade tar 的 kernel/root 实际大小和 RT-AC42U UBI/UBIFS 布局（963 可用 LEB，kernel 存两份）计算，默认固件约 77 MiB。
+
 ## lee-20261221.2（2026-12-21，界面层 lee-20261221.2）
 
 **真机反馈：装了 lee-20261221.1，ECH 防护却没生效**
@@ -414,7 +517,7 @@ RT-AC42U Kwrt + HomeProxy（Hiddify 6）固件的全部修改记录，最新的�
 | 点启动 / 重启后 HomeProxy“一直停住”，日志没任何提示 | 主节点是「禁用」(nil) 时原版启动脚本直接 return 1，不写日志 | `HP_NIL_LOG`：启动脚本写一行“主节点是「禁用」，客户端不启动…”；`hp-net.sh` 也会直接指出 |
 | HomeProxy 显示运行中但全屋断网（国内也打不开） | 绕过大陆只在核心正常时有效：DNS 被转给 hiddify-core、LAN 53 端口被劫持到核心；核心卡死 / 崩溃 / 启动慢时国内域名也解析不了 | `HP_FAILOPEN`：`hp_guard.sh` 每 10 秒直接问核心 DNS 一个国内域名；连续 3 次没答（启动阶段 1 次）就撤掉 fw4 接管规则和 dnsmasq 转发 → 等于临时停用，国内照常、外网不通；连续 2 次正常自动切回。日志 `[GUARD]`；`uci set homeproxy.config.hp_failopen=0` 关闭 |
 | 隧道节点限流是“盲选前 3 个”，选中的可能不通、跳过的反而能用 | 生成器不知道哪个节点能用 | `HP_EP_PICK`：先去掉完全相同的重复节点；按 `/etc/homeproxy/tunnel-health.json` 排序——测得通（延迟低优先）→ 没测过 → 测不通（24 小时后重新给机会）。`hp_guard.sh` 在核心正常 3 分钟后每分钟从 Clash API 记录测速结果（状态变化才写闪存）；主节点组全部测不通且还有没试过的隧道节点时，自动换一批重启（最多 15 分钟一次，`hp_tunnel_rotate=0` 关闭） |
-| 只测启用的 3 个，跳过的从没测过；出口在中国的 WARP 也被选上 | 核心只能测配置里的节点 | `HP_TUN_SCAN`：每天 04:00（cron `#hp-tunscan`）`hp_tunnel_scan.sh` 不停 HomeProxy：把所有在用组里的隧道节点去重后每批 3 个起一个临时小核心（程序文件与运行中的核心共享内存，`GOMEMLIMIT=32MiB`；可用内存低于 `hp_tunnel_scan_minmem`（默认 40MB）就不测，测速中掉到 15MB 立刻杀掉测速核心），经各自本地端口请求 `https://1.1.1.1/cdn-cgi/trace`，记录延迟和出口国家（`loc=`）；出口 CN 的排除 7 天，测不通的不再占名额；按新记录重算每组该启用的 3 个，和正在用的组合不同才重启 HomeProxy，相同就不动。名字带 (CN)/[CN]/🇨🇳 的隧道节点一律排除。手动：`sh /etc/homeproxy/scripts/hp_tunnel_scan.sh now`；关闭：`hp_tunnel_scan=0` |
+| 只测启用的 3 个，跳过的从没测过；出口在中国的 WARP 也被选上 | 核心只能测配置里的节点 | `HP_TUN_SCAN`：每天 04:00（cron `#hp-tunscan`）`hp_tunnel_scan.sh` 不停 HomeProxy：把所有在用组里的隧道节点去重后每批 3 个起一个临时小核心（程序文件与运行中的核心共享内存，`GOMEMLIMIT=64MiB`；可用内存低于 `hp_tunnel_scan_minmem`（默认 40MB）就不测，测速中掉到 15MB 立刻杀掉测速核心），经各自本地端口请求 `https://1.1.1.1/cdn-cgi/trace`，记录延迟和出口国家（`loc=`）；出口 CN 的排除 7 天，测不通的不再占名额；按新记录重算每组该启用的 3 个，和正在用的组合不同才重启 HomeProxy，相同就不动。名字带 (CN)/[CN]/🇨🇳 的隧道节点一律排除。手动：`sh /etc/homeproxy/scripts/hp_tunnel_scan.sh now`；关闭：`hp_tunnel_scan=0` |
 | 重启一次要好几分钟；装热修复要跑两次 fix | ① 启动脚本 `config_load` 把 600 多个节点整份读进 shell，一次重启读 3 遍；② 每次启动都跑节点清理和 `hiddify-core parse`（多加载一次 80MB 核心）；③ 停止 / 启动 / 直连保护切换 / 切回各重载一次防火墙和 dnsmasq（共 4 次）；④ 任何保存并应用、WAN 重连都完整重启；⑤ 安装脚本 `set -u` 下用了未定义的 `HPL_ROOT` | `HP_FAST_START`：`config_get` 改成 `uci get`；节点清理只在配置改过后跑，parse 不在启动时跑（`hp_check_config=1` 恢复），核心起不来时直连保护把核心报错写进日志；有直连保护时防火墙接管和 DNS 转发等核心 DNS 就绪后一次性生效（核心初始化期间全屋直连，重载只 2 次）；reload 先生成新配置算运行签名，没变不重启；核心软内存上限 `GOMEMLIMIT`（默认物理内存 45%，`hp_core_memlimit=0` 关）；隧道测速记录改为 5 分钟一次；`${HPL_ROOT:-}`；hp-check 不再写死 sha256、fix 后台 reload |
 | 状态栏「当前节点」常显示「测速未通过」，延迟不醒目 | 当前节点的延迟只读核心的测速记录：单节点模式核心从不测，分组刚启动 / 刚切换时记录也是空的；而且没测到的结果也缓存 4 秒 | `HP_DELAY_PROBE`：记录为空时 RPC 立刻通过 Clash API 对当前节点测一次（`cp.cloudflare.com/generate_204`，2.5 秒超时，wget 只试 1 次），单节点 / 自动测速 / 故障转移 / 负载均衡都覆盖；没测到延迟不缓存，下次 5 秒轮询马上重试。`HP_NODE_PILL`：当前节点、延迟都是空心渐变描边胶囊（`#be93c5→#7bc6cc`，遮罩挖空的伪元素描边）；节点字色跟延迟（`:has()`，<800ms 绿、<1500ms 黄、其余和测速未通过红）；延迟数字渐变色加粗 + 渐变发光描边（两种主题分别调色） |
 | 一次重启要好几分钟 | 原版每次启动加载 3 次核心（parse 检查、运行、查版本），低内存机器上很慢 | `HP_START_TIME`：配置和核心没变时跳过 parse、版本号缓存；日志记录「启动耗时 N 秒：生成配置 / 配置检查 / DNS·路由·进程 / 防火墙」 |
@@ -425,7 +528,7 @@ RT-AC42U Kwrt + HomeProxy（Hiddify 6）固件的全部修改记录，最新的�
 无头 Chromium 实测 2067 个节点（模拟器里的 rpcd）：节点页主线程总阻塞 4.6s→2.3s，最长单次 2.8s→1.8s；加订阅地址 1.35s→0.38s；打字无卡顿。
 
 热修复（不用重刷）：
-- `homeproxy-ui-layer.sh` sha256 `9df507faad748162b0ae6275d4f0110fae9da0dc78dec3d34e477b92b6974999`
+- `homeproxy-ui-layer.sh` sha256 `e42341261b3f64ca97f32368bb83f16e0684deefb5211e511fab6a186827b556`
 - `cfip-install.sh` (v11.18.35) sha256 `c4f91f5546e13103f7a42acda3f775aa20d91817226b5689bdad906aaa6fc6a1`
 
 ## 2026-12-01 修复（分支 ac42u-fix）
@@ -448,3 +551,8 @@ RT-AC42U Kwrt + HomeProxy（Hiddify 6）固件的全部修改记录，最新的�
 - 第二轮（加入理想图例主题 + CF 优选 IP）：重新打包 luci-app-homeproxy（界面层 v25）→ `STAGES=ib`，解包检查 **17 项全部 OK**（新增 4 项 CF 优选 IP 检查）。沙箱测试固件 40,350 KiB（slim hiddify + slim Dashboard）。
 - 界面在无头 Chromium 里用模拟的 HomeProxy 页面结构截图核对过两套配色（不是真机 LuCI）。
 - **没有上机测试过**。
+
+## 2026-12-24
+- HomeProxy UI layer rebuilt against upstream `homeproxy-2026.12.22-r1`; layer version `lee-20261224.1`.
+- build.sh no longer skips UI layer or stage verify; HP_SKIP_UI_LAYER removed.
+- HomeProxy version resolves to latest GitHub release by default.

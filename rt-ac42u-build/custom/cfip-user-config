@@ -4,7 +4,7 @@ config cfip 'main'
 	option v4_count '4'
 	option v6_count '4'
 	option interval_h '12'
-	option run_hours '4,16,20'
+	option run_hours '4'
 	option host 'speed.cloudflare.com'
 	option l1_concurrency '200'
 	option l1_budget '2000'
@@ -63,6 +63,13 @@ config cfip 'main'
 	option profile_access '固定宽带'
 	option probe_port '443'
 	option ws_mode 'off'
+	# 零边缘脚本模式（叠加 CFPilot 真连接筛选 + Next_Kit 测速规则）：
+	# 只用 probe_host 的 SNI/主机名做 TLS + 真实测速，不部署边缘脚本，
+	# 不发起 WebSocket 请求（不发 upgrade），不消耗 Workers 10W 免费请求额度。
+	# cfip 启动时也会强制 ws_mode=off 并清空 ws_path / probe_path / dl_url。
+	option strict_probe '1'
+	option dl_guard '1'
+	option ext_via_proxy '1'
 	option probe_tls_concurrency '12'
 	option probe_ws_concurrency '8'
 	option speed_connections '8'
@@ -90,12 +97,38 @@ config cfip 'main'
 	option load_limit '98'
 	option pool_ttl_v6_h '240'
 	option sw_tcp '5'
-	option mon_on '1'
+	option mon_on '0'
 	option mon_interval '10'
 	option mon_fail_n '30'
 	option mon_sni_src 'custom'
 	option mon_sni_max '4'
-	option heal_on '1'
+	# TLS 感知健康检查：监测阶段追加的 TLS SNI（ClientHello，配合 mcis -strict）
+	option mon_tls_sni 'cloudflare.com'
+	# 探测/下载分离：探测只走 probe_host 的 /cdn-cgi/trace（0 下载字节），下载只走 speed.cloudflare.com
+	option probe_separation '1'
+	# /24 网段展开：把在用 IPv4 地址所在 /24 加入扫描范围（不用 WebSocket，死 IP 由严格校验剔除）
+	option expand24 '1'
+	# 死 IP 过滤：写 DNS 前对候选做一次直连 /cdn-cgi/trace，剔除 error 1034/无效响应
+	option trace_reject_1034 '1'
+	# 多流并行下载：speed_connections 流，stream_cap 上限 1-16
+	option stream_cap '16'
+	# 自适应测量：off=关闭，shadow=只用测速前字段（不计速度/稳定性），guarded=需完整证据才计分
+	option adaptive_mode 'guarded'
+	# Rill Shadow 候选学习：记录入选过 DNS 的 IP，作为排序的小幅辅助信号（最多 +5%，不绕过安全校验）
+	option rill_on '1'
+	option rill_max '200'
+	# ProxyIP / 媒体解锁探测：优选后用 DNS 在用 IP 直连探测 YouTube/Netflix 等（结果写 /etc/cfip/unlock.json）
+	option unlock_on '0'
+	option unlock_targets 'youtube,netflix,disney,tiktok,chatgpt,gemini'
+	# ASN CIDR 精准扫描：逗号/空格分隔的自定义网段（可混合 v4/v6，如 104.16.0.0/13），追加到扫描范围
+	option scan_cidrs ''
+	# 众测面板上报：优选完成后 POST 结果摘要到社区聚合面板（默认关闭）
+	option panel_upload '0'
+	option panel_url ''
+	option panel_token ''
+	# 直连旁路：auto/cgroup=优先 cgroup v2 + nftables + ip rule（不可用时回退 SO_MARK），mark=只用 SO_MARK
+	option bypass_mode 'auto'
+	option heal_on '0'
 	option heal_max_mb '400'
 	option heal_test_max '12'
 	option inuse_final '1'
@@ -106,6 +139,22 @@ config cfip 'main'
 	option colo_list 'NRT,KIX,CTS,FUK,ICN,PUS,SIN,SJC,SEA,ORD,IAD,EWR,ATL,MIA,DEN,PHX,BOS'
 	option sp_cap_mb '8'
 	option score_log '1'
+	# Scoped API Token（DNS:Edit 最小权限）：非空时优先于全局 api_token，留空回退全局 key
+	option api_token_scoped ''
+	# 通知：优选/自愈结束后推送摘要（token 留空就不发）
+	option notify_on '0'
+	option notify_tg_token ''
+	option notify_tg_chat ''
+	option notify_pushplus_token ''
+	# DNS 记录模式：single=每个域名只写 1 条，multi=按 v4_count/v6_count 条数，受 max_records 上限约束
+	option dns_mode 'multi'
+	option max_records '4'
+	# GitHub REST API 同步：优选完成后用 Contents API 提交结果摘要（sha 自动去重）
+	option gh_sync '0'
+	option gh_token ''
+	option gh_repo ''
+	option gh_branch 'main'
+	option gh_path 'cfip/last.json'
 	option api_token ''
 	option ext_on '1'
 

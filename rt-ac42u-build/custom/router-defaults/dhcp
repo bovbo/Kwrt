@@ -70,3 +70,23 @@ config domain 'default_server'
 	option name 'kwrt'
 	option ip '10.0.0.1'
 	option comments '后台地址'
+
+config domain 'video_dns_static_okokserver'
+	option name 'static.okokserver.com'
+	option ip '172.67.176.162'
+	option comments '坏 IP 104.21.80.90 返回 jsDelivr 证书，固定到可用 IP'
+
+config domain 'video_dns_huavod'
+	option name 'huavod.com www.huavod.com'
+	option ip '104.21.16.1'
+	option comments '坏 IP 104.21.32.1 返回 Cloudflare 403，固定到可用 IP'
+
+config domain 'video_dns_iyf'
+	option name 'iyf.pro www.iyf.pro'
+	option ip '104.21.40.15'
+	option comments '坏 IP 172.67.174.127 返回 Cloudflare 403，固定到可用 IP'
+
+config domain 'video_dns_huarenyingyuan'
+	option name 'huarenyingyuan.net www.huarenyingyuan.net'
+	option ip '172.67.155.221'
+	option comments '坏 IP 104.21.34.73 证书不匹配，固定到可用 IP'

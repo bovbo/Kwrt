@@ -1,0 +1,36 @@
+#!/bin/sh
+# cfip-mark-curl (LEE overlay): run curl with a temporary nftables rule that sets SO_MARK
+# on TCP/443 to one candidate IP, so HomeProxy leaves the direct probe alone.
+# usage: cfip-mark-curl <mark> <ip> -- <curl args...>
+# exit 3 means direct bypass is unavailable (caller decides how to continue).
+set -u
+[ "$#" -ge 4 ] || exit 2
+mark=$1; ip=$2; shift 2
+[ "${1:-}" = "--" ] && shift
+[ "$#" -ge 1 ] || exit 2
+case "$ip" in ''|*[!0-9a-fA-F:.]*) exit 2;; esac
+case "$mark" in
+  0x*) case "${mark#0x}" in ''|*[!0-9a-fA-F]*) exit 2;; esac ;;
+  *) case "$mark" in ''|*[!0-9]*) exit 2;; esac ;;
+esac
+N=$(printf '%d' "$mark" 2>/dev/null) || exit 2
+[ "$N" -gt 0 ] 2>/dev/null || exit 3
+command -v nft >/dev/null 2>&1 || exit 3
+markhex=$(printf '0x%x' "$N")
+table="cfip_mcurl_$$"
+cleanup() { nft delete table inet "$table" >/dev/null 2>&1 || :; }
+trap cleanup EXIT INT TERM HUP
+family=ip; addrtype=ipv4_addr
+case "$ip" in *:*) family=ip6; addrtype=ipv6_addr;; esac
+if ! nft -f - <<EOF
+add table inet $table
+add chain inet $table output { type route hook output priority -301; policy accept; }
+add set inet $table target { type $addrtype; flags timeout; timeout 30s; elements = { $ip }; }
+add rule inet $table output $family daddr @target tcp dport 443 meta mark set $markhex
+EOF
+then
+  exit 3
+fi
+curl "$@"
+rc=$?
+exit $rc

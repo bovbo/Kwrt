@@ -24,8 +24,8 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261221.2'
-HP_LIST_SEED_VERSION='2026-12-21.1'
+HP_LAYER_VERSION='lee-20261227.2'
+HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
 HP_SCRIPT="$R/etc/homeproxy/scripts"
@@ -807,323 +807,65 @@ hp_seed_exported_apps() {
 # 由 tools/hp-layer-pack.py 根据上游原版与目标文件树生成，请勿手工修改。
 hp_manifest() {
   cat <<'__HP_MANIFEST__'
-seed 0644 /etc/homeproxy/resources/customsite.txt - -
-seed 0644 /etc/homeproxy/resources/default-app-rules.uci - -
-seed 0644 /etc/homeproxy/resources/direct_ipv4_domain_list.txt - -
-seed 0644 /etc/homeproxy/resources/direct_list.txt - -
-seed 0644 /etc/homeproxy/resources/proxy_ipv4_domain_list.txt - -
-seed 0644 /etc/homeproxy/resources/proxy_list.txt - -
-new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
-patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da 09e4a8ffdef771f4edcbbcd4bef2ad9446d481d4d7777071e9e5ecbd423661f8
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 70eb9b05c61e5dda1b772e0ec03704bd118d4bcec20d70d3efcf898903f87bdc
-patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
-new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
-new 0755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
-new 0755 /etc/homeproxy/scripts/hp-netq.sh - 72dee5da2c84bfa39c263c9f441a3f9234332731617a1c27293e8bc0c0469015
-new 0755 /etc/homeproxy/scripts/hp-netq.uc - 2bb61f0c3413c72f6668fe2188dd913b68d55687008b2139f5e2666c5a1f96a7
-new 0755 /etc/homeproxy/scripts/hp-res-async.sh - acdbb196b48eb640c29709ee2000b276c7b80fd6905d3ebed84c6a41c14a7d28
-new 0755 /etc/homeproxy/scripts/hp-score.sh - 0178a09cb9907e6f2c07b14b1ac274efe4b6248e9c6314559ad5d987cf27fbbf
-new 0755 /etc/homeproxy/scripts/hp-score.uc - eef54a46b2868c1ee2b11a6d70f2a413b7212d82c3706a82d50109788ca4f147
-new 0755 /etc/homeproxy/scripts/hp_blackhole.sh - d59c4abacc0248696e032c84de7891a5bb5abf6ad527d3374fb6a04801454301
-new 0755 /etc/homeproxy/scripts/hp_chain_sub.uc - 9f3a5120cf57e76913c3367c3f1b44a785b5e14d3bfef3ffa1ecebf62016c855
-new 0755 /etc/homeproxy/scripts/hp_deferred_restart.sh - d6d6b44c3fac9ae7a929f0b54bbb9fafb8379bb8f8652f649279d887a9711ac2
-new 0755 /etc/homeproxy/scripts/hp_guard.sh - 2b7b9c8db17342594fd05475f2dfc4f07f92602115747cec0810779a849edc27
-new 0755 /etc/homeproxy/scripts/hp_tunnel_health.uc - 69757dc83da2b8b8218421657187194c1a372bf4451039d58b849ef4cbd5a507
-new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.sh - 1ff3f0338cc213245e97648694eff0247376a9ae0d567231099f7fb1d9c2dda6
-new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.uc - 2c98e386ea882948c3b76200d97859fa1c15eea51de636e0ba86155048564e00
-new 0755 /etc/homeproxy/scripts/start_subscription_update.sh - 76911577b177484cfa2d31b4cff4100aa4380ea7fd9f6cc1722fd81bebd7b98c
-new 0755 /etc/homeproxy/scripts/subscription_update_status.sh - cd1f4ba8efb8acae8940a03a5350f7f0ae26e9b1d86a0e8f06cfc9ed0f4a575b
-new 0755 /etc/homeproxy/scripts/subscription_update_worker.sh - aff7b9982b37cce27a1094e7acb88ef2edf2a6c79502a521f7a88eb4dd9385b9
-patch 0755 /etc/homeproxy/scripts/update_crond.sh b4ba50fff70e1004715d7a491e0f89c3fc494e962cd0e69210f45262a0c77c88 95f47bff35cd5b99083776cd027c7be57705822007cced00f9d8a6465240c894
-patch 0755 /etc/homeproxy/scripts/update_resources.sh 2a4c34b4eee8548670e5135d23813f706f6b37e86c4905a1679a95b5cc7f9f3b de60dbbdd5ce363e975fcf123d09cc24047faaa33f987bbf548d44d34eca4680
-new 0755 /etc/homeproxy/scripts/update_subscription_one.sh - 9c588598411b4b7d46b18a2319b56615d60184b513e386b95d11d68caf97ef3d
-new 0755 /etc/homeproxy/scripts/update_subscription_schedule.sh - 445ee3e671397f7346875309a09b964f66dc60f1314fe17f474ce8de79483ea0
-patch 0755 /etc/homeproxy/scripts/update_subscriptions.uc 881a880c78bd69cc1d9b8459e5dca7500295ee5569bc78bf31e35f24003b0a15 675c6bfac235ddb1bbca3471fdc5e5eda3cc5cb71fab11fd7c6b378a13f9b646
-patch 0755 /etc/init.d/homeproxy 57b8b7e53c0437b61e647f226257e852dc224bcf41d24e40e58306e79968fdfa cd3d946e2457df4bb548a9d4688b43894ebc854d574e9408708a171cb29974a0
-new 0755 /etc/init.d/homeproxy-subscription-scheduler - 37d4eb058f70e14b752401665736c042d92c8cc8a128d55a5ebc3b383297a63d
-new 0755 /etc/init.d/homeproxy-ui-layer - b062a4a59e0d56b65080cfe4834782cb7608cee6754d530a178ddeb99a9b0c9e
-new 0644 /usr/share/rpcd/acl.d/luci-app-homeproxy-cards.json - 68dd28283634a2d573a6962e6b1820b78eaef55cab36261a37a3a4404e8368a9
-new 0644 /usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json - fb47ade63a56330b8039b60493f1fd98c985f1a81f3e2f41fda5c8cdc58063fd
-new 0644 /usr/share/rpcd/acl.d/luci-app-homeproxy-score.json - af8915ff3462144599eec677d4b87603ae37fff83df33a9471a52f91155d6745
-patch 0644 /usr/share/rpcd/acl.d/luci-app-homeproxy.json c21ce41afc179e23d5ca59c1420e3cb752168058285da23ee48e52f19c709a29 bced6b5d0ebf42dc730bfa925d5fa415cf9f476b57e6c8cea32d74f52947a884
-patch 0755 /usr/share/rpcd/ucode/luci.homeproxy 25cff2f63ab0a488e80a1c53085083e9b7b78932a126c41a2021d3abe4762873 2d08ced0e5febfa8f1d7d66a12e076ef96b0f24d9d2460f70190c30f9573ebe1
-new 0644 /www/luci-static/custom-layer/homeproxy-cards.js - 9f83c2c501ec80858427d669cf29c83f5a2f84737011b45f984a217cd5e2bdb4
-new 0644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
-new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
-new 0644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
-new 0644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 4a3387fe04ec95af87c73dd6146dee008f96277918fdd9fecdbaaa5cd551f30b
-new 0644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
-link - /www/luci-static/resources/homeproxy-cards.js ../custom-layer/homeproxy-cards.js -
-link - /www/luci-static/resources/homeproxy-fastdeps.js ../custom-layer/homeproxy-fastdeps.js -
-link - /www/luci-static/resources/homeproxy-netq.js ../custom-layer/homeproxy-netq.js -
-link - /www/luci-static/resources/homeproxy-node-extras.js ../custom-layer/homeproxy-node-extras.js -
-link - /www/luci-static/resources/homeproxy-score.js ../custom-layer/homeproxy-score.js -
-link - /www/luci-static/resources/homeproxy-theme.js ../custom-layer/homeproxy-theme.js -
-link - /www/luci-static/resources/homeproxy-urltest-selector.js ../custom-layer/homeproxy-urltest-selector.js -
-patch 0644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
-patch 0644 /www/luci-static/resources/view/homeproxy/client.js 792c1e9a5f15e37ef5330ded42d13fa3d593382b405dd0ebdf8b0635fde25f7b f8bbdd22fc0a664fb3b0513e90b137486fbb499b0252649afe6329cc77fec45c
-patch 0644 /www/luci-static/resources/view/homeproxy/node.js 55f15eb42a7c69c77131735f3eccfefc0c10194aa2c1e77ecb23640d7115685e 30102b6bdbcb22b2390075832151aaf5f2878f08b10ea052a0c2d5aff1b89906
-patch 0644 /www/luci-static/resources/view/homeproxy/server.js dfff9f67b8eac6caeb605a2beaab00fa872bcc0627d3fd3ab4aaa2fb5956b0ab 2eeac9d7d043c7dc6d2bd9236bfb059510c00ca8dcf96a928433b7e99ce9735c
-patch 0644 /www/luci-static/resources/view/homeproxy/status.js 3a1b6c29e74dbefe849a2e4ff4df50dcf1f6697088c4cad9289cb43a53879e97 bee4a094f2bd8ebce7f4435a9c4fe13031de9315f2cce98483529ad70c074405
+seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
+new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
+patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f cf634a922740fcf6c56cedd3804df56cdf787ff787893b82c0c06a10004e6c23
+patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
+new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
+new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
+new 755 /etc/homeproxy/scripts/hp-netq.sh - 72dee5da2c84bfa39c263c9f441a3f9234332731617a1c27293e8bc0c0469015
+new 755 /etc/homeproxy/scripts/hp-netq.uc - 2bb61f0c3413c72f6668fe2188dd913b68d55687008b2139f5e2666c5a1f96a7
+new 755 /etc/homeproxy/scripts/hp-res-async.sh - acdbb196b48eb640c29709ee2000b276c7b80fd6905d3ebed84c6a41c14a7d28
+new 755 /etc/homeproxy/scripts/hp-score.sh - 0178a09cb9907e6f2c07b14b1ac274efe4b6248e9c6314559ad5d987cf27fbbf
+new 644 /etc/homeproxy/scripts/hp-score.uc - eef54a46b2868c1ee2b11a6d70f2a413b7212d82c3706a82d50109788ca4f147
+new 755 /etc/homeproxy/scripts/hp_blackhole.sh - d59c4abacc0248696e032c84de7891a5bb5abf6ad527d3374fb6a04801454301
+new 755 /etc/homeproxy/scripts/hp_chain_sub.uc - 9f3a5120cf57e76913c3367c3f1b44a785b5e14d3bfef3ffa1ecebf62016c855
+new 755 /etc/homeproxy/scripts/hp_deferred_restart.sh - d6d6b44c3fac9ae7a929f0b54bbb9fafb8379bb8f8652f649279d887a9711ac2
+new 755 /etc/homeproxy/scripts/hp_guard.sh - 90582004305b60e515cdb3f7f825c2dfe018a7be23dbc054b241abf44be790d1
+new 755 /etc/homeproxy/scripts/hp_node_sets.uc - b547b609333fd226ce1d7d71b1f33bad2e4b2ab0b576f6e56ea12979170e1690
+new 755 /etc/homeproxy/scripts/hp_tunnel_health.uc - 69757dc83da2b8b8218421657187194c1a372bf4451039d58b849ef4cbd5a507
+new 755 /etc/homeproxy/scripts/hp_tunnel_scan.sh - 82fbb5076dd761617524551a5639edf7d2f04c8a4a008b3b4dc1ea7b62f0073e
+new 755 /etc/homeproxy/scripts/hp_tunnel_scan.uc - 2c98e386ea882948c3b76200d97859fa1c15eea51de636e0ba86155048564e00
+new 755 /etc/homeproxy/scripts/start_subscription_update.sh - 76911577b177484cfa2d31b4cff4100aa4380ea7fd9f6cc1722fd81bebd7b98c
+new 755 /etc/homeproxy/scripts/subscription_update_status.sh - cd1f4ba8efb8acae8940a03a5350f7f0ae26e9b1d86a0e8f06cfc9ed0f4a575b
+new 755 /etc/homeproxy/scripts/subscription_update_worker.sh - aff7b9982b37cce27a1094e7acb88ef2edf2a6c79502a521f7a88eb4dd9385b9
+patch 755 /etc/homeproxy/scripts/update_crond.sh bea6204dde9e1e4cbc58fb26020e9ace786a032eda70f670922258bc70b1e6d2 95f47bff35cd5b99083776cd027c7be57705822007cced00f9d8a6465240c894
+patch 755 /etc/homeproxy/scripts/update_resources.sh 2a4c34b4eee8548670e5135d23813f706f6b37e86c4905a1679a95b5cc7f9f3b de60dbbdd5ce363e975fcf123d09cc24047faaa33f987bbf548d44d34eca4680
+new 755 /etc/homeproxy/scripts/update_subscription_one.sh - 9c588598411b4b7d46b18a2319b56615d60184b513e386b95d11d68caf97ef3d
+new 755 /etc/homeproxy/scripts/update_subscription_schedule.sh - 445ee3e671397f7346875309a09b964f66dc60f1314fe17f474ce8de79483ea0
+patch 755 /etc/homeproxy/scripts/update_subscriptions.uc 5b6e48911c0d4935ba90929ce48dacf15bb1fa03b5b25bad713daaa6c40fdf88 3f2efdb1a70c56c1a013e880b81f0beb3625e64ee2a146c6aa835749f13a84c3
+patch 755 /etc/init.d/homeproxy 57b8b7e53c0437b61e647f226257e852dc224bcf41d24e40e58306e79968fdfa 4e356959182383d512c3844fd8be4b06ecaccc33725da10e5225cd55d01d4b12
+new 755 /etc/init.d/homeproxy-subscription-scheduler - 37d4eb058f70e14b752401665736c042d92c8cc8a128d55a5ebc3b383297a63d
+new 755 /etc/init.d/homeproxy-ui-layer - b062a4a59e0d56b65080cfe4834782cb7608cee6754d530a178ddeb99a9b0c9e
+new 644 /usr/share/rpcd/acl.d/luci-app-homeproxy-cards.json - 68dd28283634a2d573a6962e6b1820b78eaef55cab36261a37a3a4404e8368a9
+new 644 /usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json - fb47ade63a56330b8039b60493f1fd98c985f1a81f3e2f41fda5c8cdc58063fd
+new 644 /usr/share/rpcd/acl.d/luci-app-homeproxy-score.json - af8915ff3462144599eec677d4b87603ae37fff83df33a9471a52f91155d6745
+patch 644 /usr/share/rpcd/acl.d/luci-app-homeproxy.json 77052b4ab308c86e9e413700b53ee8749c325cd034ae2faa9033d1b585eac71d 9e1fd392c776e88eb7e4257517255e217c450c2deada7c1cf225faebf75834d9
+patch 755 /usr/share/rpcd/ucode/luci.homeproxy 25cff2f63ab0a488e80a1c53085083e9b7b78932a126c41a2021d3abe4762873 2d08ced0e5febfa8f1d7d66a12e076ef96b0f24d9d2460f70190c30f9573ebe1
+new 644 /www/luci-static/custom-layer/homeproxy-cards.js - 9f83c2c501ec80858427d669cf29c83f5a2f84737011b45f984a217cd5e2bdb4
+new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
+new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
+new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
+new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 3a73f1e8fa8aa5e5ae7b78cfd4ab29d75a344b35833ba4d0308a2c65d7be91cc
+new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
+new 644 /www/luci-static/resources/homeproxy-cards.js - 9f83c2c501ec80858427d669cf29c83f5a2f84737011b45f984a217cd5e2bdb4
+new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
+new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
+new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
+new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
+new 644 /www/luci-static/resources/homeproxy-theme.js - 3a73f1e8fa8aa5e5ae7b78cfd4ab29d75a344b35833ba4d0308a2c65d7be91cc
+new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
+patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
+patch 644 /www/luci-static/resources/view/homeproxy/client.js 792c1e9a5f15e37ef5330ded42d13fa3d593382b405dd0ebdf8b0635fde25f7b f8bbdd22fc0a664fb3b0513e90b137486fbb499b0252649afe6329cc77fec45c
+patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a39012ff7e9f8120e1a431c912ba6785753e3b69938815 30102b6bdbcb22b2390075832151aaf5f2878f08b10ea052a0c2d5aff1b89906
+patch 644 /www/luci-static/resources/view/homeproxy/server.js dfff9f67b8eac6caeb605a2beaab00fa872bcc0627d3fd3ab4aaa2fb5956b0ab 2eeac9d7d043c7dc6d2bd9236bfb059510c00ca8dcf96a928433b7e99ce9735c
+patch 644 /www/luci-static/resources/view/homeproxy/status.js 3a1b6c29e74dbefe849a2e4ff4df50dcf1f6697088c4cad9289cb43a53879e97 bee4a094f2bd8ebce7f4435a9c4fe13031de9315f2cce98483529ad70c074405
 __HP_MANIFEST__
 }
 
 hp_payloads() {
-hp_put /etc/homeproxy/resources/customsite.txt <<'__HP_EOF__'
-domain=mslqic.com
-domain=msstgr.com
-domain=www.mslqic.com
-domain=jigys.com
-domain=bb41d095.jigys.com.cname.scname.com
-domain=yoozb.live
-domain=zszb5.com
-domain=api-jooxtt.sanook.com
-domain=api.joox.com
-domain=ff.dorado.sdo.com
-domain=heartbeat.belkin.com
-domain=joox.com
-domain=lens.l.google.com
-domain=music.taihe.com
-domain=musicapi.taihe.com
-domain=na.b.g-tun.com
-domain=proxy.golang.org
-domain=ps.res.netease.com
-domain=shark007.net
-domain=songsearch.kugou.com
-domain=static.adtidy.org
-domain=turn.cloudflare.com
-domain=trackercdn.kugou.com
-domain=xnotify.xboxlive.com
-domain_suffix=fast.com
-domain_suffix=test-ipv6.com
-domain_suffix=weixinsxy.com
-domain_suffix=sciencedirect.com
-domain_suffix=elsevier.com
-domain_suffix=youku.com
-domain_suffix=cnki.net
-domain_suffix=sportsteam368.com
-domain_suffix=webofknowledge.com
-domain_suffix=hbottv.com
-domain_suffix=outingman.com
-domain_suffix=zo8nax.bdpuq.cc
-domain_suffix=m88myr.com
-domain_suffix=m882u.com
-domain_suffix=818520128.com
-domain_suffix=hellociqryx6e.com
-domain_suffix=163.com
-domain_suffix=263.com
-domain_suffix=steamcontent.com
-domain_suffix=modigiti.com
-domain_suffix=carrasmedia.com
-domain_suffix=dushe02.com
-domain_suffix=dushe03.com
-domain_suffix=dushe04.com
-domain_suffix=location.services.mozilla.com
-domain_suffix=126.net
-domain_suffix=3gppnetwork.org
-domain_suffix=battle.net
-domain_suffix=cdn.nintendo.net
-domain_suffix=cmbchina.com
-domain_suffix=cmbimg.com
-domain_suffix=ff14.sdo.com
-domain_suffix=ffxiv.com
-domain_suffix=finalfantasyxiv.com
-domain_suffix=gcloudcs.com
-domain_suffix=home.arpa
-domain_suffix=invalid
-domain_suffix=lan
-domain_suffix=linksys.com
-domain_suffix=linksyssmartwifi.com
-domain_suffix=local
-domain_suffix=localdomain
-domain_suffix=localhost
-domain_suffix=market.xiaomi.com
-domain_suffix=media.dssott.com
-domain_suffix=msftconnecttest.com
-domain_suffix=msftncsi.com
-domain_suffix=n0808.com
-domain_suffix=nflxvideo.net
-domain_suffix=oray.com
-domain_suffix=orayimg.com
-domain_suffix=router.asus.com
-domain_suffix=sandai.net
-domain_suffix=square-enix.com
-domain_suffix=srv.nintendo.net
-domain_suffix=wargaming.net
-domain_suffix=xiami.com
-domain_suffix=alidns.com
-domain_suffix=doh.pub
-domain_suffix=dot.pub
-domain_suffix=onedns.net
-domain_suffix=live.com
-domain_suffix=msn.com
-domain_suffix=office.com
-domain_suffix=qq.com
-domain_suffix=redhat.com
-domain_suffix=apple.com
-domain_suffix=microsoft.com
-domain_suffix=dyndns.com
-domain_suffix=gh.cooluc.com
-domain_suffix=dl.steam.clngaa.com
-domain_suffix=dl.steam.ksyna.com
-domain_suffix=st.dl.bscstorage.net
-domain_suffix=st.dl.eccdnx.com
-domain_suffix=st.dl.pinyuncloud.com
-domain_suffix=cdn.mileweb.cs.steampowered.com.8686c.com
-domain_suffix=cdn-ws.content.steamchina.com
-domain_suffix=cdn-qc.content.steamchina.com
-domain_suffix=cdn-ali.content.steamchina.com
-domain_suffix=account.synology.com
-domain_suffix=checkip.dyndns.org
-domain_suffix=checkip.synology.com
-domain_suffix=checkipv6.dyndns.org
-domain_suffix=checkipv6.synology.com
-domain_suffix=checkport.synology.com
-domain_suffix=ddns.synology.com
-domain_suffix=accounts.livechatinc.com
-domain_suffix=mozhatu.com
-domain_suffix=4ltv.com
-domain_suffix=m88help.com
-domain_suffix=xiphematchuoc.com
-domain_suffix=msb88va.com
-domain_suffix=thsports.net
-domain_suffix=52bdys.com
-domain_suffix=m88ord.com
-domain_suffix=m88tbv.com
-domain_suffix=baidu.com
-domain_suffix=cokemv.me
-domain_suffix=nstool.netease.com
-domain_suffix=mscnvb.com
-domain_suffix=ip.flares.cloud
-domain_suffix=taobao.com
-domain_suffix=1080zyk6.com
-domain_suffix=myip.ipip.net
-domain_suffix=ip.3322.net
-domain_suffix=v6.ident.me
-domain_suffix=v4.ident.me
-domain_suffix=ipv6.wtfismyip.com
-domain_suffix=ipv6.tc.edu.tw
-domain_suffix=ipv4.wtfismyip.com
-domain_suffix=xxo0oxx.duckdns.org
-domain_suffix=oo0oo.duckdns.org
-domain_suffix=tunnelbroker.net
-domain_suffix=le.liee.ccwu.cc
-domain_suffix=dash.hidencloud.com
-domain_suffix=ms0543.com
-domain_suffix=v1.mk
-domain_suffix=sub.timogroup.xyz
-domain_suffix=pasted.live
-domain_suffix=worker.521521.xyz
-domain_suffix=pastebin.com
-domain_suffix=paste.ubuntu.com
-domain_suffix=www.yoozb.live
-domain_suffix=miguvideo.com
-domain_suffix=www.4kcz.com
-domain_suffix=www.cz4k.com
-domain_suffix=zqjy.info
-domain_suffix=cn
-domain_suffix=gh-proxy.com
-domain_suffix=gh-proxy.org
-domain_keyword=zzzb1253
-domain_keyword=serpclix
-domain_keyword=speedtest
-domain_keyword=ookla
-domain_keyword=openspeedtest
-domain_keyword=netassist
-domain_keyword=lootup
-domain_keyword=pixelpoint
-domain_keyword=hideout
-domain_keyword=cherrytv
-domain_keyword=epicgames
-domain_keyword=bungie
-domain_keyword=ntp
-domain_keyword=stun
-domain_regex=^time[.-]
-domain_keyword=cherr
-domain_keyword=gitee
-domain_keyword=douyin
-domain_regex=^[^.]+$
-domain_regex=^[^.]+\.[^.]+\.xboxlive\.com$
-domain_regex=^localhost\.[^.]+\.weixin\.qq\.com$
-domain_regex=^mijia\scloud$
-domain_regex=^xbox\.[^.]+\.microsoft\.com$
-domain_regex=^xbox\.[^.]+\.[^.]+\.microsoft\.com$
-ip_cidr=129.226.3.47/32
-ip_cidr=162.62.163.63/32
-ip_cidr=172.97.56.0/22
-ip_cidr=199.166.207.0/24
-ip_cidr=199.38.212.0/22
-ip_cidr=205.209.16.0/21
-ip_cidr=154.86.26.50/32
-ip_cidr=154.86.26.54/32
-ip_cidr=154.86.26.146/32
-ip_cidr=213.176.50.98/32
-ip_cidr=95.82.62.28/32
-ip_cidr=213.176.50.66/32
-ip_cidr=223.5.5.5/32
-ip_cidr=223.6.6.6/32
-ip_cidr=2400:3200::1/128
-ip_cidr=2400:3200:baba::1/128
-ip_cidr=119.29.29.29/32
-ip_cidr=1.12.12.12/32
-ip_cidr=120.53.53.53/32
-ip_cidr=2402:4e00::/128
-ip_cidr=2402:4e00:1::/128
-ip_cidr=180.76.76.76/32
-ip_cidr=2400:da00::6666/128
-ip_cidr=114.114.114.114/32
-ip_cidr=114.114.115.115/32
-ip_cidr=114.114.114.119/32
-ip_cidr=114.114.115.119/32
-ip_cidr=114.114.114.110/32
-ip_cidr=114.114.115.110/32
-ip_cidr=180.184.1.1/32
-ip_cidr=180.184.2.2/32
-ip_cidr=101.226.4.6/32
-ip_cidr=218.30.118.6/32
-ip_cidr=123.125.81.6/32
-ip_cidr=140.207.198.6/32
-ip_cidr=1.2.4.8/32
-ip_cidr=210.2.4.8/32
-ip_cidr=52.80.66.66/32
-ip_cidr=117.50.22.22/32
-ip_cidr=2400:7fc0:849e:200::4/128
-ip_cidr=2404:c2c0:85d8:901::4/128
-ip_cidr=117.50.10.10/32
-ip_cidr=52.80.52.52/32
-ip_cidr=2400:7fc0:849e:200::8/128
-ip_cidr=2404:c2c0:85d8:901::8/128
-ip_cidr=117.50.60.30/32
-ip_cidr=52.80.60.30/32
-ip_cidr=154.86.26.179/32
-ip_cidr=154.86.26.160/32
-ip_cidr=154.86.26.62/32
-ip_cidr=212.64.62.174/32
-ip_cidr=180.76.198.77/32
-ip_cidr=34.149.0.0/16
-ip_cidr=134.195.211.0/24
-ip_cidr=202.103.225.68/32
-ip_cidr=202.103.224.68/32
-ip_cidr=119.28.28.28/32
-ip_cidr=104.21.49.143/32
-ip_cidr=222.217.94.178/32
-ip_cidr=203.119.144.26/32
-ip_cidr=40.74.82.149/32
-ip_cidr=106.11.226.158/32
-ip_cidr=107.154.196.20/32
-ip_cidr=172.67.149.32/32
-ip_cidr=45.60.200.64/32
-ip_cidr=104.18.13.99/32
-ip_cidr=104.18.12.99/32
-ip_cidr=107.154.193.20/32
-ip_cidr=45.60.196.64/32
-ip_cidr=138.113.99.53/32
-ip_cidr=104.18.36.120/32
-ip_cidr=172.64.151.136/32
-ip_cidr=104.18.41.97/32
-ip_cidr=172.64.146.159/32
-__HP_EOF__
 hp_put /etc/homeproxy/resources/default-app-rules.uci <<'__HP_EOF__'
 config app_rule 'hp_rs_adrules'
 	option enabled '1'
@@ -1341,445 +1083,6 @@ config app_rule 'hp_cloudflare'
 	option label '奈飞与CF网络'
 	option urltest_tolerance '150'
 	option urltest_failover '1'
-__HP_EOF__
-hp_put /etc/homeproxy/resources/direct_ipv4_domain_list.txt <<'__HP_EOF__'
-sportsteam368.com
-jrkan.com
-yoozb.live
-4k.dmservce.org
-4kvm.site
-4kvm.staticimgjs.org
-4ltv.com
-52bdys.com
-818520128.com
-857zbw29.vip
-aapi20.xbncs.com
-account.synology.com
-accounts.livechatinc.com
-agentscope.cn
-agentscope.io
-alibaba.com
-apc.fs1xbf88dbfhiogd.com
-api-jooxtt.sanook.com
-api.ipapi.is
-api.livechatinc.com
-api.userscript.zone
-axa.cn
-battle.net
-battlenet.com.cn
-bb41d095.jigys.com.cname.scname.com
-bbs.mxfast.com
-c.amazon-adsystem.com
-cdn-ali.content.steamchina.com
-cdn-qc.content.steamchina.com
-cdn-ws.content.steamchina.com
-cdn.livechatinc.com
-cdns.doon.eu.org
-cf3.danfeng.eu.org
-cf9.danfeng.eu.org
-cfip.1323123.xyz
-checkip.dyndns.org
-checkip.synology.com
-checkport.synology.com
-chinalife.com.cn
-chinanet.net
-cmbimg.com
-cnamefuckxxs.yuchen.icu
-cpic.com.cn
-ct.721660.xyz
-dckaihei.com
-ddns.synology.com
-demo.songzenet.com
-dingzhiyou.org
-djlink.djge.com
-dnew.cc
-dns.tech
-downloadcenter.intel.com
-dushe02.com
-dushe03.com
-dushe04.com
-dyndns.com
-elsevier.com
-epicgames-download1-1251447533.file.myqcloud.com
-epicgames.com
-ff.dorado.sdo.com
-ff14.sdo.com
-ffxiv.com
-finalfantasyxiv.com
-fn.130519.xyz
-fqzb7.com
-gh-proxy.com
-gh-proxy.org
-gh.cooluc.com
-hdl10.qiuximing.com
-heartbeat.belkin.com
-hellociqryx6e.com
-http2.mlstatic.com
-hw2pullflv.123kq.live
-i2.wp.com
-icmanprsa01.blob.core.windows.net
-infana.net
-ip.3322.net
-jigys.com
-jk.jqjkox.cc
-joox.com
-kqt8.gsx15.com
-linksyssmartwifi.com
-localhost.ptlogin2.qq.com
-localhost.sec.qq.com
-login.live.com
-login1.maxthon.com
-look.gxnnxsqy.top
-lootup.me
-m1.openfpcdn.io
-m88.com
-m882u.com
-m88help.com
-m88myr.com
-match.adsrvr.org
-media.jxf881.net
-modelscope.cn
-modigiti.com
-ms0543.com
-msarttoy.com
-msjmwl.com
-mslqic.com
-msn.com
-msstgr.com
-music.taihe.com
-nstool.netease.com
-obs.3688baihuo.com
-ookla.com
-openim-php-api.q2n1w3g2y5v0w4l1.cc
-oray.com
-orayimg.com
-oss.douyinbit.com
-outingman.com
-paste.ubuntu.com
-pic3.yzzyimg.online
-ping.pe
-pixelpoint.tv
-play.jgdhds.com
-play.sportsteam7777.com
-pp-assets.ms0105.com
-proxy.incolumitas.com
-psbc.com
-pub.mxfast.net
-qcloudge1.exitvpn.shop
-qwen.ai
-qwenlm.ai
-qzb7.com
-rawchat.biz
-s.w.org
-sciencedirect.com
-secure.livechatinc.com
-shark007.net
-snowshot.top
-sta-prod-score01-new-prod511.blcbwwe.com
-static.adtidy.org
-static.anonymised.io
-staticfile.org
-streamoc.music.tc.qq.com
-stun.voiparound.com
-taikang.com.cn
-tapi20.xbncs.com
-tb.netassist.ua
-test-ipv6.com
-tongyi.aliyun.com
-tyyswimg.com
-uu.163.com
-v4.yinghualuo.cn
-vip.yzzy-player.vip
-vps789.com
-w.userscript.zone
-wanji.app
-wargaming.net
-webofknowledge.com
-wotgame.cn
-wowsgame.cn
-ws.n8u4z2s4j8m6d9g7.xyz
-wtmdjxkq.com
-www.4adh.com
-www.4kcz.com
-www.4kvm.me
-www.cz4k.com
-www.djge.com
-www.fqzb162.com
-www.freecloud.ltd
-www.fszb672.com
-www.hamiyoca.net
-www.jq5oe.vip
-www.jrs16.com
-www.jrs80.com
-www.jushenpu.com
-www.mdzypic.com
-www.mst1739.com
-www.naver.com
-www.ningmengzhibo.tv
-www.rymdh.com
-www.sony.jp
-www.tampermonkey.net
-www.userscript.zone
-www.wetest.vip
-www.xiangchang.com
-xiami.com
-xiaomi.com
-xnotify.xboxlive.com
-yanyue.cn
-ynztctv.com
-zo8nax.bdpuq.cc
-zqjy.info
-__HP_EOF__
-hp_put /etc/homeproxy/resources/direct_list.txt <<'__HP_EOF__'
-moon.bo88.eu.org
-libretv-dyd.pages.dev
-ve.bo88.eu.org
-kvideo.heimao.eu.org
-__HP_EOF__
-hp_put /etc/homeproxy/resources/proxy_ipv4_domain_list.txt <<'__HP_EOF__'
-arena.ai
-huaren.live
-muse.ai
-huavod.com
-huarenyingshi.com
-huarenyingyuan.net
-huarenlivewebsite.top
-okokserver.com
-hhmage.com
-iyf.pro
-olehdtv.com
-oulehdtv.com
-olelive.com
-olevod.com
-carnicpokily.com
-okhuaren.com
-2github.com
-alvin9999.com
-apinebula.ai
-apkpure.com
-appwrite.io
-axieinfinity.com
-axieworld.com
-back4app.com
-base64decode.org
-bigshare.io
-bungie.net
-chatgpt.com
-checkadblock.ru
-clawdi.ai
-cloudflare.com
-cmliussss.com
-cmliussss.net
-crypto.com
-cryptomator.org
-daeuniverse.org
-dalao.ru
-destinyitemmanager.com
-digitalplat.org
-dnschecker.org
-downforeveryoneorjustme.com
-driverpack.io
-ethermine.org
-ezyzip.com
-falixnodes.net
-floorp.app
-forvo.com
-fosshub.com
-freedns.my
-freesocks.org
-freewebtools.com
-gitbook.io
-gitlab.com
-gqc.app
-gratisvps.net
-grok.com
-higgsfield.ai
-icanhazip.com
-immortalwrt.org
-ip.gs
-ip.sb
-ipcheck.ing
-ippure.com
-iyf.tv
-jhb.ovh
-jiao.se
-jokin.uk
-jsonlint.com
-katabump.com
-linux.do
-lmstudio.ai
-lostrelics.io
-luckypatchers.com
-madshi.net
-miningpoolstats.stream
-missav.ws
-musicca.com
-nonfungible.com
-nslookup.io
-ocbase.com
-onecompiler.com
-openrouter.ai
-pages.dev
-perplexity.ai
-replit.com
-rg-adguard.net
-simplebits.io
-sleazyfork.org
-sms24.me
-smsnator.online
-socket.dev
-steamdb.info
-streamruby.com
-stripchat.com
-subtitlecat.com
-suno.com
-symbolab.com
-testufo.com
-tonkiang.us
-ublockorigin.com
-uupdump.net
-vivaldi.com
-w3.org
-whatismyip.com
-whatsmydns.net
-whattomine.com
-workers.dev
-wormhole.app
-x1337x.cc
-xhamster.com
-xhzb.tw
-yougetsignal.com
-zen-browser.app
-2925.com
-algolia.net
-api.ipify.org
-api.statsig.com
-atscaleconference.com
-augmentcode.com
-bfl.ai
-browserleaks.com
-chatgpt.livekit.cloud
-clipdrop.co
-codeium.com
-cohere.ai
-cohere.com
-continue.dev
-copilot-proxy.githubusercontent.com
-copilot-telemetry.githubusercontent.com
-copilot-workspace.githubnext.com
-copilotprodattachments.blob.core.windows.net
-crewai.com
-cursor.com
-cursor.sh
-deepinfra.com
-descript.com
-devin.ai
-docker.com
-duck.ai
-elevenlabs.com
-elevenlabs.io
-events.statsigapi.net
-factory.ai
-featuregates.org
-firefly.adobe.io
-fireworks.ai
-github-cloud.s3.amazonaws.com
-github.com
-github.io
-githubcopilot.com
-grammarly.com
-grazie.ai
-groq.com
-h2o.ai
-hcaptcha.com
-hf.co
-hf.space
-inflection.ai
-instagram-engineering.com
-intercom.io
-intercomcdn.com
-ip-api.com
-ipdata.co
-ipv4.fxxk.dedyn.io
-ipv4.wtfismyip.com
-jasper.ai
-jetbrains.ai
-kilo.ai
-kilo.codes
-kiro.dev
-langchain.com
-launchdarkly.com
-leonardo.ai
-lovart.ai
-lumalabs.ai
-manus.im
-modelcontextprotocol.io
-modelcontextprotocol.net
-modelcontextprotocol.org
-nousresearch.com
-novita.ai
-ocul.us
-oculus3d.com
-ollama.com
-openaiassets.blob.core.windows.net
-openaicomproductionae4b.blob.core.windows.net
-openclaw.ai
-otter.ai
-periscope.tv
-pika.art
-poe.com
-pplx.ai
-pscp.tv
-qoder.com
-raw.githubusercontent.com
-reactjs.org
-recraft.ai
-repl.co
-replit.app
-replit.dev
-runway.com
-runwayml.com
-segment.io
-sentry.io
-servd-anthropic-website.b-cdn.net
-sourcegraph.com
-spotify.com
-stability.ai
-staticdelivery.nexusmods.com
-store.ubi.com
-stripe.com
-synthesia.io
-t.co
-tabnine.com
-tellapart.com
-together.ai
-together.xyz
-trae-api-sg.mchost.guru
-tronscan.org
-turn.livekit.cloud
-tweetdeck.com
-twimg.com
-twitpic.com
-twitter.com
-twitter.jp
-twitterflightschool.com
-twitterinc.com
-twitteroauth.com
-twttr.com
-udio.com
-v0.app
-v0.dev
-vine.co
-whatsapp.info
-whoer.net
-windsurf.build
-windsurf.com
-x.com
-__HP_EOF__
-hp_put /etc/homeproxy/resources/proxy_list.txt <<'__HP_EOF__'
-luna-tv-three-ashy.vercel.app
-lunatv-rouge.vercel.app
-calm-moon.netlify.app
 __HP_EOF__
 hp_put /etc/homeproxy/scripts/core_version_cached.sh <<'__HP_EOF__'
 #!/bin/sh
@@ -5051,7 +4354,7 @@ failopen() {
 	if [ -s "$RUN_DIR/fw4_post.nft" ]; then
 		cp "$RUN_DIR/fw4_post.nft" "$ST/fw4_post.nft" && : > "$RUN_DIR/fw4_post.nft"
 	fi
-	for f in redirect-dns.conf proxy_list.conf; do
+	for f in redirect-dns.conf proxy_list.conf node_sets.conf; do
 		[ -e "$DNSMASQ_DIR/$f" ] && mv "$DNSMASQ_DIR/$f" "$ST/$f"
 	done
 	date +%s > "$ST/since"
@@ -5116,7 +4419,7 @@ restore() {
 	tnow=$(date +%s); ta=$(cat "$ST/t_api" 2>/dev/null)
 	[ -s "$ST/fw4_post.nft" ] && cat "$ST/fw4_post.nft" > "$RUN_DIR/fw4_post.nft"
 	if [ -d "$DNSMASQ_DIR" ]; then
-		for f in redirect-dns.conf proxy_list.conf; do
+		for f in redirect-dns.conf proxy_list.conf node_sets.conf; do
 			[ -e "$ST/$f" ] && mv "$ST/$f" "$DNSMASQ_DIR/$f"
 		done
 	fi
@@ -5240,6 +4543,85 @@ while :; do
 	# 启动阶段每 2 秒问一次（核心一就绪就接管）；直连保护中 5 秒；平时 10 秒
 	if [ "$mode" = failopen ] && [ -f "$ST/boot" ]; then sleep 2; elif [ "$mode" = failopen ]; then sleep 5; else sleep 10; fi
 done
+__HP_EOF__
+hp_put /etc/homeproxy/scripts/hp_node_sets.uc <<'__HP_EOF__'
+#!/usr/bin/ucode
+/*
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * HP_NODE_DOMAIN_SETS_V1: node host names resolve into the wan_proxy nft sets.
+ * A node domain can point at an address inside a China CIDR. The dnsmasq
+ * nftset lines printed here put the resolved address into
+ * homeproxy_wan_proxy_addr_v4/v6; that rule runs before the mainland return in
+ * every chain, so the node itself is always proxied.
+ *
+ * Only nftset lines are emitted, never a server= line: the node domain must not
+ * be sent to the core's own DNS, because that would need the node to be up
+ * already. Literal node addresses are handled by firewall_post.ut.
+ */
+
+'use strict';
+
+import { cursor } from 'uci';
+
+const uci = cursor();
+const config = 'homeproxy';
+uci.load(config);
+
+const v6 = uci.get(config, 'config', 'ipv6_support') === '1';
+
+function hp_host(value) {
+	if (type(value) !== 'string')
+		return null;
+	let host = trim(value);
+	if (length(host) > 1 && substr(host, 0, 1) === '[') {
+		let end = index(host, ']');
+		if (end < 0)
+			return null;
+		host = substr(host, 1, end - 1);
+	}
+	else if (match(host, /^[^:]+:[0-9]+$/)) {
+		host = substr(host, 0, index(host, ':'));
+	}
+	host = lc(trim(host));
+	while (length(host) && substr(host, length(host) - 1) === '.')
+		host = substr(host, 0, length(host) - 1);
+	/* literal addresses are handled by firewall_post.ut */
+	if (!length(host) || iptoarr(host))
+		return null;
+	if (length(host) > 253 || index(host, '.') < 0)
+		return null;
+	if (!match(host, /^[a-z0-9][a-z0-9.-]*$/) || match(host, /^[.-]|\.\.|[-.]\.|\.-/))
+		return null;
+	return host;
+}
+
+const seen = {}, hosts = [];
+
+function hp_add(value) {
+	let host = hp_host(value);
+	if (!host || seen[host])
+		return;
+	seen[host] = true;
+	push(hosts, host);
+}
+
+uci.foreach(config, 'node', function (node) {
+	if (type(node.type) !== 'string' || !length(trim(node.type)))
+		return;
+	hp_add(node.address);
+	/* sing-box JSON nodes keep the server inside masque_json */
+	if (length(node.masque_json)) {
+		let obj = null;
+		try { obj = json(node.masque_json); } catch (e) { obj = null; }
+		if (obj && type(obj) === 'object')
+			hp_add(obj.server);
+	}
+});
+
+for (let host in sort(hosts))
+	printf('nftset=/%s/4#inet#fw4#homeproxy_wan_proxy_addr_v4%s\n', host,
+		v6 ? ',6#inet#fw4#homeproxy_wan_proxy_addr_v6' : '');
 __HP_EOF__
 hp_put /etc/homeproxy/scripts/hp_tunnel_health.uc <<'__HP_EOF__'
 #!/usr/bin/ucode
@@ -5499,7 +4881,7 @@ T0=$(date +%s)
 : > "$W/results"
 # 起一个临时核心测一份配置（几个节点各占一个本地端口，同时测）；核心起不来返回 1
 test_cfg() {
-	GOMEMLIMIT=32MiB GOGC=50 "$PROG" srun --config "$1.json" > "$W/core.log" 2>&1 &
+	GOMEMLIMIT=64MiB GOGC=50 "$PROG" srun --config "$1.json" > "$W/core.log" 2>&1 &
 	CORE=$!
 	# 看着内存：可用内存掉到 15MB 以下立刻杀掉测速核心，保护正在跑的 HomeProxy
 	( c=$CORE; while kill -0 "$c" 2>/dev/null; do
@@ -8650,7 +8032,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261221.2';
+const HP_LAYER_VERSION='lee-20261227.2';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -9075,6 +8457,10 @@ html:not([data-hp-mode="teal"]) #maincontent #view :is(h1,.cbi-map-descr,.cbi-se
 #maincontent #view .hp-main-mode{display:inline-flex;align-items:center;gap:7px;margin:6px 0 0;padding:7px 16px;border:1.5px solid var(--hp-rainbow-1);border-radius:999px;background:var(--hp-wash);color:var(--hp-ink);font-weight:700;cursor:pointer;box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e}
 #maincontent #view .hp-main-mode::before{content:"●";font-size:.62em;color:var(--hp-rainbow-1)}
 #maincontent #view .hp-main-mode .hp-mm-on{background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400;border-radius:999px;padding:1px 10px}
+/* HP_SIDEBAR_CLEAN_V2: 侧边栏不显示节点页表单标签的下拉选项（节点/订阅(...) 列表）；仅隐藏 .vt-form-parent 内的子菜单与展开箭头，保留 Vantage 页面子菜单 */
+html.hp-homeproxy-page .vt-form-parent .vt-nav-tabs,html.hp-homeproxy-page .vt-form-parent .vt-nav-expand{display:none!important}
+/* HP_SIDEBAR_CLEAN_V3: 侧边栏不重复显示 HomeProxy 页签（客户端/节点/服务器/服务状态），保留 Vantage 其他页面子菜单 */
+.vt-rail-sub li[data-route="services/homeproxy"]>.vt-nav-tabs,.vt-fly-list li[data-route="services/homeproxy"]>.vt-nav-tabs,.vt-rail-sub li[data-route="services/homeproxy"]>.vt-nav-row>.vt-nav-expand,.vt-fly-list li[data-route="services/homeproxy"]>.vt-nav-row>.vt-nav-expand{display:none!important}
 `;
 const HP_I18N = {
 	'The modern ImmortalWrt proxy platform for ARM64/AMD64. Powered by Hiddify-Core': 'ImmortalWrt 代理平台，Powered by Hiddify-Core',
@@ -10424,6 +9810,4228 @@ function attach(root, config, map, proxyNodes, hashFn) {
 
 return baseclass.extend({ attach, fixNodeLabels });
 __HP_EOF__
+hp_put /www/luci-static/resources/homeproxy-cards.js <<'__HP_EOF__'
+'use strict';
+'require baseclass';
+'require fs';
+/* HP_CARDS_V1 客户端页卡片自定义排版：拖动排序/调宽/隐藏，布局存路由器 */
+const SCRIPT = '/etc/homeproxy/scripts/hp-cards.sh';
+const LSKEY = 'hp-cards-layout-v22'; /* HP_REBUILD_V22 OpenVPN/VPN own independent card, ignore v21 layout */
+const CSS = `
+#hp-cards-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px;padding:8px;border:1px solid var(--hp-line);border-radius:10px;background:var(--hp-card);color:var(--hp-ink)}
+#hp-cards-toolbar .hp-cards-title{font-weight:700}
+#hp-cards-toolbar .hp-cards-status{font-size:13px;color:var(--hp-muted)}
+#hp-cardboard{display:block;position:relative;width:100%;min-width:0;box-sizing:border-box;margin-bottom:12px}
+#hp-cardboard .hp-cardwrap{position:absolute;box-sizing:border-box;min-width:0;padding:12px;border:1px solid var(--hp-line);border-radius:12px;background:var(--hp-card);color:var(--hp-ink);overflow:visible}
+#hp-cardboard .hp-cardwrap>*:not(.hp-cardbar){max-width:100%;box-sizing:border-box}
+#hp-cardboard .hp-cardbar{display:none}
+#hp-cardboard.editing .hp-cardbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px;padding:6px;border-bottom:1px solid var(--hp-line)}
+#hp-cardboard.editing .hp-cardwrap{outline:2px dashed var(--hp-line);outline-offset:2px}
+#hp-cardboard .hp-cardbar .hp-cardname{font-weight:700}
+#hp-cardboard .hp-cardbar .hp-drag{cursor:grab;touch-action:none;user-select:none}
+#hp-cardboard .hp-cardwrap.hp-card-hidden{display:none}
+#hp-cardboard.editing .hp-cardwrap.hp-card-hidden{display:block;opacity:.8}
+#hp-cardboard.editing .hp-cardwrap.hp-card-hidden>*:not(.hp-cardbar){display:none}
+#hp-cardboard .hp-ghost,#hp-cardboard .hp-card-ph{position:absolute;pointer-events:none;border:2px dashed var(--hp-focus);border-radius:12px;box-sizing:border-box}
+#hp-cardboard .hp-cardwrap.hp-dragging{z-index:30;box-shadow:0 8px 24px #0005}
+#hp-cardboard :is(.hp-grp-card,.hp-ovpn-card){min-width:0;max-width:100%}
+#hp-cardboard :is(.hp-grp-card,.hp-ovpn-card)>h4{margin:0 0 8px}
+#hp-cardboard :is(.hp-grp-card,.hp-ovpn-card) .cbi-value{min-width:0}
+#view .cbi-value.hp-collapsed>.cbi-value-field,#view .cbi-value.hp-collapsed>.cbi-value-description{display:none}
+.hp-collapse-btn{margin-left:8px}
+.hp-score-rows{max-height:430px;overflow:auto}
+`;
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; if (tag === 'button') n.type = 'button'; return n; }
+function sid(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'card'; }
+function attach(root) {
+  if (!root || root.querySelector('#hp-cardboard')) return;
+  if (!document.getElementById('hp-cards-css')) {
+    const st = el('style'); st.id = 'hp-cards-css'; st.textContent = CSS;
+    (document.head || document.documentElement).appendChild(st);
+  }
+  const toolbar = el('div'); toolbar.id = 'hp-cards-toolbar';
+  const title = el('span', 'hp-cards-title', '卡片排版');
+  const btnEdit = el('button', null, '自定义排版');
+  const btnDone = el('button', 'hp-cards-done', '完成并保存');
+  const btnCancel = el('button', null, '取消');
+  const btnReset = el('button', null, '复位');
+  const status = el('span', 'hp-cards-status', '点「自定义排版」每个功能组独立卡片全可拖可缩放自动接合，说明跟随对应组');
+  btnDone.style.display = 'none'; btnCancel.style.display = 'none'; btnReset.style.display = 'none';
+  toolbar.append(title, btnEdit, btnDone, btnCancel, btnReset, status);
+  const board = el('div'); board.id = 'hp-cardboard';
+  /* 片头只出现一次且在最前：把 map 的 h2+说明搬到 view 顶部一行，重复的藏掉 */
+  (function headline() {
+    const heads = Array.prototype.slice.call(root.querySelectorAll('.cbi-map > h2, .cbi-map > .cbi-map-descr, #view > h2'));
+    if (!heads.length) return;
+    let bar = root.querySelector('#hp-headline');
+    if (!bar) { bar = el('div'); bar.id = 'hp-headline'; }
+    const seen = {};
+    heads.forEach(h => {
+      const key = h.tagName + ':' + (h.textContent || '').trim();
+      if (seen[key]) { h.classList.add('hp-dup-head'); return; }
+      seen[key] = 1; bar.appendChild(h);
+    });
+    if (root.firstElementChild !== bar) root.insertBefore(bar, root.firstChild);
+  })();
+  const map = root.querySelector('.cbi-map');
+  if (map) {
+    /* 标题片头（h2+说明）永远在最前：工具栏/卡片板插到片头之后、第一个分区之前 */
+    const anchor = map.querySelector(':scope > .cbi-section, :scope > .cbi-page-actions');
+    if (anchor) { map.insertBefore(toolbar, anchor); map.insertBefore(board, anchor); }
+    else { map.appendChild(toolbar); map.appendChild(board); }
+    const hl = root.querySelector('#hp-headline');
+    if (hl && hl.nextSibling !== toolbar && toolbar.parentElement === map) { /* board stays in map, headline already first */ }
+  } else { root.insertBefore(board, root.firstChild); root.insertBefore(toolbar, board); }
+
+  let state = { order: [], hidden: {}, span: {}, col: {}, pos: {} }; /* HP_REBUILD_V9 free pos */
+  let defaults = [];
+  let editing = false, snapshot = null, subSnapshot = null, applying = false, saveWhere = '路由器';
+  let layoutTimer = null;
+  const sizeObserver = window.ResizeObserver ? new ResizeObserver(() => { if (!dragId && !layoutTimer) layoutTimer = setTimeout(() => { layoutTimer = null; applyLayout(); }, 80); }) : null;
+  let tabSel = root.__hpActiveTab || null, tabMenuEl = null; /* keep selection across redraw */
+  const TABKEY = 'hp-client-tab:' + location.pathname;
+  try { if(!tabSel)tabSel=sessionStorage.getItem(TABKEY)||null; } catch(e) {}
+  const wraps = () => Array.prototype.slice.call(board.querySelectorAll(':scope > .hp-cardwrap'));
+  const clone = (s) => JSON.parse(JSON.stringify(s));
+  function serialize() {
+    const o = wraps().map(w => w.dataset.cardId);
+    const h = o.filter(id => state.hidden[id]);
+    const w = o.filter(id => state.span[id]).map(id => id + '=' + state.span[id]);
+    const c = o.filter(id => state.col[id] != null).map(id => id + '=' + state.col[id]);
+    const pp = o.filter(id => state.pos && state.pos[id]).map(id => id + '=' + Math.round(state.pos[id].x*1000) + '_' + Math.round(state.pos[id].y));
+    return 'v22;o:' + o.join(',') + ';h:' + h.join(',') + ';w:' + w.join(',') + ';c:' + c.join(',') + ';p:' + pp.join(',');
+  }
+  function parse(s) {
+    const out = { order: [], hidden: {}, span: {}, col: {}, pos: {} };
+    if (!/^v22;/.test(String(s || ''))) return out; /* V22 ignore old layout where VPN rows were split */
+    String(s || '').slice(4).split(';').forEach(part => {
+      const i = part.indexOf(':'); if (i < 0) return;
+      const k = part.slice(0, i), v = part.slice(i + 1);
+      if (!v) return;
+      if (k === 'o') out.order = v.split(',').filter(Boolean);
+      if (k === 'h') v.split(',').filter(Boolean).forEach(id => { out.hidden[id] = 1; });
+      if (k === 'w') v.split(',').forEach(p => { const a = p.split('='); const n = parseInt(a[1], 10); if (a[0] && n >= 1 && n <= 4) out.span[a[0]] = n; });
+      if (k === 'p') v.split(',').forEach(p2 => { const a = p2.split('='); const b = (a[1]||'').split('_'); if (a[0] && b.length===2) out.pos[a[0]] = { x: parseInt(b[0],10)/1000, y: parseInt(b[1],10) }; });
+      if (k === 'c') v.split(',').forEach(p => { const a = p.split('='); const n = parseInt(a[1], 10); if (a[0] && n >= 0 && n <= 3) out.col[a[0]] = n; });
+    });
+    return out;
+  }
+  function refreshBars() {
+    wraps().forEach((w, i) => {
+      w.dataset.locked = '';
+      w.dataset.span = String(state.span[w.dataset.cardId] || 4);
+      w.classList.toggle('hp-card-hidden', !!state.hidden[w.dataset.cardId]);
+      const hb = w.querySelector('.hp-hidebtn');
+      if (hb) hb.textContent = state.hidden[w.dataset.cardId] ? '显示' : '隐藏';
+      const wb = w.querySelector('.hp-widthval');
+      if (wb) wb.textContent = '宽 ' + (state.span[w.dataset.cardId] || 4) + '/4 · 列 ' + (((lastRects[w.dataset.cardId]||{}).c!=null?lastRects[w.dataset.cardId].c:(state.col[w.dataset.cardId]||0))+1);
+    });
+  }
+  function colsNow(){ const bw=board.clientWidth||root.clientWidth||1200; return bw>1100?4:bw>700?2:1; }
+  function pack(items,cols,gap){ /* Vantage layout.pack: column bottoms, stretch short column */
+    const bottoms=Array(cols).fill(0),rects={};
+    items.forEach(it=>{ const w=Math.max(1,Math.min(cols,it.w|0));
+      /* HP_REBUILD_V31: no explicit column -> best-fit column (shortest bottom),
+         half cards pair up two-column instead of all stacking left, right blank */
+      let at=it.c;
+      if(at==null||at<0){ at=0; let best=Infinity;
+        for(let c0=0;c0<=cols-w;c0++){ let t=0; for(let i=c0;i<c0+w;i++)t=Math.max(t,bottoms[i]);
+          if(t<best){best=t;at=c0;} } }
+      else at=Math.max(0,Math.min(cols-w,at|0));
+      let top=0;
+      for(let i=at;i<at+w;i++) top=Math.max(top,bottoms[i]);
+      rects[it.id]={c:at,w:w,top:top,h:Math.max(0,it.h||0),oh:Math.max(0,it.h||0)};
+      for(let i=at;i<at+w;i++){bottoms[i]=top+rects[it.id].h+gap;} });
+    return {rects:rects,height:Math.max(0,Math.max.apply(null,bottoms.concat([0]))-gap)};
+  }
+  let lastRects={}, dragId=null;
+  const observedPools = new WeakSet();
+  function applyLayout(){
+    const list=wraps(), rank=w=>{const oi=state.order.indexOf(w.dataset.cardId); if(oi>=0)return oi;
+      if(w.dataset.cardId==='headline')return -1; const di=defaults.indexOf(w.dataset.cardId); return 1000+(di>=0?di:999);};
+    const sorted=list.slice().sort((a,b)=>rank(a)-rank(b));
+    if(sorted.some((w,i)=>w!==list[i])){applying=true;sorted.forEach(w=>board.appendChild(w));applying=false;}
+    const cols=colsNow(),gap=12,bw=board.clientWidth||root.clientWidth||1200,step=(bw+gap)/cols;
+    /* HP_REBUILD_V31: tab click filters cards to that tab (rows were extracted
+       from tab panels into the board, so native panel toggling looked dead).
+       Untagged cards (headline/mainfront/netq/score) always show; if no tagged
+       card matches the selected key (attribute mismatch) fail open, show all. */
+    const tabOk=w=>{ if(!tabSel)return true;
+      if(w.dataset.hpTab==='__form__'){ const c=tabMenuEl&&tabMenuEl._hpContainer;
+        const pn=c?Array.prototype.slice.call(c.querySelectorAll('[data-tab]')).find(x=>x.dataset.tab===tabSel||x.dataset.tabTitle===tabSel):null;
+        return !!(pn&&pn.querySelector('table,.cbi-section-table,button,input,select,textarea')); }
+      if(!w.dataset.hpTab&&!w.dataset.hpTabTitle)return true;
+      return w.dataset.hpTab===tabSel||w.dataset.hpTabTitle===tabSel; };
+    const anyTabMatch=!!(tabSel && tabMenuEl && tabMenuEl._hpContainer && Array.from(tabMenuEl._hpContainer.querySelectorAll('[data-tab]')).some(p=>!(p.parentElement && p.parentElement.closest('[data-tab]')) && (p.dataset.tab===tabSel||p.dataset.tabTitle===tabSel))) || sorted.some(w=>w.dataset.hpTab&&w.dataset.hpTab!=='__form__'&&tabOk(w));
+    const inactive = w => {
+      /* The URLTest picker intentionally hides its original LuCI row and
+         inserts the usable selector beside it. Do not hide the whole card. */
+      const pool = w.querySelector(':scope > .hp-urltest-selector');
+      if (pool) {
+        if (sizeObserver && !observedPools.has(pool)) { sizeObserver.observe(pool); observedPools.add(pool); }
+        return pool.style.display === 'none';
+      }
+      const row = w.querySelector(':scope > .cbi-value');
+      if (row && (row.classList.contains('hidden') || row.style.display === 'none')) return true;
+      const group = w.querySelector(':scope > .hp-grp-card');
+      if (group) {
+        const rows = Array.from(group.querySelectorAll('.cbi-value'));
+        if (rows.length && rows.every(r => r.classList.contains('hidden') || r.style.display === 'none')) return true;
+      }
+      const section = w.querySelector(':scope > .cbi-section');
+      return !!(section && !section.querySelector('input:not([type=hidden]),select,textarea,button,table,.cbi-section-table,.cbi-section-create'));
+    };
+    const shown=sorted.filter(w=>!inactive(w)&&(editing||!state.hidden[w.dataset.cardId])&&(!tabSel||!anyTabMatch||tabOk(w)));
+    shown.forEach(w=>{const id=w.dataset.cardId,span=Math.min(cols,state.span[id]||4);
+      w.style.width=(span*step-gap)+'px'; w.style.height='auto'; w.style.display='';});
+    sorted.filter(w=>!shown.includes(w)).forEach(w=>{w.style.display='none';});
+    const items=shown.map(w=>({id:w.dataset.cardId,c:state.col[w.dataset.cardId]==null?-1:Math.min(cols-Math.min(cols,state.span[w.dataset.cardId]||4),Math.round(state.col[w.dataset.cardId]*cols/4)),w:Math.min(cols,state.span[w.dataset.cardId]||4),h:w.offsetHeight})); /* V31 auto column unless dragged */
+    const p=pack(items,cols,gap); lastRects=p.rects; board.style.height=p.height+'px';
+    /* HP_REBUILD_V11 pack auto-join no holes; drag target sets order/col */
+    shown.forEach(w=>{const r=p.rects[w.dataset.cardId]; if(!r||w.dataset.cardId===dragId)return;
+      w.style.left=(r.c*step)+'px'; w.style.top=r.top+'px'; w.style.height=r.h+'px'; w.style.width=(r.w*step-gap)+'px'; /* V13/V31 stretch fill width+height, no hole/right blank */});
+    refreshBars();
+  }
+  function syncOrder() { state.order = wraps().map(w => w.dataset.cardId); }
+  function move(w, dir) {
+    const list = wraps(), i = list.indexOf(w), j = i + dir;
+    if (j < 0 || j >= list.length) return;
+    if (dir < 0) board.insertBefore(w, list[j]); else board.insertBefore(list[j], w);
+    syncOrder(); applyLayout();
+  }
+  function startDrag(ev,w){ /* Vantage dragMove: pointer -> column + target, live repack, ghost */
+    if(!editing||(ev.button!=null&&ev.button!==0))return; ev.preventDefault();
+    const id=w.dataset.cardId,rect=w.getBoundingClientRect(),br0=board.getBoundingClientRect();
+    const gx=ev.clientX-rect.left,gy=ev.clientY-rect.top; dragId=id;
+    const ghost=el('div','hp-ghost'); board.appendChild(ghost);
+    w.classList.add('hp-dragging'); w.style.width=rect.width+'px'; w.style.left=(rect.left-board.getBoundingClientRect().left)+'px'; w.style.top=(rect.top-board.getBoundingClientRect().top)+'px';
+    const onMove=e=>{ const br=board.getBoundingClientRect(),cols=colsNow(),gap=12,step=(br.width+gap)/cols;
+      const span=Math.min(cols,state.span[id]||4);
+      const maxX=Math.max(0,br.width-(span*step-gap));
+      const x=Math.max(0,Math.min(maxX,e.clientX-br.left-gx)),y=Math.max(0,e.clientY-br.top-gy);
+      w.style.left=x+'px'; w.style.top=y+'px';
+      if (cols > 1 && span < cols) state.col[id]=Math.max(0,Math.min(4-(state.span[id]||4),Math.round(x/step)*(4/cols))); /* HP_COL_FIX_V2: preserve desktop column when a medium/mobile card spans the whole visible grid */
+      state.pos=state.pos||{}; state.pos[id]={x:Math.max(0,Math.min(1,x/br.width)),y:Math.max(0,y)}; /* V9 no track snap */
+      const px=e.clientX-br.left,py=e.clientY-br.top; let target=null,after=false;
+      wraps().forEach(c=>{ if(c===w||state.hidden[c.dataset.cardId])return; const r=lastRects[c.dataset.cardId]; if(!r)return;
+        const rx=r.c*step,rw=r.w*step-gap;
+        if(px>=rx&&px<=rx+rw&&py>=r.top&&py<=r.top+r.h){target=c;after=py>r.top+r.h/2;} });
+      if(target){ const list=wraps(),from=list.indexOf(w); board.removeChild(w);
+        const ref=after?target.nextSibling:target; board.insertBefore(w,ref); syncOrder(); }
+      applyLayout(); const r=lastRects[id];
+      if(r){ghost.style.left=(r.c*step)+'px';ghost.style.top=r.top+'px';ghost.style.width=(r.w*step-gap)+'px';ghost.style.height=r.h+'px';}
+      if(e.clientY<64)window.scrollBy(0,-8); else if(e.clientY>window.innerHeight-64)window.scrollBy(0,8);
+    };
+    const onUp=()=>{ document.removeEventListener('pointermove',onMove);document.removeEventListener('pointerup',onUp);document.removeEventListener('pointercancel',onUp);
+      ghost.remove(); dragId=null; w.classList.remove('hp-dragging'); syncOrder(); applyLayout(); };
+    document.addEventListener('pointermove',onMove);document.addEventListener('pointerup',onUp);document.addEventListener('pointercancel',onUp);
+  }
+
+  function subId(n){ if(n.dataset.hpSubId)return n.dataset.hpSubId;
+    const base=n.dataset.name||n.id||((n.querySelector('.cbi-value-title')||n).textContent||'').trim().slice(0,40);
+    let h=0; for(let i=0;i<base.length;i++)h=(h*31+base.charCodeAt(i))>>>0;
+    n.dataset.hpSubId='s'+h.toString(36); return n.dataset.hpSubId; }
+  function subParentKey(n, legacy){
+    const w=n.closest('.hp-cardwrap'), parent=n.parentElement, base=(w?w.dataset.cardId:'root')+'/'+(parent?parent.className:'');
+    if(legacy || !parent)return base;
+    const parts=[];let p=parent;
+    while(p && p!==w && p!==root){
+      const siblings=p.parentElement?Array.from(p.parentElement.children).filter(x=>x.tagName===p.tagName):[];
+      parts.push(p.tagName.toLowerCase()+':'+(p.id||p.dataset.tab||p.dataset.sectionId||siblings.indexOf(p)));
+      p=p.parentElement;
+    }
+    return base+'/'+parts.reverse().join('/');
+  }
+  function subGroups(){
+    const groups=new Map();root.querySelectorAll('.hp-subdrag').forEach(n=>{if(!groups.has(n.parentElement))groups.set(n.parentElement,[]);groups.get(n.parentElement).push(n);});return groups;
+  }
+  function saveSub(){try{
+    const map={};subGroups().forEach(nodes=>{if(nodes.length)map[subParentKey(nodes[0])]=nodes.map(subId);});
+    localStorage.setItem('hp-sub-order-v5',JSON.stringify(map));
+  }catch(e){}}
+  function restoreSub(){try{
+    const map=JSON.parse(localStorage.getItem('hp-sub-order-v5')||'{}'), groups=subGroups(), counts={};
+    groups.forEach(nodes=>{if(nodes.length){const k=subParentKey(nodes[0],true);counts[k]=(counts[k]||0)+1;}});
+    groups.forEach((nodes,parent)=>{if(nodes.length<2)return;
+      const key=subParentKey(nodes[0]),old=subParentKey(nodes[0],true),order=map[key] || (counts[old]===1?map[old]:null);
+      if(!Array.isArray(order))return;
+      const arranged=[];order.forEach(id=>{const n=nodes.find(x=>subId(x)===id && !arranged.includes(x));if(n)arranged.push(n);});
+      nodes.forEach(n=>{if(!arranged.includes(n))arranged.push(n);});
+      if(arranged.every((n,i)=>n===nodes[i]))return;
+      const markers=nodes.map(()=>document.createComment('hp-order'));
+      nodes.forEach((n,i)=>parent.replaceChild(markers[i],n));
+      markers.forEach((m,i)=>parent.replaceChild(arranged[i],m));
+    });
+  }catch(e){}}
+  function subDrag(node){ /* small cards/capsules: drag within flex group, placeholder auto-splices */
+    if(node.dataset.hpSub)return; node.dataset.hpSub='1'; node.classList.add('hp-subdrag');
+    node.addEventListener('pointerdown',ev=>{ if(!editing||(ev.button!=null&&ev.button!==0))return;
+      const control=ev.target.closest('input,select,textarea,a,button,.cbi-dropdown,[role=button],[role=combobox]');
+      if(control && control!==node)return;
+      ev.preventDefault(); ev.stopPropagation(); const originalParent=node.parentElement, originalNext=node.nextSibling;
+      const originalNodes=Array.from(originalParent.children).filter(n=>n.classList.contains('hp-subdrag'));
+      const markers=originalNodes.map(n=>{const m=document.createComment('hp-order-slot'); originalParent.insertBefore(m,n); return m;});
+      const r=node.getBoundingClientRect(),ph=el('div','hp-sub-ph');
+      ph.style.width=r.width+'px';ph.style.height=r.height+'px'; node.parentElement.insertBefore(ph,node);
+      const dx=ev.clientX-r.left,dy=ev.clientY-r.top;
+      Object.assign(node.style,{position:'fixed',left:r.left+'px',top:r.top+'px',width:r.width+'px',zIndex:10001,pointerEvents:'none'});
+      const mv=e=>{node.style.left=(e.clientX-dx)+'px';node.style.top=(e.clientY-dy)+'px';
+        const under=document.elementFromPoint(e.clientX,e.clientY);
+        const t=under&&under.closest?under.closest('.hp-subdrag'):null;
+        if(t&&t!==node&&t.parentElement===ph.parentElement){const tr=t.getBoundingClientRect();
+          const after=e.clientX>tr.left+tr.width/2||e.clientY>tr.top+tr.height/2;
+          t.parentElement.insertBefore(ph,after?t.nextSibling:t);} };
+      const up=(e)=>{document.removeEventListener('pointermove',mv);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);
+        if(e.type==='pointercancel' && originalParent.isConnected) originalParent.insertBefore(node,originalNext && originalNext.parentNode===originalParent?originalNext:null); else ph.parentElement.insertBefore(node,ph);ph.remove();
+        const ordered=e.type==='pointercancel' ? originalNodes : Array.from(originalParent.children).filter(n=>originalNodes.includes(n));
+        ordered.forEach(n=>n.remove()); markers.forEach((m,i)=>{if(ordered[i])m.replaceWith(ordered[i]);else m.remove();});
+        ['position','left','top','width','zIndex','pointerEvents'].forEach(k=>node.style[k]=''); applyLayout();};
+      document.addEventListener('pointermove',mv);document.addEventListener('pointerup',up);document.addEventListener('pointercancel',up); });
+  }
+  function tabKeysOf(node){ /* outermost [data-tab] panel = the main tab this row came from */
+    let pn=node&&node.closest?node.closest('[data-tab]'):null,last=null;
+    while(pn){ last=pn; pn=pn.parentElement?pn.parentElement.closest('[data-tab]'):null; }
+    return last?[last.dataset.tab||'',last.dataset.tabTitle||'']:['','']; }
+  function tabLiKey(li,menu){ const a=li.querySelector(':scope > a');
+    const k=(a&&a.dataset&&(a.dataset.tab||a.dataset.tabTitle))||li.dataset.tab||li.dataset.tabTitle||'';
+    if(k)return k;
+    const c=menu._hpContainer; if(!c)return '';
+    const panels=Array.prototype.slice.call(c.querySelectorAll('[data-tab]')).filter(x=>!(x.parentElement&&x.parentElement.closest('[data-tab]')));
+    const lis=Array.prototype.slice.call(menu.querySelectorAll(':scope > li'));
+    const pn=panels[lis.indexOf(li)]; return pn?(pn.dataset.tab||pn.dataset.tabTitle||''):''; }
+  function selectTab(menu,key,apply){ tabSel=key; root.__hpActiveTab=key; try { sessionStorage.setItem(TABKEY,key); } catch(e) {}
+    Array.prototype.slice.call(menu.querySelectorAll(':scope > li')).forEach(li=>{
+      const on=tabLiKey(li,menu)===key;
+      li.classList.toggle('cbi-tab',on); li.classList.toggle('active',on); li.classList.toggle('cbi-tab-disabled',!on); });
+    const c=menu._hpContainer;
+    if(c)Array.prototype.slice.call(c.querySelectorAll('[data-tab]')).forEach(pn=>{
+      if(pn.parentElement&&pn.parentElement.closest('[data-tab]'))return;
+      const on=pn.dataset.tab===key||pn.dataset.tabTitle===key;
+      const was=pn.getAttribute('data-tab-active')==='true';
+      pn.setAttribute('data-tab-active',on?'true':'false'); pn.style.display=on?'':'none';
+      if(on&&!was)pn.dispatchEvent(new CustomEvent('cbi-tab-active',{detail:{tab:pn.dataset.tab}})); });
+    if(apply!==false)applyLayout(); }
+  function bindTabMenu(){ /* V31: tab bar lives outside the board, board never covers/intercepts it */
+    const menu=root.querySelector('.cbi-section-node-tabbed ul.cbi-tabmenu, .cbi-section ul.cbi-tabmenu, ul.cbi-tabmenu');
+    if(!menu)return; tabMenuEl=menu;
+    if(!menu._hpContainer)menu._hpContainer=menu.closest('.cbi-section-node-tabbed,.cbi-section')||menu.parentElement;
+    if(board.parentElement&&menu.nextSibling!==board)board.parentElement.insertBefore(menu,board);
+    menu.classList.add('hp-tabbar');
+    if(!menu.dataset.hpTabBound){ menu.dataset.hpTabBound='1';
+      menu.addEventListener('click',ev=>{ const li=ev.target.closest?ev.target.closest('li'):null;
+        if(!li||!menu.contains(li))return; const key=tabLiKey(li,menu); if(!key)return;
+        ev.preventDefault(); selectTab(menu,key); }); }
+    const lis=Array.prototype.slice.call(menu.querySelectorAll(':scope > li'));
+    const wanted=tabSel&&lis.find(li=>tabLiKey(li,menu)===tabSel);
+    const cur=wanted||lis.find(li=>li.classList.contains('cbi-tab')||li.classList.contains('active'))||lis[0];
+    if(cur)selectTab(menu,tabLiKey(cur,menu),false); }
+  function nestedKey(menu){
+    const group=menu.nextElementSibling;
+    if(!group||!group.querySelector('[data-tab]'))return '';
+    const sec=group.getAttribute('data-section-id')||group.id||'';
+    return sec+'|'+Array.from(menu.querySelectorAll(':scope > li[data-tab]')).map(li=>li.dataset.tab).join(',');
+  }
+  const NESTKEY='hp-client-subtabs:'+location.pathname;
+  if(!root.__hpNestedTabs){try{root.__hpNestedTabs=JSON.parse(sessionStorage.getItem(NESTKEY)||'{}')}catch(e){root.__hpNestedTabs={}}}
+  if(!root.__hpNestedTabCapture){root.__hpNestedTabCapture=true;root.addEventListener('click',ev=>{
+    const li=ev.target.closest&&ev.target.closest('.cbi-tabmenu:not(.hp-tabbar)>li[data-tab]');
+    if(!li||!root.contains(li))return;
+    const k=nestedKey(li.parentElement);if(!k)return;root.__hpNestedTabs[k]=li.dataset.tab;
+    try{sessionStorage.setItem(NESTKEY,JSON.stringify(root.__hpNestedTabs))}catch(e){}
+  },true)}
+  function restoreNested(){root.querySelectorAll('.cbi-tabmenu:not(.hp-tabbar)').forEach(menu=>{
+    const k=nestedKey(menu),want=k&&root.__hpNestedTabs[k];if(!want)return;
+    const li=Array.from(menu.querySelectorAll(':scope > li[data-tab]')).find(n=>n.dataset.tab===want);
+    if(li&&!li.classList.contains('cbi-tab')){const link=li.querySelector(':scope > a');if(link)link.click()}
+  })}
+  function wrapCard(node, id, name, tab, tabTitle) {
+    const w = el('div', 'hp-cardwrap'); w.dataset.cardId = id; w.dataset.hpTab = tab || ''; w.dataset.hpTabTitle = tabTitle || ''; /* V31 */
+    const section = node.closest('[data-section-id]'); if (section) w.dataset.sectionId = section.dataset.sectionId;
+    const bar = el('div', 'hp-cardbar');
+    const handle = el('button', 'hp-drag', '⠿ 拖动');
+    handle.title = '按住拖动排序';
+    handle.addEventListener('pointerdown', ev => startDrag(ev, w));
+    const up = el('button', null, '↑'); up.title = '上移';
+    const down = el('button', null, '↓'); down.title = '下移';
+    const narrower = el('button', null, '宽−');
+    const wider = el('button', null, '宽＋');
+    const widthVal = el('span', 'hp-widthval', '宽 4/4');
+    const hide = el('button', 'hp-hidebtn', '隐藏');
+    up.addEventListener('click', ev => { ev.preventDefault(); move(w, -1); });
+    down.addEventListener('click', ev => { ev.preventDefault(); move(w, 1); });
+    narrower.addEventListener('click', ev => { ev.preventDefault(); state.span[id] = Math.max(1, (state.span[id] || 4) - 1); applyLayout(); });
+    wider.addEventListener('click', ev => { ev.preventDefault(); state.span[id] = Math.min(4, (state.span[id] || 4) + 1); applyLayout(); });
+    hide.addEventListener('click', ev => { ev.preventDefault(); if (state.hidden[id]) delete state.hidden[id]; else state.hidden[id] = 1; applyLayout(); });
+    bar.append(handle, el('span', 'hp-cardname', name), up, down, narrower, widthVal, wider, hide);
+    w.appendChild(bar);
+    board.appendChild(w);
+    w.appendChild(node);
+    if (sizeObserver) sizeObserver.observe(node);
+    return w;
+  }
+  function pageFixes() {
+    /* DNS 行左对齐 + 海外 DNS 为空提示 */
+    root.querySelectorAll('.cbi-value[data-name]').forEach(row => {
+      const name = row.dataset.name || '';
+      if (name !== 'dns_server' && name !== 'china_dns_server') return;
+      row.classList.add('hp-dns-row');
+      const field = row.querySelector('.cbi-value-field');
+      if (!field || field.querySelector('.hp-dns-warn')) return;
+      const items = field.querySelectorAll('.cbi-dynlist > .item, input[type="hidden"][value]');
+      const has = Array.prototype.some.call(items, n => (n.value || n.textContent || '').trim());
+      if (!has) field.appendChild(el('span', 'hp-dns-warn', (name === 'dns_server' ? '海外 DNS 为空' : '国内 DNS 为空') + '：保存前请选一个，或重装层脚本自动补默认'));
+    });
+
+  }
+  function collapseDefaultOff() {
+    pageFixes();
+    /* OpenVPN 测速组 1/2/3 关着时，整组行收起只留开关行+展开箭头 */
+    [1, 2, 3].forEach(i => {
+      const onRow = root.querySelector('.cbi-value[data-name="hp_ovpn_g' + i + '_on"]');
+      if (!onRow) return;
+      const cb = onRow.querySelector('input[type="checkbox"]');
+      const rows = Array.prototype.slice.call(root.querySelectorAll('.cbi-value[data-name^="hp_ovpn_g' + i + '_"]')).filter(r => r !== onRow);
+      const apply = () => { const off = cb && !cb.checked; rows.forEach(r => { r.style.display = off && !onRow.dataset.hpExpanded ? 'none' : ''; }); };
+      if (!onRow.dataset.hpCollapse) {
+        onRow.dataset.hpCollapse = '1';
+        const titleEl = onRow.querySelector('.cbi-value-field') || onRow.querySelector('.cbi-value-title') || onRow;
+        const btn = el('button', 'hp-collapse-btn', '▸ 展开');
+        btn.addEventListener('click', ev => { ev.preventDefault(); onRow.dataset.hpExpanded = onRow.dataset.hpExpanded ? '' : '1'; btn.textContent = onRow.dataset.hpExpanded ? '▾ 收起' : '▸ 展开'; apply(); });
+        titleEl.appendChild(btn);
+        if (cb) cb.addEventListener('change', apply);
+      }
+      apply();
+    });
+    root.querySelectorAll('.cbi-value[data-name]').forEach(row => {
+      if (row.dataset.hpCollapse) return;
+      const name = row.dataset.name || '';
+      const cb = row.querySelector('input[type="checkbox"]');
+      if (!cb || cb.checked) return;
+      const text = row.textContent || '';
+      if (name !== 'hp_ovpn_refill' && name !== 'hp_ovpn_groups' && text.indexOf('默认关') < 0) return;
+      row.dataset.hpCollapse = '1';
+      row.classList.add('hp-collapsed');
+      const titleEl = row.querySelector('.cbi-value-field') || row.querySelector('.cbi-value-title') || row;
+      const btn = el('button', 'hp-collapse-btn', '▸ 展开');
+      btn.addEventListener('click', ev => {
+        ev.preventDefault();
+        const on = row.classList.toggle('hp-collapsed');
+        btn.textContent = on ? '▸ 展开' : '▾ 收起';
+      });
+      titleEl.appendChild(btn);
+      cb.addEventListener('change', () => {
+        if (cb.checked) { row.classList.remove('hp-collapsed'); btn.textContent = '▾ 收起'; }
+      });
+    });
+  }
+  function collect() {
+    if (!root.contains(board)) return;
+    root.querySelectorAll('*').forEach(e=>{if(e.children.length===0&&/vundefined/.test(e.textContent||''))e.textContent=e.textContent.replace(/vundefined/g,'未安装/未检测');});
+    /* HP_REBUILD_V13 collect mainfront/headline even in editing */
+    collapseDefaultOff();
+    /* HP_REBUILD_V2: status + theme toggle move into headline card (movable, first) */
+    const hl0 = root.querySelector('#hp-headline');
+    if (hl0) ['#status_bar', '#hp-mode-toggle'].forEach(sel => {
+      const n = root.querySelector(sel);
+      if (n && !hl0.contains(n)) hl0.appendChild(n);
+    });
+    /* HP_REBUILD_V2: OpenVPN four rows = independent sub-card inside its tab */
+    if (!root.querySelector('.hp-ovpn-card')) {
+      const names = ['hp_ovpn_auto_interval', 'hp_ovpn_auto_tolerance', 'hp_ovpn_relay', 'hp_ovpn_front_exclude'];
+      const rows = names.map(n => root.querySelector('.cbi-value[data-name="' + n + '"]')).filter(Boolean);
+      if (rows.length && rows[0].parentElement) {
+        const card = el('div', 'hp-ovpn-card');
+        card.appendChild(el('h4', null, 'OpenVPN · VPN 独立组'));
+        rows[0].parentElement.insertBefore(card, rows[0]);
+        const section = rows[0].closest('[data-section-id]'); const tab = tabKeysOf(rows[0])[0];
+        rows.forEach(r => { const rs = r.closest('[data-section-id]');
+          if ((rs ? rs.dataset.sectionId : '') === (section ? section.dataset.sectionId : '') && tabKeysOf(r)[0] === tab) card.appendChild(r); });
+      }
+    }
+    /* HP_REBUILD_V22: OpenVPN/VPN = ONE independent group card, fully separate from
+       main node and routing groups. Sweep EVERY VPN row: hp_ovpn_* (auto/refill/groups
+       1-3 on/name/sub/kw/bak), tunnel rows hp_front_ and hp_tunnel_ (front interval,
+       tunnel fail count, cap) and any row titled OpenVPN/隧道/测速组 N. Runs even after
+       the card entered the board so late-rendered rows still join the same card. */
+    (function ovpnGroup() {
+      const card = root.querySelector('.hp-ovpn-card');
+      if (!card) return;
+      const cardSection = card.closest('[data-section-id]') || card.closest('.hp-cardwrap[data-section-id]');
+      const cardSectionId = cardSection && cardSection.dataset.sectionId;
+      const cardTab = card.closest('.hp-cardwrap') ? card.closest('.hp-cardwrap').dataset.hpTab : tabKeysOf(card)[0];
+      const h = card.querySelector(':scope > h4');
+      if (h) h.textContent = 'OpenVPN · VPN 独立组';
+      const isVpn = row => {
+        const nm = row.dataset.name || '';
+        if (/^(hp_ovpn_|hp_front_|hp_tunnel_|_hp_ovpn_)/.test(nm)) return true;
+        const t = row.querySelector('.cbi-value-title');
+        const title = ((t ? t.textContent : '') || '').replace(/▸ 展开|▾ 收起/g, '').trim();
+        return /OpenVPN|隧道节点|隧道前置/.test(title) || /^测速组 [1-3][：:]/.test(title) || /^多个 OpenVPN/.test(title);
+      };
+      root.querySelectorAll('.cbi-section .cbi-value').forEach(row => {
+        if (row.closest('.modal,.hp-ovpn-card,.hp-us,table') || row.querySelector('.cbi-section,table,[data-tab]') || (row.parentElement && row.parentElement.closest('.cbi-value'))) return;
+        if (!isVpn(row)) return;
+        const section = row.closest('[data-section-id]'); const tab = row.closest('.hp-cardwrap') ? row.closest('.hp-cardwrap').dataset.hpTab : tabKeysOf(row)[0];
+        if ((section && section.dataset.sectionId || '') !== (cardSectionId || '') || (tab || '') !== (cardTab || '')) return;
+        const wrap = row.closest('#hp-cardboard .hp-cardwrap');
+        card.appendChild(row);
+        if (wrap && !wrap.querySelector('.cbi-value')) wrap.remove(); /* late row had own fn card: drop empty shell */
+      });
+    })();
+    /* HP_REBUILD_V21: routing functional groups = own cards. Tabbed form rows live inside
+       .cbi-section-node, which V19 excluded, so the whole routing group never split. */
+    (function groupify() {
+      const GROUPS = [
+        { id: 'grp-route', name: '路由方式组', re: /^(routing_port|proxy_mode|bypass_china|reject_quic|ipv6_support|ipv6|clash_panel.*|hp_clash.*)$/, tre: /^(路由端口|代理模式|绕过中国流量|拒绝非大陆 QUIC|IPv6 支持|Clash 面板.*)$/ },
+        { id: 'grp-test', name: '自动测速组', re: /(^|_)urltest_(interval|tolerance|idle_timeout)$/, tre: /^(测试间隔|测试容差)$/ },
+        { id: 'grp-failover', name: '故障转移组', re: /(^|_)(urltest_failover|fallback_nodes|blacklist_timeout)$/, tre: /^(Failover 模式|故障转移节点|黑名单超时)$/ },
+        { id: 'grp-balance', name: '负载均衡组', re: /(^|_)balancer_(nodes|strategy)$/, tre: /^(负载均衡节点|策略)$/ }
+      ];
+      const rows = Array.prototype.slice.call(root.querySelectorAll('.cbi-section .cbi-value')).filter(row =>
+        !row.closest('#hp-cardboard,.modal,#hp-mainfront,.hp-ovpn-card,.hp-grp-card,.hp-netq,.hp-score,.hp-us,table') && !row.querySelector('.cbi-section,table,[data-tab]') && !(row.parentElement && row.parentElement.closest('.cbi-value')));
+      const bucket = {}; let lastGrp = null, lastScope = null;
+      rows.forEach(row => {
+        const t = row.querySelector('.cbi-value-title');
+        const title = ((t ? t.textContent : '') || '').replace(/▸ 展开|▾ 收起/g, '').trim();
+        const nm = row.dataset.name || '';
+        const sec = row.closest('[data-section-id]'); const tab = tabKeysOf(row)[0];
+        const scope = (sec ? sec.dataset.sectionId : '') + '|' + tab;
+        let g = GROUPS.find(x => x.re.test(nm) || x.tre.test(title));
+        if (!g && (/interrupt/.test(nm) || title === '中断现有连接') && lastGrp && scope === lastScope) g = lastGrp;
+        if (!g) return;
+        lastGrp = g; lastScope = scope;
+        const key = g.id + '|' + scope;
+        (bucket[key] = bucket[key] || { g, rows: [], scope }).rows.push(row);
+      });
+      Object.keys(bucket).forEach(key => {
+        const b = bucket[key], id = b.g.id;
+        let card = Array.from(root.querySelectorAll('.hp-grp-card[data-grp]')).find(c => c.dataset.grp === id && c.dataset.hpScope === b.scope);
+        if (card && card.closest('#hp-cardboard')) return;
+        if (!card) {
+          card = el('div', 'hp-grp-card'); card.dataset.grp = id; card.dataset.hpScope = b.scope;
+          card.appendChild(el('h4', null, b.g.name));
+          if (b.rows[0].parentElement) b.rows[0].parentElement.insertBefore(card, b.rows[0]);
+        }
+        b.rows.forEach(r => card.appendChild(r));
+      });
+    })();
+    const actions = root.querySelector('.cbi-page-actions');
+    if (actions && root.lastElementChild !== actions) root.appendChild(actions);
+    if (applying) return;
+    const found = [];
+    const add = (node, id, name, rank, tabOverride) => { if (!node) return;
+      const owner = node.closest('#hp-cardboard .hp-cardwrap');
+      if (owner && (!(id === 'netq' || id === 'score') || owner.dataset.cardId === id)) return;
+      const tk=tabOverride?[tabOverride,'']:tabKeysOf(node);
+      found.push({ node, id, name, rank, tab: tk[0], tabTitle: tk[1] }); };
+    add(root.querySelector('#hp-headline'), 'headline', '片头 · 状态与主题', -1);
+    add(root.querySelector('#hp-mainfront'), 'mainfront', '主要开关', 0);
+    add(root.querySelector('.hp-netq'), 'netq', '网络质量测速', 1);
+    add(root.querySelector('.hp-score'), 'score', '综合评分排行', 2);
+    [['grp-route','路由方式组',5],['grp-test','自动测速组',6],['grp-failover','故障转移组',7],['grp-balance','负载均衡组',8]].forEach(a => {
+      root.querySelectorAll('.hp-grp-card[data-grp="' + a[0] + '"]').forEach((card, i) => add(card, i ? a[0] + '-' + sid(card.dataset.hpScope) : a[0], a[1], a[2]));
+      if (!state.span[a[0]]) state.span[a[0]] = 2; /* V21 group half width, pack auto-join */
+    });
+    add(root.querySelector('.hp-ovpn-card'), 'ovpn', 'OpenVPN · VPN 独立组', 9); if(!state.span.ovpn)state.span.ovpn=2; /* V22 VPN whole group full width default, resizable */
+    if (!state.span.headline) state.span.headline=4; if (!state.span.mainfront) state.span.mainfront=4;
+    if (!state.span.score) state.span.score = 2; /* V13 default half, pack fills beside headline */
+    if (!state.span.netq) state.span.netq = 2; /* V13 netq+score side by side, no hole */
+    /* HP_REBUILD_V21: remaining function rows = own cards; tabbed rows are inside
+       .cbi-section-node so it must NOT be excluded (that kept routing whole in V19/V20) */
+    let fnN = 0;
+    root.querySelectorAll('.cbi-section .cbi-value').forEach(row => {
+      if (row.closest('#hp-cardboard,.modal,#hp-mainfront,.hp-ovpn-card,.hp-grp-card,.hp-netq,.hp-score,.hp-us,table')) return;
+      if (row.querySelector('.cbi-section,table,[data-tab]') || (row.parentElement && row.parentElement.closest('.cbi-value'))) return;
+      /* VPN rows from another section/tab remain separate rather than being silently dropped. */
+      const t = row.querySelector('.cbi-value-title');
+      const nm = ((t ? t.textContent : '') || row.dataset.name || '功能').replace(/▸ 展开|▾ 收起/g, '').trim().slice(0, 28) || '功能';
+      const fid = 'fn-' + sid(row.dataset.name || nm);
+      fnN++;
+      add(row, fid, nm, 20 + fnN);
+      if (!state.span[fid]) state.span[fid] = (row.dataset.name === 'main_urltest_nodes' || row.querySelector('textarea')) ? 4 : 2;
+    });
+    let secN = 0;
+    root.querySelectorAll('.cbi-section').forEach(sec => {
+      if (sec.closest('#hp-cardboard,#hp-headline,#hp-mainfront,.modal')) return;
+      if (sec.closest('[data-tab]') && !sec.querySelector(':scope > ul.cbi-tabmenu')) return;
+      if (sec.parentElement && sec.parentElement.closest('.cbi-section')) return;
+      if (!sec.querySelector('.cbi-section-node, table')) {
+        if (sec.textContent.trim() || sec.querySelector('input,select,textarea,button')) add(sec, 'sec-' + sid(sec.id || 'content'), '状态或设置', 10);
+        return;
+      }
+      if (sec.querySelector(':scope > ul.cbi-tabmenu') || sec.classList.contains('cbi-section-node-tabbed')) {
+        add(sec, 'form', '规则表格', 10, '__form__'); if (!state.span.form) state.span.form = 4; return; /* V31 form card shows only on tabs with leftover table/controls */
+      }
+      const h = sec.querySelector(':scope > h3, :scope > legend');
+      const name = h ? (h.textContent || '').trim().slice(0, 24) : '';
+      secN++;
+      let nm = name;
+      if (!nm) { const t = sec.querySelector('.cbi-tabmenu > li > a, .cbi-value-title'); nm = t ? (t.textContent || '').trim().slice(0, 24) : ''; }
+      const sidv='sec-' + sid(sec.id || nm || ('s' + secN)); add(sec, sidv, nm || ('设置分区 ' + secN), 10 + secN); if(!state.span[sidv])state.span[sidv]=4; if(state.col[sidv]==null)state.col[sidv]=0; /* V17 section full width no left blank */
+    });
+    found.sort((a, b) => a.rank - b.rank);
+    let changed = false;
+    const used = {};
+    wraps().forEach(w => { used[w.dataset.cardId] = 1; });
+    found.forEach(f => {
+      let id = f.id, n = 2;
+      while (used[id]) id = f.id + '-' + (n++);
+      used[id] = 1;
+      wrapCard(f.node, id, f.name, f.tab, f.tabTitle);
+      if (defaults.indexOf(id) < 0) defaults.push(id);
+      changed = true;
+    });
+    /* HP_REBUILD_V5 subdivide: tab panels + OpenVPN as own cards; capsules sub-drag */
+    bindTabMenu(); /* HP_REBUILD_V31 tab bar out of board + click switching */
+    root.querySelectorAll('#hp-mainfront .hp-front-row, #hp-mainfront .hp-main-card, .hp-ovpn-card .cbi-value, .hp-grp-card .cbi-value, .cbi-dynlist > .item, .hp-netq-card, .hp-score-row, .hp-main-card, .cbi-section > h3, .cbi-section-node').forEach(subDrag); if (!editing) restoreSub(); /* Restore only outside editing */
+    if (true) { /* HP_REBUILD_V5 always repack */
+      const rankOf = (id) => id === 'headline' ? -5 : id === 'mainfront' ? -4 : id === 'fn-enabled' ? -3 : id === 'fn-main-node' ? -2 : id === 'fn-routing-mode' ? -1 : id === 'netq' ? 1 : id === 'score' ? 2 : 10 + defaults.indexOf(id);
+      defaults.sort((a, b) => rankOf(a) - rankOf(b));
+      applyLayout();
+    }
+  }
+  function setEditing(on) {
+    editing = on;
+    board.classList.toggle('editing', on);
+    btnEdit.style.display = on ? 'none' : '';
+    btnDone.style.display = on ? '' : 'none';
+    btnCancel.style.display = on ? '' : 'none';
+    btnReset.style.display = on ? '' : 'none';
+    refreshBars(); applyLayout();
+  }
+  btnEdit.addEventListener('click', ev => {
+    ev.preventDefault(); collect(); snapshot = clone(state); syncOrder(); snapshot.order = state.order.slice();
+    subSnapshot = subGroups();
+    setEditing(true);
+    status.textContent = '每个功能组独立卡片全可拖，宽−/宽＋缩放，自动接合，点「完成并保存」存到' + saveWhere;
+  });
+  btnCancel.addEventListener('click', ev => {
+    ev.preventDefault();
+    if (snapshot) { state = clone(snapshot); }
+    if (subSnapshot) subSnapshot.forEach((nodes, parent) => {
+      const wanted = nodes.filter(n => n.parentElement === parent);
+      const current = Array.from(parent.children).filter(n => wanted.includes(n));
+      const positions = current.map(n => { const m = document.createComment('hp-order'); parent.replaceChild(m, n); return m; });
+      positions.forEach((m, i) => parent.replaceChild(wanted[i], m));
+    });
+    setEditing(false); applyLayout(); status.textContent = '已取消，未保存改动';
+  });
+  btnReset.addEventListener('click', ev => {
+    ev.preventDefault();
+    state = { order: defaults.slice(), hidden: {}, span: {}, col: {}, pos: {} };
+    snapshot = clone(state); applyLayout();
+    fs.exec(SCRIPT, ['reset']).then(r => { if (!r || r.code !== 0) throw new Error('reset failed');
+      try { localStorage.removeItem(LSKEY); } catch (e) {}
+      saveWhere = '路由器'; status.textContent = '已复位为默认排版（布局存路由器）'; })
+      .catch(() => { let stored = false; try { localStorage.setItem(LSKEY, serialize()); stored = true; } catch (e) {}
+        saveWhere = '浏览器'; status.textContent = stored ? '路由器复位失败，默认排版已存当前浏览器' : '复位未能保存，路由器和浏览器均不可用'; });
+  });
+  btnDone.addEventListener('click', ev => {
+    ev.preventDefault(); syncOrder(); saveSub();
+    const data = serialize();
+    fs.exec(SCRIPT, ['set', data]).then(r => { if (!r || r.code !== 0) throw new Error('save failed');
+      saveWhere = '路由器';
+      try { localStorage.removeItem(LSKEY); } catch (e) {}
+      setEditing(false); status.textContent = '布局已保存到路由器，刷新和换浏览器都保持';
+    }).catch(() => {
+      saveWhere = '浏览器';
+      let stored = false; try { localStorage.setItem(LSKEY, data); stored = true; } catch (e) {}
+      setEditing(false); status.textContent = stored ? '路由器保存失败，布局已存当前浏览器' : '布局保存失败，路由器和浏览器均不可用';
+    });
+  });
+  collect();
+  restoreNested();
+  fs.exec(SCRIPT, ['get']).then(r => {
+    if (!r || r.code !== 0) throw new Error('load failed');
+    const data = String(r.stdout || '').trim();
+    let ls = ''; try { ls = localStorage.getItem(LSKEY) || ''; } catch (e) {}
+    if (!editing && ls) { state = parse(ls); saveWhere = '浏览器'; }
+    else if (!editing && data) { state = parse(data); saveWhere = '路由器'; }
+    collect(); applyLayout();
+  }).catch(() => {
+    try { const ls = localStorage.getItem(LSKEY); if (!editing && ls) { state = parse(ls); saveWhere = '浏览器'; } } catch (e) {}
+    collect(); applyLayout();
+  });
+  let collectQ = false;
+  const collectSoon = () => {
+    if (collectQ) return; collectQ = true;
+    setTimeout(() => { collectQ = false; try { collect(); } catch (e) {} }, 150);
+  };
+  let rootObserver = null, depObserver = null;
+  const onResize = () => { if (!editing && root.contains(board)) applyLayout(); };
+  if (window.MutationObserver) {
+    rootObserver = new MutationObserver(records => {
+      if (!root.contains(board)) {
+        rootObserver.disconnect(); if (depObserver) depObserver.disconnect();
+        if (sizeObserver) sizeObserver.disconnect(); window.removeEventListener('resize', onResize);
+        const extras = [board.querySelector('.hp-netq'), board.querySelector('.hp-score')].filter(Boolean);
+        for (const r of records) for (const n of r.removedNodes || []) {
+          if (n.nodeType === 1 && n.tagName === 'STYLE' && /\.hp-score/.test(n.textContent || '')) root.appendChild(n);
+        }
+        extras.forEach(n => root.appendChild(n));
+        attach(root); return;
+      }
+      if (applying) return; /* V13 late mainfront collect */
+      for (const r of records) {
+        if (r.target && r.target.closest && r.target.closest('#hp-cardboard,#hp-cards-toolbar')) continue;
+        for (const n of r.addedNodes || []) {
+          if (n.nodeType === 1 && n.id !== 'hp-cardboard' && !(n.closest && n.closest('#hp-cardboard')) &&
+              ((n.matches && n.matches('#hp-mainfront,.hp-netq,.hp-score,.cbi-section,.cbi-value')) ||
+               (n.querySelector && n.querySelector('#hp-mainfront,.hp-netq,.hp-score,.cbi-section,.cbi-value')))) { collectSoon(); return; }
+        }
+      }
+    });
+    rootObserver.observe(root, { childList: true, subtree: true });
+  }
+  [100,400,1200,3000,6000].forEach(t => setTimeout(collectSoon, t)); /* HP_REBUILD_V15 late mainfront force collect */
+  if (window.MutationObserver) {
+    let depTimer = null;
+    depObserver = new MutationObserver(records => { if (!records.some(r => r.target.matches && r.target.matches('.cbi-value,.hp-urltest-selector'))) return;
+      if (!depTimer) depTimer = setTimeout(() => { depTimer = null; applyLayout(); }, 50);
+    }); depObserver.observe(board, {subtree:true,attributes:true,attributeFilter:['class','style']});
+  }
+  window.addEventListener('resize', onResize);
+}
+return baseclass.extend({ attach: attach });
+__HP_EOF__
+hp_put /www/luci-static/resources/homeproxy-fastdeps.js <<'__HP_EOF__'
+'use strict';
+'require baseclass';
+'require form';
+'require dom';
+'require ui';
+'require rpc';
+'require request';
+const M = form.Map.prototype;
+if (!M.__hpFastDeps) {
+	M.__hpFastDeps = true;
+	const origFind = M.findElements, origCheck = M.checkDepends;
+	const ATTRS = { 'data-field': 1, 'data-section-id': 1, 'id': 1 };
+
+	M.findElements = function(...args) {
+		const idx = this.__hpIdx;
+		if (idx && args.length == 2 && ATTRS[args[0]] && (args[0] != 'id' || String(args[1]).indexOf('cbid.') == 0))
+			return idx[args[0]].get(String(args[1])) || [];
+		return origFind.apply(this, args);
+	};
+
+	M.checkDepends = function(ev, n) {
+		if (this.__hpIdx || !this.root || typeof this.root.querySelectorAll != 'function')
+			return origCheck.call(this, ev, n);
+		const idx = { 'data-field': new Map(), 'data-section-id': new Map(), 'id': new Map() };
+		this.root.querySelectorAll('[data-field],[data-section-id],[id^="cbid."]').forEach((el) => {
+			for (const a in ATTRS) {
+				const v = el.getAttribute(a);
+				if (v == null) continue;
+				const list = idx[a].get(v);
+				if (list) list.push(el); else idx[a].set(v, [ el ]);
+			}
+		});
+		this.__hpIdx = idx;
+		try { return origCheck.call(this, ev, n); }
+		finally { this.__hpIdx = null; }
+	};
+}
+
+if (!M.__hpFastDepsV2) {
+M.__hpFastDepsV2 = true;
+const origLookup = M.lookupOption;
+M.lookupOption = function(name, section_id, config_name) {
+		const idx = this.__hpIdx;
+		if (!idx || typeof name != 'string') return origLookup.call(this, name, section_id, config_name);
+		/* 与原版相同的结果，只是不用 String.format，并直接查索引 */
+		const id = (name.indexOf('.') > -1) ? 'cbid.' + name : 'cbid.' + (config_name == null ? this.config : config_name) + '.' + section_id + '.' + name;
+		const lk = idx.lk || (idx.lk = new Map());
+		if (lk.has(id)) return lk.get(id);
+		const list = idx['data-field'].get(id);
+		const elem = list ? list[0] : null;
+		const inst = elem ? dom.findClassInstance(elem) : null;
+		const r = (inst instanceof form.AbstractValue) ? [ inst, id.split(/\./)[2] ] : null;
+		lk.set(id, r);
+		return r;
+	};
+const AV = form.AbstractValue && form.AbstractValue.prototype;
+if (AV && typeof AV.cbid == 'function') {
+		const origCbid = AV.cbid;
+		AV.cbid = function(section_id) {
+			if (section_id == null || section_id === '') return origCbid.call(this, section_id);
+			const cfg = this.uciconfig || (this.section && this.section.uciconfig) || (this.map && this.map.config);
+			let c = this.__hpCbidC;
+			if (!c || c.cfg !== cfg || c.opt !== this.option) c = this.__hpCbidC = { cfg: cfg, opt: this.option, m: new Map() };
+			let v = c.m.get(section_id);
+			if (v === undefined) { v = origCbid.call(this, section_id); c.m.set(section_id, v); }
+			return v;
+		};
+	}
+const TS = form.TableSection && form.TableSection.prototype;
+if (TS && typeof TS.stabilizeActionColumnWidth == 'function') {
+		TS.stabilizeActionColumnWidth = function(tableEl) {
+			if (!tableEl || !tableEl.querySelector) return;
+			const divs = tableEl.querySelectorAll('td.cbi-section-actions > div');
+			let max = 0;
+			for (let i = 0; i < divs.length && i < 40; i++) max = Math.max(max, divs[i].offsetWidth || 0);
+			const saved = parseInt(tableEl.dataset.actionColWidth || '0', 10) || 0;
+			if (max <= 0 && saved > 0) max = saved;
+			if (max <= 0) return;
+			tableEl.dataset.actionColWidth = String(max);
+			tableEl.style.setProperty('--hp-actw', max + 'px');
+			tableEl.classList.add('hp-actw');
+			if (!tableEl.__actionColResizeAttached) {
+				tableEl.__actionColResizeAttached = true;
+				window.addEventListener('resize', () => { delete tableEl.dataset.actionColWidth; this.stabilizeActionColumnWidth(tableEl); });
+			}
+		};
+	}
+if (!document.getElementById('hp-fastdeps-css')) {
+		const st = document.createElement('style');
+		st.id = 'hp-fastdeps-css';
+		st.textContent = [
+			'table.hp-actw th.cbi-section-actions,table.hp-actw td.cbi-section-actions{min-width:var(--hp-actw);width:var(--hp-actw)}',
+			/* 节点卡片：屏幕外的卡片跳过排版/绘制（Ctrl+F 仍可搜索），几千个节点首屏排版从秒级降到毫秒级 */
+			'#view tbody.hp-nodes>tr.hp-ncard{content-visibility:auto;contain-intrinsic-size:auto 76px}',
+			'#view .cbi-value-field,#view .cbi-dynlist,#view .cbi-section,#view .cbi-map{min-width:0;max-width:100%}',
+			'#view .cbi-dynlist>.item{max-width:100%;min-width:0;overflow:hidden;box-sizing:border-box}',
+			'#view .cbi-dynlist>.item>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}',
+			'#view .cbi-value-field input[type=text],#view .cbi-value-field input[type=password],#view .cbi-dynlist .add-item input{max-width:100%;min-width:0;text-overflow:ellipsis}',
+			'#view textarea{max-width:100%;box-sizing:border-box;word-break:break-all}'
+		].join('\n');
+		(document.head || document.documentElement).appendChild(st);
+	}
+if (!document.getElementById('hp-dlwrap-css')) {
+		const st2 = document.createElement('style');
+		st2.id = 'hp-dlwrap-css';
+		st2.textContent = [
+			'html body #view .cbi-dynlist{max-width:min(100%, var(--hp-dlmax,calc(100vw - 340px))) !important;min-width:0 !important}',
+			'html body #view .cbi-dynlist>.item{max-width:min(100%, var(--hp-dlmax,calc(100vw - 340px))) !important;min-width:0 !important}',
+			'html body #view .cbi-dynlist>.item>span{display:block !important;flex:0 1 auto !important;min-width:0 !important;max-width:100% !important;overflow:hidden !important;text-overflow:ellipsis !important;white-space:nowrap !important;cursor:pointer}',
+			'html body #view .cbi-dynlist>.item.hp-wrap{border-radius:16px !important;height:auto !important}',
+			'html body #view .cbi-dynlist>.item.hp-wrap>span{white-space:normal !important;word-break:break-all !important;overflow-wrap:anywhere !important;text-overflow:clip !important;line-height:1.45}',
+			'html body #view .cbi-dynlist>.add-item{max-width:min(100%, var(--hp-dlmax,calc(100vw - 340px))) !important;min-width:0 !important}',
+			'html body #view .cbi-dynlist>.add-item>input{min-width:0 !important;text-overflow:ellipsis}'
+		].join('\n');
+		(document.head || document.documentElement).appendChild(st2);
+	}
+const hpClampDyn = () => {
+		const vw = document.documentElement.clientWidth || window.innerWidth || 0;
+		if (!vw) return;
+		document.querySelectorAll('#view .cbi-dynlist').forEach((dl) => {
+			/* 隐藏标签页里的列表量不到位置（left=0），先跳过，切到该标签时再算 */
+			if (!dl.offsetParent || !dl.getBoundingClientRect().width) return;
+			const left = dl.getBoundingClientRect().left + (window.scrollX || 0) - (document.documentElement.scrollLeft || 0);
+			const max = Math.max(180, Math.floor(vw - Math.max(0, left) - 28));
+			if (dl.__hpMax !== max) { dl.__hpMax = max; dl.style.setProperty('--hp-dlmax', max + 'px'); }
+		});
+	};
+let hpClampQ = false;
+const hpClampSoon = () => { if (hpClampQ) return; hpClampQ = true; requestAnimationFrame(() => { hpClampQ = false; try { hpClampDyn(); } catch (e) {} }); };
+window.addEventListener('resize', hpClampSoon, { passive: true });
+document.addEventListener('click', (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.cbi-tabmenu')) setTimeout(hpClampSoon, 50); }, true);
+document.addEventListener('cbi-dynlist-change', hpClampSoon, true);
+const hpWatchView = () => {
+		const v = document.getElementById('view');
+		if (!v || v.__hpDlWatch || !window.MutationObserver) return;
+		v.__hpDlWatch = true;
+		new MutationObserver(hpClampSoon).observe(v, { childList: true, subtree: true });
+		hpClampSoon();
+	};
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hpWatchView); else hpWatchView();
+setTimeout(hpWatchView, 800);
+document.addEventListener('click', (ev) => {
+		const it = ev.target && ev.target.closest && ev.target.closest('#view .cbi-dynlist>.item');
+		const sp = it && it.querySelector(':scope>span');
+		if (!sp) return;
+		/* 右侧 ✕ 区域交给原版删除 */
+		const aw = parseFloat(getComputedStyle(it, '::after').width) || 44;
+		if (it.getBoundingClientRect().right - ev.clientX <= aw) return;
+		if (!it.classList.contains('hp-wrap') && sp.scrollWidth <= sp.clientWidth + 1) return;
+		it.classList.toggle('hp-wrap');
+	}, true);
+}
+
+if (!M.__hpSaveIdx) {
+	M.__hpSaveIdx = true;
+	const origParse = M.parse;
+	M.parse = function() {
+		if (this.__hpIdx || !this.root || typeof this.root.querySelectorAll != 'function') return origParse.apply(this, arguments);
+		const idx = { 'data-field': new Map(), 'data-section-id': new Map(), 'id': new Map() };
+		this.root.querySelectorAll('[data-field],[data-section-id],[id^="cbid."]').forEach((el) => {
+			for (const a of [ 'data-field', 'data-section-id', 'id' ]) {
+				const v = el.getAttribute(a);
+				if (v == null) continue;
+				const list = idx[a].get(v);
+				if (list) list.push(el); else idx[a].set(v, [ el ]);
+			}
+		});
+		this.__hpIdx = idx;
+		try { return origParse.apply(this, arguments); }
+		finally { this.__hpIdx = null; }
+	};
+}
+
+if (!window.__hpBgRaf && typeof window.requestAnimationFrame === 'function' && typeof MessageChannel === 'function') {
+	window.__hpBgRaf = true;
+	const origRaf = window.requestAnimationFrame.bind(window);
+	const origCancel = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : () => {};
+	const pend = new Map();
+	const mq = [];
+	let mc = null, winT = 0, winN = 0;
+	const drain = () => { const l = mq.splice(0); for (const f of l) { try { f(); } catch (e) { console.error(e); } } };
+	const kick = (run) => {
+		const n = Date.now();
+		if (n - winT > 1000) { winT = n; winN = 0; }
+		if (++winN > 30) { setTimeout(run, 250); return; }
+		mq.push(run);
+		if (!mc) { mc = new MessageChannel(); mc.port1.onmessage = drain; }
+		mc.port2.postMessage(0);
+	};
+	window.requestAnimationFrame = function(cb) {
+		let done = false, id = 0;
+		const run = (ts) => {
+			if (done) return;
+			done = true; pend.delete(id);
+			cb(typeof ts === 'number' ? ts : (window.performance ? performance.now() : Date.now()));
+		};
+		id = origRaf(run);
+		pend.set(id, { run: run, stop: () => { done = true; } });
+		if (document.hidden) kick(run);
+		return id;
+	};
+	window.cancelAnimationFrame = function(id) {
+		const p = pend.get(id);
+		if (p) { p.stop(); pend.delete(id); }
+		return origCancel(id);
+	};
+	/* 刚排上队、还没等到画面刷新就切走的，切走那一刻立即补发 */
+	document.addEventListener('visibilitychange', () => {
+		if (!document.hidden) return;
+		for (const p of Array.from(pend.values())) kick(p.run);
+	});
+}
+
+if (!ui.changes.__hpBgApply) {
+	ui.changes.__hpBgApply = true;
+	const KEY = 'hp-bg-apply';
+	const callChanges = rpc.declare({ object: 'uci', method: 'changes', expect: { changes: {} } });
+	const callSvc = rpc.declare({ object: 'service', method: 'list', params: [ 'name' ], expect: { '': {} } });
+	const origApply = ui.changes.apply;
+
+	const svcState = () => L.resolveDefault(callSvc('homeproxy'), {}).then((res) => {
+		const inst = (res && res.homeproxy && res.homeproxy.instances) || {};
+		const pids = [], names = [];
+		let running = false;
+		for (const n in inst) { names.push(n); if (inst[n].running) { running = true; if (inst[n].pid) pids.push(inst[n].pid); } }
+		return { running: running, pids: pids.sort().join(','), names: names };
+	});
+
+	let box = null, hideT = null, shownAt = 0, shownKind = '';
+	const hm = () => { const d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
+	const toast = (text, kind, sticky) => {
+		shownAt = Date.now(); shownKind = kind || 'info';
+		if (!box || !box.isConnected) {
+			box = document.createElement('div');
+			box.id = 'hp-bgapply-toast';
+			box.setAttribute('role', 'status');
+			box.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:100000;max-width:min(420px,calc(100vw - 36px));padding:12px 38px 12px 14px;border-radius:14px;font-size:14px;line-height:1.5;white-space:pre-line;box-shadow:0 8px 28px rgba(8,40,90,.28);color:#0b2545;background:#fff;border:1px solid #cfe0f5;transition:opacity .2s';
+			const x = document.createElement('span');
+			x.textContent = '×';
+			x.style.cssText = 'position:absolute;right:10px;top:6px;cursor:pointer;font-size:18px;opacity:.6';
+			x.onclick = () => { box.remove(); };
+			box.appendChild(x);
+			box.appendChild(document.createElement('div'));
+			document.body.appendChild(box);
+		}
+		const colors = { info: [ '#fff', '#cfe0f5' ], done: [ '#eefaf1', '#9ad3a8' ], error: [ '#fff1f0', '#f0a29b' ], warn: [ '#fff8e6', '#f2cf7a' ] }[kind || 'info'];
+		box.style.background = colors[0]; box.style.borderColor = colors[1];
+		box.lastChild.textContent = text;
+		clearTimeout(hideT);
+		if (!sticky) hideT = setTimeout(() => { if (box) box.remove(); }, 8000);
+	};
+
+	let timer = null, job = null;
+	const finish = () => { clearTimeout(timer); timer = null; job = null; try { sessionStorage.removeItem(KEY); } catch (e) {} };
+	const poll = () => {
+		if (!job) return;
+		clearTimeout(timer);
+		const sec = Math.round((Date.now() - job.t0) / 1000), tReq = Date.now();
+		svcState().then((st) => {
+			if (!job) return;
+			/* 标签页被浏览器冻结时，查询会卡在半路，回来才返回：这时「用时」不准，改说「离开期间已完成」 */
+			const late = Date.now() - tReq > 15000;
+			if (st.running && st.pids && st.pids !== job.pid0) {
+				toast(late ? '✓ HomeProxy 早已应用完成，服务在运行（在你离开这个页面期间完成，现在 ' + hm() + '）。'
+					: '✓ HomeProxy 配置已应用，服务已重启并在运行（用时 ' + sec + ' 秒，' + hm() + ' 完成）。', 'done');
+				return finish();
+			}
+			if (st.running && (sec >= 45 || late)) {
+				toast('✓ HomeProxy 配置已应用，服务在运行（' + hm() + '）。', 'done');
+				return finish();
+			}
+			if (!st.running && !st.names.length && sec >= 30 && !job.wasRunning) {
+				toast('配置已应用（HomeProxy 当前未启用/未运行）。', 'done');
+				return finish();
+			}
+			if (sec >= 300) {
+				toast('配置已写入路由器，但 HomeProxy 5 分钟内没有恢复运行。\n请到「服务状态」查看日志（节点很多时生成配置会比较慢）。', 'warn', true);
+				return finish();
+			}
+			toast('配置已保存并提交，HomeProxy 正在后台应用/重启…（' + sec + ' 秒）\n可以切到别的页面，回来会自动更新状态。', 'info', true);
+			timer = setTimeout(poll, sec < 20 ? 2000 : 4000);
+		});
+	};
+	const start = (j) => { job = j; try { sessionStorage.setItem(KEY, JSON.stringify(j)); } catch (e) {} timer = setTimeout(poll, 3000); };
+	document.addEventListener('visibilitychange', () => {
+		if (document.hidden) return;
+		if (job) return poll();
+		/* 已经完成的提示别一直挂着：切回来时超过 15 秒的「已完成」直接收起 */
+		if (box && box.isConnected && shownKind === 'done' && Date.now() - shownAt > 15000) box.remove();
+	});
+	window.addEventListener('focus', () => { if (job) poll(); });
+	/* 页面被刷新/被浏览器丢弃后重新打开：接着显示上一次后台应用的结果 */
+	try {
+		const prev = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+		if (prev && Date.now() - prev.t0 < 300000) setTimeout(() => start(prev), 500);
+		else sessionStorage.removeItem(KEY);
+	} catch (e) {}
+
+	ui.changes.apply = function(checked) {
+		const self = this, args = arguments;
+		return L.resolveDefault(callChanges(), null).then((changes) => {
+			const configs = changes ? Object.keys(changes).filter((c) => Array.isArray(changes[c]) ? changes[c].length : true) : null;
+			if (!configs || !configs.length || configs.some((c) => c !== 'homeproxy'))
+				return origApply.apply(self, args);
+			return svcState().then((st0) => {
+				toast('正在提交 HomeProxy 配置…', 'info', true);
+				return request.request(L.url('admin/uci', 'apply_unchecked'), {
+					method: 'post', timeout: 60000,
+					query: { sid: L.env.sessionid, token: L.env.token }
+				}).then((r) => {
+					if (r.status !== 204 && r.status !== 200) throw new Error('HTTP ' + r.status);
+					try { ui.hideModal(); } catch (e) {}
+					try { ui.changes.changes = {}; ui.changes.setIndicator(0); } catch (e) {}
+					document.dispatchEvent(new CustomEvent('uci-applied'));
+					start({ t0: Date.now(), pid0: st0.pids, wasRunning: st0.running });
+					toast('配置已保存并提交，HomeProxy 正在后台应用/重启…\n可以切到别的页面，回来会自动更新状态。', 'info', true);
+				});
+			}).catch((err) => {
+				toast('后台应用失败：' + (err && err.message || err) + '\n改用原版应用流程…', 'error');
+				return origApply.apply(self, args);
+			});
+		});
+	};
+}
+
+if (!M.__hpKeepScroll) {
+	M.__hpKeepScroll = true;
+	const se = () => document.scrollingElement || document.documentElement;
+	const origRC = M.renderContents;
+	M.renderContents = function() {
+		const live = this.root && this.root.isConnected;
+		const y = live ? se().scrollTop : 0;
+		const h = live ? se().scrollHeight : 0;
+		if (live && y > 0) document.body.style.minHeight = h + 'px';
+		return origRC.apply(this, arguments).then((node) => {
+			if (live && y > 0) {
+				requestAnimationFrame(() => {
+					se().scrollTop = y;
+					document.body.style.minHeight = '';
+					se().scrollTop = Math.min(y, se().scrollHeight);
+				});
+			}
+			return node;
+		}, (err) => { document.body.style.minHeight = ''; throw err; });
+	};
+
+	const KEY = 'hp-scroll:' + location.pathname;
+	const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify({ y: se().scrollTop, t: Date.now() })); } catch (e) {} };
+	window.addEventListener('beforeunload', save);
+	window.addEventListener('pagehide', save);
+	let saved = null;
+	try { saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); sessionStorage.removeItem(KEY); } catch (e) {}
+	if (saved && saved.y > 0 && Date.now() - saved.t < 180000) {
+		try { history.scrollRestoration = 'manual'; } catch (e) {}
+		let tries = 0;
+		const restore = () => {
+			const ready = !document.querySelector('#view .spinning') && document.querySelector('#view .cbi-map');
+			if (ready && se().scrollHeight >= saved.y + window.innerHeight * 0.5) { se().scrollTop = saved.y; return; }
+			if (ready && tries > 20) { se().scrollTop = saved.y; return; }
+			if (++tries < 150) setTimeout(restore, 100);
+		};
+		setTimeout(restore, 50);
+	}
+}
+
+if (!window.__hpV26Hook && /homeproxy/.test(location.pathname)) {
+	window.__hpV26Hook = 1;
+	let hpV26Reason = '';
+	const hpV26Find = (o) => {
+		if (!o || typeof o !== 'object') return '';
+		if (typeof o.result === 'boolean' && typeof o.reason === 'string' && o.reason) return o.reason;
+		for (const k in o) { const r = hpV26Find(o[k]); if (r) return r; }
+		return '';
+	};
+	const hpV26Annotate = () => {
+		try {
+			if (!hpV26Reason) return;
+			const labels = document.querySelectorAll('#view *');
+			for (const el of labels) {
+				if (el.children.length || (el.textContent || '').trim() !== '谷歌') continue;
+				let row = el;
+				for (let i = 0; i < 6 && row.parentElement; i++) {
+					row = row.parentElement;
+					if (/通过|未通过|失败/.test(row.textContent || '') && /检查/.test(row.textContent || '')) break;
+				}
+				if (!row || !/检查/.test(row.textContent || '')) continue;
+				let tag = row.querySelector('.hp-v26-reason');
+				if (!tag) {
+					tag = document.createElement('span');
+					tag.className = 'hp-v26-reason';
+					tag.style.cssText = 'margin-left:8px;font-weight:800;color:#d92d20;-webkit-text-fill-color:#d92d20';
+					row.appendChild(tag);
+				}
+				if (tag.textContent !== hpV26Reason) tag.textContent = hpV26Reason;
+				return;
+			}
+		} catch (e) {}
+	};
+	try {
+		const hpV26Fetch = window.fetch;
+		if (hpV26Fetch) window.fetch = function () {
+			const pr = hpV26Fetch.apply(this, arguments);
+			try {
+				pr.then((r) => {
+					try {
+						r.clone().text().then((t) => {
+							try {
+								if (t.indexOf('reason') < 0) return;
+								const found = hpV26Find(JSON.parse(t));
+								if (found) { hpV26Reason = found; hpV26Annotate(); setTimeout(hpV26Annotate, 300); }
+							} catch (e) {}
+						});
+					} catch (e) {}
+				});
+			} catch (e) {}
+			return pr;
+		};
+	} catch (e) {}
+	try {
+		new MutationObserver(() => hpV26Annotate()).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+	} catch (e) {}
+}
+
+
+/* HP_DOMAIN_VALUE_CHECK_V2: the four domain lists accept one full hostname
+   per line. This wraps the existing LuCI validator; files are never altered
+   automatically. Reject short keywords because the generator uses substring
+   matches and even one letter could otherwise affect unrelated traffic. */
+if (form.TextValue && !form.TextValue.prototype.__hpDomainValueCheckV2) {
+  const proto=form.TextValue.prototype, oldValidator=proto.getValidator;
+  const opts=['_proxy_domain_list','_direct_domain_list','_proxy_ipv4_domain_list','_direct_ipv4_domain_list'];
+  function fullDomain(v) {
+    if (v.length>253 || !/^[A-Za-z0-9.-]+$/.test(v)) return false;
+    const parts=v.split('.');
+    if (parts.length<2) return false;
+    for (const part of parts)
+      if (!part || part.length>63 || !/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(part)) return false;
+    const tld=parts[parts.length-1];
+    return tld.length>=2 && /^[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]$/.test(tld);
+  }
+  proto.getValidator=function(section_id) {
+    const original=oldValidator.call(this,section_id);
+    if (!this.map || this.map.config !== 'homeproxy' || opts.indexOf(this.option)<0) return original;
+    return function(value) {
+      const lines=String(value||'').split(/\r?\n/);
+      for (let i=0;i<lines.length;i++) {
+        const v=lines[i].trim();
+        if (v && !fullDomain(v)) return '第 '+(i+1)+' 行不是完整域名。请每行填写一个域名，例如 example.com；不能填单个字母、数字或 IP 地址。';
+      }
+      return original(value);
+    };
+  };
+  /* Validate before Map.parse() starts any write, even when a textarea never
+     received keyup/blur or a saved tab is currently hidden. */
+  const oldParse=M.parse;
+  M.parse=function(...args) {
+    if (this.config === 'homeproxy' && this.root && this.root.querySelectorAll) {
+      for (const option of opts) {
+        const rows=this.root.querySelectorAll('[data-name="'+option+'"]');
+        for (const row of rows) {
+          const field=row.querySelector('textarea'); if(!field || field.disabled) continue;
+          const lines=String(field.value||'').split(/\r?\n/);
+          for(let i=0;i<lines.length;i++) {
+            const v=lines[i].trim();
+            if(v && !fullDomain(v)) {
+              const names={'_proxy_domain_list':'代理域名列表','_direct_domain_list':'直连域名列表','_proxy_ipv4_domain_list':'代理仅 IPv4 域名','_direct_ipv4_domain_list':'直连仅 IPv4 域名'};
+              const msg=names[option]+'第 '+(i+1)+' 行不是完整域名，请填写如 example.com，不能填写单个字母、数字或 IP 地址。';
+              field.classList.add('cbi-input-invalid');field.setAttribute('data-tooltip',msg);field.setAttribute('data-tooltip-style','error');
+              return Promise.reject(new TypeError(msg));
+            }
+          }
+        }
+      }
+    }
+    return oldParse.apply(this,args);
+  };
+  proto.__hpDomainValueCheckV2=true;
+}
+
+return baseclass.extend({});
+__HP_EOF__
+hp_put /www/luci-static/resources/homeproxy-netq.js <<'__HP_EOF__'
+'use strict';
+'require baseclass';
+'require fs';
+'require poll';
+
+/* Client page only. Aliyun strictly direct; Google/GitHub/YouTube probe
+ * their real URLs through the current outbound SOCKS (one HEAD each, at
+ * most 3 Worker requests per manual round). Manual only like Passwall:
+ * page open does not auto-probe; status poll only reads cached results. */
+const SCRIPT='/etc/homeproxy/scripts/hp-netq.sh';
+const SITES=[['aliyun','阿里云'],['google','Google'],['github','GitHub'],['youtube','YouTube']];
+const ICON={
+ aliyun:['#f76e05','<svg viewBox="0 0 24 24" width="24" height="24"><path fill="#fff" d="M4 7l5-2v14l-5-2zm16 0l-5-2v14l5-2zM9 11h6v2H9z"/></svg>'],
+ google:['#fff','<svg viewBox="0 0 24 24" width="24" height="24"><path fill="#4285f4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4a4.6 4.6 0 0 1-2 3v2.6h3.2c1.9-1.8 3-4.4 3-7.5z"/><path fill="#34a853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.6c-.9.6-2 1-3.4 1a6 6 0 0 1-5.7-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#fbbc05" d="M6.3 13.9a6 6 0 0 1 0-3.8V7.5H3.1a10 10 0 0 0 0 9z"/><path fill="#ea4335" d="M12 6c1.5 0 2.9.5 3.9 1.5l2.9-2.9A10 10 0 0 0 3.1 7.5l3.2 2.6A6 6 0 0 1 12 6z"/></svg>'],
+ github:['#24292f','<svg viewBox="0 0 24 24" width="24" height="24"><path fill="#fff" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.2-3.4-1.2a2.7 2.7 0 0 0-1.1-1.5c-.9-.6.1-.6.1-.6a2.1 2.1 0 0 1 1.6 1 2.2 2.2 0 0 0 3 .9 2.2 2.2 0 0 1 .6-1.4c-2.2-.3-4.6-1.1-4.6-5a3.9 3.9 0 0 1 1-2.7 3.6 3.6 0 0 1 .1-2.6s.8-.3 2.8 1a9.4 9.4 0 0 1 5 0c2-1.3 2.8-1 2.8-1a3.6 3.6 0 0 1 .1 2.6 3.9 3.9 0 0 1 1 2.7c0 3.9-2.4 4.7-4.6 5a2.4 2.4 0 0 1 .7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></svg>'],
+ youtube:['#ff0000','<svg viewBox="0 0 24 24" width="24" height="24"><rect x="2" y="5" width="20" height="14" rx="4" fill="#fff" opacity=".22"/><path fill="#fff" d="M10 8.5v7l6-3.5z"/></svg>']
+};
+function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;}
+const CSS=`
+.hp-netq{margin:14px 0 20px;padding:16px;min-width:0;border:1px solid #88bde5;border-radius:22px;background:linear-gradient(145deg,#ffffffb8,#d8ebfc86);box-shadow:inset 0 1px 1px #fff,0 5px 0 #739fbb22,0 8px 18px #275e8420;color:#203951}
+.hp-netq *{box-sizing:border-box}.hp-netq-head{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px}.hp-netq-head h3{font-size:15px;margin:0 auto 0 0;color:#166aab}.hp-netq button,.hp-netq a.hp-netq-btn,.hp-netq-path{font:inherit;border:1px solid #409cdd;border-radius:999px;padding:7px 16px;background:linear-gradient(#f8fcff,#d5eafa);color:#176ca9;box-shadow:inset 0 1px 1px #fff,0 3px 5px #22639429;text-decoration:none}.hp-netq button,.hp-netq a.hp-netq-btn{cursor:pointer;font-size:12px;font-weight:600}.hp-netq button:focus-visible,.hp-netq a.hp-netq-btn:focus-visible{outline:2px solid #ed9a2b;outline-offset:3px}.hp-netq-head label{font-size:12px;display:flex;gap:5px;align-items:center}
+.hp-netq-path{display:block;font-size:12px;margin:10px 0;overflow-wrap:anywhere;line-height:1.7}.hp-netq-group{font-size:12px;color:#337cad;font-weight:600;margin:14px 4px 8px}.hp-netq-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.hp-netq .hp-netq-card{display:flex;min-width:0;min-height:72px;align-items:center;justify-content:space-between;gap:8px;border-radius:999px;padding:12px 18px;text-align:left;border:1px solid #81b4df;background:linear-gradient(145deg,#f9fcff,#cfe4f6);box-shadow:inset 0 1px 2px #fff,0 4px 0 #789fbb35,0 7px 12px #285b8020;color:inherit}.hp-netq .hp-netq-card.selected{border-color:#009d98;background:linear-gradient(140deg,#e8fff9,#9edfd4);box-shadow:inset 0 1px 2px #fff,0 4px 0 #008c7650,0 8px 14px #00847730}.hp-netq-card>span{min-width:0}.hp-netq-card strong{overflow-wrap:anywhere;font-size:13px}.hp-netq-card small{display:block;font-size:10px;color:#627b8b;margin-top:4px}.hp-netq-card b{font-size:19px;white-space:nowrap}.hp-netq-card i{font-style:normal;font-size:11px;margin-left:3px}.hp-netq-card .good{color:#009e7c}.hp-netq-card .warn{color:#c58117}.hp-netq-card .bad{color:#df4767}.hp-netq-card .muted{color:#71869a;font-size:12px}.hp-netq .hp-netq-exits{grid-template-columns:repeat(2,minmax(0,1fr))}.hp-netq-exits .hp-netq-card{flex-wrap:wrap}.hp-netq-ip{font-size:14px;font-weight:700;overflow-wrap:anywhere;flex:1 0 100%;font-family:monospace;color:#2571a6}.hp-netq-feedback,.hp-netq-summary{font-size:12px;line-height:1.7;margin:10px 4px;overflow-wrap:anywhere}.hp-netq details{margin-top:15px;border-top:1px solid #7aa6bd55;padding-top:10px;font-size:12px;line-height:1.8}.hp-netq summary{cursor:pointer;color:#237fb1}.hp-netq-detail{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit}.hp-netq .hp-netq-note{color:#5b7689}.hp-netq button:disabled{opacity:.6;cursor:wait}
+html[data-hp-mode="teal"] .hp-netq{background:linear-gradient(145deg,#073f43,#075e57);border-color:#6fcab3;color:#ecfff7}html[data-hp-mode="teal"] .hp-netq .hp-netq-card{background:linear-gradient(145deg,#0c595b,#087665);border-color:#6fcab3;color:#edfff8}html[data-hp-mode="teal"] .hp-netq .hp-netq-card.selected{background:linear-gradient(145deg,#168d78,#26a68c)}html[data-hp-mode="teal"] .hp-netq .hp-netq-path,html[data-hp-mode="teal"] .hp-netq a.hp-netq-btn,html[data-hp-mode="teal"] .hp-netq button{background:#07584d;color:#c7fff1;border-color:#6fcab3}html[data-hp-mode="teal"] .hp-netq h3,html[data-hp-mode="teal"] .hp-netq .hp-netq-group,html[data-hp-mode="teal"] .hp-netq summary,html[data-hp-mode="teal"] .hp-netq .hp-netq-ip{color:#c3f8ee}html[data-hp-mode="teal"] .hp-netq .good{color:#6dffc2}html[data-hp-mode="teal"] .hp-netq .warn{color:#ffd375}html[data-hp-mode="teal"] .hp-netq .bad{color:#ff3b30}html[data-hp-mode="teal"] .hp-netq small,html[data-hp-mode="teal"] .hp-netq .hp-netq-note,html[data-hp-mode="teal"] .hp-netq .muted{color:#c1dbd4}
+@media(max-width:600px){.hp-netq{padding:12px}.hp-netq-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.hp-netq .hp-netq-exits{grid-template-columns:1fr}.hp-netq .hp-netq-card{padding:10px;gap:5px}.hp-netq-card b{font-size:17px}.hp-netq-head{align-items:flex-start}.hp-netq-head h3{flex-basis:100%}}
+`;
+const FLAG_SVG={
+CN:'<rect width="30" height="20" fill="#de2910"/><polygon points="6,3 7.2,6.6 11,6.6 8,8.8 9.1,12.4 6,10.2 2.9,12.4 4,8.8 1,6.6 4.8,6.6" fill="#ffde00"/>',
+HK:'<rect width="30" height="20" fill="#de2910"/><circle cx="15" cy="10" r="4.6" fill="#fff"/>',
+TW:'<rect width="30" height="20" fill="#fe0000"/><rect width="15" height="10" fill="#000095"/><circle cx="7.5" cy="5" r="3" fill="#fff"/>',
+JP:'<rect width="30" height="20" fill="#fff"/><circle cx="15" cy="10" r="6" fill="#bc002d"/>',
+SG:'<rect width="30" height="20" fill="#fff"/><rect width="30" height="10" fill="#ef3340"/><circle cx="7" cy="5" r="3.2" fill="#fff"/><circle cx="8.3" cy="5" r="3" fill="#ef3340"/>',
+KR:'<rect width="30" height="20" fill="#fff"/><path d="M9 10a6 6 0 0 1 12 0z" fill="#cd2e3a"/><path d="M9 10a6 6 0 0 0 12 0z" fill="#0047a0"/><path d="M3 3h5M3 5h5M22 15h5M22 17h5" stroke="#000" stroke-width="1"/>',
+US:'<rect width="30" height="20" fill="#fff"/><path d="M0 1.5h30M0 4.6h30M0 7.7h30M0 10.8h30M0 13.9h30M0 17h30M0 20h30" stroke="#b22234" stroke-width="1.54"/><rect width="13" height="10.8" fill="#3c3b6e"/>',
+GB:'<rect width="30" height="20" fill="#012169"/><path d="M0 0L30 20M30 0L0 20" stroke="#fff" stroke-width="4"/><path d="M0 0L30 20M30 0L0 20" stroke="#c8102e" stroke-width="1.6"/><path d="M15 0V20M0 10H30" stroke="#fff" stroke-width="6"/><path d="M15 0V20M0 10H30" stroke="#c8102e" stroke-width="3.6"/>',
+DE:'<rect width="30" height="20" fill="#ffce00"/><rect width="30" height="6.7" fill="#000"/><rect y="6.7" width="30" height="6.7" fill="#dd0000"/>',
+FR:'<rect width="30" height="20" fill="#fff"/><rect width="10" height="20" fill="#0055a4"/><rect x="20" width="10" height="20" fill="#ef4135"/>',
+NL:'<rect width="30" height="20" fill="#fff"/><rect width="30" height="6.7" fill="#ae1c28"/><rect y="13.3" width="30" height="6.7" fill="#21468b"/>',
+RU:'<rect width="30" height="20" fill="#fff"/><rect y="6.7" width="30" height="6.7" fill="#0039a6"/><rect y="13.3" width="30" height="6.7" fill="#d52b1e"/>',
+CA:'<rect width="30" height="20" fill="#fff"/><rect width="7.5" height="20" fill="#d52b1e"/><rect x="22.5" width="7.5" height="20" fill="#d52b1e"/><path d="M15 4l1.6 4 3-1-1 4.5 2 .5-4.6 4.2.4 2.8h-2.8l.4-2.8-4.6-4.2 2-.5-1-4.5 3 1z" fill="#d52b1e"/>',
+AU:'<rect width="30" height="20" fill="#00008b"/><circle cx="22" cy="13" r="2.2" fill="#fff"/><circle cx="22" cy="5" r="1.2" fill="#fff"/><circle cx="26" cy="9" r="1.2" fill="#fff"/><path d="M0 0h13v8H0z" fill="#012169"/><path d="M0 0L13 8M13 0L0 8" stroke="#fff" stroke-width="1.6"/><path d="M6.5 0V8M0 4H13" stroke="#c8102e" stroke-width="2"/>',
+IN:'<rect width="30" height="20" fill="#fff"/><rect width="30" height="6.7" fill="#ff9933"/><rect y="13.3" width="30" height="6.7" fill="#138808"/><circle cx="15" cy="10" r="2.4" fill="none" stroke="#000080" stroke-width=".8"/>',
+IT:'<rect width="30" height="20" fill="#fff"/><rect width="10" height="20" fill="#009246"/><rect x="20" width="10" height="20" fill="#ce2b37"/>',
+ES:'<rect width="30" height="20" fill="#aa151b"/><rect y="5" width="30" height="10" fill="#f1bf00"/>',
+VN:'<rect width="30" height="20" fill="#da251d"/><polygon points="15,4 16.8,9 22,9 17.8,12 19.4,17 15,14 10.6,17 12.2,12 8,9 13.2,9" fill="#ff0"/>',
+TH:'<rect width="30" height="20" fill="#a51931"/><rect y="3.3" width="30" height="13.4" fill="#f4f5f8"/><rect y="6.7" width="30" height="6.6" fill="#2d2a4a"/>',
+MY:'<rect width="30" height="20" fill="#cc0001"/><path d="M0 2.9h30M0 8.6h30M0 14.3h30" stroke="#fff" stroke-width="1.4"/><rect width="15" height="11" fill="#010066"/><circle cx="6.4" cy="5.5" r="3" fill="#fc0"/>',
+BR:'<rect width="30" height="20" fill="#009c3b"/><polygon points="15,2.5 27,10 15,17.5 3,10" fill="#ffdf00"/><circle cx="15" cy="10" r="4" fill="#002776"/>',
+TR:'<rect width="30" height="20" fill="#e30a17"/><circle cx="11" cy="10" r="4.6" fill="#fff"/><circle cx="12.3" cy="10" r="3.7" fill="#e30a17"/>'
+};
+function flag(code){
+ const c=String(code||'').toUpperCase(),w=el('span','hp-flag');
+ if(FLAG_SVG[c]){w.innerHTML='<svg viewBox="0 0 30 20" width="24" height="16" role="img" aria-label="'+c+'">'+FLAG_SVG[c]+'</svg>';}
+ else w.textContent=/^[A-Z]{2}$/.test(c)?c:'—';
+ if(!FLAG_SVG[c])w.classList.add('code');
+ return w;
+}
+const CSS2=`
+.hp-netq .hp-netq-ip{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;font-size:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.hp-flag{display:inline-flex;align-items:center;line-height:0}.hp-flag svg{border-radius:3px;box-shadow:0 0 0 1px #0003}
+.hp-flag.code{font:700 11px/1 ui-monospace,monospace;padding:3px 6px;border-radius:999px;background:#2d86d229;border:1px solid #2d86d266}
+.hp-netq-card.hp-site{display:flex;align-items:center;gap:10px;text-align:left}
+.hp-ico{flex:none;width:28px;height:28px;border-radius:8px;color:#fff;font:700 12px/28px system-ui,sans-serif;text-align:center;overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.hp-ico svg{display:block;width:24px;height:24px}
+.hp-mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}.hp-netq .hp-mid strong{font-size:14px;white-space:normal;overflow-wrap:anywhere;line-height:1.15}
+.hp-grp{font-size:11px;line-height:1.3;color:#2b6f9e;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:normal}
+html[data-hp-mode="teal"] .hp-grp{color:#a8f0df}
+.hp-netq .hp-netq-grid{grid-template-columns:repeat(auto-fit,minmax(215px,1fr))}
+.hp-netq .hp-dots{display:flex;gap:3px}.hp-netq .hp-dots i{display:block;flex:none;width:8px;height:8px;min-width:8px;border-radius:50%;background:#d5dde6;font-size:0;padding:0;margin:0}.hp-netq .hp-dots i.g{background:#1f9d62}.hp-netq .hp-dots i.w{background:#e79a0c}.hp-netq .hp-dots i.b,.hp-netq .hp-dots i.f{background:#e5484d}
+.hp-netq .hp-val{flex:none;display:flex;align-items:baseline;gap:2px;font-variant-numeric:tabular-nums}.hp-netq .hp-val b{font-size:17px}.hp-netq .hp-val i{font-style:normal;font-size:11px;opacity:.75;width:auto;height:auto}
+.hp-val b.good{color:#0a9d58}.hp-val b.blue{color:#2d6cdf}.hp-val b.warn{color:#c98a0a}.hp-val b.bad{color:#e5484d}.hp-val b.muted{color:#7a8794}
+/* HP_LAYOUT_FIX: netq full width outside status_bar; toggle stays in status row; sidebar-proof */
+.hp-netq{width:100%;max-width:100%;flex:1 1 100%;clear:both;box-sizing:border-box}
+#status_bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%;box-sizing:border-box}
+#status_bar #service_status{flex:1 1 auto;min-width:0}
+#hp-mode-toggle.hp-instatus,#hp-mode-toggle.hp-fixed{position:static!important;float:none!important;transform:none!important;flex:none!important;margin:0 0 0 auto!important}
+.hp-netq .hp-netq-exits{grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}
+.hp-netq .hp-netq-grid{grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr))}
+.hp-netq{margin-bottom:16px}.hp-netq .hp-netq-note{padding-bottom:0;margin-bottom:0}
+html body #maincontent{padding-bottom:24px}
+/* HP_PASSWALL4: Passwall status 4 cards in one row (Aliyun/Google/GitHub/YouTube) */
+.hp-netq .hp-netq-pw{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.hp-netq .hp-netq-cn,.hp-netq .hp-netq-fg{display:contents}
+.hp-netq .hp-netq-exits{grid-template-columns:repeat(2,minmax(0,1fr))}
+.hp-netq .hp-netq-card{min-height:56px;padding:8px 12px}.hp-netq .hp-ico{width:28px;height:28px}
+@media(max-width:899px){.hp-netq .hp-netq-pw{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.hp-netq .hp-netq-pw,.hp-netq .hp-netq-exits{grid-template-columns:1fr}}
+.hp-netq .hp-netq-card{height:100%}
+/* 出口卡：自适应圆角边框（不再椭圆）、内容自动置中、字体醒目 */
+.hp-netq .hp-netq-exits .hp-netq-card{border-radius:22px;justify-content:center;align-items:center;text-align:center;padding:14px 18px;min-height:0;height:auto;width:100%}
+.hp-netq .hp-netq-exits .hp-netq-card>span:first-child{display:flex;flex-direction:column;align-items:center;text-align:center;min-width:0}
+.hp-netq .hp-netq-exits .hp-netq-card strong{font-size:17px;font-weight:900;line-height:1.3}
+.hp-netq .hp-netq-exits .hp-netq-card small{font-size:13px;font-weight:700;line-height:1.45}
+.hp-netq .hp-netq-exits .hp-netq-card .hp-exit-note{font-size:12px;font-weight:700;opacity:.85;line-height:1.4}
+.hp-netq .hp-netq-exits .hp-netq-card b{font-size:24px;font-weight:900}
+.hp-netq .hp-netq-exits .hp-netq-ip{justify-content:center;text-align:center;font-size:15px;font-weight:800}
+.hp-netq .hp-netq-exits .hp-netq-ip b{font-size:21px;font-weight:900;letter-spacing:.02em}
+`;
+function attach(root){
+ if(!root||root.querySelector('.hp-netq'))return;
+ if(!document.getElementById('hp-netq-css')){const style=el('style');style.id='hp-netq-css';style.textContent=CSS+CSS2;document.head.appendChild(style);}
+ const box=el('section','hp-netq');box.setAttribute('aria-label','HomeProxy 实时网络质量检测');
+ const head=el('div','hp-netq-head'),title=el('h3','','网络质量 · Passwall同款4站真延迟（海外经当前出站·每轮最多扣3次）'),start=el('button','','立即全量测速'),dash=el('a','hp-netq-btn','分组面板 (:9096)');
+ start.type='button';dash.target='_blank';dash.rel='noopener noreferrer';
+ dash.href='http://'+(window.location.hostname||'10.0.0.1')+':9096/dashboard/#/groups';
+ const autoLb=el('label','hp-netq-auto'),autoCk=document.createElement('input');
+ autoCk.type='checkbox';autoLb.style.cssText='display:inline-flex;align-items:center;gap:6px;font-weight:700;cursor:pointer;margin:0 8px';
+ let autoOn=true;try{autoOn=localStorage.getItem('hp-netq-auto')!=='0';}catch(e){}
+ autoCk.checked=autoOn;autoLb.append(autoCk,document.createTextNode('自动测速'));
+ autoLb.title='勾选：打开本页后约每 60 秒自动测一轮；不勾选：只在点「立即全量测速」时才测';
+ autoCk.addEventListener('change',()=>{autoOn=autoCk.checked;try{localStorage.setItem('hp-netq-auto',autoOn?'1':'0');}catch(e){}if(autoOn)tick();});
+ head.append(title,start,autoLb,dash); /* HP_UI_FIX: no 30s auto-refresh checkbox, manual only */
+ const feedback=el('div','hp-netq-feedback','正在读取核心状态与当前出站真测路径…');feedback.setAttribute('role','status');
+ const path=el('div','hp-netq-path','正在读取主出站与海外测速路径…'),summary=el('p','hp-netq-summary');
+ const exits=el('div','hp-netq-grid hp-netq-exits'),cn=el('div','hp-netq-cn'),fg=el('div','hp-netq-fg'),pw=el('div','hp-netq-pw');pw.append(cn,fg);
+ const details=el('details'),detailTitle=el('summary','','检测详情 / 海外测速路径与请求额度口径'),detail=el('pre','hp-netq-detail');
+ const note=el('p','hp-netq-note','Passwall 状态页同款 4 张卡：阿里云（国内直连）+ Google/GitHub/YouTube（海外经当前出站 SOCKS 真测），每张真测自己的实际地址，代表当前出口真通。海外每站只发 1 个 HEAD、不重试，每轮最多扣 3 次 10W 请求额度（当前节点不是 CF Worker 时不扣）。勾选「自动测速」时，打开客户端页约每 60 秒测一次，不勾选则只在手动点击时测；离开或关闭后不再发起新一轮，正在运行的一轮最长约 30 秒结束。延迟按 Passwall 算法：HEAD 请求，延迟=首字节时间-握手完成时间，握手另列。');
+ details.append(detailTitle,detail,note);
+ const fgTitle=el('div','hp-netq-group','Passwall同款连通检测 · 阿里云直连 / Google·GitHub·YouTube 经当前出站（每轮最多扣3次10W）');
+ box.append(head,feedback,path,exits,summary,fgTitle,pw,details);
+ const stEl=root.querySelector('#status_bar')||root.querySelector('#service_status');const anchor=(stEl&&stEl.closest&&stEl.closest('#hp-mainfront'))||stEl;if(anchor)anchor.after(box);else root.prepend(box); /* HP_LAYOUT_FIX: netq outside status_bar; status merged into mainfront panel, netq after panel */
+ let data={},selected='',lastSig='',reading=false,pending=false,lastStart=0,autoTried=false;
+ function siteCard(r,isOverseas){
+  const c=el('button','hp-netq-card hp-site'+(selected===r.id?' selected':''));c.type='button';c.dataset.site=r.id;c.setAttribute('aria-pressed',String(selected===r.id));
+  const ic=ICON[r.id]||['#657080',String(r.name||'?').slice(0,1)],badge=el('span','hp-ico');if(String(ic[1]).startsWith('<svg'))badge.innerHTML=ic[1];else badge.textContent=ic[1];badge.style.background=ic[0];
+  const stale=r.checked&&data.now-r.checked>540,valid=r.ms!=null&&Number.isFinite(Number(r.ms));
+  const dots=el('span','hp-dots'),hist=(r.history||[]).slice(-8);
+  for(let k=0;k<8;k++){const h=hist[k],d=el('i',!h?'e':h.state!=='pass'?'f':Number(h.ms)<=120?'g':Number(h.ms)<=400?'w':'b');d.title=h?(h.state==='pass'?h.ms+' ms':'失败'):'未取得样本';dots.appendChild(d);}
+  const mid=el('span','hp-mid'),nm=el('strong','',r.name);
+  const grpText=isOverseas?'':'强制直连'; /* HP_REBUILD_V2 PassWall style: overseas icon+latency+dots only */
+  const grp=el('span','hp-grp',grpText+(r.via&&r.via!==r.outbound?' → '+r.via:''));
+  mid.append(nm,grp,dots);
+  const level=stale?'muted':r.state==='pass'?(r.ms<=120?'good':r.ms<=400?'warn':'bad'):r.state==='unknown'?'muted':'bad';
+  const word={restricted:'受限',http:'HTTP '+r.status,timeout:'超时',failed:'失败',unknown:'待测',invalid:'无效'}[r.state];
+  const val=el('span','hp-val');if(r.state==='pass'&&valid){val.append(el('b',level,String(r.ms)),el('i','','ms'));}else val.append(el('b',level,word||'待测'));
+  if(r.state==='restricted'&&valid)val.append(el('i','',' '+r.ms+'ms'));
+  c.append(badge,mid,val);
+  c.title=(stale?'历史样本\n':'')+(r.group?'测速分组：'+r.group+(r.outbound?' ('+r.outbound+')':'')+'\n':'')+(r.reason||'等待检测')+'\n'+(r.url||'')+(r.checked?'\n'+new Date(r.checked*1000).toLocaleString():'');
+  c.addEventListener('click',()=>{selected=r.id;box.querySelectorAll('[data-site]').forEach(n=>{n.classList.toggle('selected',n.dataset.site===selected);n.setAttribute('aria-pressed',String(n.dataset.site===selected));});});return c;
+ }
+ const ZH_LOC={CN:'中国',HK:'中国香港',TW:'中国台湾',JP:'日本',SG:'新加坡',KR:'韩国',US:'美国',GB:'英国',DE:'德国',FR:'法国',NL:'荷兰',RU:'俄罗斯',CA:'加拿大',AU:'澳大利亚',IN:'印度',IT:'意大利',ES:'西班牙',VN:'越南',TH:'泰国',MY:'马来西亚',BR:'巴西',TR:'土耳其',FI:'芬兰',SE:'瑞典',CH:'瑞士',PL:'波兰',ID:'印度尼西亚',PH:'菲律宾',AE:'阿联酋',ZA:'南非',MX:'墨西哥',AR:'阿根廷',CL:'智利',NZ:'新西兰',IE:'爱尔兰',AT:'奥地利',BE:'比利时',DK:'丹麦',NO:'挪威',PT:'葡萄牙',CZ:'捷克',RO:'罗马尼亚',UA:'乌克兰',IL:'以色列',EG:'埃及',NG:'尼日利亚',KE:'肯尼亚',PK:'巴基斯坦',BD:'孟加拉国',LK:'斯里兰卡',MM:'缅甸',KH:'柬埔寨',LA:'老挝',MO:'中国澳门'};
+ const ZH_CITY={Singapore:'新加坡',Tokyo:'东京',Osaka:'大阪',Seoul:'首尔','Hong Kong':'中国香港',Taipei:'台北',Frankfurt:'法兰克福',London:'伦敦',Paris:'巴黎',Amsterdam:'阿姆斯特丹',Helsinki:'赫尔辛基',Sydney:'悉尼',Mumbai:'孟买',Bangkok:'曼谷','Kuala Lumpur':'吉隆坡',Jakarta:'雅加达',Manila:'马尼拉',Hanoi:'河内','Ho Chi Minh City':'胡志明市',Toronto:'多伦多',Vancouver:'温哥华',Chicago:'芝加哥',Dallas:'达拉斯',Seattle:'西雅图',Denver:'丹佛',Atlanta:'亚特兰大',Miami:'迈阿密',Phoenix:'凤凰城',Ashburn:'阿什本','Los Angeles':'洛杉矶','San Jose':'圣何塞','New York':'纽约',Zurich:'苏黎世',Stockholm:'斯德哥尔摩',Warsaw:'华沙',Milan:'米兰',Madrid:'马德里',Vienna:'维也纳',Brussels:'布鲁塞尔',Copenhagen:'哥本哈根',Oslo:'奥斯陆',Lisbon:'里斯本',Prague:'布拉格',Bucharest:'布加勒斯特',Kyiv:'基辅',Istanbul:'伊斯坦布尔',Dubai:'迪拜',Johannesburg:'约翰内斯堡','Sao Paulo':'圣保罗','São Paulo':'圣保罗',Santiago:'圣地亚哥',Auckland:'奥克兰',Dublin:'都柏林'};
+ function zhPlace(loc,colo){const c=ZH_LOC[String(loc||'').toUpperCase()]||'';let city=colo?String(colo).trim():'';if(city&&!/[一-鿿]/.test(city))city=ZH_CITY[city]||'';if(c&&city&&city!==c)return c+' · '+city;return c||city;}
+ function cleanOrg(o){return String(o||'').replace(/\bAS\d+\b/gi,'').replace(/^\s*[·\-–—]\s*/,'').replace(/\s*[·\-–—]\s*$/,'').replace(/\s{2,}/g,' ').trim();}
+ function card(r,isExit){
+  const c=el('button','hp-netq-card'+(selected===r.id?' selected':''));c.type='button';c.dataset.site=r.id;c.setAttribute('aria-pressed',String(selected===r.id));
+  const left=el('span'),orgZh=cleanOrg(r.org),placeZh=zhPlace(r.loc,r.colo),status={pass:'实测可达'+(orgZh?' · '+(r.dc===true?'机房地址 · ':r.dc===false?'非机房 · ':'')+orgZh:(placeZh?' · '+placeZh:'')),restricted:'网站受限 · HTTP '+r.status,http:'HTTP '+r.status,timeout:'超时',failed:'连接失败',unknown:'待实测',invalid:'出口回显无效'}[r.state]||'待实测';
+  const stale=r.checked&&data.now-r.checked>540;
+  const nameParts=String(r.name||'').match(/^(.+?)\s*[（(]([^）)]+)[）)]\s*$/);
+  left.append(el('strong','',nameParts?nameParts[1]:r.name));
+  if(nameParts)left.append(el('small','hp-exit-note',nameParts[2]));
+  left.append(el('small','',(stale?'历史 · ':'')+status));
+  const value=el('span'),valid=r.ms!=null&&Number.isFinite(Number(r.ms)),level=stale?'muted':r.state==='pass'?(r.ms<=120?'good':r.ms<=400?'warn':'bad'):r.state==='unknown'?'muted':'bad';
+  value.append(el('b',level,valid?String(r.ms):'—'),el('i','','ms'));c.append(left,value);
+  if(isExit){const ipb=el('span','hp-netq-ip');if(r.ip){if(r.loc)ipb.append(flag(r.loc));if(placeZh)ipb.append(el('span','',placeZh));ipb.append(el('b','',r.ip));}else ipb.textContent=r.state==='unknown'?'出口 IP 待实测':'出口 IP 未取到：'+(r.reason||'检测失败');c.append(ipb);}
+  c.title=cleanOrg(r.reason||'等待检测')+'\n'+(r.url||'')+(r.checked?'\n'+new Date(r.checked*1000).toLocaleString():'');
+  c.addEventListener('click',()=>{selected=r.id;box.querySelectorAll('[data-site]').forEach(n=>{n.classList.toggle('selected',n.dataset.site===selected);n.setAttribute('aria-pressed',String(n.dataset.site===selected));});});return c;
+ }
+ function draw(){
+  /* A round takes at most ~30s; never let the measuring state stick. */
+  if(pending&&lastStart&&Date.now()-lastStart>45000)pending=false;
+  if(!pending&&!data.running&&/^(正在实测|已启动|正在实时|刚刚已发起)/.test(feedback.textContent||''))feedback.textContent='';
+  start.disabled=pending||!!data.running;
+  const measure=data.measure||{};
+  const node=data.node||{};
+  const s=JSON.stringify([data.direct,data.proxy,data.exits,node,data.measure,data.summary,data.ready,data.reason,data.running,pending,(data.direct||[]).concat(data.proxy||[],data.exits||[]).map(r=>!!r.checked&&data.now-r.checked>540)]);
+  if(s===lastSig)return;lastSig=s;
+  start.textContent=(pending||data.running)?'正在全量实测…':'立即全量测速（海外经当前出站·每轮最多扣3次）';
+  fgTitle.textContent='Passwall同款连通检测 · 阿里云直连 / Google·GitHub·YouTube 经当前出站（每轮最多扣3次10W）';
+  /* 面板端口 = 核心 api 服务端口（默认 9096）。node.port 是只听本机的 Clash API（面板端口 +1），局域网打不开，不能当面板地址 */
+  const dsh=data.dash||{},dport=dsh.port||9096;dash.href='http://'+(window.location.hostname||'10.0.0.1')+':'+dport+'/dashboard/#/groups';
+  if(data.dash&&(!dsh.lan||!dsh.ui)){dash.textContent='分组面板未开放';dash.title='核心的面板服务现在只听本机：路由器上没有面板文件 /etc/homeproxy/dashboard/index.html。到「HomeProxy → 客户端设置 → 面板」下载/更新面板并重启 HomeProxy 后，用 :'+dport+' 打开（:'+(dport+1)+' 是只给本机用的 Clash API，局域网本来就打不开）';}
+  else{dash.textContent='分组面板 (:'+dport+')';dash.title='新标签页打开核心自带的分组面板';}
+  path.textContent=node.ok?'全局默认出站：'+node.tag+(node.server&&node.server!=='动态分组调度'?' · 服务器 '+node.server+(node.port_num?':'+node.port_num:''):'')+' · 协议 '+node.protocol+' · 海外测速：'+(measure.label||'Passwall同款经当前出站真测（每轮最多扣3次10W）'):'代理核心状态：'+(node.reason||'等待读取');
+  summary.textContent=/未找到|公共隧道/.test(data.summary||data.reason||'')?'旧测速结果已作废，点「立即全量测速」经当前出站重测（每轮最多扣3次10W）':(data.ready?(data.summary||'打开页面自动检测，约每60秒一轮；也可手动检测'):(data.reason||'检测路径尚未就绪'));
+  const direct=data.direct||SITES.slice(0,1).map(t=>({id:t[0],name:t[1],state:'unknown'})),proxy=data.proxy||SITES.slice(1).map(t=>({id:t[0],name:t[1],state:'unknown'}));
+  cn.replaceChildren(...direct.map(r=>siteCard(r,false)));fg.replaceChildren(...proxy.map(r=>siteCard(r,true)));
+  exits.replaceChildren(...(data.exits||[{id:'exit-direct',name:'国内直连出口',state:'unknown'},{id:'exit-proxy',name:'公共直连出口（回显不经出站，不扣10W）',state:'unknown'}]).map(r=>card(r,true)));
+  detail.textContent=direct.concat(proxy,data.exits||[]).map(r=>{if(/未找到|公共隧道/.test((r.group||'')+(r.reason||''))){r=Object.assign({},r,{group:'Passwall同款经当前出站真测',reason:'旧结果已作废，重新测速'});}return (r.name||r.id)+(r.group?' ['+r.group+']':'')+' · '+(r.checked?new Date(r.checked*1000).toLocaleString():'未测')+' · '+(r.ms==null?'—':r.ms)+' ms · '+(r.reason||'')+'\n'+(r.url||'')+'\n历史：'+(r.history||[]).map(h=>(h.state==='pass'?h.ms+' ms':h.state)+' @ '+new Date(h.checked*1000).toLocaleTimeString()).join(' / ');}).join('\n\n');
+ }
+ function read(){
+  if(reading)return Promise.resolve();reading=true;
+  return fs.exec(SCRIPT,['status']).then(r=>{if(r.code)throw Error('检测脚本退出码 '+r.code+(r.stderr?'：'+String(r.stderr).trim().slice(0,160):''));const next=JSON.parse(r.stdout||'{}');if(!next||next.schema!==1)throw Error('结果格式异常');data=next;if(!data.running)pending=false;draw();/* 页面可见时自动检测；页面关闭后不再启动新一轮 */}).catch((e)=>{if(pending&&lastStart&&Date.now()-lastStart>45000){pending=false;draw();}const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent=(n==='PermissionError'||/permission|denied|access/i.test(m))?'读取状态失败：当前登录会话没有执行检测脚本的权限（会话是加入检测功能之前登录的）。请在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant 后刷新页面，或退出 LuCI 重新登录。':(n==='NotFoundError'||/not ?found|no such/i.test(m))?'读取状态失败：找不到检测脚本 /etc/homeproxy/scripts/hp-netq.sh，请重新运行一次 homeproxy-ui-layer.sh install。':(/timeout|timed out/i.test(m))?'读取状态超时：路由器忙（核心刚启动或订阅更新中），稍后会自动重试。':'读取状态失败：'+m;}).finally(()=>{reading=false;});
+ }
+ function run(){
+  if(pending||data.running)return Promise.resolve();
+  if(!data.ready){feedback.textContent=data.reason||'HomeProxy 核心尚未就绪，请先启动 HomeProxy。';return Promise.resolve();}
+  pending=true;lastStart=Date.now();draw();feedback.textContent='正在实测阿里云（直连）+ 海外 3 站（经当前出站真测，本轮最多扣3次10W）+ 两路出口 IP…';
+  return fs.exec(SCRIPT,['start']).then(r=>{feedback.textContent=(r.stdout||'已启动实时全量测速').trim();return read();}).catch((e)=>{pending=false;draw();const m=String(e&&e.message||e||''),n=String(e&&e.name||'');feedback.textContent='请求测速失败（未改动节点和分流规则）：'+((n==='PermissionError'||/permission|denied|access/i.test(m))?'当前登录会话没有启动检测脚本的权限，请退出 LuCI 重新登录，或在路由器执行 sh /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh regrant':(/timeout|timed out/i.test(m))?'路由器响应超时，稍后再试':(n?n+'：':'')+m);});
+ }
+ start.addEventListener('click',run);
+ /* Visible client page only: start once ready, then at most once per minute.
+    The router enforces a shared lock across tabs. No new request after detach. */
+ function tick(){
+  if(!box.isConnected || document.hidden) return Promise.resolve();
+  return read().then(()=>{
+   if(autoOn && box.isConnected && !document.hidden && data.ready && !data.running && !pending && Date.now()-lastStart>=60000) return run();
+  });
+ }
+ draw();tick();
+ poll.add(tick,3);
+}
+return baseclass.extend({attach:attach});
+__HP_EOF__
+hp_put /www/luci-static/resources/homeproxy-node-extras.js <<'__HP_EOF__'
+'use strict';
+'require baseclass';
+'require form';
+'require fs';
+'require uci';
+'require ui';
+'require dom';
+'require rpc';
+
+/* HP_IMPORT_SUB_FIX_V1 HP_IMPORT_SUB_FIX_V2: import share links / subscription update robustness */
+const hpCallUciCommit = rpc.declare({ object: 'uci', method: 'commit', params: [ 'config' ], reject: true });
+let hpCurrentMap = null;
+const HP_NOTICE_KEY = 'hp-node-notice';
+
+function hpErrText(err) {
+  if (!err) return '未知错误';
+  if (typeof err === 'string') return err;
+  return err.message || String(err);
+}
+
+/* Persist pending UI edits (e.g. a just-typed subscription URL) and commit them, because the
+   background updater only reads the committed /etc/config/homeproxy. Only the options of the
+   subscription section are parsed: map.save() would parse and re-render every node grid, which
+   froze the browser for tens of seconds with a few hundred nodes. */
+function hpParseSubscriptionOptions() {
+  const map = hpCurrentMap;
+  if (!map || !Array.isArray(map.children)) return Promise.resolve();
+  const sec = map.children.filter((c) => c && c.section === 'subscription')[0];
+  if (!sec || !Array.isArray(sec.children)) return Promise.resolve();
+  const tasks = [];
+  for (const opt of sec.children) {
+    if (!opt || opt.subsection || opt instanceof form.Button || typeof opt.parse !== 'function') continue;
+    try { tasks.push(Promise.resolve(opt.parse('subscription'))); } catch (e) { tasks.push(Promise.reject(e)); }
+  }
+  return Promise.all(tasks);
+}
+
+/* HP_UCI_CHUNK_V1: LuCI 把同一帧里的 RPC 合并成一个 POST 发给 uhttpd 的 /ubus，uhttpd 对单个 POST 有 64KB
+   上限（超过直接断开连接 → ERR_CONNECTION_RESET / 「No related RPC reply」）。「移除全部订阅的节点」
+   「删除选中」一次几百个 uci delete 正好超过。这里接管 uci.save()：
+   - 大批量删除整个节点：交给路由器本地一次 uci batch 删除并提交（几百个也只要一两秒）；
+   - 其余 RPC 分批发送，每批不超过 24KB / 40 个，一批完成再发下一批；
+   - 重发时「节点已不存在」不算失败，避免半途失败后再也保存不了。 */
+const HP_BATCH_BYTES = 24000, HP_BATCH_MAX = 40, HP_SERVER_RM_MIN = 20;
+const HP_RM_SCRIPT = '/etc/homeproxy/scripts/start_subscription_update.sh';
+
+function hpRunBatches(jobs) {
+  const out = new Array(jobs.length);
+  let i = 0;
+  const next = () => {
+    if (i >= jobs.length) return Promise.resolve(out);
+    const start = i;
+    let bytes = 0;
+    while (i < jobs.length && i - start < HP_BATCH_MAX && (i === start || bytes + jobs[i].size <= HP_BATCH_BYTES)) {
+      bytes += jobs[i].size;
+      i++;
+    }
+    return Promise.all(jobs.slice(start, i).map((j, k) => j.run().then((r) => { out[start + k] = r; }))).then(next);
+  };
+  return next();
+}
+
+function hpNotFound(err) {
+  return /ubus code 4\b|Resource not found|Not found/i.test(hpErrText(err));
+}
+
+/* 整节删除的 node 节点 ≥ 20 个时，交给路由器本地删除并提交；脚本不支持（旧版）时返回 false，走 RPC 分批。 */
+function hpServerRemoveNodes(self, conf) {
+  const st = self.state;
+  const d = st.deletes[conf], v = st.values[conf] || {}, n = st.creates[conf] || {};
+  if (!d) return Promise.resolve(false);
+  const sids = Object.keys(d).filter((sid) => d[sid] === true && !n[sid] && v[sid] && v[sid]['.type'] === 'node' && /^[A-Za-z0-9_]+$/.test(sid));
+  if (sids.length < HP_SERVER_RM_MIN) return Promise.resolve(false);
+  const parts = [];
+  for (let i = 0; i < sids.length; i += 200) parts.push(sids.slice(i, i + 200)); /* rpcd file exec 最多 254 个参数 */
+  let ok = true;
+  return parts.reduce((p, part) => p.then(() => {
+    if (!ok) return;
+    return L.resolveDefault(fs.exec(HP_RM_SCRIPT, [ '--remove-nodes' ].concat(part)), null).then((res) => {
+      if (!res || res.code !== 0 || !/^removed \d+/.test(String(res.stdout || ''))) { ok = false; return; }
+      for (const sid of part) { delete d[sid]; delete v[sid]; }
+    });
+  }), Promise.resolve()).then(() => {
+    if (!Object.keys(d).length) delete st.deletes[conf];
+    return ok;
+  });
+}
+
+function hpChunkedSave() {
+  const self = this, st = this.state;
+  return hpServerRemoveNodes(self, 'homeproxy').then(() => {
+    const jobs = [], snew = [], pkgs = {};
+    const sz = (o) => 140 + JSON.stringify(o).length;
+    for (const conf in st.deletes) {
+      for (const sid in st.deletes[conf]) {
+        const o = st.deletes[conf][sid];
+        const opts = (o === true) ? null : Object.keys(o);
+        jobs.push({ size: sz([ conf, sid, opts ]), run: () => self.callDelete(conf, sid, opts).catch((e) => hpNotFound(e) ? null : Promise.reject(e)) });
+      }
+      pkgs[conf] = true;
+    }
+    for (const conf in st.creates) {
+      for (const sid in st.creates[conf]) {
+        const sec = st.creates[conf][sid];
+        const p = { type: null, name: null, values: {} };
+        for (const k in sec) {
+          if (k == '.type') p.type = sec[k];
+          else if (k == '.create') p.name = sec[k];
+          else if (k.charAt(0) != '.') p.values[k] = sec[k];
+        }
+        snew.push([ sec, jobs.length ]);
+        jobs.push({ size: sz(p), run: () => self.callAdd(conf, p.type, p.name, p.values) });
+      }
+      pkgs[conf] = true;
+    }
+    for (const conf in st.changes) {
+      for (const sid in st.changes[conf]) {
+        const vals = st.changes[conf][sid];
+        jobs.push({ size: sz([ conf, sid, vals ]), run: () => self.callSet(conf, sid, vals) });
+      }
+      pkgs[conf] = true;
+    }
+    for (const conf in st.reorder) pkgs[conf] = true;
+    /* 本地删除已提交、页面上没有别的待保存修改时也要重新载入，让节点列表与路由器一致 */
+    if (!Object.keys(pkgs).length && self.loaded && self.loaded.homeproxy) pkgs.homeproxy = true;
+    return hpRunBatches(jobs).then((res) => {
+      for (const [ sec, idx ] of snew) sec['.name'] = res[idx];
+      return self.reorderSections();
+    }).then(() => {
+      const list = Object.keys(pkgs);
+      self.unload(list);
+      return self.load(list);
+    });
+  });
+}
+
+if (!uci.__hpChunkedSave) {
+  uci.__hpChunkedSave = true;
+  uci.save = hpChunkedSave;
+}
+
+/* HP_COMMIT_LIGHT_V1: 「只更新此订阅」前的保存/提交。
+   原来固定走 uci.save() + uci.commit：uci.save() 结束时会把整个 homeproxy 配置（几百个节点时近 1MB）
+   重新 uci get 一遍，还会和同一帧里的其它请求（读日志等）合并成一个批量 RPC，路由器回不出合法的
+   JSON 数组时 LuCI 只报「No related RPC reply」。现在：
+   - 页面和会话里都没有待保存的修改 → 不保存、不提交，直接去更新；
+   - 只有选项修改/删除 → 只发这几个 set/delete，不重新载入整个配置；
+   - 新建节点（导入分享链接）等其它情况才用 uci.save()；
+   - 每一步网络类失败自动重试一次，错误里写清楚是哪一步。 */
+const hpCallUciChanges = rpc.declare({ object: 'uci', method: 'changes', params: [ 'config' ], expect: { '': {} } });
+
+function hpPendingKinds(conf) {
+  const st = uci.state || {};
+  const has = (k) => !!(st[k] && st[k][conf] && Object.keys(st[k][conf]).length);
+  return { creates: has('creates'), changes: has('changes'), deletes: has('deletes'), reorder: has('reorder') };
+}
+
+function hpRetryable(err) {
+  return /No related RPC reply|timed out|timeout|XHR|HTTP error|aborted|Failed to fetch|NetworkError/i.test(hpErrText(err));
+}
+
+function hpStep(name, fn) {
+  const run = (left) => Promise.resolve().then(fn).catch((err) => {
+    if (left > 0 && hpRetryable(err))
+      return new Promise((r) => setTimeout(r, 1500)).then(() => run(left - 1));
+    const e = new Error(name + '：' + hpErrText(err));
+    e.hpStep = name;
+    throw e;
+  });
+  return run(1);
+}
+
+/* 只发选项级 set/delete，然后把结果并入本地缓存，省掉 uci.save() 的整份重新载入。 */
+function hpLightSave(conf) {
+  const st = uci.state;
+  const c = Object.assign({}, st.changes[conf] || {});
+  const d = Object.assign({}, st.deletes[conf] || {});
+  const tasks = [];
+  for (const sid in d)
+    tasks.push(d[sid] === true ? uci.callDelete(conf, sid, null) : uci.callDelete(conf, sid, Object.keys(d[sid])));
+  for (const sid in c)
+    tasks.push(uci.callSet(conf, sid, c[sid]));
+  return Promise.all(tasks).then(() => {
+    const v = st.values[conf] || {};
+    for (const sid in d) {
+      if (d[sid] === true) delete v[sid];
+      else if (v[sid]) for (const o in d[sid]) delete v[sid][o];
+    }
+    for (const sid in c) {
+      if (!v[sid]) continue;
+      for (const o in c[sid]) {
+        if (c[sid][o] == null) delete v[sid][o];
+        else v[sid][o] = c[sid][o];
+      }
+    }
+    if (st.changes[conf]) for (const sid in c) delete st.changes[conf][sid];
+    if (st.deletes[conf]) for (const sid in d) delete st.deletes[conf][sid];
+  });
+}
+
+function hpCommitConfig() {
+  const conf = 'homeproxy';
+  let local = false;
+  return hpParseSubscriptionOptions().catch((err) => {
+    throw new Error('页面上有字段未通过校验（比如订阅地址格式不对），请先修正：' + hpErrText(err));
+  }).then(() => {
+    const k = hpPendingKinds(conf);
+    local = k.creates || k.changes || k.deletes || k.reorder;
+    if (!local) return null;
+    if (k.creates || k.reorder || k.deletes) return hpStep('保存修改', () => uci.save());
+    return hpStep('保存修改', () => hpLightSave(conf));
+  }).then(() => L.resolveDefault(hpCallUciChanges(conf), null)).then((res) => {
+    /* 会话里确认没有未提交的修改：不提交（查询失败/回复异常时照常提交） */
+    const pending = res && res.changes;
+    if (!local && Array.isArray(pending) && !pending.length) return null;
+    return hpStep('提交配置', () => hpCallUciCommit(conf));
+  }).catch((err) => {
+    if (err && /未通过校验/.test(err.message || '')) throw err;
+    console.error('[homeproxy-ui] commit', err);
+    throw new Error('写入配置失败：' + hpErrText(err));
+  }).then(() => L.resolveDefault(fs.exec('/etc/homeproxy/scripts/update_subscription_schedule.sh'), null)).then(() => {
+    try { return Promise.resolve(ui.changes.init()).catch(() => null); } catch (e) { return null; }
+  });
+}
+
+/* Toasts pinned to the bottom-right of the viewport: visible wherever the page is scrolled. */
+function hpToastBox() {
+  let box = document.getElementById('hp-toast-box');
+  if (!box) {
+    box = E('div', { id: 'hp-toast-box', style: 'position:fixed;right:18px;bottom:18px;z-index:30000;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(480px,calc(100vw - 36px));max-height:70vh;overflow:auto;pointer-events:none' });
+    document.body.appendChild(box);
+  }
+  /* Stay above the sticky 保存/应用/复位 bar so it remains clickable. */
+  const bar = document.querySelector('.cbi-page-actions');
+  if (bar) {
+    const r = bar.getBoundingClientRect();
+    const fixed = /fixed|sticky/.test(getComputedStyle(bar).position) && r.top < window.innerHeight && r.bottom > 0;
+    box.style.bottom = (fixed ? Math.max(18, Math.round(window.innerHeight - r.top) + 10) : 18) + 'px';
+  }
+  return box;
+}
+
+const HP_TOAST_COLORS = { info: '#1a73e8', done: '#1e8e3e', error: '#d93025' };
+
+function hpNotify(content, kind, timeout) {
+  const text = (content && content.textContent != null) ? content.textContent : String(content == null ? '' : content);
+  if (!kind) kind = /失败|错误|超时|无法/.test(text) ? 'error' : 'info';
+  const body = E('div', { style: 'flex:1;min-width:0;white-space:pre-wrap;word-break:break-word' }, [ content ]);
+  const toast = E('div', { class: 'hp-toast', style: 'pointer-events:auto;display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:12px;box-shadow:0 8px 28px rgba(0,40,90,.28);background:rgba(255,255,255,.98);color:#0b2545;font-size:13px;line-height:1.55;font-weight:600;border-left:5px solid ' + HP_TOAST_COLORS[kind] });
+  const close = E('button', { type: 'button', title: '关闭', style: 'flex:none;border:0;background:transparent;font-size:18px;line-height:1;cursor:pointer;color:#5f6b7a;padding:0 2px', click: () => toast.remove() }, '×');
+  toast.appendChild(body);
+  toast.appendChild(close);
+  hpToastBox().appendChild(toast);
+  if (timeout === undefined) timeout = kind === 'error' ? 0 : 12000;
+  let timer = timeout ? setTimeout(() => toast.remove(), timeout) : null;
+  return {
+    toast,
+    update(newContent, newKind, newTimeout) {
+      body.textContent = '';
+      body.appendChild(typeof newContent === 'string' ? document.createTextNode(newContent) : newContent);
+      if (newKind) toast.style.borderLeftColor = HP_TOAST_COLORS[newKind] || HP_TOAST_COLORS.info;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (newTimeout) timer = setTimeout(() => toast.remove(), newTimeout);
+    }
+  };
+}
+
+/* Status line directly under the button that was clicked. */
+function hpInline(btn) {
+  if (!btn || !btn.closest) return null;
+  const field = btn.closest('.cbi-value-field') || btn.parentNode;
+  if (!field) return null;
+  let line = field.querySelector('.hp-inline-status');
+  if (!line) {
+    line = E('div', { class: 'hp-inline-status', style: 'margin-top:6px;font-size:13px;font-weight:700;white-space:pre-wrap;word-break:break-word' });
+    field.appendChild(line);
+  }
+  return line;
+}
+
+/* Turn updater log lines into short Chinese explanations. */
+function hpHumanize(line) {
+  line = String(line || '').replace(/^.*\[SUBSCRIBE\]\s*/, '').trim();
+  if (!line) return '';
+  let m = line.match(/^(.*?)Failed to fetch resources from (\S+):\s+(.*)$/);
+  if (m) m = [ m[0], m[2], m[3], m[1] ];
+  if (m) {
+    let host = m[1];
+    try { host = new URL(m[1]).hostname; } catch (e) { }
+    const d = m[2];
+    let why = '连接失败';
+    if (/exit status 4\b/.test(d)) why = '直连不通（网络/DNS 被阻断或超时）';
+    else if (/exit status 5\b/.test(d)) why = 'SSL 证书校验失败';
+    else if (/exit status 8\b/.test(d)) why = '服务器返回错误（地址失效或需要 token）';
+    else if (/exit status 6\b/.test(d)) why = '需要认证';
+    if (/127\.0\.0\.1:5330|over proxy 127\.0\.0\.1/.test(d)) why += '；走本地代理也失败（HomeProxy 未运行或代理节点不可用）';
+    return (m[3] || '') + '拉取失败 ' + host + '：' + why;
+  }
+  if ((m = line.match(/^Successfully fetched (\d+) nodes of total (\d+) from (\S+?)\.?$/))) {
+    let host = m[3];
+    try { host = new URL(m[3]).hostname; } catch (e) { }
+    return '已获取 ' + host + '：' + m[1] + ' 个节点（原始 ' + m[2] + ' 条）';
+  }
+  if ((m = line.match(/^(\d+) nodes added, (\d+) removed, (\d+) modified/))) return '新增 ' + m[1] + '，删除 ' + m[2] + '，修改 ' + m[3];
+  if (/no valid node found/i.test(line)) return '没有拿到可用节点，原有节点已保留';
+  if (/^Update failed; no valid subscription node was fetched/.test(line)) return '没有拿到可用节点，原有节点已保留，HomeProxy 未重启';
+  if (/^Successfully updated subscriptions/.test(line)) return '订阅更新完成';
+  if (/restart deferred/.test(line)) return '节点已保存；队列里的订阅全部更新完后统一重启一次 HomeProxy（只断一次网，配置没变就不重启）';
+  if (/^Restarting service once/.test(line)) return '正在统一重启 HomeProxy（全部订阅只重启这一次）…';
+  if (/^HomeProxy restarted after subscription updates/.test(line)) return 'HomeProxy 已统一重启';
+  if (/^Restarting service/.test(line)) return '正在重启 HomeProxy…';
+  if (/do not affect the running configuration/.test(line)) return '订阅变化没有影响正在使用的配置，HomeProxy 未重启（没有断网）';
+  if ((m = line.match(/^Main proxy fetch failed .*retrying/))) return '经主代理拉取失败，1.5 秒后重试…';
+  if (/^Subscription fetched through existing main proxy/.test(line)) return '订阅已通过现有主代理组拉取';
+  if ((m = line.match(/^Direct fetch failed .*retrying/))) return '直连失败，1.5 秒后重试…';
+  if ((m = line.match(/^Direct retry failed .*local mixed proxy/))) return '直连重试失败，改走本地代理…';
+  if ((m = line.match(/^Adding node: (.*)\.$/))) return '新增节点：' + m[1];
+  if ((m = line.match(/^Removing node: (.*)\.$/))) return '移除节点：' + m[1];
+  if ((m = line.match(/^Skipping duplicate endpoint.*: (.*)\.$/))) return '跳过重复节点：' + m[1];
+  if ((m = line.match(/^Skipping blacklist node: (.*)\.$/))) return '按关键词过滤：' + m[1];
+  if ((m = line.match(/^Skipping endpoint already owned by another subscription: (.*?)\.?$/))) return '与其他订阅重复，跳过：' + m[1];
+  return line;
+}
+
+function hpHumanizeAll(text) {
+  return String(text || '').split('\n').map(hpHumanize).filter(Boolean)
+    .filter((v, i, a) => a.indexOf(v) === i).join('\n');
+}
+
+function hpSetInline(line, text, kind) {
+  if (!line) return;
+  line.textContent = text;
+  line.style.color = HP_TOAST_COLORS[kind] || HP_TOAST_COLORS.info;
+}
+
+function hpQueueNotice(text) {
+  try { sessionStorage.setItem(HP_NOTICE_KEY, text); } catch (e) { }
+}
+
+function hpShowQueuedNotice() {
+  let text = null;
+  try { text = sessionStorage.getItem(HP_NOTICE_KEY); sessionStorage.removeItem(HP_NOTICE_KEY); } catch (e) { }
+  if (text)
+    hpNotify(text, /失败|无法解析/.test(text) ? 'error' : 'done', 20000);
+}
+
+/* Split pasted text into share links: one per line, several per line separated by
+   whitespace, or a base64-encoded subscription blob. Raw spaces inside a #label are kept. */
+function hpSplitLinks(text) {
+  const raw = String(text || '').replace(/^\uFEFF/, '').trim();
+  if (!raw) return [];
+  const scheme = /[a-z][a-z0-9+.-]*:\/\//i;
+  let lines = raw.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.some((l) => scheme.test(l))) {
+    try {
+      let b = raw.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+      while (b.length % 4) b += '=';
+      const bin = atob(b);
+      const decoded = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+      if (scheme.test(decoded))
+        lines = decoded.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean);
+    } catch (e) { }
+  }
+  const out = [];
+  for (const line of lines)
+    for (const part of line.split(/\s+(?=[a-z][a-z0-9+.-]*:\/\/)/i))
+      if (part.trim()) out.push(part.trim());
+  return out.filter((v, i, a) => a.indexOf(v) === i);
+}
+
+/* A literal '%' or broken escape in the #label made decodeURIComponent() throw and
+   silently abort the whole import in the original handler. */
+function hpSanitizeLink(link) {
+  const i = link.indexOf('#');
+  if (i < 0) return link;
+  const frag = link.slice(i + 1);
+  try { decodeURIComponent(frag); return link; } catch (e) { }
+  return link.slice(0, i + 1) + encodeURIComponent(frag);
+}
+
+function hpNodeKey(c) {
+  /* HP_DUP_ALIAS_V1：别名/名称算进键，同域名不同项目不算重复、不跳过 */
+  return [ c.label || '', c.type, c.address, c.port, c.uuid || c.password || '', c.ws_path || c.http_path || c.grpc_servicename || '',
+    c.ws_host || c.httpupgrade_host || '', c.tls_sni || '', c.masque_link || '' ].map((v) => Array.isArray(v) ? v.join(',') : (v == null ? '' : String(v))).join('|');
+}
+
+function installLinkImport(ss, config, features, parseShareLink, md5) {
+  ss.handleLinkImport = function() {
+    const textarea = new ui.Textarea('', { rows: 10, placeholder: 'vless://…  vmess://…  ss://…  trojan://…  hysteria2://…（每行一条，也可粘贴 base64 订阅内容）' });
+    const status = E('div', { class: 'hp-import-status', style: 'margin:.6em 0;white-space:pre-wrap;font-weight:600' });
+    const setStatus = (text, bad) => {
+      status.textContent = text || '';
+      status.style.color = bad ? '#d93025' : '';
+    };
+    let busy = false;
+
+    const doImport = () => {
+      if (busy) return;
+      const links = hpSplitLinks(textarea.getValue());
+      if (!links.length) {
+        setStatus('没有输入内容。', true);
+        return;
+      }
+      busy = true;
+      setStatus('正在解析 ' + links.length + ' 条链接…');
+      const allowInsecure = uci.get(config, 'subscription', 'allow_insecure');
+      const packetEncoding = uci.get(config, 'subscription', 'packet_encoding');
+      const existingKeys = new Set();
+      uci.sections(config, 'node', (n) => existingKeys.add(hpNodeKey(n)));
+      let added = 0, duplicate = 0;
+      const failed = [];
+
+      links.forEach((link, idx) => {
+        let cfg = null;
+        try {
+          cfg = parseShareLink(hpSanitizeLink(link), features);
+        } catch (e) {
+          failed.push('#' + (idx + 1) + ' ' + link.slice(0, 48) + '…：' + hpErrText(e));
+          return;
+        }
+        if (!cfg) {
+          failed.push('#' + (idx + 1) + ' ' + link.slice(0, 48) + '…：不支持的协议或格式');
+          return;
+        }
+        if (!cfg.label) cfg.label = (cfg.address || 'node') + ':' + (cfg.port || '');
+        if (cfg.tls === '1' && allowInsecure === '1') cfg.tls_insecure = '1';
+        if ([ 'vless', 'vmess' ].includes(cfg.type)) cfg.packet_encoding = packetEncoding;
+        const key = hpNodeKey(cfg);
+        if (existingKeys.has(key)) { duplicate++; return; }
+        /* Same label used to overwrite an existing node (md5(label) collision): suffix it instead. */
+        const base = cfg.label;
+        let n = 2, sid = md5(cfg.label);
+        while (uci.get(config, sid)) {
+          cfg.label = base + ' (' + (n++) + ')';
+          sid = md5(cfg.label);
+        }
+        sid = uci.add(config, 'node', sid);
+        Object.keys(cfg).forEach((k) => {
+          if (cfg[k] != null && cfg[k] !== '') uci.set(config, sid, k, cfg[k]);
+        });
+        existingKeys.add(key);
+        added++;
+      });
+
+      const summary = '新增 ' + added + ' 个节点' + (duplicate ? '，跳过重复 ' + duplicate + ' 个' : '') +
+        (failed.length ? '，无法解析 ' + failed.length + ' 条' : '') + '（共 ' + links.length + ' 条）。';
+      const failText = failed.length ? '\n' + failed.slice(0, 8).join('\n') + (failed.length > 8 ? '\n…' : '') : '';
+      if (!added) {
+        busy = false;
+        setStatus((duplicate && !failed.length ? '这些节点都已存在，没有新增。' : '没有可导入的节点：') + summary + failText, !duplicate || failed.length);
+        return;
+      }
+      setStatus(summary + '\n正在保存到路由器…');
+      return hpCommitConfig(false).then(() => {
+        setStatus(summary + '\n已保存，正在刷新页面…');
+        hpQueueNotice('导入分享链接：' + summary + failText);
+        location.reload();
+      }).catch((err) => {
+        busy = false;
+        console.error('[homeproxy-ui] import', err);
+        setStatus('导入失败：' + hpErrText(err) + '\n' + summary + failText, true);
+      });
+    };
+
+    ui.showModal(_('Import share links'), [
+      E('p', _('Support Hysteria, Shadowsocks, Trojan, v2rayN (VMess), and XTLS (VLESS) online configuration delivery standard.')),
+      textarea.render(),
+      status,
+      E('div', { class: 'right' }, [
+        E('button', { class: 'btn', click: ui.hideModal }, [ _('Cancel') ]), ' ',
+        E('button', { class: 'btn cbi-button-action', click: ui.createHandlerFn(this, doImport) }, [ _('Import') ])
+      ])
+    ]);
+  };
+}
+
+function hpReadLastLogLine(skip) {
+  return L.resolveDefault(fs.read('/var/run/homeproxy/homeproxy.log'), '').then((log) => {
+    const lines = String(log || '').trim().split('\n').slice(skip || 0).filter((l) => l.indexOf('[SUBSCRIBE]') >= 0);
+    return lines.length ? lines[lines.length - 1].replace(/^.*\[SUBSCRIBE\]\s*/, '') : '';
+  });
+}
+
+const HP_ACTIVE_NOTES = {};
+
+/* Returns true (and flashes the existing toast) when this job is already running. */
+function hpAlreadyRunning(title) {
+  const n = HP_ACTIVE_NOTES[title];
+  if (!n || !n.toast.toast.isConnected) return false;
+  const el = n.toast.toast;
+  el.animate && el.animate([ { transform: 'scale(1)' }, { transform: 'scale(1.04)' }, { transform: 'scale(1)' } ], { duration: 350 });
+  if (!el.parentNode) hpToastBox().appendChild(el);
+  return true;
+}
+
+function hpReloadButton() {
+  return E('button', { type: 'button', class: 'btn cbi-button cbi-button-apply', style: 'margin-top:6px', click: () => location.reload() }, '刷新页面查看新节点');
+}
+
+function hpProgressNote(title, anchor) {
+  const toast = hpNotify(title + '：正在保存并提交…', 'info', 0);
+  const inline = hpInline(anchor);
+  hpSetInline(inline, '正在保存并提交…', 'info');
+  const t0 = Date.now();
+  const note = { skip: 0, toast };
+  HP_ACTIVE_NOTES[title] = note;
+  if (anchor && anchor.classList) anchor.classList.add('spinning');
+  note.ready = L.resolveDefault(fs.read('/var/run/homeproxy/homeproxy.log'), '').then((log) => {
+    note.skip = String(log || '').trim().split('\n').length;
+  });
+  return Object.assign(note, {
+    log: () => hpReadLastLogLine(note.skip),
+    info: (text) => {
+      toast.update(title + '：' + text, 'info');
+      hpSetInline(inline, text, 'info');
+    },
+    set: (state, extra) => {
+      const sec = Math.round((Date.now() - t0) / 1000);
+      const t = state + '（已用 ' + sec + ' 秒）' + (extra ? ' — ' + hpHumanize(extra) : '');
+      toast.update(title + '：' + t, 'info');
+      hpSetInline(inline, t, 'info');
+    },
+    done: (text, kind, offerReload) => {
+      kind = kind || (/失败|超时/.test(text) ? 'error' : 'done');
+      text = hpHumanizeAll(text);
+      if (HP_ACTIVE_NOTES[title] === note) delete HP_ACTIVE_NOTES[title];
+      if (anchor && anchor.classList) anchor.classList.remove('spinning');
+      if (offerReload) {
+        toast.update(E('div', {}, [ E('div', {}, title + '：' + text), hpReloadButton() ]), kind, 0);
+        if (inline) { hpSetInline(inline, text, kind); inline.appendChild(E('div', {}, hpReloadButton())); }
+      } else {
+        toast.update(title + '：' + text, kind, kind === 'error' ? 0 : 15000);
+        hpSetInline(inline, text, kind);
+      }
+    }
+  });
+}
+
+function addSubscriptionControls(section, subinfo) {
+  window.__hpSubInfo = (subinfo || []).map((i) => ({ hash: i.hash, title: i.title }));
+  for (const info of subinfo) {
+    const update = section.taboption('subscription', form.Button, '_update_sub_' + info.hash,
+      '更新订阅：' + info.title);
+    update.inputstyle = 'apply';
+    update.inputtitle = function() {
+      let count = 0;
+      uci.sections('homeproxy', 'node', (node) => {
+        if (node.grouphash === info.hash) count++;
+      });
+      return '只更新此订阅（当前 ' + count + ' 个节点）';
+    };
+    update.onclick = function(ev) {
+      const anchor = (ev && (ev.currentTarget || ev.target)) || document.activeElement;
+      if (hpAlreadyRunning('订阅「' + info.title + '」')) return;
+      const note = hpProgressNote('订阅「' + info.title + '」', anchor);
+      return note.ready.then(() => hpCommitConfig()).then(() => hpStartUpdate(info.hash, note)).then((res) => {
+        if (res.code !== 0) {
+          note.done('启动失败：' + (res.stderr || res.stdout || '未知错误'), 'error');
+          return;
+        }
+        watchUpdate(info.hash, info.title, note);
+      }).catch((err) => {
+        note.done('启动失败：' + hpErrText(err), 'error');
+      });
+    };
+
+    const week = section.taboption('subscription', form.MultiValue, 'sub_week_' + info.hash,
+      '「' + info.title + '」更新星期',
+      '点选更新日期；一个都不选 = 每天。只有填写下面的「几点」才会自动更新。');
+    week.value('1', '周一');
+    week.value('2', '周二');
+    week.value('3', '周三');
+    week.value('4', '周四');
+    week.value('5', '周五');
+    week.value('6', '周六');
+    week.value('0', '周日');
+    week.rmempty = true;
+    week.depends('auto_update', '1');
+    /* 界面由独立星期按钮接管，不再使用原生 MultiValue 下拉重绘 */
+    week.modalonly = false;
+
+    const hours = section.taboption('subscription', form.Value, 'sub_hours_' + info.hash,
+      '「' + info.title + '」更新时间（几点）',
+      '填 0-23 的整点，多个用英文逗号隔开，例如 3 或 3,15；留空 = 此订阅不自动更新。');
+    hours.placeholder = '留空 = 不自动更新';
+    hours.rmempty = true;
+    hours.depends('auto_update', '1');
+    hours.validate = function(_section_id, value) {
+      if (!value) return true;
+      if (!/^\d{1,2}(\s*,\s*\d{1,2})*$/.test(value.trim()))
+        return '请填 0-23 的整点，多个用英文逗号隔开';
+      for (const hour of value.split(',')) {
+        const n = parseInt(hour.trim(), 10);
+        if (n < 0 || n > 23) return '小时必须在 0-23 之间';
+      }
+      return true;
+    };
+  }
+}
+
+/* HP_START_RECOVER_V1：「启动更新」请求超时 / 被浏览器中断（路由器忙时常见）时，后台往往已经排上队。
+   先查后台状态：排队中 / 更新中，或刚刚（这次点击之后）已经出了结果 → 当作启动成功，接着显示进度；
+   查不到这次的任务 → 自动再发一次启动（脚本不会重复排队）；再失败才显示「启动失败」。 */
+function hpStartUpdate(hash, note) {
+  const START = '/etc/homeproxy/scripts/start_subscription_update.sh';
+  const t0 = Date.now();
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const check = (left) => fs.exec('/etc/homeproxy/scripts/subscription_update_status.sh', [ hash, 'age' ]).then((res) => {
+    const lines = String(res.stdout || '').trim().split('\n');
+    const st = lines[0] || '';
+    const am = lines.map((l) => l.match(/^@age (\d+)$/)).filter(Boolean)[0];
+    const age = am ? +am[1] : Infinity;
+    const since = Math.ceil((Date.now() - t0) / 1000) + 5;
+    if (st === 'queued' || st === 'running') return true;
+    if ((st === 'done' || st === 'error') && age <= since) return true;
+    if (left > 0) return wait(3000).then(() => check(left - 1));
+    return false;
+  }, () => (left > 0) ? wait(3000).then(() => check(left - 1)) : false);
+  return fs.exec(START, [ hash ]).catch((err) => {
+    if (!hpRetryable(err)) throw err;
+    if (note) note.info('启动请求没有及时回应（路由器较忙），正在查看后台是否已经开始…');
+    return check(2).then((ok) => {
+      if (ok) return { code: 0, stdout: 'queued', recovered: true };
+      if (note) note.info('后台还没收到任务，正在重新发送启动请求…');
+      return fs.exec(START, [ hash ]).catch((err2) => {
+        if (!hpRetryable(err2)) throw err2;
+        return check(3).then((ok2) => {
+          if (ok2) return { code: 0, stdout: 'queued', recovered: true };
+          throw new Error(hpErrText(err2) + '（已重试 1 次；请稍后再点一次，已经排队的任务不会重复）');
+        });
+      });
+    });
+  });
+}
+
+function waitForUpdate(hash, note) {
+  return new Promise((resolve, reject) => {
+    let attempts = 0;
+    const poll = () => fs.exec('/etc/homeproxy/scripts/subscription_update_status.sh', [ hash ]).then((res) => {
+      const output = String(res.stdout || '').trim();
+      const state = output.split('\n')[0] || '';
+      if (state === 'running' || state === 'queued' || state === 'idle') {
+        if (note) note.log().then((l) => note.set(state === 'queued' ? '排队中' : '更新中', l));
+        if (attempts++ < 900) return setTimeout(poll, 2000);
+        return reject(new Error('订阅更新状态等待超时（后台任务可能仍在运行）'));
+      }
+      if (state === 'done') return resolve(output);
+      if (state === 'busy') return reject(new Error('另一个订阅正在更新'));
+      if (state === 'error') return reject(new Error(output.split('\n').slice(1).join(' ')));
+      if (attempts++ >= 900) return reject(new Error('订阅更新状态等待超时'));
+      setTimeout(poll, 2000);
+    }).catch((err) => {
+      /* 单次读取失败（rpcd 繁忙/连接被断）不终止等待 */
+      if (attempts++ < 900) return setTimeout(poll, 3000);
+      reject(err);
+    });
+    setTimeout(poll, 1200);
+  });
+}
+
+function startAllUpdate() {
+  if (hpAlreadyRunning('更新全部订阅')) return Promise.resolve();
+  const note = hpProgressNote('更新全部订阅', document.activeElement);
+  return note.ready.then(() => hpCommitConfig()).then(() => hpStartUpdate('all', note)).then((res) => {
+    if (res.code !== 0) throw new Error(res.stderr || res.stdout || '无法启动后台更新');
+    return waitForUpdate('all', note);
+  }).then((out) => {
+    const summary = String(out || '').split('\n').slice(1).filter(Boolean).join('\n');
+    if (note && /restart deferred/.test(String(out || ''))) { hpFollowRestart(note, out); return out; }
+    if (note) note.done('完成。' + (summary ? '\n' + summary : ''), 'done', true);
+    return out;
+  }, (err) => {
+    if (note) note.done('失败：' + hpErrText(err));
+    throw err;
+  });
+}
+
+/* HP_DEFER_RESTART: one clear result line from the updater log ("成功：获取…新增…删除…修改…"). */
+function hpResultLine(raw) {
+  const t = String(raw || '');
+  let fetched = 0, total = 0, any = false;
+  t.replace(/Successfully fetched (\d+) nodes of total (\d+)/g, (_m, a, b) => { fetched += +a; total += +b; any = true; return ''; });
+  const c = t.match(/(\d+) nodes added, (\d+) removed(?:, (\d+) modified)?/);
+  if (!c) return '✅ 更新成功';
+  return '✅ 更新成功：' + (any ? '获取 ' + fetched + ' 个节点（原始 ' + total + ' 条），' : '') +
+    '新增 ' + c[1] + '，删除 ' + c[2] + '，修改 ' + (c[3] || 0);
+}
+
+/* After a queued subscription finishes: show its result at once, then follow the single batch restart. */
+function hpFollowRestart(note, raw) {
+  let n = 0;
+  const res = hpResultLine(raw);
+  const poll = () => fs.exec('/etc/homeproxy/scripts/subscription_update_status.sh', [ 'restart' ]).then((r) => {
+    const lines = String(r.stdout || '').trim().split('\n');
+    const st = lines.shift() || '';
+    const msg = lines.join(' ');
+    if (st === 'queued' || st === 'running') {
+      note.info(res + '\n' + (st === 'queued' ? '⏳ 节点已保存，等队列里其余订阅完成后统一重启一次（没断网）' : '🔄 ' + (msg || '正在统一重启 HomeProxy…')));
+      if (n++ < 600) return setTimeout(poll, 3000);
+      return note.done(res + '\n统一重启状态等待超时；后台仍会继续。');
+    }
+    note.done(res + '\n' + (msg || '已应用'), 'done', true);
+  }).catch(() => { if (n++ < 600) setTimeout(poll, 4000); else note.done(res + '\n读取统一重启状态失败'); });
+  poll();
+}
+
+function watchUpdate(hash, title, note) {
+  let attempts = 0;
+  note = note || hpProgressNote('订阅「' + title + '」');
+  const poll = () => {
+    fs.exec('/etc/homeproxy/scripts/subscription_update_status.sh', [ hash ]).then((res) => {
+      const output = String(res.stdout || '').trim();
+      const lines = output.split('\n');
+      const state = lines.shift() || '';
+      if (state === 'running' || state === 'idle' || state === 'queued') {
+        note.log().then((l) => note.set(state === 'queued' ? '排队中' : '更新中', l));
+        if (attempts++ < 450) setTimeout(poll, 2000);
+        else note.done('状态等待超时；后台任务可能仍在运行。');
+        return;
+      }
+      if (state === 'done') {
+        if (/restart deferred/.test(output)) return hpFollowRestart(note, output);
+        if (/nodes added/.test(output)) return note.done(hpResultLine(output) + '\n节点没有变化，HomeProxy 未重启（没有断网）', 'done', false);
+        const summary = lines.filter(Boolean).map((l) => l.replace(/^.*\[SUBSCRIBE\]\s*/, '')).filter((l) => !/^Skipping /.test(l)).slice(-4).join('\n');
+        note.done('完成。' + (summary ? '\n' + summary : ''), 'done', true);
+      } else if (state === 'error') {
+        note.done('❌ 更新失败（原有节点已保留，HomeProxy 未重启）：' + lines.map((l) => l.replace(/^.*\[SUBSCRIBE\]\s*/, '')).filter((l) => l && !/^Skipping /.test(l)).slice(-3).join('\n'), 'error');
+      } else if (state === 'busy') {
+        note.done('另一个订阅正在更新，请稍后再试。', 'error');
+      } else if (attempts++ < 180) {
+        setTimeout(poll, 2000);
+      } else {
+        note.done('订阅更新状态等待超时；后台任务可能仍在运行。', 'error');
+      }
+    }).catch((err) => {
+      if (attempts++ < 180) setTimeout(poll, 2000);
+      else note.done('读取订阅更新状态失败：' + err, 'error');
+    });
+  };
+  setTimeout(poll, 1200);
+}
+
+function attachWeekPickers(root) {
+  const DAY_OPTS = [
+    { v: '1', t: '周一' }, { v: '2', t: '周二' }, { v: '3', t: '周三' },
+    { v: '4', t: '周四' }, { v: '5', t: '周五' }, { v: '6', t: '周六' }, { v: '0', t: '周日' }
+  ];
+  const toList = (v) => {
+    if (Array.isArray(v)) return v.map(String).filter(Boolean);
+    if (v == null || v === '') return [];
+    return String(v).split(/[\s,]+/).filter(Boolean);
+  };
+
+  /*
+   * 星期选择：不再调用 MultiValue/下拉的 setValue（会触发整控件重绘卡死）。
+   * 只维护隐藏 input[name=...] 列表 + uci 缓存；保存时表单照常序列化这些 hidden。
+   * 「每天（清空）」= 不写任何星期值（与原定时解析一致）。
+   */
+  const holders = new Set();
+  root.querySelectorAll('.cbi-value[data-name^="sub_week_"]').forEach((cv) => holders.add(cv));
+  root.querySelectorAll('[id*="sub_week_"]').forEach((item) => {
+    const box = item.matches('.cbi-dropdown, select') ? item : (item.querySelector('.cbi-dropdown, select'));
+    if (box) holders.add(box.closest('.cbi-value') || box.parentNode);
+  });
+
+  holders.forEach((cv) => {
+    if (!cv || cv.dataset.hpWeekPicker === '1') return;
+    const name = cv.getAttribute('data-name') || '';
+    if (!name.startsWith('sub_week_')) {
+      const guess = (cv.querySelector('[name*="sub_week_"]') || {}).name || '';
+      if (!guess.includes('sub_week_')) return;
+    }
+    const optName = name.startsWith('sub_week_') ? name :
+      ((cv.querySelector('[name*="sub_week_"]') || {}).name || '').replace(/\[\]$/, '');
+    if (!optName) return;
+
+    cv.dataset.hpWeekPicker = '1';
+
+    /* 读出现有值：优先 UCI，其次控件实例，再次已有 hidden */
+    let initial = [];
+    try {
+      const sid = cv.getAttribute('data-section-id') || 'subscription';
+      initial = toList(uci.get('homeproxy', sid, optName));
+    } catch (e) { }
+    if (!initial.length) {
+      const box = cv.querySelector('.cbi-dropdown');
+      if (box) {
+        try {
+          const inst = dom.findClassInstance(box);
+          if (inst && typeof inst.getValue === 'function') initial = toList(inst.getValue());
+        } catch (e) { }
+      }
+    }
+    if (!initial.length) {
+      initial = Array.from(cv.querySelectorAll('input[type="hidden"][name="' + optName + '"], input[type="hidden"][name="' + optName + '[]"]'))
+        .map((i) => i.value).filter(Boolean);
+    }
+
+    const field = cv.querySelector('.cbi-value-field') || cv;
+    /* 彻底隐藏原 MultiValue / 下拉 / 多选，避免任何重绘路径 */
+    field.querySelectorAll('.cbi-dropdown, select[multiple], .cbi-dynlist').forEach((el) => {
+      el.style.setProperty('display', 'none', 'important');
+      el.setAttribute('aria-hidden', 'true');
+    });
+
+    /* 独立隐藏域容器：表单提交只认这些 input */
+    let hidWrap = field.querySelector('.hp-week-hiddens');
+    if (!hidWrap) {
+      hidWrap = document.createElement('div');
+      hidWrap.className = 'hp-week-hiddens';
+      hidWrap.style.display = 'none';
+      field.appendChild(hidWrap);
+    }
+
+    const state = new Set(initial);
+    const chips = [];
+
+    const writeHiddens = () => {
+      hidWrap.replaceChildren();
+      /* 清掉字段里其它同名 hidden，避免重复 */
+      field.querySelectorAll('input[type="hidden"][name="' + optName + '"], input[type="hidden"][name="' + optName + '[]"]').forEach((n) => {
+        if (!hidWrap.contains(n)) n.remove();
+      });
+      const ordered = DAY_OPTS.map((o) => o.v).filter((v) => state.has(v));
+      ordered.forEach((v) => {
+        const inp = document.createElement('input');
+        inp.type = 'hidden';
+        inp.name = optName;
+        inp.value = v;
+        hidWrap.appendChild(inp);
+      });
+      try {
+        const sid = cv.getAttribute('data-section-id') || 'subscription';
+        uci.set('homeproxy', sid, optName, ordered.length ? ordered : null);
+      } catch (e) { }
+    };
+
+    const syncChips = () => {
+      chips.forEach((c) => c.el.classList.toggle('on', state.has(c.v)));
+    };
+
+    const picker = document.createElement('div');
+    picker.className = 'hp-week-picker';
+    DAY_OPTS.forEach((o) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'hp-week-chip';
+      chip.textContent = o.t;
+      chip.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (state.has(o.v)) state.delete(o.v); else state.add(o.v);
+        writeHiddens();
+        syncChips();
+      });
+      picker.appendChild(chip);
+      chips.push({ v: o.v, el: chip });
+    });
+    const all = document.createElement('button');
+    all.type = 'button';
+    all.className = 'hp-week-chip all';
+    all.textContent = '每天（清空）';
+    all.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      state.clear();
+      writeHiddens();
+      syncChips();
+    });
+    picker.appendChild(all);
+
+    /* 插在字段最前，不碰原控件实例 */
+    field.insertBefore(picker, field.firstChild);
+    writeHiddens();
+    syncChips();
+    const hookValue = () => {
+      const val = () => DAY_OPTS.map((o) => o.v).filter((v) => state.has(v));
+      cv.querySelectorAll('.cbi-dropdown, select[multiple], .cbi-dynlist').forEach((box) => {
+        try {
+          const inst = dom.findClassInstance(box);
+          if (inst && typeof inst.getValue === 'function') inst.getValue = val;
+        } catch (e) { }
+      });
+    };
+    hookValue();
+  });
+}
+
+/* HP_SUB_NODE_DELETE_V1：批量选择条改成可重挂（节点表格是切标签时才渲染的，原来只在 attach 时试一次、
+ * 那时一行都没有就永远不出现）；另外把「订阅已删除的孤儿节点」单独分成一个范围，方便一键清掉。 */
+function attachBatchSelector(root, config, map) {
+  /* HP_SUB_NODE_DELETE_V1.1：只认 node 类型的行。订阅设置那一节的行同样带 data-section-id，
+   * 不过滤的话操作条会被塞进订阅标签里，节点这边只剩勾选框、看不到删除按钮（实机已证实）。 */
+  const nodeIds = new Set();
+  try { uci.sections(config, 'node', (sec) => nodeIds.add(sec['.name'])); } catch (e) { }
+  const rows = Array.from(root.querySelectorAll('tr[data-section-id]')).filter((r) => nodeIds.has(r.getAttribute('data-section-id')));
+  if (!rows.length) return;
+  if (rows.every((r) => r.querySelector('.hp-node-checkbox-cell'))) return;
+  const oldBar = root.querySelector('.hp-node-batchbar');
+  if (oldBar) oldBar.remove();
+  const css = document.createElement('style');
+  css.textContent = `.hp-node-batchbar{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:8px 0 12px}.hp-node-batchbar button{cursor:pointer}.hp-node-batchbar .hp-count{font-weight:800;margin-left:auto}.hp-node-check{width:16px;height:16px;cursor:pointer}.hp-node-checkbox-cell{width:32px;text-align:center}.hp-grp-hide{display:none !important}.hp-node-scope{min-width:220px;max-width:100%}`;
+  root.appendChild(css);
+  const bar = document.createElement('div');
+  bar.className = 'hp-node-batchbar';
+  const count = document.createElement('span');
+  count.className = 'hp-count';
+  function button(label, action, style) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'cbi-button ' + (style || '');
+    el.textContent = label;
+    el.addEventListener('click', action);
+    bar.appendChild(el);
+    return el;
+  }
+  const boxes = new Map();
+  let lastIndex = -1;
+  let scope = '';
+  const subs = Array.isArray(window.__hpSubInfo) ? window.__hpSubInfo : [];
+  const known = new Set(subs.map((i) => i.hash));
+  const groupOf = (id) => {
+    let g = '';
+    try { g = uci.get(config, id, 'grouphash') || ''; } catch (e) { }
+    if (g && known.has(g)) return g;
+    return g ? '_orphan' : '_manual';
+  };
+  const inScope = (id) => scope === '' || groupOf(id) === scope;
+  const scopeSel = document.createElement('select');
+  scopeSel.className = 'hp-node-scope';
+  const addOpt = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; scopeSel.appendChild(o); };
+  const gcount = Object.create(null);
+  rows.forEach((row) => { const g = groupOf(row.getAttribute('data-section-id')); gcount[g] = (gcount[g] || 0) + 1; });
+  addOpt('', '范围：全部节点（' + rows.length + '）');
+  addOpt('_manual', '范围：手动添加（' + (gcount._manual || 0) + '）');
+  if (gcount._orphan) addOpt('_orphan', '范围：孤儿节点（订阅已删除）（' + gcount._orphan + '）');
+  subs.forEach((i) => addOpt(i.hash, '范围：订阅 ' + i.title + '（' + (gcount[i.hash] || 0) + '）'));
+  bar.appendChild(scopeSel);
+  function applyScope() {
+    rows.forEach((row) => {
+      const hide = !inScope(row.getAttribute('data-section-id'));
+      row.classList.toggle('hp-grp-hide', hide);
+      if (hide) row.style.setProperty('display', 'none', 'important'); else row.style.removeProperty('display');
+    });
+    updateCount();
+  }
+  scopeSel.addEventListener('change', () => { scope = scopeSel.value; applyScope(); });
+  function updateCount() {
+    const n = Array.from(boxes.entries()).filter(([id, box]) => box.checked && inScope(id)).length;
+    count.textContent = '已选 ' + n + ' 个节点（当前范围）';
+  }
+  const tables = new Set();
+  rows.forEach((row, index) => {
+    const id = row.getAttribute('data-section-id');
+    if (!id || boxes.has(id)) return;
+    const cell = document.createElement('td');
+    cell.className = 'hp-node-checkbox-cell';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.className = 'hp-node-check';
+    box.setAttribute('aria-label', '选择节点 ' + id);
+    box.addEventListener('click', (event) => {
+      if (event.shiftKey && lastIndex >= 0) {
+        const start = Math.min(lastIndex, index), end = Math.max(lastIndex, index);
+        for (let i = start; i <= end; i++) {
+          const item = boxes.get(rows[i].getAttribute('data-section-id'));
+          if (item) item.checked = box.checked;
+        }
+      }
+      lastIndex = index;
+      updateCount();
+    });
+    cell.appendChild(box);
+    row.insertBefore(cell, row.firstChild);
+    boxes.set(id, box);
+    const table = row.closest('table');
+    if (table) tables.add(table);
+  });
+  for (const table of tables) {
+    const header = table.querySelector('thead tr');
+    if (header && !header.querySelector('.hp-node-checkbox-cell')) {
+      const th = document.createElement('th');
+      th.className = 'hp-node-checkbox-cell';
+      header.insertBefore(th, header.firstChild);
+    }
+  }
+  button('全选', () => { boxes.forEach((box, id) => { if (inScope(id)) box.checked = true; }); updateCount(); });
+  button('反选', () => { boxes.forEach((box, id) => { if (inScope(id)) box.checked = !box.checked; }); updateCount(); });
+  button('清空', () => { boxes.forEach((box, id) => { if (inScope(id)) box.checked = false; }); updateCount(); });
+  button('删除选中', () => {
+    const ids = Array.from(boxes.entries()).filter(([id, box]) => box.checked && inScope(id)).map(([id]) => id);
+    if (!ids.length || !confirm('确定删除选中的 ' + ids.length + ' 个节点？')) return;
+    for (const id of ids) uci.remove(config, id);
+    map.save(null, true).then(() => ui.changes.apply(true)).catch((err) => {
+      hpNotify(E('p', '批量删除失败：' + err));
+    });
+  }, 'cbi-button-reset');
+  bar.appendChild(count);
+  updateCount();
+  const firstTable = rows[0].closest('table');
+  const section = (firstTable && firstTable.closest('.cbi-section')) || (firstTable && firstTable.parentNode) || root;
+  section.insertBefore(bar, firstTable || section.firstChild);
+}
+
+function attach(root, config, map) {
+  if (!root) return;
+  if (map) hpCurrentMap = map;
+  hpShowQueuedNotice();
+  if (map && !map._hpSubscriptionSchedulerWrapped) {
+    const originalSave = map.save;
+    map.save = function(cb, silent) {
+      return originalSave.call(this, cb, silent).then((result) =>
+        fs.exec('/etc/homeproxy/scripts/update_subscription_schedule.sh').then(() => result));
+    };
+    map._hpSubscriptionSchedulerWrapped = true;
+  }
+  /* m.render() 已完成后挂接一次即可；移除重复的 600ms/2s 全表扫描。 */
+  attachWeekPickers(root);
+  if (!window.__hpWeekWatch && window.MutationObserver) {
+    window.__hpWeekWatch = true;
+    let busy = false;
+    const run = () => {
+      if (busy) return;
+      const rows = document.querySelectorAll('.cbi-value[data-name^="sub_week_"]');
+      if (!rows.length) return;
+      busy = true;
+      try {
+        let need = false;
+        rows.forEach((cv) => {
+          if (!cv.querySelector('.hp-week-picker')) {
+            if (cv.dataset.hpWeekPicker === '1') delete cv.dataset.hpWeekPicker;
+            need = true;
+          } else {
+            cv.querySelectorAll('.cbi-dropdown, select[multiple]').forEach((el) => {
+              if (el.style.display !== 'none') el.style.setProperty('display', 'none', 'important');
+            });
+          }
+        });
+        if (need) attachWeekPickers(document);
+      } catch (e) {
+        console.error('[homeproxy-ui] 星期选择', e);
+      }
+      busy = false;
+    };
+    let queued = false;
+    new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; run(); }); }).observe(document.body, { childList: true, subtree: true });
+  }
+  attachBatchSelector(root, config, map);
+  /* HP_SUB_NODE_DELETE_V1：节点表格随标签切换重新渲染，批量选择条要跟着补挂（和星期选择器同款做法） */
+  if (!window.__hpBatchWatch && window.MutationObserver) {
+    window.__hpBatchWatch = true;
+    let bq = false;
+    new MutationObserver(() => {
+      if (bq) return;
+      bq = true;
+      requestAnimationFrame(() => { bq = false; try { attachBatchSelector(root, config, map); } catch (e) { } });
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+}
+
+return baseclass.extend({ addSubscriptionControls, attach, startAllUpdate, installLinkImport });
+__HP_EOF__
+hp_put /www/luci-static/resources/homeproxy-score.js <<'__HP_EOF__'
+'use strict';
+'require baseclass';
+/* Kept as a compatibility module because existing client.js imports it. */
+return baseclass.extend({ attach: function() {} });
+__HP_EOF__
+hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
+'use strict';
+'require baseclass';
+'require rpc';
+'require uci';
+/* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
+const HP_LAYER_VERSION='lee-20261227.2';
+const HP_THEME_CSS = `
+:root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
+:root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
+#maincontent #view .hp-layer-version{display:inline-block;margin:6px 0;padding:4px 14px;border:1.5px solid var(--hp-rainbow-6);border-radius:999px;background:var(--hp-wash);color:var(--hp-ink);font-weight:700}
+#maincontent #view{color:var(--hp-ink);background:var(--hp-bg);font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.5}
+/* No left/right blank: content fills the main area edge to edge on every page. */
+html body #maincontent{margin-inline:0!important;padding-inline:0!important;max-width:none!important;width:auto!important;box-sizing:border-box}
+html body #maincontent #view{margin-inline:0!important;padding-inline:0!important;max-width:none!important;width:100%!important;box-sizing:border-box}
+#maincontent #view :is(.cbi-map,.cbi-map-tabbed,.cbi-section,#status_bar,#service_status,#hp-cardboard,#hp-cards-toolbar,.hp-netq,.hp-score,.hp-us){margin-inline:0;max-width:100%;box-sizing:border-box}
+#maincontent #view .cbi-map,#maincontent #view .cbi-section{min-width:0;max-width:100%;box-sizing:border-box}
+/* Section titles are capsules on every page, not full-width theme bars covering the card top. */
+html body :is(#maincontent #view,.modal) :is(.cbi-section,.cbi-section-node,fieldset)>:is(h2,h3,h4,legend){display:inline-block!important;margin:0 0 8px!important;width:fit-content!important;max-width:100%!important;box-sizing:border-box;padding:4px 14px;border:1px solid var(--hp-rim,var(--hp-rainbow-3));border-radius:999px;background:var(--hp-wash);line-height:1.5;overflow-wrap:anywhere}
+#maincontent #view :is(h2,h3,h4,legend){color:var(--hp-ink);text-shadow:none}
+/* Card rounded top stays whole: nothing square sits over it. */
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section){overflow:visible;border-radius:22px}
+#maincontent #view .cbi-map-descr,#maincontent #view .cbi-section-descr,#maincontent #view .cbi-value-description,#maincontent #view .cbi-tab-descr{color:var(--hp-muted);font-size:14px;font-weight:400;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+#maincontent #view .cbi-value{min-width:0;box-sizing:border-box;margin:0;padding:8px 0}
+#maincontent #view .cbi-value-field{min-width:0}
+/* Color the outer cards independently without touching layout or page background. */
+#maincontent #view #hp-cardboard>.hp-cardwrap{--hp-rim:var(--hp-rainbow-1);border:1px solid var(--hp-rim);border-radius:22px;box-shadow:0 2px 8px #0000000d}
+#maincontent #view #hp-cardboard>.hp-cardwrap:nth-child(6n+2){--hp-rim:var(--hp-rainbow-2)}
+#maincontent #view #hp-cardboard>.hp-cardwrap:nth-child(6n+3){--hp-rim:var(--hp-rainbow-3)}
+#maincontent #view #hp-cardboard>.hp-cardwrap:nth-child(6n+4){--hp-rim:var(--hp-rainbow-4)}
+#maincontent #view #hp-cardboard>.hp-cardwrap:nth-child(6n+5){--hp-rim:var(--hp-rainbow-5)}
+#maincontent #view #hp-cardboard>.hp-cardwrap:nth-child(6n){--hp-rim:var(--hp-rainbow-6)}
+#maincontent #view #hp-cards-toolbar{border:1px solid var(--hp-rainbow-3);border-radius:20px}
+/* Native non-card pages (nodes, server and subscription) retain their DOM. */
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section){box-sizing:border-box;border:1px solid var(--hp-rainbow-3);border-radius:22px;padding:10px;margin-block:8px}
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section):nth-of-type(3n+1){border-color:var(--hp-rainbow-2)}
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section):nth-of-type(3n+2){border-color:var(--hp-rainbow-4)}
+/* One border per interactive item: table cells are layout only, not giant pills. */
+#maincontent #view table.cbi-section-table{border-collapse:separate;border-spacing:0 4px}
+#maincontent #view .cbi-section-table-row>:is(td,.td):not(.cbi-section-actions){border:0;border-radius:0;box-shadow:none;padding:6px 8px;background:transparent}
+#maincontent #view .cbi-section-table-row>:is(td,.td) :is(.cbi-dropdown,.cbi-button){max-width:100%}
+/* No grey wash when hovering a table row (theme default), real and div-grid tables. */
+#maincontent #view table :is(tr,.tr):hover,#maincontent #view .cbi-section-table :is(.tr,tr):hover,#maincontent #view table :is(tr,.tr):hover>:is(td,.td,th,.th){background:transparent!important;box-shadow:none!important}
+/* Node page: checkbox, subscription tabs and right edge stay inside the section. */
+#maincontent #view :is(.cbi-map,.cbi-map-tabbed,.cbi-section){max-width:100%;box-sizing:border-box}
+#maincontent #view .cbi-tabmenu{max-width:100%;box-sizing:border-box}
+#maincontent #view .cbi-tabmenu>li{flex:0 0 auto;min-width:0;max-width:100%}
+#maincontent #view .cbi-tabmenu>li>a{box-sizing:border-box;max-width:100%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+#maincontent #view table.cbi-section-table:has(.hp-node-checkbox-cell){width:100%;max-width:100%;margin-inline:0;box-sizing:border-box}
+#maincontent #view table.cbi-section-table:has(.hp-node-checkbox-cell) :is(th,td){min-width:0;overflow-wrap:anywhere}
+#maincontent #view table.cbi-section-table :is(th,td).hp-node-checkbox-cell{width:42px;min-width:42px;box-sizing:border-box;padding-inline:10px 4px;text-align:center}
+#maincontent #view .hp-node-check{margin:0;vertical-align:middle}
+#maincontent #view .hp-node-batchbar{max-width:100%;box-sizing:border-box}
+#maincontent #view .hp-node-batchbar .hp-node-scope{flex:1 1 220px;min-width:0;max-width:100%;box-sizing:border-box}
+#maincontent #view .hp-node-batchbar .hp-count{max-width:100%;overflow-wrap:anywhere}
+/* Node name and label are CFIP-style capsules on every row: thin six-colour
+   outline, pale gradient wash, fit-content pill, text wraps inside. */
+#maincontent #view .hp-node-capsule{display:inline-block;max-width:100%;box-sizing:border-box;padding:4px 12px;border:1.5px solid var(--hp-cap,var(--hp-rainbow-3));border-radius:999px;background:linear-gradient(160deg,var(--hp-card),var(--hp-wash));color:var(--hp-ink);font-weight:600;line-height:1.45;text-align:left;overflow-wrap:anywhere;box-shadow:inset 0 1px 0 #ffffff33,0 2px 5px #00000018}
+#maincontent #view .hp-node-capsule.hp-cap-1{--hp-cap:var(--hp-rainbow-1)}
+#maincontent #view .hp-node-capsule.hp-cap-2{--hp-cap:var(--hp-rainbow-2)}
+#maincontent #view .hp-node-capsule.hp-cap-3{--hp-cap:var(--hp-rainbow-3)}
+#maincontent #view .hp-node-capsule.hp-cap-4{--hp-cap:var(--hp-rainbow-4)}
+#maincontent #view .hp-node-capsule.hp-cap-5{--hp-cap:var(--hp-rainbow-5)}
+#maincontent #view .hp-node-capsule.hp-cap-6{--hp-cap:var(--hp-rainbow-6)}
+#maincontent #view .cbi-page-actions{max-width:100%;box-sizing:border-box;flex-wrap:wrap;margin-inline:0}
+/* Text labels keep native sizing/position and use soft, accessible pill outlines. */
+#maincontent #view .cbi-value-title{color:var(--hp-ink);font-weight:600;box-sizing:border-box;border:1px solid var(--hp-rim,var(--hp-rainbow-3));border-radius:999px;padding:4px 12px;background:var(--hp-wash);overflow-wrap:anywhere;flex:0 1 auto;max-width:100%;text-align:left}
+#maincontent #view #hp-cardboard :is(h2,h3,h4){box-sizing:border-box;width:fit-content;max-width:100%;padding:4px 12px;border:1px solid var(--hp-rim,var(--hp-rainbow-3));border-radius:999px;background:var(--hp-wash)}
+#maincontent #view :is(#status_bar,#service_status){background:var(--hp-card);color:var(--hp-ink);border:1px solid var(--hp-rainbow-6);border-radius:20px;padding:10px}
+#maincontent #view #service_status [style*="green"]{color:#08723f!important}
+#maincontent #view #service_status [style*="red"]{color:#a51f2a!important}
+:root[data-hp-mode="teal"] #maincontent #view #service_status [style*="green"]{color:#92eab4!important}
+:root[data-hp-mode="teal"] #maincontent #view #service_status [style*="red"]{color:#ff3b30!important}
+/* Inputs and dropdowns remain native controls; only their frame is restyled. */
+#maincontent #view :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea,select){max-width:100%;box-sizing:border-box;background:var(--hp-card);color:var(--hp-ink);border:1px solid var(--hp-rim,var(--hp-rainbow-2));border-radius:999px}
+#maincontent #view textarea{border-radius:18px}
+#maincontent #view .cbi-value-field :is(input[type=text],input[type=password],input[type=number],select,textarea){width:min(100%,30rem);min-height:36px;padding:6px 12px}
+#maincontent #view .cbi-value-field .cbi-dropdown:not(.cbi-button){min-width:0;max-width:100%;width:min(100%,30rem)}
+#maincontent #view :is(input,textarea,select,button,.cbi-dropdown):focus-visible{outline:3px solid var(--hp-focus);outline-offset:2px}
+#maincontent #view .cbi-dropdown:not(.cbi-button){background:var(--hp-card);border:1px solid var(--hp-rim,var(--hp-rainbow-2));border-radius:999px;color:var(--hp-ink)}
+#maincontent #view .cbi-dropdown>ul>li{color:var(--hp-ink)}
+#maincontent #view .cbi-dropdown[open]>ul.dropdown{background:var(--hp-card);border-color:var(--hp-line);box-shadow:0 8px 20px #0005}
+#maincontent #view .cbi-dropdown[open]>ul.dropdown>li:is(:hover,.focus,[selected]){background:var(--hp-wash);color:var(--hp-ink)}
+#maincontent #view .cbi-dropdown[open]{z-index:10}
+#maincontent #view .hp-cardwrap:has(.cbi-dropdown[open]){z-index:20}
+/* Tab and button pills: different thin colored outlines, active state is clear. */
+#maincontent #view :is(.cbi-button,button){color:var(--hp-ink);background:var(--hp-wash);border:1px solid var(--hp-rainbow-3);border-radius:999px;min-height:34px;cursor:pointer}
+#maincontent #view :is(.cbi-button,button):not(.cbi-dropdown){background:linear-gradient(160deg,var(--hp-card),var(--hp-wash));padding:6px 14px;box-shadow:inset 0 1px 0 #ffffff33,0 2px 5px #00000018}
+#maincontent #view :is(.cbi-button,button):nth-of-type(6n+1){border-color:var(--hp-rainbow-2)}
+#maincontent #view :is(.cbi-button,button):nth-of-type(6n+2){border-color:var(--hp-rainbow-4)}
+#maincontent #view :is(.cbi-button,button):nth-of-type(6n+3){border-color:var(--hp-rainbow-1)}
+#maincontent #view :is(.cbi-button,button):nth-of-type(6n+4){border-color:var(--hp-rainbow-5)}
+#maincontent #view :is(.cbi-button,button):nth-of-type(6n+5){border-color:var(--hp-rainbow-6)}
+#maincontent #view :is(.cbi-button,button):not(:disabled):hover{border-color:var(--hp-focus);box-shadow:inset 0 1px 0 #ffffff33,0 3px 9px #0000002a}
+#maincontent #view :is(.cbi-button,button):disabled{opacity:.65;cursor:not-allowed}
+#maincontent #view .cbi-tabmenu{display:flex;flex-wrap:wrap;gap:6px;padding:0;list-style:none}
+#maincontent #view .cbi-tabmenu>li>a{display:block;padding:8px 14px;border:1px solid var(--hp-rainbow-3);border-radius:999px;color:var(--hp-ink);background:linear-gradient(160deg,var(--hp-card),var(--hp-wash));text-decoration:none;box-shadow:inset 0 1px 0 #ffffff33,0 2px 5px #00000018}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n+1)>a{border-color:var(--hp-rainbow-1)}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n+2)>a{border-color:var(--hp-rainbow-2)}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n+3)>a{border-color:var(--hp-rainbow-3)}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n+4)>a{border-color:var(--hp-rainbow-4)}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n+5)>a{border-color:var(--hp-rainbow-5)}
+#maincontent #view .cbi-tabmenu>li:nth-child(6n)>a{border-color:var(--hp-rainbow-6)}
+#maincontent #view .cbi-tabmenu>li:is(.cbi-tab,.active)>a{background:linear-gradient(120deg,#53ccdb,#ef9cc9);color:#242035}
+#maincontent #view .cbi-dynlist{display:flex;flex-wrap:wrap;gap:8px;max-width:100%}
+#maincontent #view .cbi-dynlist>.item{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;border:1px solid var(--hp-rim,var(--hp-rainbow-5));border-radius:999px}
+#maincontent #view table{max-width:100%}
+/* Preserve the existing selector and status card behavior while matching their frames. */
+#maincontent #view :is(.hp-netq,.hp-score,.hp-us){border-width:1px;border-radius:22px}
+#maincontent #view .hp-us :is(.hp-us-group,.hp-us-node){border-width:1px;border-style:solid;border-color:var(--hp-rainbow-2);border-radius:18px;background:var(--hp-card);color:var(--hp-ink)}
+#maincontent #view .hp-us .hp-us-group:nth-child(6n+1),#maincontent #view .hp-us .hp-us-node:nth-child(6n+1){border-color:var(--hp-rainbow-1)}
+#maincontent #view .hp-us .hp-us-group:nth-child(6n+2),#maincontent #view .hp-us .hp-us-node:nth-child(6n+2){border-color:var(--hp-rainbow-2)}
+#maincontent #view .hp-us .hp-us-group:nth-child(6n+3),#maincontent #view .hp-us .hp-us-node:nth-child(6n+3){border-color:var(--hp-rainbow-3)}
+#maincontent #view .hp-us .hp-us-group:nth-child(6n+4),#maincontent #view .hp-us .hp-us-node:nth-child(6n+4){border-color:var(--hp-rainbow-4)}
+#maincontent #view .hp-us .hp-us-group:nth-child(6n+5),#maincontent #view .hp-us .hp-us-node:nth-child(6n+5){border-color:var(--hp-rainbow-5)}
+#maincontent #view .hp-us :is(.hp-us-node,.hp-us-tag,.hp-us-stats){border-radius:999px}
+#maincontent #view .hp-us :is(.hp-us-group.on,.hp-us-node.sel),#maincontent #view .hp-us :is(.hp-us-group:hover,.hp-us-node:hover){background:var(--hp-wash);color:var(--hp-ink)}
+#maincontent #view .hp-us .hp-us-group.on{box-shadow:inset 0 0 0 1px var(--hp-rainbow-6)}
+:root[data-hp-mode="teal"] #maincontent #view .hp-us :is(.hp-us-allcard .hp-us-group-name,.hp-us-group-warn){color:#ffd185}
+html body #maincontent #view .hp-us button.hp-us-cardbtn{border-width:1px!important}
+#hp-mode-toggle{display:inline-flex;align-items:center;gap:8px;margin:6px 0;padding:6px 12px;min-height:36px;background:var(--hp-card);border:1px solid var(--hp-rainbow-3);border-radius:999px;color:var(--hp-ink);cursor:pointer}
+#hp-mode-toggle .sw{display:inline-block;width:32px;height:18px;border-radius:10px;background:var(--hp-line);position:relative}
+#hp-mode-toggle .knob{position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}
+:root[data-hp-mode="teal"] #hp-mode-toggle .knob{left:16px}
+@media(max-width:760px){#maincontent #view .cbi-value-title,#maincontent #view .cbi-value-field{max-width:100%;box-sizing:border-box}}
+/* Keep LuCI description icons inside the description, not over the title. */
+#maincontent #view .cbi-value-description:not(:empty){display:block;width:auto;position:relative;box-sizing:border-box;margin:8px 0 0;padding:5px 10px 5px 30px;min-width:0;max-width:100%;overflow:visible;-webkit-mask:none;mask:none;border:1px solid var(--hp-line);border-radius:14px;background:var(--hp-wash);overflow-wrap:anywhere}
+#maincontent #view .cbi-value-description:not(:empty)::before{position:absolute;left:9px;top:calc(5px + .25em);margin:0;width:1em;height:1em}
+/* Large multiline editors need modest corners so first-line text is inside. */
+html body #maincontent #view textarea{border-radius:14px!important;padding:12px 14px!important;box-sizing:border-box;line-height:1.5}
+/* Compact help indicator without turning it into an oversized button. */
+html body :is(#maincontent #view,.modal) .cbi-value :is(.hp-compact-info,.hp35-info){position:static!important;float:none!important;transform:none!important;display:inline-flex!important;vertical-align:middle;align-items:center;justify-content:center;box-sizing:border-box;width:26px!important;min-width:26px!important;max-width:26px!important;height:26px!important;min-height:26px!important;margin:0 0 0 8px!important;padding:0!important;border:1px solid var(--hp-rainbow-2)!important;border-radius:50%!important;box-shadow:none!important;background:var(--hp-card)!important;color:var(--hp-ink)!important;font-size:14px!important;line-height:1!important;flex:0 0 26px}
+:is(#maincontent #view,.modal) .cbi-value-title:has(>.hp-compact-label-text),:is(#maincontent #view,.modal) .cbi-value-title:has(.hp-compact-info){display:flex;align-items:center;gap:8px;white-space:normal;padding:0;border:0;background:transparent;width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+:is(#maincontent #view,.modal) .cbi-value-title .hp-compact-info-wrap{display:contents}
+:is(#maincontent #view,.modal) .hp-compact-label-text{display:inline-block;box-sizing:border-box;min-width:0;max-width:none;flex:1 1 auto;padding:4px 12px;border:1px solid var(--hp-rim,var(--hp-rainbow-3));border-radius:999px;background:var(--hp-wash);overflow-wrap:anywhere}
+#maincontent #view .hp-netq .hp-netq-card{padding:8px 10px;min-height:52px}
+#maincontent #view .hp-netq .hp-ico{width:26px;height:26px}
+#maincontent #view .hp-netq .hp-mid{gap:3px}
+#maincontent #view .hp-netq .hp-dots{gap:2px}
+#maincontent #view .hp-netq .hp-dots i{width:6px;height:6px;min-width:6px}
+#maincontent #view .hp-netq .hp-val b{font-size:15px}
+/* Readable help is laid out after the control, not as a floating overlay. */
+#maincontent #view .cbi-value:has(>.cbi-value-field .cbi-tooltip-container){display:block}
+#maincontent #view .cbi-value:has(>.cbi-value-field .cbi-tooltip-container)>.cbi-value-title{display:inline-block;max-width:100%;text-align:left}
+#maincontent #view .cbi-value:has(>.cbi-value-field .cbi-tooltip-container)>.cbi-value-field{display:block;margin:8px 0 0;max-width:100%}
+#maincontent #view .cbi-value-field>div:has(>.cbi-tooltip-container){display:flex!important;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%;width:100%}
+#maincontent #view .cbi-value{height:auto!important}
+#maincontent #view :is(.cbi-value-description,.cbi-tooltip-container,.cbi-tooltip){position:static!important;float:none!important;clear:both}
+#maincontent #view .cbi-value-field>div>.cbi-value-description{flex:0 0 100%;min-width:0;max-width:100%;box-sizing:border-box}
+#maincontent #view .cbi-value-field>div>.cbi-tooltip-container{display:block;flex:0 0 100%;min-width:0;max-width:100%;box-sizing:border-box;cursor:default;line-height:1.5}
+#maincontent #view .cbi-value-field>div>.cbi-tooltip-container>.cbi-tooltip{display:block;position:static;inset:auto;opacity:1;visibility:visible;white-space:normal;overflow-wrap:anywhere;box-sizing:border-box;width:auto;max-width:100%;overflow:visible;-webkit-mask:none;mask:none;margin-top:4px;padding:6px 10px;border:1px solid var(--hp-line);border-radius:14px;box-shadow:none;background:var(--hp-wash);color:var(--hp-muted);font-size:13px;transition:none}
+/* Container-relative columns, rather than viewport width, protect narrow cards. */
+#maincontent #view .hp-netq,#maincontent #view .hp-score{container-type:inline-size;min-width:0}
+#maincontent #view .hp-score-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:8px;row-gap:3px}
+#maincontent #view .hp-score-row .nm{min-width:0;overflow-wrap:anywhere;word-break:normal}
+#maincontent #view .hp-score-row .meta{grid-column:2 / -1;min-width:0;white-space:normal;overflow-wrap:anywhere}
+#maincontent #view .hp-netq .hp-netq-pw{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
+#maincontent #view .hp-netq .hp-netq-exits{grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))}
+#maincontent #view .hp-netq .hp-mid{flex:1 1 auto;min-width:0}
+#maincontent #view .hp-netq .hp-mid strong{overflow-wrap:anywhere;word-break:normal;min-width:0}
+#maincontent #view .hp-netq .hp-val{flex:0 0 auto;margin-left:auto;padding:2px 8px}
+#maincontent #view .hp-netq .hp-netq-pw{grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))}
+@container (max-width: 520px){#maincontent #view .hp-score-rows{grid-template-columns:minmax(0,1fr)}}
+/* One frame only on every page: outer card/section keeps its thin line,
+   every inner container (status, netq, score, selector, nested section,
+   description, tooltip, table cell) loses border, shadow and wash.
+   Interactive capsules (input, dropdown, button, tab, label, title,
+   dynamic item, node capsule) keep their single pill frame. */
+#maincontent #view :is(#status_bar,#service_status,#hp-cards-toolbar,.hp-netq,.hp-score,.hp-us,.cbi-section-node,.cbi-tabcontainer,fieldset),.modal :is(.cbi-section,.cbi-section-node,fieldset){border:0!important;box-shadow:none!important;background:transparent!important}
+#maincontent #view :is(.hp-cardwrap,.cbi-section) :is(.cbi-section,.cbi-map,.cbi-map-tabbed){border:0!important;box-shadow:none!important;background:transparent!important}
+#maincontent #view :is(#status_bar,#service_status){padding:0}
+#maincontent #view :is(.cbi-value,.hp-score-row,.hp-netq details,.hp-netq-path,.hp-netq-feedback,.hp-netq-summary,.hp-us-usage,.hp-us-stats){border:0!important;box-shadow:none!important;background:transparent!important}
+#maincontent #view .cbi-value-description:not(:empty),#maincontent #view .cbi-value-field>div>.cbi-tooltip-container>.cbi-tooltip{border:0;background:transparent}
+#maincontent #view table :is(th,td),#maincontent #view hr{border:0!important;box-shadow:none!important}
+/* Bullet capsules are back: a coloured dot leads every pill. */
+html body :is(#maincontent #view,.modal) :is(.cbi-section,.cbi-section-node,fieldset)>:is(h2,h3,h4,legend)::before,#maincontent #view #hp-cardboard :is(h2,h3,h4)::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-4)}
+#maincontent #view .cbi-value-title:not(:has(.hp-compact-label-text))::before,:is(#maincontent #view,.modal) .hp-compact-label-text::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-2)}
+#maincontent #view .hp-node-capsule::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-cap,var(--hp-rainbow-3))}
+#maincontent #view .cbi-tabmenu>li>a::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-1)}
+#maincontent #view :is(.cbi-button,button):not(.cbi-dropdown):not(.hp-netq-card):not(#hp-mode-toggle):not(.hp-compact-info):not(.vt-help)::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-5)}
+#maincontent #view .cbi-dynlist>.item::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-6)}
+/* Latency is a bullet capsule in three colours only:
+   green up to 120ms, amber up to 400ms, red above 400ms. */
+#maincontent #view .hp-lat{transition:none!important;animation:none!important;display:inline-flex;align-items:center;gap:6px;padding:1px 10px;border:1.5px solid currentColor;border-radius:999px;background:var(--hp-card);font-weight:800;line-height:1.45;white-space:nowrap}
+#maincontent #view .hp-lat::before{content:"●";font-size:.62em}
+#maincontent #view .hp-lat-g{color:#08774d}
+#maincontent #view .hp-lat-w{color:#b26a00}
+#maincontent #view .hp-lat-b{color:#c81e2b}
+:root[data-hp-mode="teal"] #maincontent #view .hp-lat-g{color:#7ce8a8}
+:root[data-hp-mode="teal"] #maincontent #view .hp-lat-w{color:#ffd375}
+:root[data-hp-mode="teal"] #maincontent #view .hp-lat-b{color:#ff3b30}
+#maincontent #view .hp-netq .hp-val,#maincontent #view .hp-netq-card>span:has(>b:is(.good,.warn,.bad,.blue,.muted)){display:inline-flex;align-items:center;gap:5px;padding:2px 12px;border:1.5px solid currentColor;border-radius:999px;background:var(--hp-card);white-space:nowrap}
+#maincontent #view .hp-netq .hp-val::before,#maincontent #view .hp-netq-card>span:has(>b:is(.good,.warn,.bad,.blue,.muted))::before{content:"●";font-size:.62em}
+#maincontent #view .hp-netq :is(.hp-val,span):has(>b.good){color:#08774d}
+#maincontent #view .hp-netq :is(.hp-val,span):has(>b:is(.warn,.blue)){color:#b26a00}
+#maincontent #view .hp-netq :is(.hp-val,span):has(>b.bad){color:#c81e2b}
+#maincontent #view .hp-netq :is(.hp-val,span):has(>b.muted){color:var(--hp-muted)}
+#maincontent #view .hp-val b.blue{color:#b26a00}
+:root[data-hp-mode="teal"] #maincontent #view .hp-val b.blue{color:#ffd375}
+/* Gradient card design (lee spec): purple-to-teal gradient background,
+   orange gradient theme, primary text gold, secondary text yellow,
+   gradient titles, card shadow with smooth hover micro-interactions.
+   Light is a true light gradient with dark text; teal (dark) keeps the deep purple-teal gradient with gold text — visibly two colours. */
+:root{--hp-bg:linear-gradient(135deg,#f8f4ff 0%,#e9f2ff 55%,#dff7ee 135%);--hp-card:linear-gradient(150deg,#fffffff2,#f0e9ffe6);--hp-wash:linear-gradient(150deg,#fff8ea,#ece4ff);--hp-ink:#2b2140;--hp-muted:#5a4a72;--hp-line:#8a6fc9aa;--hp-accent:#c25e00;--hp-focus:#e67a00;--hp-ok:#08774d;--hp-field:linear-gradient(150deg,#ffffff,#f6f1ff);--hp-menu:linear-gradient(160deg,#ffffff,#f0e9ff)}
+:root[data-hp-mode="teal"]{--hp-bg:linear-gradient(135deg,#6d4fb8 0%,#3f3566 55%,#1f9d78 135%);--hp-card:linear-gradient(150deg,#4c3f78e0,#372e5ad9);--hp-wash:linear-gradient(150deg,#584a86d9,#2f2752d9);--hp-ink:#ffd452;--hp-muted:#ffe9a8;--hp-line:#ffd4527a;--hp-accent:#ffb347;--hp-focus:#ff9000;--hp-ok:#7ce8a8;--hp-field:linear-gradient(150deg,#4a3f73e6,#372e5ae6);--hp-menu:linear-gradient(160deg,#584a86,#372e5a)}
+html body #maincontent{background:var(--hp-bg);background-attachment:fixed}
+#maincontent #view{background:transparent;color:var(--hp-ink)}
+#maincontent #view :is(.cbi-map-descr,.cbi-section-descr,.cbi-value-description,.cbi-tab-descr,.cbi-tooltip){color:var(--hp-muted)}
+#maincontent #view ::placeholder{color:var(--hp-muted);opacity:.75}
+/* Cards: gradient fill, soft shadow, lift on hover. Dragging/editing excluded. */
+#maincontent #view #hp-cardboard>.hp-cardwrap,#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section),#maincontent #view :is(.hp-netq,.hp-score,.hp-us){background:var(--hp-card)!important;border:1px solid var(--hp-line);border-radius:22px;box-shadow:0 10px 28px #00000040,inset 0 1px 0 #ffffff2e;transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}
+#maincontent #view #hp-cardboard:not(.editing)>.hp-cardwrap:not(.hp-dragging):hover,#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section):hover{transform:translateY(-2px);border-color:#ffb347;box-shadow:0 16px 36px #00000055,0 0 0 1px #ff900055,inset 0 1px 0 #ffffff40}
+#maincontent #view .hp-us :is(.hp-us-group,.hp-us-node){background:var(--hp-wash);box-shadow:0 6px 18px #00000038,inset 0 1px 0 #ffffff2e;transition:transform .22s ease,box-shadow .22s ease,border-color .22s ease}
+#maincontent #view .hp-us :is(.hp-us-group,.hp-us-node):hover{transform:translateY(-2px);border-color:#ffb347;box-shadow:0 12px 26px #0000004d,0 0 0 1px #ff900055}
+/* Gradient text on titles; capsule fill kept as second background layer. */
+html body :is(#maincontent #view,.modal) :is(.cbi-section,.cbi-section-node,fieldset)>:is(h2,h3,h4,legend),#maincontent #view #hp-cardboard :is(h2,h3,h4){background-image:linear-gradient(90deg,#ff9000,#ffb347,#ffd452),var(--hp-wash);-webkit-background-clip:text,padding-box;background-clip:text,padding-box;color:transparent;-webkit-text-fill-color:transparent;border-color:#ffb34799;box-shadow:0 4px 14px #00000038,inset 0 1px 0 #ffffff2e}
+html body :is(#maincontent #view,.modal) :is(.cbi-section,.cbi-section-node,fieldset)>:is(h2,h3,h4,legend)::before,#maincontent #view #hp-cardboard :is(h2,h3,h4)::before{-webkit-text-fill-color:var(--hp-rainbow-4)}
+#maincontent #view h1{background:linear-gradient(90deg,#ff9000,#ffb347,#ffd452);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+/* Capsules, buttons and tabs: gradient fill, gold text, smooth micro-interactions. */
+#maincontent #view :is(.cbi-value-title,.hp-compact-label-text,.hp-node-capsule,.cbi-dynlist>.item){background:var(--hp-wash);color:var(--hp-ink);box-shadow:0 4px 14px #00000038,inset 0 1px 0 #ffffff2e;transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
+#maincontent #view :is(.cbi-button,button):not(.cbi-dropdown),#maincontent #view .cbi-tabmenu>li>a{background:var(--hp-wash);color:var(--hp-ink);transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease,background .2s ease}
+#maincontent #view :is(.cbi-button,button):not(.cbi-dropdown):not(:disabled):hover,#maincontent #view .cbi-tabmenu>li>a:hover{transform:translateY(-1px);border-color:#ffb347;box-shadow:0 8px 20px #0000004d,0 0 0 1px #ff900055,inset 0 1px 0 #ffffff40}
+#maincontent #view :is(.cbi-button,button):not(.cbi-dropdown):not(:disabled):active{transform:scale(.98)}
+#maincontent #view .cbi-tabmenu>li:is(.cbi-tab,.active)>a{background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400;border-color:#ffd452;box-shadow:0 8px 22px #ff90004d,inset 0 1px 0 #ffffff66}
+#maincontent #view :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea,select),#maincontent #view .cbi-dropdown:not(.cbi-button){background:var(--hp-field);color:var(--hp-ink);transition:border-color .2s ease,box-shadow .2s ease}
+#maincontent #view :is(input,textarea,select,.cbi-dropdown):focus{border-color:#ffb347;box-shadow:0 0 0 3px #ff900055}
+#maincontent #view .cbi-dropdown[open]>ul.dropdown{background:var(--hp-menu);border-color:#ffb34799;box-shadow:0 14px 32px #00000066}
+#maincontent #view .cbi-dropdown[open]>ul.dropdown>li:is(:hover,.focus,[selected]){background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400}
+#hp-mode-toggle{background:var(--hp-wash);color:var(--hp-ink);box-shadow:0 4px 14px #00000038;transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
+#hp-mode-toggle:hover{transform:translateY(-1px);border-color:#ffb347}
+#hp-mode-toggle .knob{transition:left .25s ease;background:linear-gradient(145deg,#ffd452,#ff9000)}
+/* Mode toggle: knob left = light, right = dark; the current word is
+   highlighted as an orange pill, the other word dimmed, so the knob
+   position and the label always agree at a glance. */
+#hp-mode-toggle .lb{display:inline-flex;align-items:center;gap:2px}
+#hp-mode-toggle .lb :is(.hp-mode-light,.hp-mode-dark){padding:2px 9px;border-radius:999px;opacity:.5;font-weight:600;transition:opacity .2s ease,background .2s ease,color .2s ease}
+#hp-mode-toggle .lb .hp-mode-sep{opacity:.45}
+:root:not([data-hp-mode="teal"]) #hp-mode-toggle .lb .hp-mode-light,:root[data-hp-mode="teal"] #hp-mode-toggle .lb .hp-mode-dark{opacity:1;font-weight:900;background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400;box-shadow:0 3px 10px #ff900055,inset 0 1px 0 #ffffff66}
+#hp-mode-toggle .sw{border:1px solid #ffb34788;box-shadow:inset 0 1px 4px #00000055}
+/* Netq/score follow the same gradient, gold primary, yellow secondary. */
+#maincontent #view .hp-netq{color:var(--hp-ink)}
+#maincontent #view .hp-netq :is(h3,.hp-netq-group,summary,.hp-netq-ip){color:var(--hp-ink)}
+#maincontent #view .hp-netq :is(small,.hp-netq-note,.hp-netq-feedback,.hp-netq-summary,.hp-netq-path,.hp-netq-detail){color:var(--hp-muted)}
+#maincontent #view .hp-netq :is(.hp-netq-path,button,a.hp-netq-btn){background:var(--hp-wash);color:var(--hp-ink);border-color:var(--hp-line)}
+#maincontent #view .hp-netq .hp-netq-card{background:var(--hp-wash);color:var(--hp-ink);border-color:var(--hp-line);box-shadow:0 6px 18px #00000038,inset 0 1px 0 #ffffff2e;transition:transform .22s ease,box-shadow .22s ease,border-color .22s ease}
+#maincontent #view .hp-netq .hp-netq-card:hover{transform:translateY(-2px);border-color:#ffb347;box-shadow:0 12px 26px #0000004d,0 0 0 1px #ff900055}
+#maincontent #view .hp-netq .hp-netq-card.selected{background:linear-gradient(140deg,#ff9000cc,#ffb347b3);color:#3a2400;border-color:#ffd452}
+#maincontent #view :is(.hp-score,.hp-us){color:var(--hp-ink)}
+#maincontent #view .hp-lat,#maincontent #view .hp-netq .hp-val{background:var(--hp-field)}
+@media (prefers-reduced-motion:reduce){#maincontent #view *,#maincontent #view *::before,#maincontent #view *::after{transition:none!important}}
+/* Status lines form one gradient capsule (running state + current node). */
+#maincontent #view #status_bar{align-items:center;overflow:visible!important;height:auto!important;max-height:none!important}
+#maincontent #view #service_status{flex:0 1 auto!important;width:fit-content;max-width:100%;box-sizing:border-box;padding:14px 22px!important;border:1.5px solid #ffb347!important;border-radius:999px;background:var(--hp-wash)!important;box-shadow:0 8px 22px #00000040,inset 0 1px 0 #ffffff2e;color:var(--hp-ink);line-height:1.75;overflow:visible!important;height:auto!important;max-height:none!important;overflow-wrap:anywhere;transition:transform .22s ease,box-shadow .22s ease}
+#maincontent #view #service_status *{line-height:1.75!important;overflow:visible!important}
+#maincontent #view #service_status:hover{transform:translateY(-1px);box-shadow:0 12px 28px #0000004d,0 0 0 1px #ff900055}
+#maincontent #view #service_status [style*="green"]{color:#7ce8a8!important}
+#maincontent #view #service_status [style*="red"]{color:#ff3b30!important}
+/* Explanation never overlaps the next control: every row and field grows
+   to fit its description, description stays in flow under the control. */
+#maincontent #view .cbi-value{height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important;align-items:flex-start}
+#maincontent #view .cbi-value-field,#maincontent #view .cbi-value-field>div{height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important}
+#maincontent #view :is(.cbi-value-description,.cbi-tooltip-container,.cbi-tooltip){position:static!important;float:none!important;clear:both!important;height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important;transform:none!important}
+#maincontent #view .cbi-value>.cbi-value-description{flex:0 0 100%;width:100%;box-sizing:border-box}
+#maincontent #view .cbi-value-title:has(.hp-compact-info){min-width:0}
+#maincontent #view .hp-compact-label-text{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+#maincontent #view .hp-compact-label-text .hp-compact-info{margin-left:auto!important}
+/* Routing-rules table: compact fixed columns, no wide blank gaps,
+   actions stay inside the card. Class set by hpMarkNodeCapsules. */
+#maincontent #view table.hp-rule-table{table-layout:fixed;width:100%;max-width:100%}
+#maincontent #view table.hp-rule-table :is(th,td){min-width:0;overflow-wrap:anywhere;box-sizing:border-box}
+#maincontent #view table.hp-rule-table :is(th,td):nth-child(1){width:20%}
+#maincontent #view table.hp-rule-table :is(th,td):nth-child(2){width:8%}
+#maincontent #view table.hp-rule-table :is(th,td):nth-child(3){width:24%}
+#maincontent #view table.hp-rule-table :is(th,td):nth-child(4){width:24%}
+#maincontent #view table.hp-rule-table :is(th,td):nth-child(5){width:24%}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr{display:flex;width:100%;max-width:100%;box-sizing:border-box}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td){min-width:0;overflow-wrap:anywhere;box-sizing:border-box}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td):nth-child(1){flex:0 0 20%}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td):nth-child(2){flex:0 0 8%}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td):nth-child(3){flex:0 0 24%}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td):nth-child(4){flex:0 0 24%}
+#maincontent #view .cbi-section-table.hp-rule-table>.tr>:is(.th,.td):nth-child(5){flex:0 0 24%}
+#maincontent #view .hp-rule-table .cbi-section-actions{white-space:normal}
+#maincontent #view .hp-rule-table .cbi-section-actions :is(.cbi-button,button){margin:2px}
+/* Real-device fixes: light and dark must be visibly two colours on every
+   surface (theme/other layers must not repaint light purple), latency red
+   is true red (never pink), save bar stays in flow and never covers
+   content, alternating/hover row grey is gone. */
+html:not([data-hp-mode="teal"]) body,html:not([data-hp-mode="teal"]) body #maincontent{background:linear-gradient(135deg,#f8f4ff 0%,#e9f2ff 55%,#dff7ee 135%)!important;background-attachment:fixed!important;color:#2b2140!important}
+html:not([data-hp-mode="teal"]) #maincontent #view{background:transparent!important;color:#2b2140!important}
+html:not([data-hp-mode="teal"]) #maincontent #view :is(#hp-cardboard>.hp-cardwrap,.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section,.hp-netq,.hp-score,.hp-us){background:linear-gradient(150deg,#ffffff,#f0e9ff)!important;color:#2b2140!important}
+html:not([data-hp-mode="teal"]) #maincontent #view :is(.cbi-value-title,.hp-compact-label-text,.hp-node-capsule,.cbi-dynlist>.item,.cbi-tabmenu>li>a,#service_status){background:linear-gradient(150deg,#fff8ea,#ece4ff)!important;color:#2b2140!important}
+html[data-hp-mode="teal"] body,html[data-hp-mode="teal"] body #maincontent{background:linear-gradient(135deg,#6d4fb8 0%,#3f3566 55%,#1f9d78 135%)!important;background-attachment:fixed!important;color:#ffd452!important}
+#maincontent #view .hp-lat-b{color:#ff3b30!important;-webkit-text-fill-color:#ff3b30!important}
+html:not([data-hp-mode="teal"]) #maincontent #view .hp-lat-b{color:#c81e2b!important;-webkit-text-fill-color:#c81e2b!important}
+#maincontent #view .hp-netq :is(.bad,b.bad),#maincontent #view .hp-netq-card .bad{color:#ff3b30!important;-webkit-text-fill-color:#ff3b30!important}
+html:not([data-hp-mode="teal"]) #maincontent #view .hp-netq :is(.bad,b.bad),html:not([data-hp-mode="teal"]) #maincontent #view .hp-netq-card .bad{color:#c81e2b!important;-webkit-text-fill-color:#c81e2b!important}
+#maincontent #view .hp-lat{-webkit-text-fill-color:currentColor}
+#maincontent #view .cbi-page-actions{position:static!important;inset:auto!important;float:none!important;clear:both!important;z-index:auto!important;margin:14px 0 8px!important;padding:8px 0!important;background:transparent!important;box-shadow:none!important;transform:none!important}
+#maincontent #view{padding-bottom:28px!important}
+#maincontent #view table :is(tr,.tr):nth-child(even),#maincontent #view .cbi-section-table :is(.tr,tr):nth-child(even),#maincontent #view table :is(tr,.tr):nth-child(even)>:is(td,.td,th,.th),#maincontent #view .cbi-section-table :is(.tr,tr):nth-child(even)>:is(td,.td,th,.th),#maincontent #view table :is(tr,.tr):hover,#maincontent #view .cbi-section-table :is(.tr,tr):hover,#maincontent #view table :is(tr,.tr):hover>:is(td,.td,th,.th){background:transparent!important;background-color:transparent!important;box-shadow:none!important}
+/* Status two lines are bullet capsules themselves; the outer status box
+   carries no frame, latency capsule stands without parentheses. */
+#maincontent #view #service_status{border:0!important;background:transparent!important;box-shadow:none!important;padding:2px 0!important;border-radius:0!important;display:flex;flex-direction:column;align-items:flex-start;gap:7px}
+#maincontent #view #service_status:hover{transform:none;box-shadow:none!important}
+#maincontent #view #service_status .hp-status-line{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;width:fit-content;max-width:100%;box-sizing:border-box;padding:7px 16px;border:1.5px solid #ffb347;border-radius:999px;background:var(--hp-wash);box-shadow:0 6px 18px #00000038,inset 0 1px 0 #ffffff2e;line-height:1.55;overflow-wrap:anywhere}
+#maincontent #view #service_status .hp-status-line::before{content:"●";font-size:.62em;color:#2ebf91;flex:none}
+#maincontent #view #service_status .hp-status-line:nth-child(2){border-color:#7ce8a8}
+#maincontent #view #service_status .hp-status-line:nth-child(2)::before{color:#ffb347}
+html:not([data-hp-mode="teal"]) #maincontent #view #service_status .hp-status-line{background:linear-gradient(150deg,#fff8ea,#ece4ff)!important;color:#2b2140!important}
+/* Info icon sits outside the label capsule on every page, never on its edge. */
+:is(#maincontent #view,.modal) .cbi-value-title:has(.hp-compact-info){display:flex!important;align-items:center;gap:8px}
+:is(#maincontent #view,.modal) .cbi-value-title .hp-compact-label-text{flex:0 1 auto!important;width:fit-content;max-width:calc(100% - 42px)}
+:is(#maincontent #view,.modal) .cbi-value-title .hp-compact-info{flex:0 0 26px!important;margin:0!important;position:static!important}
+:is(#maincontent #view,.modal) .hp-compact-label-text .hp-compact-info{margin-left:8px!important}
+/* Bullet stays at the capsule's left end, info icon outside on the right:
+   the label capsule is a left-packed inline-flex, its bullet ::before is
+   order:-1 flex:none (never pushed right by auto margins), and any info
+   icon still inside is not margin-left:auto. Title row packs left. */
+:is(#maincontent #view,.modal) .cbi-value-title:has(.hp-compact-info){justify-content:flex-start!important}
+:is(#maincontent #view,.modal) .cbi-value-title .hp-compact-label-text{display:inline-flex!important;align-items:center;justify-content:flex-start!important;gap:7px}
+:is(#maincontent #view,.modal) .hp-compact-label-text::before{order:-1;flex:0 0 auto;margin:0!important}
+:is(#maincontent #view,.modal) .hp-compact-label-text .hp-compact-info{margin-left:0!important;order:99;flex:0 0 26px!important}
+:is(#maincontent #view,.modal) .cbi-value-title:not(:has(.hp-compact-label-text))::before{flex:0 0 auto}
+/* Every dropdown option is an aligned bullet capsule: same left edge,
+   same padding, thin border, full radius; selected/hover keeps the
+   orange gradient inside the capsule, never a square block. */
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown{display:flex;flex-direction:column;gap:6px;padding:8px;box-sizing:border-box}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li{display:flex;align-items:center;gap:8px;margin:0!important;padding:7px 16px!important;border:1.5px solid var(--hp-line);border-radius:999px;background:var(--hp-wash);color:var(--hp-ink);box-sizing:border-box;line-height:1.45;text-align:left;overflow-wrap:anywhere}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li::before{content:"●";font-size:.62em;flex:0 0 auto;color:var(--hp-rainbow-2)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:nth-child(6n+2)::before{color:var(--hp-rainbow-3)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:nth-child(6n+3)::before{color:var(--hp-rainbow-4)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:nth-child(6n+4)::before{color:var(--hp-rainbow-5)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:nth-child(6n+5)::before{color:var(--hp-rainbow-6)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:nth-child(6n)::before{color:var(--hp-rainbow-1)}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li:is(:hover,.focus,[selected]){background:linear-gradient(120deg,#ff9000,#ffb347)!important;border-color:#ffd452;color:#3a2400!important}
+html body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li>input{flex:1 1 auto;min-width:0;background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;color:inherit}
+
+/* Page navigation and in-page tabs: the outer LuCI #tabmenu is not in #view.
+   Scope to pages that actually load this HomeProxy theme. Do not move links. */
+html.hp-homeproxy-page body :is(#tabmenu,#vt-tabs) {display:block; width:100%!important; max-width:none!important; margin:0 0 6px!important; padding:0!important; text-align:left!important; background:transparent!important; border:0!important; box-shadow:none!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) {display:flex!important; flex-direction:row!important; flex-wrap:wrap!important; justify-content:flex-start!important; align-items:center!important; width:100%!important; max-width:100%!important; gap:6px!important; margin:6px 0!important; padding:0!important; list-style:none!important; background:transparent!important; border:0!important; box-shadow:none!important; text-align:left!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li {display:block!important; float:none!important; flex:0 0 auto!important; width:auto!important; min-width:0!important; max-width:100%!important; height:auto!important; margin:0!important; padding:0!important; background:transparent!important; border:0!important; box-shadow:none!important; line-height:normal!important}
+:is(html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li > a,html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > a) {display:inline-flex!important; flex:0 0 auto!important; align-items:center!important; justify-content:flex-start!important; box-sizing:border-box!important; width:auto!important; max-width:100%!important; height:auto!important; gap:7px!important; margin:0!important; padding:6px 14px!important; border:1px solid var(--hp-rainbow-3)!important; border-radius:999px!important; background:var(--hp-wash)!important; color:var(--hp-ink)!important; font-weight:700!important; line-height:1.45!important; text-decoration:none!important; text-align:left!important; white-space:normal!important; overflow-wrap:anywhere; box-shadow:inset 0 1px 0 #ffffff2e,0 2px 6px #00000020!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n+1)>a {border-color:var(--hp-rainbow-1)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n+2)>a {border-color:var(--hp-rainbow-2)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n+3)>a {border-color:var(--hp-rainbow-3)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n+4)>a {border-color:var(--hp-rainbow-4)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n+5)>a {border-color:var(--hp-rainbow-5)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:nth-child(6n)>a {border-color:var(--hp-rainbow-6)!important}
+:is(html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li > a,html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > a)::before {content:"●"!important; display:inline-block!important; flex:none!important; margin:0!important; padding:0!important; font-size:.62em!important; color:var(--hp-rainbow-1)!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:is(.cbi-tab,.active,.selected)>a,html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > a:is(.active,.selected,[aria-selected=true],[aria-current=page]) {background:linear-gradient(120deg,#ff9000,#ffb347)!important; color:#3a2400!important; border-color:#ffd452!important}
+html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li:is(.cbi-tab,.active,.selected)>a::before {color:#3a2400!important}
+:is(html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > li > a,html.hp-homeproxy-page body :is(#tabmenu > ul,#vt-tabs > .vt-pagetabs,#view .cbi-tabmenu,#view .tabs,#view [role=tablist]) > a):focus-visible {outline:2px solid var(--hp-focus)!important;outline-offset:2px}
+/* Vantage page tabs are direct links, not list items. */
+html.hp-homeproxy-page body #vt-tabs[hidden]{display:none!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a:nth-child(6n+1){border-color:var(--hp-rainbow-1)!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a:nth-child(6n+2){border-color:var(--hp-rainbow-2)!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a:nth-child(6n+3){border-color:var(--hp-rainbow-3)!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a:nth-child(6n+4){border-color:var(--hp-rainbow-4)!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a[aria-current=page]{background:linear-gradient(120deg,#ff9000,#ffb347)!important;color:#3a2400!important;border-color:#ffd452!important}
+html.hp-homeproxy-page body #vt-tabs > .vt-pagetabs > a[aria-current=page]::before{color:#3a2400!important}
+/* Vantage places its help button beside the field as a sibling of the label.
+   Give it a real grid column; never move it away from the theme event handlers. */
+html.hp-homeproxy-page body #maincontent #view .cbi-value:has(> .vt-help:not([hidden])) {display:grid!important;grid-template-columns:minmax(0,calc(var(--label-w,180px) - 34px)) 26px minmax(0,1fr)!important;column-gap:8px!important;align-items:start!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value:has(> .vt-help:not([hidden])) > .cbi-value-title {grid-row:1!important;grid-column:1!important;min-width:0!important;max-width:100%!important;padding-right:12px!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value:has(> .vt-help:not([hidden])) > .cbi-value-field {grid-row:1!important;grid-column:3!important;min-width:0!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value > .vt-help:not([hidden]) {grid-row:1!important;grid-column:2!important;justify-self:start!important;align-self:start!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;width:26px!important;min-width:26px!important;max-width:26px!important;height:26px!important;min-height:26px!important;margin:3px 0 0!important;padding:0!important;border:1px solid var(--hp-rainbow-2)!important;border-radius:50%!important;background:var(--hp-card)!important;box-shadow:none!important;transform:none!important;color:var(--hp-ink)!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value > .vt-help::before{content:none!important;display:none!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value > .vt-help[hidden]{display:none!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-value > .vt-help svg{width:16px!important;height:16px!important;flex:none!important}
+@media(max-width:720px){
+ html.hp-homeproxy-page body #maincontent #view .cbi-value:has(> .vt-help:not([hidden])) {grid-template-columns:minmax(0,1fr) 26px!important;row-gap:6px!important}
+ html.hp-homeproxy-page body #maincontent #view .cbi-value:has(> .vt-help:not([hidden])) > .cbi-value-field {display:block!important;grid-row:2!important;grid-column:1 / -1!important}
+}
+/* Save bar stays in document flow, at the right edge; do not cover controls. */
+html.hp-homeproxy-page body #maincontent #view .cbi-page-actions {display:flex!important;justify-content:flex-end!important;width:fit-content!important;max-width:100%!important;margin:14px 0 8px auto!important;position:static!important;float:none!important;clear:both!important}
+html.hp-homeproxy-page body #maincontent #view .cbi-page-actions > *,html.hp-homeproxy-page body #maincontent #view .cbi-page-actions > form > * {flex:0 1 auto!important}
+/* Small screens: keep a wide native node table inside its own horizontal
+   scroller, without hiding an open dropdown menu. */
+@media(max-width:720px){
+ html.hp-homeproxy-page body #maincontent #view .cbi-section-node:has(> table.cbi-section-table:not(.hp-rule-table)):not(:has(.cbi-dropdown[open])) {max-width:100%!important;overflow-x:auto!important;overscroll-behavior-x:contain}
+}
+/* Rule-table capsules have a consistent compact width within each column,
+   not a full-column outline. Only visible controls are sized, not their menus. */
+html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td,th,.th) {text-align:left!important}
+html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td,th,.th):nth-child(1)> .hp-node-capsule {width:min(100%,10rem)!important;text-align:left!important}
+html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td,th,.th):nth-child(3) > :is(.cbi-dropdown,select,.hp-node-capsule),html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td):nth-child(3) > .cbi-value-field > :is(.cbi-dropdown,select) {width:min(100%,14rem)!important;min-width:0!important;max-width:100%!important;text-align:left!important}
+html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td,th,.th):nth-child(4) > :is(.cbi-dropdown,select,.hp-node-capsule),html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(tr,.tr)>:is(td,.td):nth-child(4) > .cbi-value-field > :is(.cbi-dropdown,select) {width:min(100%,12rem)!important;min-width:0!important;max-width:100%!important;text-align:left!important}
+/* Vantage tables bleed into card padding by default; HomeProxy removes that
+   card padding, so cancel the negative margin rather than clipping labels. */
+html.hp-homeproxy-page body #maincontent #view :is(.cbi-section > .table,.cbi-section > div > .table,.cbi-tblsection > .table,.cbi-value > .table) {width:100%!important;max-width:100%!important;margin-left:0!important;margin-right:0!important;box-sizing:border-box}
+html.hp-homeproxy-page body #maincontent #view .cbi-section-table :is(.tr,tr)>:is(.td,td,.th,th):first-child {padding-left:8px!important}
+/* A compact left-aligned popup; retain LuCI's selected/checkbox behaviour. */
+html.hp-homeproxy-page body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown {align-items:flex-start!important;justify-content:flex-start!important;text-align:left!important}
+html.hp-homeproxy-page body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li {align-self:flex-start!important;justify-content:flex-start!important;width:fit-content!important;max-width:100%!important;min-width:0!important;text-align:left!important;white-space:normal!important}
+/* Preserve real radio and multiple-selection checkboxes. */
+html.hp-homeproxy-page body :is(#maincontent #view,.modal) .cbi-dropdown[open]>ul.dropdown>li>form{flex:none!important}
+html.hp-homeproxy-page body #maincontent #view .hp-rule-table :is(td,.td) .cbi-dropdown:not([open]) ul:not(.dropdown)>li[display] {white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere!important;height:auto!important;max-height:none!important}
+/* High-specificity light-mode rule used to paint over the selected tab. */
+html.hp-homeproxy-page:not([data-hp-mode="teal"]) body #maincontent #view .cbi-tabmenu > li:is(.cbi-tab,.active,.selected) > a,
+html.hp-homeproxy-page[data-hp-mode="teal"] body #maincontent #view .cbi-tabmenu > li:is(.cbi-tab,.active,.selected) > a {background:linear-gradient(120deg,#ff9000,#ffb347)!important;color:#3a2400!important;-webkit-text-fill-color:#3a2400!important;border-color:#c26f00!important;box-shadow:0 2px 8px #c26f0055!important}
+/* HP_VANTAGE_TAB_AND_NODE_SHADOW_V4: light-mode overrides must not paint active tabs back to pale. */
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .cbi-tabmenu > li.cbi-tab > a,
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .cbi-tabmenu > li.active > a {background:linear-gradient(120deg,#ff9000,#ffb347)!important;color:#3a2400!important;-webkit-text-fill-color:#3a2400!important;border-color:#c26f00!important;box-shadow:0 2px 6px #c26f0033!important}
+/* Clipped row shadows coalesce into rectangular bands in the scrollable node picker. */
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .hp-us .hp-us-list {background:transparent!important;box-shadow:none!important}
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .hp-us .hp-us-list .hp-us-node,
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .hp-us .hp-us-list .hp-us-node:hover {box-shadow:none!important;transition-property:background,border-color,color!important;transform:none!important}
+/* HP_STATUS_RECT_AND_ACTION_FRAME: keep the pills, not their square parent layers. */
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view #service_status {background:transparent!important;background-image:none!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html.hp-homeproxy-page body #maincontent#maincontent#maincontent #view .cbi-page-actions {background:transparent!important;background-image:none!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+/* Sections containing several controls are layout containers, not giant capsules.
+   Individual draggable cards retain their own outlines and their saved geometry. */
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section) {border:0!important; background:transparent!important; box-shadow:none!important; border-radius:0!important; padding-inline:0!important; transform:none!important}
+#maincontent #view :is(.cbi-map>.cbi-section:not(#status_bar),.cbi-map-tabbed>.cbi-section):hover {box-shadow:none!important; transform:none!important}
+#maincontent #view h1{display:inline-block;width:fit-content;max-width:100%;box-sizing:border-box;margin:6px 0;padding:6px 18px;border:1.5px solid #ffb347;border-radius:999px;background:var(--hp-wash);box-shadow:0 6px 18px #00000030,inset 0 1px 0 #ffffff2e}
+#maincontent #view :is(.cbi-map-descr,.cbi-section-descr,.cbi-tab-descr){display:block;box-sizing:border-box;width:fit-content;max-width:100%;margin:6px 0;padding:7px 16px;border:1.5px solid var(--hp-rainbow-2);border-radius:22px;background:var(--hp-wash);color:var(--hp-muted);line-height:1.55;overflow-wrap:anywhere;box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e}
+#maincontent #view .cbi-value-description:not(:empty),#maincontent #view .cbi-value-field>div>.cbi-tooltip-container>.cbi-tooltip{border:1.5px solid var(--hp-rainbow-5);border-radius:22px;background:var(--hp-wash);box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e}
+#maincontent #view :is(.cbi-section,.cbi-map,.cbi-map-tabbed)>p,#maincontent #view summary{display:inline-block;box-sizing:border-box;width:fit-content;max-width:100%;margin:6px 0;padding:7px 16px;border:1.5px solid var(--hp-rainbow-6);border-radius:22px;background:var(--hp-wash);color:var(--hp-muted);line-height:1.55;overflow-wrap:anywhere}
+#maincontent #view .hp-node-capsule{font-variant-numeric:tabular-nums}
+#maincontent #view .hp-netq :is(.hp-netq-feedback,.hp-netq-path,.hp-netq-summary,.hp-netq-group,.hp-netq-note,.hp-netq-detail){display:block;box-sizing:border-box;width:fit-content;max-width:100%;margin:6px 0;padding:7px 16px;border:1.5px solid var(--hp-rainbow-4);border-radius:22px;background:var(--hp-wash);color:var(--hp-muted);line-height:1.55;overflow-wrap:anywhere;box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e}
+html:not([data-hp-mode="teal"]) #maincontent #view :is(h1,.cbi-map-descr,.cbi-section-descr,.cbi-tab-descr,.cbi-value-description:not(:empty)){background:linear-gradient(150deg,#fff8ea,#ece4ff)!important}
+/* Speed-test explanation lines are capsules too: the de-frame rule above
+   strips them with !important, so re-assert the capsule with !important. */
+#maincontent #view .hp-netq :is(.hp-netq-feedback,.hp-netq-path,.hp-netq-summary,.hp-netq-group,.hp-netq-note,.hp-netq-detail){display:block!important;box-sizing:border-box;width:fit-content!important;max-width:100%!important;margin:6px 0!important;padding:7px 16px!important;border:1.5px solid var(--hp-rainbow-4)!important;border-radius:22px!important;background:var(--hp-wash)!important;color:var(--hp-muted)!important;line-height:1.55!important;overflow-wrap:anywhere;box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e!important}
+#maincontent #view .hp-netq :is(.hp-netq-feedback,.hp-netq-path,.hp-netq-summary,.hp-netq-group,.hp-netq-note)::before{content:"●";font-size:.62em;margin-right:7px;vertical-align:.18em;color:var(--hp-rainbow-4)}
+#maincontent #view .hp-netq details>summary{display:inline-block!important;width:fit-content!important;max-width:100%!important;padding:7px 16px!important;border:1.5px solid var(--hp-rainbow-6)!important;border-radius:999px!important;background:var(--hp-wash)!important;color:var(--hp-muted)!important}
+#maincontent #view .hp-main-mode{display:inline-flex;align-items:center;gap:7px;margin:6px 0 0;padding:7px 16px;border:1.5px solid var(--hp-rainbow-1);border-radius:999px;background:var(--hp-wash);color:var(--hp-ink);font-weight:700;cursor:pointer;box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff2e}
+#maincontent #view .hp-main-mode::before{content:"●";font-size:.62em;color:var(--hp-rainbow-1)}
+#maincontent #view .hp-main-mode .hp-mm-on{background:linear-gradient(120deg,#ff9000,#ffb347);color:#3a2400;border-radius:999px;padding:1px 10px}
+/* HP_SIDEBAR_CLEAN_V2: 侧边栏不显示节点页表单标签的下拉选项（节点/订阅(...) 列表）；仅隐藏 .vt-form-parent 内的子菜单与展开箭头，保留 Vantage 页面子菜单 */
+html.hp-homeproxy-page .vt-form-parent .vt-nav-tabs,html.hp-homeproxy-page .vt-form-parent .vt-nav-expand{display:none!important}
+/* HP_SIDEBAR_CLEAN_V3: 侧边栏不重复显示 HomeProxy 页签（客户端/节点/服务器/服务状态），保留 Vantage 其他页面子菜单 */
+.vt-rail-sub li[data-route="services/homeproxy"]>.vt-nav-tabs,.vt-fly-list li[data-route="services/homeproxy"]>.vt-nav-tabs,.vt-rail-sub li[data-route="services/homeproxy"]>.vt-nav-row>.vt-nav-expand,.vt-fly-list li[data-route="services/homeproxy"]>.vt-nav-row>.vt-nav-expand{display:none!important}
+`;
+const HP_I18N = {
+	'The modern ImmortalWrt proxy platform for ARM64/AMD64. Powered by Hiddify-Core': 'ImmortalWrt 代理平台，Powered by Hiddify-Core',
+	'为 ARM64/AMD64 设计的现代 ImmortalWrt 代理平台。 Powered by Hiddify-Core': 'ImmortalWrt 代理平台，Powered by Hiddify-Core',
+	'HomeProxy': 'HomeProxy 代理', 'Edit nodes': '节点设置', 'Nodes': '节点', 'Node': '节点',
+	'Client settings': '客户端设置', 'Node settings': '节点设置', 'Server settings': '服务器设置', 'Service status': '服务状态',
+	'Routing Settings': '路由设置', 'DNS Settings': 'DNS 设置', 'Routing Rules': '分流规则', 'Dashboard': '仪表盘',
+	'Access Control': '访问控制', 'Tailscale': 'Tailscale 组网', 'Subscriptions': '订阅', 'Interface Control': '接口控制',
+	'LAN IP Policy': '局域网 IP 策略', 'WAN IP Policy': '广域网 IP 策略', 'Proxy Domain List': '代理域名列表', 'Direct Domain List': '直连域名列表',
+	'Main node': '主节点', 'Disable': '关闭', 'URLTest': '自动测速', 'Test interval': '测速间隔', 'Test tolerance': '测速容差',
+	'DNS server': 'DNS 服务器', 'China DNS server': '国内 DNS 服务器', 'DNS server (fallback)': 'DNS 服务器（备用）',
+	'China DNS server (fallback)': '国内 DNS 服务器（备用）', 'DNS fallback strategy': 'DNS 备用策略', 'DNS fallback timeout': 'DNS 备用超时',
+	'Routing mode': '路由模式', 'Bypass mainland China': '绕过中国大陆', 'Global': '全局', 'Routing ports': '路由端口',
+	'All ports': '所有端口', 'Proxy mode': '代理模式', 'TCP/IP stack': 'TCP/IP 协议栈', 'Bypass China traffic': '绕过中国流量',
+	'Reject QUIC to non-China': '拒绝非中国 QUIC', 'IPv6 support': 'IPv6 支持', 'Routing rule': '分流规则', 'Add a routing rule': '添加分流规则',
+	'Enable': '启用', 'Service': '服务', 'Service name': '服务名称', 'Custom': '自定义', 'Custom rule type': '自定义规则类型',
+	'Domain list': '域名列表', 'Custom domains': '自定义域名', 'Direct': '直连', 'Reject': '拒绝', 'Same as main node': '同主节点',
+	'Separate URLTest': '独立自动测速', 'Interrupt existing connections': '中断现有连接', 'Listen port': '监听端口', 'API secret': 'API 密钥',
+	'Open dashboard': '打开仪表盘', 'Listen interfaces': '监听接口', 'Bind interface': '绑定接口', 'Proxy filter mode': '代理过滤模式',
+	'Proxy listed only': '仅代理列表内', 'Proxy all except listed': '代理除列表外全部', 'Direct IPv4 IP-s': '直连 IPv4 地址', 'Direct IPv6 IP-s': '直连 IPv6 地址',
+	'Proxy IPv4 IP-s': '代理 IPv4 地址', 'Proxy IPv6 IP-s': '代理 IPv6 地址', 'Direct MAC-s': '直连 MAC 地址', 'Proxy MAC-s': '代理 MAC 地址',
+	'Gaming mode IPv4 IP-s': '游戏模式 IPv4 地址', 'Gaming mode IPv6 IP-s': '游戏模式 IPv6 地址', 'Gaming mode MAC-s': '游戏模式 MAC 地址',
+	'Global proxy IPv4 IP-s': '全局代理 IPv4 地址', 'Global proxy IPv6 IP-s': '全局代理 IPv6 地址', 'Global proxy MAC-s': '全局代理 MAC 地址',
+	'Enable Tailscale': '启用 Tailscale', 'Authentication key': '认证密钥', 'Login status': '登录状态', 'Control server': '控制服务器',
+	'Hostname': '主机名', 'Accept routes': '接受路由', 'Exit node': '出口节点', 'Advertised routes': '通告路由', 'Advertise as exit node': '通告为出口节点',
+	'Allow LAN access with exit node': '出口节点时允许访问局域网',
+	'Apply': '应用', 'Applied': '已应用', 'Label': '名称', 'Type': '类型', 'Address': '地址', 'Port': '端口', 'Username': '用户名', 'Password': '密码',
+	'Add a node': '添加节点', 'Import share links': '导入分享链接', 'Import': '导入', 'Cancel': '取消', 'Save': '保存', 'Save & Apply': '保存并应用',
+	'Reset': '重置', 'Add': '添加', 'Delete': '删除', 'Edit': '编辑', 'Dismiss': '关闭', 'Close': '关闭',
+	'Daily GeoIP refresh time. Subscription updates are configured independently for each URL below.': '每日 GeoIP 刷新时间。订阅更新在下方按每个订阅地址分别设置。', 'Auto update': '自动更新', 'Geodata update time': '地理数据更新时间', 'Update via proxy': '通过代理更新', 'Subscription URL-s': '订阅地址',
+	'Filter nodes': '过滤节点', 'Blacklist mode': '黑名单模式', 'Whitelist mode': '白名单模式', 'Filter keywords': '过滤关键词',
+	'User-Agent': '用户代理(UA)', 'Allow insecure': '允许不安全连接', 'Default packet encoding': '默认包编码',
+	'Save subscriptions settings': '保存订阅设置', 'Save current settings': '保存当前设置', 'Update nodes from subscriptions': '从订阅更新节点',
+	'Remove all nodes from subscriptions': '移除所有订阅节点', 'No subscription available': '没有可用订阅', 'No subscription node': '没有订阅节点',
+	'Transport': '传输方式', 'TLS': 'TLS 加密', 'TLS SNI': 'TLS SNI', 'TLS ALPN': 'TLS ALPN', 'Multiplex': '多路复用', 'Path': '路径', 'Host': '主机',
+	'None': '无', 'none': '无', 'default': '默认', 'Default': '默认', 'auto': '自动', 'Collecting data...': '正在收集数据……',
+	'RUNNING': '运行中', 'NOT RUNNING': '未运行', 'Current node': '当前节点',
+	'YouTube': '油管视频', 'GitHub': '代码托管', 'Telegram': '电报', 'Twitter/X': '推特/X', 'TikTok': '抖音国际版',
+	'Cloudflare': '奈飞与CF网络', 'Google': '谷歌', 'Selector': '选择组', 'URLTest': '自动测速', 'Fallback': '故障转移',
+	'LoadBalance': '负载均衡', 'Load Balance': '负载均衡', 'Relay': '中继', 'Custom rule': '自定义规则',
+	'Unsaved Changes': '未保存的更改', 'Changes': '更改', 'Configuration': '配置'
+};
+
+const HP_SKIP_TAGS = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, INPUT: 1, CODE: 1, PRE: 1 };
+
+function hpTranslate(root) {
+	if (!root || !document.createTreeWalker) return;
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+	const nodes = [];
+	while (walker.nextNode()) nodes.push(walker.currentNode);
+
+	nodes.forEach((n) => {
+		const p = n.parentNode;
+		if (!p || HP_SKIP_TAGS[p.nodeName] || (p.closest && p.closest('.hp-rule-custom-name,.hp-rule-table li[data-value=\"custom\"]'))) return;
+		const raw = n.nodeValue;
+		if (!raw) return;
+		const t = raw.trim();
+		if (!t || !Object.prototype.hasOwnProperty.call(HP_I18N, t)) return;
+		n.nodeValue = raw.replace(t, HP_I18N[t]);
+	});
+
+	root.querySelectorAll('input[type=button], input[type=submit]').forEach((b) => {
+		const v = (b.value || '').trim();
+		if (Object.prototype.hasOwnProperty.call(HP_I18N, v)) b.value = HP_I18N[v];
+	});
+}
+
+const HP_MODE_KEY='hp-theme-mode';
+function hpSetMode(mode){document.documentElement.dataset.hpMode=mode;try{localStorage.setItem(HP_MODE_KEY,mode)}catch(e){} const b=document.getElementById('hp-mode-toggle');if(b){b.setAttribute('aria-checked',String(mode==='teal'));const tip=mode==='teal'?'当前深色，点击切换浅色':'当前浅色，点击切换深色';b.title=tip;b.setAttribute('aria-label',tip);const lb=b.querySelector('.lb');if(lb&&!lb.querySelector('.hp-mode-light'))lb.innerHTML='<span class="hp-mode-light">浅色</span><span class="hp-mode-sep">/</span><span class="hp-mode-dark">深色</span>'}}
+function hpBuildToggle(){if(!document.body)return;let b=document.getElementById('hp-mode-toggle');if(!b){b=document.createElement('button');b.type='button';b.id='hp-mode-toggle';b.setAttribute('role','switch');b.innerHTML='<span class="lb"></span><span class="sw" aria-hidden="true"><span class="knob"></span></span>';b.addEventListener('click',()=>hpSetMode(document.documentElement.dataset.hpMode==='teal'?'blue':'teal'));}
+ const host=document.querySelector('#status_bar')||document.querySelector('#view .cbi-map')||document.querySelector('#view');if(host&&!b.isConnected)host.prepend(b);hpSetMode(document.documentElement.dataset.hpMode||'teal');}
+function hpMarkInfo(root){
+	if(!root||!root.querySelectorAll)return;
+	const roots=[root];
+	document.querySelectorAll('.modal,#modal_overlay').forEach((m)=>{if(m!==root&&!(root.contains&&root.contains(m)))roots.push(m)});
+	roots.forEach((r)=>{
+		if(!r.querySelectorAll)return;
+		r.querySelectorAll('.cbi-value-title').forEach((label)=>{
+			let icon=null;
+			label.querySelectorAll('button,span,i,a,div,svg').forEach((n)=>{
+				const text=(n.textContent||'').trim();
+				const cls=(n.className&&n.className.baseVal!==undefined)?n.className.baseVal:(n.className||'');
+				const hint=cls+' '+((n.getAttribute&&n.getAttribute('title'))||'')+' '+((n.getAttribute&&n.getAttribute('aria-label'))||'');
+				if(/^(?:\u24d8|\u2139\ufe0f?|i)$/.test(text)||/info|help|tooltip/i.test(hint)||(n.tagName==='svg'&&!text))icon=n;
+			});
+			if(!icon)return;
+			icon.classList.add('hp-compact-info');
+			let unit=icon;
+			while(unit.parentNode&&unit.parentNode!==label)unit=unit.parentNode;
+			if(unit!==icon&&unit.parentNode===label)unit.classList.add('hp-compact-info-wrap');
+			const existing=label.querySelector(':scope > .hp-compact-label-text');
+			if(existing){
+				/* Icon nested inside the capsule: unit climbs to the capsule
+				   itself, so move the icon (not the capsule) out to the right. */
+				if(existing.contains(icon)&&icon!==existing&&(icon.parentNode!==label||icon!==existing.nextSibling))label.insertBefore(icon,existing.nextSibling);
+				else if(unit!==existing&&existing.contains(unit)&&(unit.parentNode!==label||unit!==existing.nextSibling))label.insertBefore(unit,existing.nextSibling);
+				else if(unit.parentNode===label&&unit!==existing&&unit!==existing.nextSibling)label.insertBefore(unit,existing.nextSibling);
+				return;
+			}
+			const nodes=Array.from(label.childNodes).filter((t)=>t!==unit&&!(t.nodeType===1&&t.contains&&t.contains(icon))&&((t.nodeType===3&&t.nodeValue.trim())||(t.nodeType===1&&!t.classList.contains('hp-compact-info')&&!/^(?:INPUT|SELECT|TEXTAREA|BUTTON)$/.test(t.tagName))));
+			if(nodes.length){const span=document.createElement('span');span.className='hp-compact-label-text';label.insertBefore(span,nodes[0]);nodes.forEach((t)=>span.appendChild(t));if(unit.parentNode===label)label.insertBefore(unit,span.nextSibling);}
+		});
+		r.querySelectorAll('.cbi-value :is(button,span,i,a)').forEach((n)=>{
+			if(n.children.length||n.closest('.cbi-value-title'))return;
+			const text=(n.textContent||'').trim();
+			if(!/^(?:\u24d8|\u2139\ufe0f?|i)$/.test(text))return;
+			if(!(n.tagName==='BUTTON'||n.getAttribute('role')==='button'||n.classList.contains('hp35-info')||/info|help|tooltip/i.test(n.className||'')))return;
+			n.classList.add('hp-compact-info');
+		});
+	});
+}
+function hpMarkNodeCapsules(root){
+	if(!root||!root.querySelectorAll)return;
+	root.querySelectorAll('.cbi-section-table').forEach((table)=>{
+		const head=table.querySelector('thead tr')||table.querySelector(':scope > .tr');
+		if(!head)return;
+		const heads=Array.from(head.children).map((c)=>(c.textContent||'').trim());
+		let nameCol=heads.findIndex((t)=>t==='名称'||t==='节点名称'||t==='Name');
+		let labelCol=heads.findIndex((t)=>t==='卷标'||t==='标签'||t==='Label');
+		const serviceCol=heads.findIndex((t)=>t==='服务'||t==='Service');
+		if((nameCol<0||labelCol<0)&&table.querySelector('.hp-node-checkbox-cell')){
+			if(nameCol<0)nameCol=1;if(labelCol<0)labelCol=3;
+		}
+		if(serviceCol>=0)table.classList.add('hp-rule-table');
+		const HP_SVC_CN={YouTube:'油管视频',GitHub:'代码托管',Telegram:'电报','Twitter/X':'推特/X',TikTok:'抖音国际版',Cloudflare:'奈飞与CF网络',Google:'谷歌',Custom:'自定义规则'};
+		const cnService=(cell,rowName)=>{if(!cell)return;const rn=(HP_SVC_CN[rowName]||rowName||'').replace(/规则集$/,'');const seen=new Set();const hid=cell.querySelector('input[type=hidden]');const hv=hid?hid.value:null;cell.querySelectorAll('li,option').forEach((li)=>{const t=(li.textContent||'').trim();const val=li.getAttribute&&(li.getAttribute('data-value')||li.getAttribute('value'));const sel=(li.hasAttribute&&li.hasAttribute('selected'))||li.selected||(li.classList&&li.classList.contains('selected'))||(hv!=null&&val===hv);if((t==='Custom'||t==='自定义规则')&&rn&&sel)li.textContent=rn;else if(HP_SVC_CN[t]&&t!=='Custom')li.textContent=HP_SVC_CN[t];else if(/规则集$/.test(t))li.textContent=t.replace(/规则集$/,'');const key=(t==='Custom'||t==='自定义规则')?'自定义规则':(val||(li.textContent||'').trim());if(key){if(seen.has(key)&&!sel){li.style.display='none';li.setAttribute('aria-hidden','true')}else seen.add(key)}});const walker=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT,null);const texts=[];while(walker.nextNode())texts.push(walker.currentNode);texts.forEach((n)=>{if(n.parentNode&&n.parentNode.closest&&n.parentNode.closest('li,option'))return;const t=(n.nodeValue||'').trim();if((t==='Custom'||t==='自定义规则')&&rn)n.nodeValue=n.nodeValue.replace(t,rn);else if(HP_SVC_CN[t]&&t!=='Custom')n.nodeValue=n.nodeValue.replace(t,HP_SVC_CN[t]);else if(/规则集$/.test(t))n.nodeValue=n.nodeValue.replace(/规则集(\s*)$/,'$1')});};
+		const wrap=(cell,kind,n)=>{
+			if(!cell||cell.querySelector(':scope > .hp-node-capsule'))return;
+			if(cell.querySelector('input,select,textarea,button,a,.cbi-dropdown,.hp-lat,.hp-node-capsule'))return;
+			if(!(cell.textContent||'').trim())return;
+			if(kind==='name'&&serviceCol>=0){const w=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT,null);let tn;while(tn=w.nextNode())tn.nodeValue=tn.nodeValue.replace(/规则集(\s*)$/,'$1');}
+			const span=document.createElement('span');
+			span.className='hp-node-capsule hp-node-'+kind+'-capsule hp-cap-'+(n%6+1);
+			while(cell.firstChild)span.appendChild(cell.firstChild);
+			cell.appendChild(span);
+		};
+		Array.from(head.children).forEach((cell,c)=>wrap(cell,c===nameCol?'name':c===labelCol?'label':'head',c));
+		table.querySelectorAll('tbody tr, tr[data-section-id], :scope > .tr').forEach((row,i)=>{
+			if(row===head||!row.children.length)return;
+			Array.from(row.children).forEach((cell,c)=>{
+				if(c===serviceCol)return;
+				wrap(cell,c===nameCol?'name':c===labelCol?'label':'cell',i+c);
+			});
+			if(serviceCol>=0) {
+                const nameCell=nameCol>=0?row.children[nameCol]:null, service=row.children[serviceCol];
+                const sid=row.getAttribute('data-section-id')||row.getAttribute('data-sid');
+                let sec=null;
+                try { if(sid && typeof uci!=='undefined' && uci && typeof uci.get==='function') sec=uci.get('homeproxy',sid); } catch(e) {}
+                const hidden=service&&service.querySelector('input[type=hidden]');
+                const select=service&&service.querySelector('select');
+                const source=hidden ? hidden.value : select ? select.value : sec&&sec.source;
+                const custom=sec&&sec['.type']==='app_rule'&&source==='custom' ? String(sec.custom_service_name||'').trim() : '';
+                const nameEl=nameCell&&(nameCell.querySelector(':scope > .hp-node-capsule')||nameCell);
+                if(nameEl && !nameEl.querySelector('a,button,input,select,textarea,.cbi-dropdown') && sec && sec['.type']==='app_rule') {
+                  if(!nameEl.hasAttribute('data-hp-rule-original')) nameEl.setAttribute('data-hp-rule-original',(nameEl.textContent||'').trim());
+                  const desired=custom||nameEl.getAttribute('data-hp-rule-original');
+                  nameEl.classList.toggle('hp-rule-custom-name',!!custom);
+                  if(desired && nameEl.textContent!==desired) nameEl.textContent=desired;
+                }
+                const rowName=nameCell?(nameCell.textContent||'').trim():'';
+                cnService(service,custom||rowName);
+                if(service && sec && sec['.type']==='app_rule') {
+                  service.querySelectorAll('li[data-value="custom"], option[value="custom"]').forEach(el=>{
+                    const desired=custom||'自定义规则';
+                    if(el.textContent!==desired) el.textContent=desired;
+                  });
+                }
+              }
+		});
+	});
+}
+
+function hpMarkLatency(root){
+	if(!root||!root.querySelectorAll||!document.createTreeWalker)return;
+	const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null);
+	const nodes=[];
+	while(walker.nextNode())nodes.push(walker.currentNode);
+	nodes.forEach((n)=>{
+		const p=n.parentNode;
+		if(!p||HP_SKIP_TAGS[p.nodeName])return;
+		if(p.closest&&p.closest('.hp-lat,.hp-netq-card,.hp-netq-detail,script,style,textarea,input,code,pre'))return;
+		const raw=n.nodeValue||'';
+		if(!/\d+(?:\.\d+)?\s*ms\b/.test(raw))return;
+		const frag=document.createDocumentFragment();
+		let last=0,m;
+		const re=/(\d+(?:\.\d+)?)\s*ms\b/g;
+		while((m=re.exec(raw))){
+			if(m.index>last)frag.appendChild(document.createTextNode(raw.slice(last,m.index)));
+			const v=parseFloat(m[1]);
+			const span=document.createElement('span');
+			span.className='hp-lat '+(v<=120?'hp-lat-g':v<=400?'hp-lat-w':'hp-lat-b');
+			span.textContent=m[1]+'ms';
+			frag.appendChild(span);
+			last=m.index+m[0].length;
+		}
+		if(last<raw.length)frag.appendChild(document.createTextNode(raw.slice(last)));
+		p.replaceChild(frag,n);
+	});
+}
+function hpMarkStatus(root){
+	const st=(root&&root.querySelector&&root.querySelector('#service_status'))||document.getElementById('service_status');
+	if(!st)return;
+	/* Latency capsule stands alone: drop the parentheses around it. */
+	st.querySelectorAll('.hp-lat').forEach((lat)=>{
+		const strip=(dir)=>{
+			let n=lat;
+			while(n&&n!==st){
+				let sib=dir<0?n.previousSibling:n.nextSibling;
+				while(sib){
+					if(sib.nodeType===3){
+						const before=sib.nodeValue;
+						sib.nodeValue=dir<0?before.replace(/[(（]\s*$/,''):before.replace(/^\s*[)）]/,'');
+						if(sib.nodeValue!==before)return;
+						if(before.trim())return;
+					}else if(sib.nodeType===1){
+						const t=(sib.textContent||'').trim();
+						if(t===(dir<0?'(':' )').trim()||t===(dir<0?'（':'）')){sib.remove();return;}
+						if(t)return;
+					}
+					sib=dir<0?sib.previousSibling:sib.nextSibling;
+				}
+				n=n.parentNode;
+			}
+		};
+		strip(-1);strip(1);
+	});
+	if(st.querySelector(':scope > .hp-status-line'))return;
+	const groups=[];let cur=[];
+	Array.from(st.childNodes).forEach((n)=>{
+		if(n.nodeName==='BR'){groups.push(cur);cur=[];n.remove();return;}
+		if(n.nodeType===1&&/^(DIV|P)$/.test(n.nodeName)){if(cur.length){groups.push(cur);cur=[];}groups.push([n]);return;}
+		cur.push(n);
+	});
+	if(cur.length)groups.push(cur);
+	groups.forEach((g)=>{
+		if(!g.some((n)=>(n.textContent||'').trim()))return;
+		if(g.length===1&&g[0].nodeType===1&&/^(DIV|P)$/.test(g[0].nodeName)){g[0].classList.add('hp-status-line');return;}
+		const span=document.createElement('span');
+		span.className='hp-status-line';
+		st.insertBefore(span,g[0]);
+		g.forEach((n)=>span.appendChild(n));
+	});
+}
+function hpLogText(clearBtn){
+	let scope=clearBtn;
+	for(let i=0;i<8&&scope;i++){
+		const fields=scope.querySelectorAll?Array.from(scope.querySelectorAll('textarea,pre,code')):[];
+		const field=fields.filter((n)=>{
+			if(n===clearBtn||!(clearBtn.compareDocumentPosition(n)&4))return false;
+			const between=Array.from(scope.querySelectorAll('button,input[type=button],input[type=submit]')).some((b)=>b!==clearBtn&&/^(清空日志|Clean log|Clear log)$/i.test(String(b.value||b.textContent||'').trim())&&(clearBtn.compareDocumentPosition(b)&4)&&(b.compareDocumentPosition(n)&4));
+			return !between;
+		}).sort((a,b)=>String(b.value||b.textContent||'').length-String(a.value||a.textContent||'').length)[0];
+		if(field)return String(field.value!=null?field.value:field.textContent||'');
+		scope=scope.parentElement;
+	}
+	return '';
+}
+function hpLogButtons(root){
+	root.querySelectorAll('button,input[type=button],input[type=submit]').forEach((clearBtn)=>{
+		const label=String(clearBtn.value||clearBtn.textContent||'').trim();
+		if(!/^(清空日志|Clean log|Clear log)$/i.test(label)||clearBtn.dataset.hpLogTools)return;
+		clearBtn.dataset.hpLogTools='1';
+		const headings=Array.from(root.querySelectorAll('h2,h3,h4,legend')).filter((h)=>h.compareDocumentPosition(clearBtn)&4);
+		const title=(headings[headings.length-1]?.textContent||'HomeProxy 日志').trim();
+		const make=(text,action)=>{
+			const b=document.createElement('button');
+			b.type='button';b.className='cbi-button hp-log-tool';b.textContent=text;
+			b.addEventListener('click',async()=>{
+				const textValue=hpLogText(clearBtn);
+				if(action==='download'){
+					const a=document.createElement('a');
+					a.href=URL.createObjectURL(new Blob([textValue],{type:'text/plain;charset=utf-8'}));
+					a.download=title.replace(/[\\/:*?"<>|]+/g,'-')+'.log';
+					document.body.appendChild(a);a.click();a.remove();
+					setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+				}else{
+					try{await navigator.clipboard.writeText(textValue);}
+					catch(e){
+						const t=document.createElement('textarea');
+						t.value=textValue;t.style.position='fixed';t.style.opacity='0';
+						document.body.appendChild(t);t.select();document.execCommand('copy');t.remove();
+					}
+					b.textContent='已复制';setTimeout(()=>{b.textContent='复制日志';},1200);
+				}
+			});
+			return b;
+		};
+		clearBtn.after(make('复制日志','copy'));
+		clearBtn.after(make('下载日志','download'));
+	});
+}
+function hpVersionBadge(root){const host=root.id==='view'?root:document.getElementById('view');if(!host)return;let b=host.querySelector('#hp-layer-version');const t='● HomeProxy 界面 '+HP_LAYER_VERSION+' 已生效';if(!b){b=document.createElement('div');b.id='hp-layer-version';b.className='hp-layer-version';host.insertBefore(b,host.firstChild)}if(b.textContent!==t)b.textContent=t}
+const hpUciGet=rpc.declare({object:'uci',method:'get',params:['config','section','option'],expect:{value:''}});
+const hpUciSet=rpc.declare({object:'uci',method:'set',params:['config','section','values']});
+const hpUciCommit=rpc.declare({object:'uci',method:'commit',params:['config']});
+function hpMainMode(root){
+ const row=root.querySelector('.cbi-value[data-name="main_node"]')||root.querySelector('[id*="cbi-homeproxy-config-main_node"]');
+ if(!row||row.querySelector('#hp-main-mode'))return;
+ const b=document.createElement('button');b.type='button';b.id='hp-main-mode';b.className='hp-main-mode';
+ let manual=false;
+ const paint=()=>{b.innerHTML='主节点 <span class="'+(manual?'':'hp-mm-on')+'">自动测速</span>/<span class="'+(manual?'hp-mm-on':'')+'">手动选择</span>';b.title=manual?'当前手动：主组是选择组，在分组面板点选节点不被自动切换；点击改回自动测速':'当前自动：主组自动测速选最快；点击改手动选择';b.setAttribute('aria-label',b.title)};
+ paint();
+ hpUciGet('homeproxy','config','hp_main_manual').then((v)=>{manual=String(v)==='1';paint()}).catch(()=>{});
+ b.addEventListener('click',()=>{manual=!manual;paint();hpUciSet('homeproxy','config',{hp_main_manual:manual?'1':'0'}).then(()=>hpUciCommit('homeproxy')).then(()=>{b.title='已保存，点「保存并应用」后生效';}).catch(()=>{manual=!manual;paint();b.title='保存失败，请重试'})});
+ (row.querySelector('.cbi-value-field')||row).appendChild(b);
+}
+/* HP_CN_NEVER_CORE_UI_V1: bypass_china_ip is fixed on in bypass_mainland_china mode;
+   replace the old description and lock the checkbox so the UI does not mislead. */
+/* HP_CN_NEVER_CORE_UI_V1: bypass_china_ip is fixed on in bypass_mainland_china mode;
+ * lock the checkbox and explain why on both Chinese and English pages.
+ * HP_BYPASS_LOCK_CHECK_V1: mark the row data-hp-bypass-lock=locked|missing for self-check. */
+function hpBypassText(root){
+ if(!root||!root.querySelector)return;
+ let row=root.querySelector('.cbi-value[data-name="bypass_china_ip"],#cbi-homeproxy-config-bypass_china_ip')
+   ||root.querySelector('[data-name="bypass_china_ip"]');
+ let inp=root.querySelector('input[id$="bypass_china_ip"],input[name="cbid.homeproxy.config.bypass_china_ip"]');
+ if(!row&&inp&&inp.closest)row=inp.closest('.cbi-value');
+ if(!inp&&row)inp=row.querySelector('input[type=checkbox],input[id*="bypass_china_ip"]');
+ if(!row&&!inp)return;
+ if(row)row.setAttribute('data-hp-bypass-lock',inp?'locked':'missing');
+ if(!inp){
+  if(window.console&&console.warn)console.warn('[homeproxy-theme] bypass_china_ip row found but checkbox missing; lock not applied');
+  return;
+ }
+ if(inp.type!=='checkbox'&&inp.tagName!=='INPUT')return;
+ if(!inp.checked)inp.checked=true;
+ if(!inp.disabled)inp.disabled=true;
+ if(!row&&inp.closest)row=inp.closest('.cbi-value');
+ if(!row)return;
+ const zh=/[\u4e00-\u9fff]/.test((row.textContent||'')+(document.documentElement&&document.documentElement.lang||''))||/^zh/i.test(document.documentElement&&document.documentElement.lang||'');
+ const t=zh?'绕过中国大陆模式下固定开启：防火墙始终直连国内 IPv4/IPv6，此开关不能再关闭。':'Fixed on in Bypass mainland China mode: the firewall always bypasses mainland IPv4/IPv6 traffic; this switch can no longer be turned off.';
+ let desc=row.querySelector('.cbi-value-description');
+ if(!desc){desc=document.createElement('div');desc.className='cbi-value-description';(row.querySelector('.cbi-value-field')||row).appendChild(desc);}
+ if(desc.textContent!==t)desc.textContent=t;
+}
+function hpRefresh(root){if(!root||!root.querySelectorAll)return;hpVersionBadge(root);hpTranslate(root);hpBypassText(root);hpMarkInfo(root);hpMarkNodeCapsules(root);hpMarkLatency(root);hpMarkStatus(root);hpLogButtons(root);hpMainMode(root);hpBuildToggle()}
+function hpInstall(){
+ if(!window.__hpRuleDisplayChange){window.__hpRuleDisplayChange=true;document.addEventListener('cbi-dropdown-change',ev=>{if(ev.target && ev.target.closest && ev.target.closest('.hp-rule-table'))requestAnimationFrame(()=>hpMarkNodeCapsules(document.getElementById('view')));});}
+ document.documentElement.classList.add('hp-homeproxy-page');if(!document.getElementById('hp-theme-css')){const s=document.createElement('style');s.id='hp-theme-css';s.textContent=HP_THEME_CSS;document.head.appendChild(s)}let mode='teal';try{const saved=localStorage.getItem(HP_MODE_KEY);if(saved==='blue'||saved==='teal')mode=saved}catch(e){}document.documentElement.dataset.hpMode=mode;
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>hpRefresh(document.getElementById('view')||document.body),{once:true});else hpRefresh(document.getElementById('view')||document.body);
+ if(window.__hpCleanThemeObserver&&typeof window.__hpCleanThemeObserver.disconnect==='function')window.__hpCleanThemeObserver.disconnect();
+ if(!window.__hpCleanThemeObserverV2&&window.MutationObserver){let pending=false,hiddenPending=false;const schedule=()=>{if(document.hidden){hiddenPending=true;return;}if(pending)return;pending=true;const run=()=>{pending=false;if(document.hidden){hiddenPending=true;return;}const v=document.getElementById('view');if(v)hpRefresh(v)};if(window.requestAnimationFrame)requestAnimationFrame(run);else setTimeout(run,0)};window.__hpCleanThemeObserverV2=new MutationObserver(records=>{const v=document.getElementById('view');const relevant=records.some(r=>{const t=r.target;if(v&&(t===v||v.contains(t)))return true;if(t.nodeType===1&&t.closest&&t.closest('.modal,#modal_overlay'))return true;return Array.from(r.addedNodes).concat(Array.from(r.removedNodes)).some(n=>n.nodeType===1&&((v&&(n===v||n.contains(v)))||(n.matches&&n.matches('.modal,#modal_overlay'))||(n.querySelector&&n.querySelector('.modal,#modal_overlay'))))});if(relevant)schedule()});window.__hpCleanThemeObserverV2.observe(document.documentElement,{childList:true,subtree:true});document.addEventListener('visibilitychange',()=>{if(!document.hidden&&hiddenPending){hiddenPending=false;schedule()}})}}
+hpInstall();
+return baseclass.extend({apply:hpInstall,init:hpInstall,inject:hpInstall,install:hpInstall,render:hpInstall,refresh:hpRefresh,translate:hpTranslate});
+__HP_EOF__
+hp_put /www/luci-static/resources/homeproxy-urltest-selector.js <<'__HP_EOF__'
+'use strict';
+'require baseclass';
+'require uci';
+'require dom';
+'require fs';
+
+/*
+ * HomeProxy 节点选择器（统一界面）
+ *  - 自动测速（主节点）：订阅组卡片（每组可设取用数量）+ 节点双栏，沿用 hp_urltest_* 稳定抽样
+ *  - 故障转移 / 负载均衡（主节点）以及路由节点弹窗里的三种节点列表：同样的卡片 + 双栏，直接写回原控件
+ *  操作：点卡片 = 整组加入/移除；左栏点击 = 加入；右栏点击 = 移除；Shift+点击 = 连选；▲ = 上移
+ */
+
+const ST = { config: 'homeproxy', hashFn: null, proxyNodes: {}, root: null, pool: null, timer: null, started: false, health: {}, renders: [] };
+
+/* HP_PICK_SMART_V1：重复节点 / 出口在中国的节点。
+ *   重复 = 别名/名称、所属订阅组（项目）连同全部配置都完全相同（hpDupKey）。
+ *   lee 纠正（2026-12-14）：9 个域名用在几十个项目里，已用别名名称区分，
+ *   不同别名不是重复：一键入选不跳过，卡片不显示「与其它组相同」警告。
+ *   hpTunKey 只作每日实测健康记录指纹，不再作重复判定。
+ *   中国 = 名字带 (CN) / [CN] / 🇨🇳 / CN 开头，或每日实测记录（/etc/homeproxy/tunnel-health.json）7 天内测出出口在中国。 */
+const HP_CN_RE = /\([Cc][Nn]\)|（CN）|\[CN\]|🇨🇳|^[ \t]*CN([ \t_|-]|$)/;
+function hpTunKey(s) {
+  const k = [];
+  Object.keys(s || {}).sort().forEach((n) => {
+    if (n.charAt(0) === '.' || n === 'label' || n === 'grouphash') return;
+    let v = s[n];
+    if (Array.isArray(v)) v = v.join(',');
+    v = String(v == null ? '' : v);
+    if (n === 'masque_link') v = v.replace(/#.*$/, '');
+    k.push(n + '=' + v);
+  });
+  return k.join('&');
+}
+function hpDupKey(s, label, groupTitle) {
+  const k = [ 'label=' + String(label || (s && s.label) || ''), 'group=' + String(groupTitle || ''), 'grouphash=' + String((s && s.grouphash) || '') ];
+  Object.keys(s || {}).sort().forEach((n) => {
+    if (n.charAt(0) === '.') return;
+    let v = s[n];
+    if (Array.isArray(v)) v = v.join(',');
+    /* masque_link 的 #别名也算进去，不截掉 */
+    k.push(n + '=' + String(v == null ? '' : v));
+  });
+  return k.join('&');
+}
+function hpFp(str) {
+  let h = 5381;
+  const b = (typeof TextEncoder !== 'undefined') ? new TextEncoder().encode(str) : Array.from(unescape(encodeURIComponent(str))).map((c) => c.charCodeAt(0));
+  for (let i = 0; i < b.length; i++) h = (h * 33 + b[i]) % 4294967296;
+  return ('0000000' + h.toString(16)).slice(-8);
+}
+/* 官方 WARP 端点（162.159.192-207.x / 188.114.96-99.x / 2606:4700:… / *.cloudflareclient.com）直连：
+ * Cloudflare 按连进来的宽带给出口 IP 标归属地 → 从国内直连出口就显示中国（AI 网站会拒绝）。
+ * 经中转（韩国 211.47…、各国 IPv6 …a29f:c602 这类）或带前置 detour 的不算，出口跟中转所在地走。 */
+function hpWarpDirect(s, tun) {
+  if (!tun || !s) return false;
+  let host = '', detour = !!s.detour;
+  const link = String(s.masque_link || '');
+  if (link) {
+    const m = /^[a-z0-9+.-]+:\/\/(\[[^\]]+\]|[^:\/?#]+)/i.exec(link);
+    if (m) host = m[1];
+    if (/[?&](detour|dialer[-_]proxy)=/i.test(link)) detour = true;
+  } else if (s.masque_json) {
+    let o = null;
+    try { o = JSON.parse(s.masque_json); } catch (e) { }
+    if (o) {
+      if (/openvpn/.test(String(o.type || ''))) return false;
+      if (o.detour) detour = true;
+      const dv = (o.masque && o.masque.device) || o.device || {};
+      const pe = Array.isArray(o.peers) && o.peers[0] ? o.peers[0] : {};
+      host = String(o.server || pe.address || pe.server || dv.endpoint_v4 || dv.endpoint_v6 || '').replace(/:[0-9]+$/, '');
+    }
+  }
+  if (!host) host = String(s.address || s.server || '');
+  if (detour) return false;
+  host = host.replace(/^\[|\]$/g, '').toLowerCase();
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.\d+$/.exec(host);
+  if (v4) {
+    const a = +v4[1], b = +v4[2], c = +v4[3];
+    return (a === 162 && b === 159 && c >= 192 && c <= 207) || (a === 188 && b === 114 && c >= 96 && c <= 99);
+  }
+  return /^2606:4700:/.test(host) || /(^|\.)cloudflareclient\.com$/.test(host);
+}
+function hpCnWhy(n) {
+  if (!n || n.key == null) return '';
+  if (HP_CN_RE.test(n.label || '') || HP_CN_RE.test(n.rawLabel || '')) return '名字带 CN';
+  const h = ST.health ? ST.health[n.id] : null;
+  if (h && h.s === 'cn' && (!h.k || h.k === n.fp) && (Date.now() / 1000 - (+h.t || 0)) < 7 * 86400) return '每日实测：出口在中国';
+  if (n.warpCn) return '官方 WARP 端点直连：出口 IP 归属地跟着你的宽带显示中国，AI 网站会拒绝（经中转的不算）';
+  return '';
+}
+function hpIsCn(n) { return !!hpCnWhy(n); }
+function hpLoadHealth() {
+  if (ST.healthLoading) return;
+  ST.healthLoading = true;
+  try {
+    fs.read('/etc/homeproxy/tunnel-health.json').then((t) => {
+      let j = null;
+      try { j = JSON.parse(t || '{}'); } catch (e) { }
+      if (j && typeof j === 'object') {
+        ST.health = j;
+        ST.healthN = Object.keys(j).length;
+        ST.renders = ST.renders.filter((r) => r.root.isConnected);
+        ST.renders.forEach((r) => { try { r.fn(); } catch (e) { } });
+      }
+    }).catch(() => { ST.healthFail = true; ST.renders.forEach((r) => { try { r.fn(); } catch (e) { } }); });
+  } catch (e) { ST.healthFail = true; }
+}
+
+/* HP_REAL_TYPE：sing-box JSON 订阅里的节点（vless / openvpn / wireguard …）在 HomeProxy 里统一存成 masque 类型
+ * （masque_json 原样透传给核心），界面上换成真实协议显示；隧道判断与生成器 hp_node_is_endpoint 一致。 */
+const HP_TUN_TYPES = { wireguard: 1, warp: 1, tailscale: 1, 'masque-client': 1, awg: 1, amneziawg: 1, 'openvpn-client': 1, 'openvpn-server': 1 };
+function hpInnerType(s) {
+  if (!s || s.type !== 'masque') return '';
+  if (s.masque_json) {
+    try { const o = JSON.parse(s.masque_json); if (o && o.type) return String(o.type); } catch (e) { }
+    return '';
+  }
+  return 'masque-link';
+}
+function hpRealType(s) {
+  const t = String((s && s.type) || '');
+  if (t !== 'masque') return t;
+  const x = hpInnerType(s);
+  if (x === 'openvpn-client' || x === 'openvpn-server') return 'openvpn';
+  if (x === 'masque-client' || x === 'masque-link' || !x) return 'masque';
+  if (x === 'awg') return 'amneziawg';
+  return x;
+}
+function hpIsTunnel(s) {
+  if (!s) return false;
+  if (s.type === 'wireguard') return true;
+  if (s.type !== 'masque') return false;
+  const x = hpInnerType(s);
+  /* masque:// 链接 / 旧版字段：大多是 WARP 的 MASQUE，生成时是 warp 端点 */
+  return x === 'masque-link' || !!HP_TUN_TYPES[x];
+}
+function hpFixLabel(label, s) {
+  const t = hpRealType(s);
+  const str = String(label == null ? '' : label);
+  return (t && t !== 'masque' && str.indexOf('[masque] ') === 0) ? '[' + t + '] ' + str.slice(9) : str;
+}
+/* client.js 生成 proxy_nodes 之后、建表单之前调用：下拉框（主节点 / 分流规则节点）也显示真实协议 */
+function fixNodeLabels(proxyNodes, config) {
+  try {
+    if (!proxyNodes) return;
+    uci.sections(config || 'homeproxy', 'node', (s) => {
+      const id = s['.name'];
+      if (proxyNodes[id] != null) proxyNodes[id] = hpFixLabel(proxyNodes[id], s);
+    });
+  } catch (e) { console.error('[homeproxy-ui] fixNodeLabels', e); }
+}
+const LIST_OPT_RE = /^((main_)?(urltest|fallback|balancer)_nodes|hp_ovpn_g[1-3]_bak)$/;  /* HP_OVPN_BAK_PICKER：测速组备用节点也用卡片/双栏选择器 */
+const TITLE_RE = /(URLTest|Fallback|Balancer|自动测速|故障转移|负载均衡).*(nodes|节点)/i;
+const MAX_ROWS = 300;
+const KIND_NAME = { urltest: '自动测速', fallback: '故障转移', balancer: '负载均衡', backup: '备用' };
+
+function toArr(v) {
+  return Array.isArray(v) ? v.slice() : ((v != null && v !== '') ? [ v ] : []);
+}
+
+function listValue(config, section, option) {
+  return toArr(uci.get(config, section, option));
+}
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+/* 节点名拆分：[vless] 协议高亮 + 「优选域名/优选IP」小徽标（只改显示，不改数据） */
+function buildLabel(label) {
+  const box = el('span', 'hp-us-label');
+  let rest = String(label == null ? '' : label);
+  const m1 = rest.match(/^\[([^\]]{1,16})\]\s*/);
+  if (m1) {
+    box.appendChild(el('span', 'hp-us-proto', m1[1]));
+    rest = rest.slice(m1[0].length);
+  }
+  const m2 = rest.match(/^(优选域名|优选IP|优选ip|优选)\s+/);
+  if (m2) {
+    box.appendChild(el('span', 'hp-us-badge', m2[1]));
+    rest = rest.slice(m2[0].length);
+  }
+  box.appendChild(document.createTextNode(rest));
+  return box;
+}
+
+function injectCss() {
+  if (document.getElementById('hp-us-css')) return;
+  const style = el('style');
+  style.id = 'hp-us-css';
+  style.textContent = `
+.hp-us{margin:6px 0 12px;padding:0;color:inherit;width:100%;max-width:100%;box-sizing:border-box}
+.hp-us *{box-sizing:border-box}
+.hp-us details{border:0 !important;background:transparent !important;box-shadow:none !important}
+.hp-us summary{cursor:pointer;font-weight:800;padding:8px 0;list-style:none}
+.hp-us summary::-webkit-details-marker{display:none}
+.hp-us summary:before{content:'▸';display:inline-block;margin-right:8px;transition:transform .15s}
+.hp-us details[open] summary:before{transform:rotate(90deg)}
+.hp-us-help{opacity:.8;font-size:.92em;margin:2px 0 10px;line-height:1.5}
+.hp-us-groups{display:grid !important;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:8px;margin:8px 0 12px;align-items:stretch !important}
+.hp-us-group{display:flex !important;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--border-color,#8886);border-radius:10px;background:var(--background-color,#fff);color:inherit;cursor:pointer;min-width:0;user-select:none;height:100% !important;min-height:0 !important;align-self:stretch !important;box-sizing:border-box}
+.hp-us-group:hover{border-color:var(--primary-color,#16a085)}
+.hp-us-group.on{border:2px solid var(--primary-color,#16a085);background:color-mix(in srgb,var(--primary-color,#16a085) 12%,var(--background-color,#fff))}
+.hp-us-group-name{display:block;font-weight:700;font-size:15px !important;white-space:normal;word-break:normal;overflow-wrap:anywhere;line-height:1.3}
+.hp-us-group-sub{display:block;opacity:.85;font-size:13px !important;line-height:1.35}
+.hp-us-take{display:flex !important;align-items:center;gap:6px;font-size:.88em}
+.hp-us-take input{width:72px !important;min-width:0 !important;max-width:72px !important;margin:0 !important;padding:4px 6px !important;height:auto !important}
+.hp-us-toolbar{display:flex !important;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.hp-us-toolbar input,.hp-us-toolbar select{width:auto !important;max-width:100%;margin:0 !important}
+.hp-us-search{flex:1 1 220px;min-width:150px}
+.hp-us-filter{flex:0 1 220px;min-width:150px}
+.hp-us-btn{margin:0 !important;cursor:pointer}
+.hp-us-btn[disabled]{opacity:.5;cursor:default}
+.hp-us-columns{display:grid !important;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.hp-us-pane{min-width:0;padding:4px 0}
+.hp-us-pane h4{margin:0 0 8px;font-size:1em;font-weight:800}
+.hp-us-list{display:flex !important;flex-direction:column;gap:5px;max-height:340px;overflow:auto;padding:0;margin:0}
+.hp-us-node{display:flex !important;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--border-color,#8885);border-radius:8px;background:var(--background-color,#fff);color:inherit;cursor:pointer;min-width:0;user-select:none}
+.hp-us-node:hover{border-color:var(--primary-color,#16a085);background:var(--hover-bg,rgba(128,128,128,.12))}
+.hp-us-node.sel{border-color:var(--primary-color,#16a085)}
+.hp-us-label{flex:1;min-width:0;overflow-wrap:anywhere}
+.hp-us-tag{font-size:.78em;opacity:.7;white-space:nowrap;max-width:40%;overflow:hidden;text-overflow:ellipsis}
+.hp-us-pos{font-size:.78em;font-weight:800;opacity:.8}
+.hp-us-act{font-weight:800;padding:0 6px;border-radius:5px}
+.hp-us-act:hover{background:rgba(128,128,128,.25)}
+.hp-us-empty{opacity:.65;padding:10px}
+.hp-us-more{opacity:.7;padding:6px 10px;font-size:.88em}
+.hp-us-stats{font-weight:800;margin:12px 0 4px;padding:10px 12px;border-radius:8px;background:var(--background-color-high,#8881)}
+.hp-us-foot{font-size:.86em;opacity:.72;margin-top:6px}
+.hp-us-err{color:#fff;background:#c0392b;padding:8px 12px;border-radius:8px;margin:6px 0;font-size:.92em}
+.hp-us-usage{display:flex !important;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:4px 0 10px;padding:9px 14px;border:2px solid #f08c00;border-radius:12px;background:#fff8ec !important;color:#4a2a00 !important;line-height:1.5}
+.hp-us-usage-k{font-size:.82em;font-weight:800;padding:2px 10px;border-radius:999px;background:#f08c00;color:#fff !important}
+.hp-us-usage-v{font-size:1.12em;font-weight:900;color:#a33f00 !important}
+.hp-us-usage-n{font-size:.88em;font-weight:600;color:#6b4a1f !important}
+.hp-us-group.cur{outline:3px solid #f08c00;outline-offset:1px}
+.hp-us-allcard .hp-us-group-name{color:#a33f00}
+.hp-us-group-warn{color:#b35c00;opacity:1 !important;font-weight:700}
+.hp-us-cardbtn{align-self:flex-start;margin:auto 0 0 !important;-webkit-text-fill-color:#fff !important;padding:5px 16px !important;font-size:14px !important;font-weight:800 !important;border:2px solid #0b5fa5 !important;border-radius:999px !important;background:#0b5fa5 !important;color:#fff !important;text-shadow:none !important;opacity:1 !important;cursor:pointer;line-height:1.3 !important;height:auto !important;min-height:0 !important}
+.hp-us-cardbtn:hover{background:#084a82 !important;border-color:#084a82 !important;color:#fff !important}
+.hp-us-cardbtn.off{border-color:#b42318 !important;background:#b42318 !important;color:#fff !important}
+.hp-us-cardbtn.off:hover{background:#8f1d13 !important;border-color:#8f1d13 !important}
+html body #maincontent #view .hp-us button.hp-us-cardbtn,html body #maincontent #view .hp-us button.hp-us-cardbtn.off{color:#fff !important;-webkit-text-fill-color:#fff !important;text-shadow:none !important;opacity:1 !important}
+.hp-us-flag{font-size:.74em;font-weight:800;padding:0 6px;border-radius:6px;border:1px solid;white-space:nowrap}
+.hp-us-flag.cn{color:#c92a2a;border-color:#e03131;background:#fff5f5}
+.hp-us-flag.dup{color:#b35c00;border-color:#f08c00;background:#fff8ec}
+@media(max-width:760px){.hp-us-columns{grid-template-columns:1fr}.hp-us-list{max-height:240px}}
+`;
+  document.head.appendChild(style);
+}
+
+/* 读取订阅组与全部节点 */
+function loadData() {
+  const config = ST.config;
+  const groups = [];
+  const byHash = Object.create(null);
+  for (const raw of listValue(config, 'subscription', 'subscription_url')) {
+    try {
+      const url = new URL(raw);
+      const base = String(raw).replace(/#.*$/, '');
+      let title = url.hostname;
+      if (url.hash) {
+        try { title = decodeURIComponent(url.hash.slice(1)) || url.hostname; } catch (e) { title = url.hash.slice(1) || url.hostname; }
+      }
+      const hash = ST.hashFn(base);
+      if (byHash[hash]) continue;
+      const g = { hash, key: hash, title, ids: [], url: base };
+      groups.push(g);
+      byHash[hash] = g;
+    } catch (e) { }
+  }
+  const manual = { hash: '', key: '_manual', title: '手动添加', ids: [] };
+  const nodes = [];
+  const byId = Object.create(null);
+  uci.sections(config, 'node', (s) => {
+    const id = s['.name'];
+    const label = hpFixLabel(ST.proxyNodes[id] || s.label || s.address || id, s);
+    const g = (s.grouphash && byHash[s.grouphash]) ? byHash[s.grouphash] : manual;
+    const key = hpDupKey(s, label, g.title);
+    const tun = hpIsTunnel(s);
+    const n = { id, label: String(label), rawLabel: String(s.label || ''), type: hpRealType(s), tun, group: g, key, fp: hpFp(hpTunKey(s)), dup: false, warpCn: hpWarpDirect(s, tun) };
+    nodes.push(n);
+    byId[id] = n;
+    g.ids.push(id);
+  });
+  /* 名称/项目/配置全都相同的节点才算重复：第一个正常，后面的标「重复」；不同别名不标 */
+  const firstKey = Object.create(null);
+  nodes.forEach((n) => { if (firstKey[n.key]) { n.dup = true; n.dupOf = firstKey[n.key]; } else firstKey[n.key] = n.id; });
+  /* 卡片名：订阅链接没写备注时标题只是域名（9 组域名用在几十个项目里分不清），
+     用组内节点名最常见的前缀当名字，域名退到后面小字 */
+  groups.forEach((g) => {
+    if (!g.ids.length) return;
+    const cnt = {};
+    g.ids.forEach((id) => {
+      const l = String((byId[id] || {}).label || '').replace(/^\[[^\]]+\]\s*/, '');
+      const m = /^([^\s_\-·|]+)/.exec(l);
+      if (m && m[1].length >= 2 && !/^\d+$/.test(m[1])) cnt[m[1]] = (cnt[m[1]] || 0) + 1;
+    });
+    let best = '', bn = 0;
+    Object.keys(cnt).forEach((k) => { if (cnt[k] > bn) { bn = cnt[k]; best = k; } });
+    if (best && bn >= Math.max(2, g.ids.length / 3) && g.title.indexOf(best) < 0)
+      g.title = best + ' · ' + g.title;
+  });
+  /* 同名订阅（例如同一个转换站的 H2 / H3 两个链接）：卡片名后面补上区别 */
+  const byTitle = Object.create(null);
+  groups.forEach((g) => { (byTitle[g.title] = byTitle[g.title] || []).push(g); });
+  Object.keys(byTitle).forEach((t) => {
+    const set = byTitle[t];
+    if (set.length < 2) return;
+    const qs = set.map((g) => { try { return new URL(g.url).searchParams; } catch (e) { return new URLSearchParams(''); } });
+    const allKeys = new Set();
+    qs.forEach((q) => q.forEach((v, k) => allKeys.add(k)));
+    const diffKeys = Array.from(allKeys).filter((k) => new Set(qs.map((q) => q.get(k))).size > 1);
+    set.forEach((g, i) => {
+      let h2 = 0, h3 = 0;
+      g.ids.forEach((id) => { const l = byId[id] ? byId[id].label : ''; if (/(^|[^0-9A-Za-z])H2([^0-9A-Za-z]|$)/.test(l)) h2++; if (/(^|[^0-9A-Za-z])H3([^0-9A-Za-z]|$)/.test(l)) h3++; });
+      let hint = '';
+      if (h2 > h3) hint = 'H2 · TCP';
+      else if (h3 > h2) hint = 'H3 · QUIC';
+      if (!hint && diffKeys.length)
+        hint = diffKeys.slice(0, 2).map((k) => { const v = qs[i].get(k); return v == null ? '无 ' + k : k + '=' + String(v).slice(0, 12); }).join(' ');
+      g.title = t + ' · ' + (hint || '#' + (i + 1));
+    });
+  });
+  return { groups, manual, nodes, byId };
+}
+
+/*
+ * 把已选节点写回原来的列表控件。
+ * 不用 setValue：它会逐个重新添加，每添加一个就触发一轮表单检查，节点多时要卡好几秒。
+ * 这里一次性替换隐藏控件里的条目，只触发一次变更事件。
+ */
+function writeList(inst, box, arr, labelOf) {
+  const addItem = Array.from(box.children).find((c) => c.classList && c.classList.contains('add-item'));
+  if (!addItem) {
+    inst.setValue(arr);
+    return;
+  }
+  Array.from(box.children).forEach((c) => {
+    if (c.classList && c.classList.contains('item')) box.removeChild(c);
+  });
+  const name = (inst.options && inst.options.name) || box.id || '';
+  const frag = document.createDocumentFragment();
+  const seen = new Set();
+  arr.forEach((v) => {
+    if (v == null || v === '' || seen.has(v)) return;
+    seen.add(v);
+    const item = el('div', 'item');
+    item.appendChild(el('span', '', labelOf ? labelOf(v) : v));
+    const hid = document.createElement('input');
+    hid.type = 'hidden';
+    hid.name = name;
+    hid.value = v;
+    item.appendChild(hid);
+    frag.appendChild(item);
+  });
+  box.insertBefore(frag, addItem);
+  try {
+    box.dispatchEvent(new CustomEvent('cbi-dynlist-change', { bubbles: true, detail: { instance: inst, element: box } }));
+  } catch (e) { }
+}
+
+/* 通用界面：卡片 + 双栏。适配器 ad 决定“选了什么、怎么保存” */
+function buildUI(data, ad) {
+  const st = { q: '', gf: '', lastL: -1, lastR: -1 };
+  const ghost = (id) => ({ id, label: id + '（节点已不存在）', type: '', group: data.manual });
+  const nodeOf = (id) => data.byId[id] || ghost(id);
+
+  const root = el('section', 'hp-us' + (ad.pool ? ' hp-urltest-selector' : ''));
+  const details = el('details');
+  details.open = true;
+  details.appendChild(el('summary', '', (ad.usage ? ad.usage + ' — ' : '') + ad.title));
+  if (ad.usage) {
+    const ub = el('div', 'hp-us-usage');
+    ub.appendChild(el('span', 'hp-us-usage-k', '用于'));
+    ub.appendChild(el('span', 'hp-us-usage-v', ad.usage));
+    if (ad.usageNote) ub.appendChild(el('span', 'hp-us-usage-n', ad.usageNote));
+    details.appendChild(ub);
+  }
+  details.appendChild(el('div', 'hp-us-help', ad.help + ' 卡片：点卡片＝只看这一组；卡片上的「一键入选」＝整组加入（只去掉名称和配置都完全相同的、出口在中国的；同域名不同别名/项目不算重复，不跳过）。'));
+
+  const cards = el('div', 'hp-us-groups');
+  details.appendChild(cards);
+
+  const toolbar = el('div', 'hp-us-toolbar');
+  const search = el('input', 'hp-us-search');
+  search.type = 'search';
+  search.placeholder = '搜索节点名称 / 类型 / 订阅组';
+  search.setAttribute('autocomplete', 'off');
+  const filter = el('select', 'hp-us-filter');
+  const optAll = el('option', '', '全部订阅组 / 手动节点');
+  optAll.value = '';
+  filter.appendChild(optAll);
+  ad.groups().forEach((g) => {
+    const o = el('option', '', g.title);
+    o.value = g.key;
+    filter.appendChild(o);
+  });
+  const btnAdd = el('button', 'cbi-button cbi-button-action hp-us-btn', '全部加入');
+  btnAdd.type = 'button';
+  const btnDel = el('button', 'cbi-button hp-us-btn', '全部移除');
+  btnDel.type = 'button';
+  const btnClear = el('button', 'cbi-button cbi-button-negative hp-us-btn', '清空已选');
+  btnClear.type = 'button';
+  filter.style.setProperty('display', 'none', 'important');	/* 订阅组筛选改成点卡片 */
+  const btnCn = el('button', 'cbi-button cbi-button-negative hp-us-btn', '移除中国出口');
+  btnCn.type = 'button';
+  btnCn.title = '把已选里标「中国出口」的全部移除（以前选进来的也会清掉）';
+  btnCn.addEventListener('click', () => { ad.remove(ad.selected().filter((id) => data.byId[id] && hpIsCn(data.byId[id]))); render(); });
+  toolbar.append(search, filter, btnAdd, btnDel, btnCn, btnClear);
+  details.appendChild(toolbar);
+
+  const columns = el('div', 'hp-us-columns');
+  const left = el('div', 'hp-us-pane');
+  const leftTitle = el('h4', '', '可选节点 · 点击加入（Shift 连选）');
+  const leftList = el('div', 'hp-us-list');
+  left.append(leftTitle, leftList);
+  const right = el('div', 'hp-us-pane');
+  const rightTitle = el('h4', '', '已选节点 · 点击移除（Shift 连选）');
+  const rightList = el('div', 'hp-us-list');
+  right.append(rightTitle, rightList);
+  columns.append(left, right);
+  details.appendChild(columns);
+
+  const stats = el('div', 'hp-us-stats');
+  details.appendChild(stats);
+  /* HP_EP_CAP：已选的 MASQUE / WARP / WireGuard / OpenVPN 隧道节点太多时提示（生成配置时每组只启用 3 个）；vless 等普通节点不算 */
+  const tunWarn = el('div', 'hp-us-tunwarn', '');
+  tunWarn.style.cssText = 'display:none;margin:8px 0 2px;padding:7px 12px;border:2px solid #f5a524;border-radius:12px;background:rgba(245,165,36,.12);font-weight:600;line-height:1.5';
+  details.appendChild(tunWarn);
+  /* HP_TUN_CAP_UI：隧道类节点上限输入框，写 homeproxy.config.hp_tunnel_cap（0 = 不限，默认 3），点页面底部“保存并应用”生效 */
+  const capBox = el('div', 'hp-us-tuncap', '');
+  capBox.style.cssText = 'display:none;margin:8px 0 2px;padding:8px 12px;border:2px solid rgba(80,160,255,.55);border-radius:12px;background:rgba(80,160,255,.10);line-height:1.6;font-weight:600;white-space:pre-wrap';
+  const capInfo = el('div', '', '');
+  const capRow = el('div', '', '');
+  capRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px';
+  const capLabel = el('span', '', '每个使用处最多启用的隧道节点数：');
+  const capInput = document.createElement('input');
+  capInput.type = 'number';
+  capInput.min = '0';
+  capInput.max = '99';
+  capInput.step = '1';
+  capInput.style.cssText = 'width:90px;padding:4px 8px;border-radius:8px;border:2px solid rgba(80,160,255,.6)';
+  const capCur = uci.get(ST.config || 'homeproxy', 'config', 'hp_tunnel_cap');
+  capInput.value = /^[0-9]+$/.test(String(capCur == null ? '' : capCur)) ? String(capCur) : '3';
+  const capHint = el('span', '', '（0 = 不限；改完点页面底部“保存并应用”）');
+  capInput.addEventListener('change', () => {
+    let v = parseInt(capInput.value, 10);
+    if (!(v >= 0)) v = 3;
+    if (v > 99) v = 99;
+    capInput.value = String(v);
+    uci.set(ST.config || 'homeproxy', 'config', 'hp_tunnel_cap', String(v));
+    capHint.textContent = '（已记下 ' + v + '，点页面底部“保存并应用”后生效' + ((v === 0 || v > 8) ? '；256MB 内存的路由器不建议超过 8，0 = 不限容易拖垮' : '') + '）';
+    render();
+  });
+  capRow.append(capLabel, capInput, capHint);
+  capBox.append(capInfo, capRow);
+  details.appendChild(capBox);
+  details.appendChild(el('div', 'hp-us-foot', ad.foot));
+  root.appendChild(details);
+
+  let leftShown = [];
+  let rightShown = [];
+  let leftAll = [];
+  let rightAll = [];
+  let posMap = new Map();
+  let leftSkip = { dup: 0, cn: 0 };
+  /* 一键入选：去掉出口在中国的、和已选 / 本次已挑的名称+项目+配置全相同的；不同别名不跳过 */
+  const smartPick = (ids) => {
+    const selKeys = new Set(ad.selected().map((id) => (data.byId[id] || {}).key).filter((k) => k != null));
+    const out = [], skip = { dup: 0, cn: 0 };
+    ids.forEach((id) => {
+      const n = data.byId[id];
+      if (!n) return;
+      if (hpIsCn(n)) { skip.cn++; return; }
+      if (selKeys.has(n.key)) { skip.dup++; return; }
+      selKeys.add(n.key);
+      out.push(id);
+    });
+    return { ids: out, skip };
+  };
+  const skipText = (k) => (k.dup || k.cn) ? '（去掉' + (k.dup ? ' 重复 ' + k.dup : '') + (k.cn ? ' 中国 ' + k.cn : '') + '）' : '';
+
+  const matches = (n) => {
+    if (st.gf && n.group.key !== st.gf) return false;
+    if (!st.q) return true;
+    return (n.label + ' ' + n.id + ' ' + n.type + ' ' + n.group.title).toLowerCase().indexOf(st.q) >= 0;
+  };
+
+  function fillList(listEl, items, side, emptyText) {
+    const top = listEl.scrollTop;
+    listEl.replaceChildren();
+    if (!items.length) {
+      listEl.appendChild(el('div', 'hp-us-empty', emptyText));
+      return [];
+    }
+    const shown = items.slice(0, MAX_ROWS);
+    shown.forEach((n, idx) => {
+      const row = el('div', 'hp-us-node' + (side === 'R' ? ' sel' : ''));
+      row.setAttribute('role', 'button');
+      row.setAttribute('tabindex', '0');
+      row.title = '[' + (n.type || '') + '] ' + n.group.title + ' ' + n.label;
+      if (side === 'R' && ad.order) row.appendChild(el('span', 'hp-us-pos', '#' + (posMap.get(n.id) || 0)));
+      row.appendChild(buildLabel(n.label));
+      const why = hpCnWhy(n);
+      if (why) { const f = el('span', 'hp-us-flag cn', '中国出口'); f.title = why; row.appendChild(f); row.title += '\n中国出口：' + why; }
+      if (n.dup) { const f = el('span', 'hp-us-flag dup', '与已选同配置'); f.title = '和 ' + ((data.byId[n.dupOf] || {}).label || '另一个节点') + ' 名称、所属项目和配置都完全相同，一键入选会自动跳过'; row.appendChild(f); }
+      row.appendChild(el('span', 'hp-us-tag', n.group.title));
+      if (side === 'R' && ad.order) {
+        const up = el('span', 'hp-us-act', '▲');
+        up.title = '上移一位（故障转移按顺序尝试）';
+        up.addEventListener('click', (ev) => { ev.stopPropagation(); ad.moveUp(n.id); render(); });
+        row.appendChild(up);
+      }
+      row.appendChild(el('span', 'hp-us-act', side === 'R' ? '' : '＋'));
+      const act = (ev) => {
+        const lastKey = side === 'R' ? 'lastR' : 'lastL';
+        let ids = [ n.id ];
+        if (ev && ev.shiftKey && st[lastKey] >= 0 && st[lastKey] < shown.length) {
+          const a = Math.min(st[lastKey], idx), b = Math.max(st[lastKey], idx);
+          ids = shown.slice(a, b + 1).map((x) => x.id);
+        }
+        if (side === 'R') ad.remove(ids); else ad.add(ids);
+        st[lastKey] = idx;
+        render();
+      };
+      row.addEventListener('click', act);
+      row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); act(ev); } });
+      listEl.appendChild(row);
+    });
+    if (items.length > MAX_ROWS)
+      listEl.appendChild(el('div', 'hp-us-more', '还有 ' + (items.length - MAX_ROWS) + ' 个没显示，请搜索或选订阅组缩小范围'));
+    listEl.scrollTop = top;
+    return shown;
+  }
+
+  function render() {
+    cards.replaceChildren();
+    if (!ad.groups().length) cards.appendChild(el('div', 'hp-us-empty', '没有订阅组：只有在「订阅」页保存了订阅链接，这里才会出现订阅组卡片；手动添加的节点请在下面的节点列表里选择。'));
+    if (ad.groups().length) {
+      const allCard = el('div', 'hp-us-group hp-us-allcard' + (st.gf ? '' : ' cur'));
+      allCard.setAttribute('role', 'button');
+      allCard.setAttribute('tabindex', '0');
+      allCard.appendChild(el('span', 'hp-us-group-name', '全部订阅组'));
+      allCard.appendChild(el('span', 'hp-us-group-sub', '共 ' + data.nodes.length + ' 个节点' + (st.gf ? '　点这里看全部' : '　正在看全部')));
+      const actAll = () => { st.gf = ''; filter.value = ''; st.lastL = st.lastR = -1; render(); };
+      allCard.addEventListener('click', actAll);
+      allCard.addEventListener('keydown', (ev) => { if (ev.target === allCard && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); actAll(); } });
+      cards.appendChild(allCard);
+    }
+    ad.groups().forEach((g) => {
+      const stt = ad.groupState(g);
+      const card = el('div', 'hp-us-group' + (stt.on ? ' on' : '') + (st.gf === g.key ? ' cur' : ''));
+      card.setAttribute('role', 'button');
+      card.setAttribute('tabindex', '0');
+      card.title = g.title + '（点卡片＝只看这一组的节点）';
+      card.appendChild(el('span', 'hp-us-group-name', g.title));
+      card.appendChild(el('span', 'hp-us-group-sub', stt.sub));
+      const nd = g.ids.filter((id) => data.byId[id] && data.byId[id].dup).length;
+      const nc = g.ids.filter((id) => data.byId[id] && hpIsCn(data.byId[id])).length;
+      if (nd || nc) card.appendChild(el('span', 'hp-us-group-sub hp-us-group-warn', (nd ? '与其它组名称和配置都完全相同 ' + nd + ' 个（一键入选自动跳过，不重复加）' : '') + (nc ? ' 中国出口 ' + nc + ' 个' : '')));
+      const take = ad.takeInput ? ad.takeInput(g) : null;
+      if (take) card.appendChild(take);
+      const btn = el('button', 'cbi-button hp-us-cardbtn' + (stt.on ? ' off' : ''), stt.on ? '整组移出' : '一键入选');
+      btn.type = 'button';
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (ad.pool) ad.toggleGroup(g);
+        else if (stt.on) ad.remove(g.ids);
+        else ad.add(smartPick(g.ids).ids);
+        render();
+      });
+      card.appendChild(btn);
+      const act = () => { st.gf = (st.gf === g.key) ? '' : g.key; filter.value = st.gf; st.lastL = st.lastR = -1; render(); };
+      card.addEventListener('click', act);
+      card.addEventListener('keydown', (ev) => { if (ev.target === card && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); act(); } });
+      cards.appendChild(card);
+    });
+
+    const sel = ad.selected();
+    const selSet = new Set(sel);
+    posMap = new Map(sel.map((id, i) => [ id, i + 1 ]));
+    leftAll = data.nodes.filter((n) => !selSet.has(n.id) && matches(n));
+    rightAll = sel.map(nodeOf).filter(matches);
+    leftShown = fillList(leftList, leftAll, 'L', data.nodes.length ? '没有可加入的节点（已全部选中，或被搜索条件过滤）' : '还没有任何节点，请先在“节点设置”里更新订阅');
+    rightShown = fillList(rightList, rightAll, 'R', sel.length ? '没有匹配的已选节点' : '尚未选择节点：左边点一下就加入');
+    leftTitle.textContent = '可选节点 · 点击加入（' + leftAll.length + '）';
+    rightTitle.textContent = '已选节点 · 点击移除（' + rightAll.length + '）';
+    const sp = smartPick(leftAll.map((n) => n.id));
+    leftSkip = sp.skip;
+    btnAdd.textContent = '一键入选（' + sp.ids.length + '）' + skipText(sp.skip);
+    btnAdd.title = '把左栏当前列出的节点全部加入；出口在中国的、和已选配置完全相同的自动去掉（想要它们可以在左栏单独点）';
+    btnAdd.disabled = !sp.ids.length;
+    btnDel.textContent = '全部移除（' + rightAll.length + '）';
+    btnDel.disabled = !rightAll.length;
+    btnClear.disabled = !sel.length;
+    const selCn = sel.filter((id) => data.byId[id] && hpIsCn(data.byId[id])).length;
+    stats.textContent = ad.stats() + (selCn ? '　｜　⚠ 已选里有 ' + selCn + ' 个中国出口（右栏标红，点一下移除；或点下面「移除中国出口」）' : '') +
+      '　｜　实测记录：' + (ST.healthN == null ? (ST.healthFail ? '读不到（只按名字 / 官方 WARP 判断）' : '读取中') : ST.healthN + ' 条');
+    btnCn.textContent = '移除中国出口（' + selCn + '）';
+    btnCn.disabled = !selCn;
+    btnCn.style.display = selCn ? '' : 'none';
+    const tun = sel.filter((id) => !!(nodeOf(id) || {}).tun).length;
+    const capN = parseInt(capInput.value, 10);
+    const capShow = isNaN(capN) ? 3 : capN;
+    const capAll = data.nodes.filter((n) => n.tun).length;
+    capBox.style.display = capAll ? '' : 'none';
+    capInfo.textContent = '隧道类节点（有数量限制）= MASQUE / WARP / WireGuard / OpenVPN（列表里按真实协议显示为 [masque] [warp] [wireguard] [openvpn]）。\nvless / vmess / trojan / shadowsocks / hysteria2 / tuic / anytls / socks 等普通代理节点不受限制，全部启用。每个使用处（主节点组、每条分流规则的组）各自最多启用 ' + (capShow ? capShow + ' 个' : '不限') + '；当前全部节点里共有 ' + capAll + ' 个隧道类节点，本组已选 ' + tun + ' 个。';
+    if (capShow > 0 && tun > capShow) {
+      tunWarn.textContent = '⚠ 已选节点里有 ' + tun + ' 个隧道类节点（MASQUE / WARP / WireGuard / OpenVPN；不是订阅被限制，vless 等普通节点全部启用）：每个在用的节点组只启用 ' + capShow + ' 个（RT-AC42U 只有 256MB 内存，每个隧道都常驻一条连接；上限在上面的输入框改）。不是盲选：先去掉完全重复的，名字带 (CN) 或实测出口在中国的直接排除，再按测速挑最快的；每天凌晨 4 点把全部隧道节点分批实测一遍（HomeProxy 照常运行），组合变了才重启换上测得通且最快的。';
+      tunWarn.style.display = '';
+    } else tunWarn.style.display = 'none';
+  }
+
+  ad.rerender = render;
+  search.addEventListener('input', () => { st.q = search.value.trim().toLowerCase(); st.lastL = st.lastR = -1; render(); });
+  filter.addEventListener('change', () => { st.gf = filter.value; st.lastL = st.lastR = -1; render(); });
+  btnAdd.addEventListener('click', () => { ad.add(smartPick(leftAll.map((n) => n.id)).ids); render(); });
+  ST.renders.push({ root, fn: render });
+  btnDel.addEventListener('click', () => { ad.remove(rightAll.map((n) => n.id)); render(); });
+  btnClear.addEventListener('click', () => { ad.clear(); render(); });
+  render();
+  return root;
+}
+
+/* 自动测速：订阅组 + 手动节点 + 排除节点（沿用 hp_urltest_* 选项，由生成器稳定抽样） */
+function poolAdapter(data, mirror) {
+  const config = ST.config;
+  const hashFn = ST.hashFn;
+  const groups = data.groups;
+  const knownIds = new Set(data.nodes.map((n) => n.id));
+  const enabled = uci.get(config, 'config', 'hp_urltest_selector_enabled') === '1';
+  const selectedGroups = new Set(listValue(config, 'config', 'hp_urltest_groups').filter((h) => groups.some((g) => g.hash === h)));
+  const manualNodes = new Set(listValue(config, 'config', 'hp_urltest_manual_nodes').filter((id) => knownIds.has(id)));
+  const excludedNodes = new Set(listValue(config, 'config', 'hp_urltest_excluded_nodes').filter((id) => knownIds.has(id)));
+  const groupCounts = Object.create(null);
+  for (const entry of listValue(config, 'config', 'hp_urltest_group_counts')) {
+    const parts = String(entry).split('=');
+    const count = parseInt(parts[1], 10);
+    if (parts[0] && Number.isFinite(count) && count > 0) groupCounts[parts[0]] = count;
+  }
+  if (!enabled) {
+    const legacy = Object.create(null);
+    for (const id of listValue(config, 'config', 'main_urltest_nodes')) {
+      const n = data.byId[id];
+      if (!n) continue;
+      if (n.group.hash) {
+        selectedGroups.add(n.group.hash);
+        legacy[n.group.hash] = (legacy[n.group.hash] || 0) + 1;
+      } else manualNodes.add(id);
+    }
+    Object.keys(legacy).forEach((h) => { if (!groupCounts[h]) groupCounts[h] = legacy[h]; });
+  }
+
+  const setList = (option, values) => uci.set(config, 'config', option, values.length ? values : null);
+
+  function stableSample(group, count) {
+    const ranked = group.ids.map((id) => ({ id, rank: hashFn(group.hash + ':' + id) }))
+      .sort((a, b) => a.rank.localeCompare(b.rank) || a.id.localeCompare(b.id));
+    return ranked.slice(0, count).filter((x) => !excludedNodes.has(x.id)).map((x) => x.id);
+  }
+
+  function takeOf(g) {
+    return Math.max(1, g.ids.length || 1);
+  }
+
+  function effective() {
+    const groupNodes = new Set();
+    for (const g of groups) {
+      if (!selectedGroups.has(g.hash)) continue;
+      stableSample(g, takeOf(g)).forEach((id) => groupNodes.add(id));
+    }
+    const merged = [];
+    const seen = new Set();
+    for (const id of manualNodes) {
+      if (knownIds.has(id) && !excludedNodes.has(id) && !seen.has(id)) { merged.push(id); seen.add(id); }
+    }
+    for (const id of groupNodes) if (!seen.has(id)) { merged.push(id); seen.add(id); }
+    return { groupNodes, merged };
+  }
+
+  function persist(enableSelector) {
+    const already = uci.get(config, 'config', 'hp_urltest_selector_enabled') === '1';
+    if (enableSelector !== false || already || selectedGroups.size || manualNodes.size || excludedNodes.size)
+      uci.set(config, 'config', 'hp_urltest_selector_enabled', '1');
+    setList('hp_urltest_groups', Array.from(selectedGroups));
+    setList('hp_urltest_manual_nodes', Array.from(manualNodes));
+    setList('hp_urltest_excluded_nodes', Array.from(excludedNodes));
+    setList('hp_urltest_group_counts', groups.map((g) => g.hash + '=999999'));
+    syncMirror();
+  }
+
+  /* 原来的“URLTest 节点”列表是必填项；把当前实际选中的节点同步进去，保存时才不会报“不能为空”。生成器会用自己算出的列表覆盖它。 */
+  function syncMirror() {
+    if (!mirror) return;
+    try {
+      writeList(mirror.inst, mirror.box, effective().merged, (id) => (data.byId[id] ? data.byId[id].label : id));
+    } catch (e) {
+      console.error('[homeproxy-ui] 同步原 URLTest 节点列表失败', e);
+    }
+  }
+
+  const ad = {
+    pool: true,
+    order: false,
+    usage: '主节点 · 自动测速组（main-out）',
+    usageNote: '所有没被分流规则单独指定的流量都走这里',
+    title: '自动测速 · 订阅组卡片 / 节点双栏选择器',
+    help: '点订阅组卡片＝整组加入或取消（手动导入的节点在「手动添加」组）；左栏点击节点加入，右栏点击节点移除；Shift+点击连选。结果进入实际生成的 main-out 测速组。',
+    foot: '修改后用页面底部“保存并应用”提交。订阅抽样按订阅组与节点 ID 的稳定哈希排序，订阅更新后尽量保持原有抽样成员。',
+    groups: () => groups.concat(data.manual.ids.length ? [ data.manual ] : []),
+    selected: () => effective().merged,
+    add(ids) {
+      ids.forEach((id) => { manualNodes.add(id); excludedNodes.delete(id); });
+      persist();
+    },
+    remove(ids) {
+      const gn = effective().groupNodes;
+      ids.forEach((id) => {
+        manualNodes.delete(id);
+        if (gn.has(id)) excludedNodes.add(id);
+      });
+      persist();
+    },
+    groupState(g) {
+      const merged = new Set(effective().merged);
+      const n = g.ids.filter((id) => merged.has(id)).length;
+      const on = g.hash ? selectedGroups.has(g.hash) : (g.ids.length > 0 && n === g.ids.length);
+      return { on, sub: '已选 ' + n + ' / ' + g.ids.length + ' 个节点' };
+    },
+    toggleGroup(g) {
+      if (!g.hash) {
+        const all = g.ids.length > 0 && g.ids.every((id) => manualNodes.has(id) && !excludedNodes.has(id));
+        g.ids.forEach((id) => { if (all) manualNodes.delete(id); else { manualNodes.add(id); excludedNodes.delete(id); } });
+      } else if (selectedGroups.has(g.hash)) {
+        selectedGroups.delete(g.hash);
+      } else {
+        selectedGroups.add(g.hash);
+        g.ids.forEach((id) => excludedNodes.delete(id));
+      }
+      persist();
+    },
+    takeInput: null,
+    clear() {
+      selectedGroups.clear();
+      manualNodes.clear();
+      excludedNodes.clear();
+      persist();
+    },
+    moveUp() { },
+    syncMirror,
+    stats() {
+      const e = effective();
+      const manualOnly = Array.from(manualNodes).filter((id) => !e.groupNodes.has(id) && knownIds.has(id) && !excludedNodes.has(id)).length;
+      return '实际参与测速：' + e.merged.length + ' 个　｜　订阅组抽样：' + e.groupNodes.size + ' 个　｜　单独节点：' + manualOnly + ' 个';
+    }
+  };
+  return ad;
+}
+
+/* 故障转移 / 负载均衡 / 路由节点里的节点列表：直接读写原来的列表控件 */
+function listAdapter(data, inst, box, kind, ctx) {
+  ctx = ctx || {};
+  /* HP_OVPN_BAK_SAVE：测速组备用节点直接读写 uci（hp_ovpn_gN_bak），表单保存时原控件不再写（client.js 里 write/remove 已置空），
+     这样表单重画、切换开关后已选的不会丢 */
+  const direct = (kind === 'backup' && ctx.name);
+  let state = (direct ? toArr(uci.get(ST.config, 'config', ctx.name)) : toArr(inst.getValue())).filter((v) => v != null && v !== '');
+  const cur = () => state;
+  const commit = (arr) => {
+    state = arr;
+    if (direct) uci.set(ST.config, 'config', ctx.name, arr.length ? arr.slice() : null);
+    try { writeList(inst, box, arr, (id) => (data.byId[id] ? data.byId[id].label : id)); } catch (e) { if (!direct) throw e; }
+  };
+  const ad = {
+    pool: false,
+    order: true,
+    usage: ctx.usage || '',
+    usageNote: ctx.note || '',
+    title: KIND_NAME[kind] + '节点 · 订阅组卡片 / 节点双栏选择器',
+    help: '点订阅组卡片＝整组加入或移除；左栏点击节点加入，右栏点击节点移除；Shift+点击连选；▲ 上移' +
+      (kind === 'fallback' ? '（故障转移按从上到下的顺序尝试）。' : '。'),
+    foot: '修改后用页面底部“保存并应用”提交。',
+    groups: () => data.groups.concat(data.manual.ids.length ? [ data.manual ] : []),
+    selected: cur,
+    add(ids) {
+      const a = cur();
+      const s = new Set(a);
+      ids.forEach((id) => { if (!s.has(id)) { a.push(id); s.add(id); } });
+      commit(a);
+    },
+    remove(ids) {
+      const d = new Set(ids);
+      commit(cur().filter((id) => !d.has(id)));
+    },
+    groupState(g) {
+      const s = new Set(cur());
+      const n = g.ids.filter((id) => s.has(id)).length;
+      const selKeys = new Set(cur().map((id) => (data.byId[id] || {}).key));
+      const want = g.ids.filter((id) => { const x = data.byId[id]; return x && !hpIsCn(x) && !s.has(id) && !selKeys.has(x.key); }).length;
+      return { on: n > 0 && want === 0, sub: '已选 ' + n + ' / ' + g.ids.length + ' 个节点' };
+    },
+    toggleGroup(g) {
+      const s = new Set(cur());
+      if (g.ids.length && g.ids.every((id) => s.has(id))) ad.remove(g.ids); else ad.add(g.ids);
+    },
+    takeInput: null,
+    clear() { commit([]); },
+    moveUp(id) {
+      const a = cur();
+      const i = a.indexOf(id);
+      if (i > 0) { const t = a[i - 1]; a[i - 1] = a[i]; a[i] = t; commit(a); }
+    },
+    stats() { return '已选 ' + cur().length + ' 个节点（共 ' + data.nodes.length + ' 个）'; }
+  };
+  return ad;
+}
+
+function kindOf(name, cv) {
+  if (/^hp_ovpn_g[1-3]_bak$/.test(name || '')) return 'backup';
+  let m = /(urltest|fallback|balancer)_nodes$/.exec(name || '');
+  if (m) return m[1];
+  const t = cv.querySelector('.cbi-value-title');
+  const text = t ? (t.textContent || '') : '';
+  if (/URLTest|自动测速/i.test(text)) return 'urltest';
+  if (/Fallback|故障转移/i.test(text)) return 'fallback';
+  return 'balancer';
+}
+
+/* HP_PICK_USAGE：醒目标出这个选择器是给谁用的（主节点 / 哪条分流规则 / 哪个测速组的备用） */
+const HP_RULE_SRC = { openai: 'OpenAI', gemini: 'Gemini', claude: 'Claude', ai: 'AI', youtube: 'YouTube', netflix: 'Netflix', google: 'Google', github: 'GitHub',
+  telegram: 'Telegram', twitter: 'Twitter / X', x: 'X', tiktok: 'TikTok', spotify: 'Spotify', disney: 'Disney+', microsoft: 'Microsoft', apple: 'Apple', steam: 'Steam' };
+function usageOf(cv, name, kind) {
+  const KN = { urltest: '自动测速组', fallback: '故障转移组', balancer: '负载均衡组', backup: '备用节点' };
+  let m = /^hp_ovpn_g([1-3])_bak$/.exec(name || '');
+  if (m) {
+    const gn = uci.get(ST.config, 'config', 'hp_ovpn_g' + m[1] + '_name') || [ '家宽', '视频', '双跳' ][+m[1] - 1];
+    return { usage: 'OpenVPN 测速组 ' + m[1] + '「' + gn + '」的备用节点', note: '分流规则选了「OpenVPN 自动测速组-' + gn + '」时：这里和本组一起测速选快的 → 两组都判死才退回主节点' };
+  }
+  if (/^main_/.test(name || '')) return { usage: '主节点 · ' + (KN[kind] || ''), note: '所有没被分流规则单独指定的流量都走这里' };
+  const id = String(cv.id || '');
+  m = /^cbi-[^-]+-(.+)-(urltest|fallback|balancer)_nodes$/.exec(id);
+  const sid = m ? m[1] : '';
+  const sec = sid ? uci.get(ST.config, sid) : null;
+  if (sec && sec['.type'] === 'app_rule') {
+    const src = String(sec.source || '');
+    const nm = src === 'custom' ? (String(sec.custom_service_name || '').trim() || '自定义') : (HP_RULE_SRC[src] || src || sid);
+    return { usage: '分流规则「' + nm + '」· ' + (KN[kind] || ''), note: '只有命中这条规则的流量走这里' };
+  }
+  if (sec && sec['.type'] === 'routing_node')
+    return { usage: '路由节点「' + (sec.label || sid) + '」· ' + (KN[kind] || ''), note: '' };
+  return { usage: (sid ? '「' + sid + '」· ' : '') + (KN[kind] || ''), note: '' };
+}
+
+function enhance(cv, data) {
+  if (cv.getAttribute('data-hp-picker')) return false;
+  const box = cv.querySelector('.cbi-dynlist') || cv.querySelector('.cbi-dropdown');
+  if (!box) return false;
+  const inst = dom.findClassInstance(box);
+  if (!inst || typeof inst.getValue !== 'function' || typeof inst.setValue !== 'function')
+    throw new Error('找不到节点列表控件实例');
+  cv.setAttribute('data-hp-picker', '1');
+  const name = cv.getAttribute('data-name') || '';
+  const kind = kindOf(name, cv);
+  const u = usageOf(cv, name, kind);
+  const ui = buildUI(data, listAdapter(data, inst, box, kind, { name, usage: u.usage, note: u.note }));
+  box.style.setProperty('display', 'none', 'important');
+  box.parentNode.insertBefore(ui, box.nextSibling);
+  return true;
+}
+
+function mainNodeValue() {
+  const scopes = [ ST.root, document ];
+  for (const scope of scopes) {
+    if (!scope || !scope.querySelector) continue;
+    const cv = scope.querySelector('.cbi-value[data-name="main_node"]') || scope.querySelector('[id*="cbi-homeproxy-config-main_node"]');
+    if (!cv) continue;
+    const sel = cv.querySelector('select');
+    if (sel) return sel.value;
+    const dd = cv.querySelector('.cbi-dropdown');
+    if (dd) {
+      const inst = dom.findClassInstance(dd);
+      if (inst && typeof inst.getValue === 'function') {
+        const v = inst.getValue();
+        return Array.isArray(v) ? v[0] : v;
+      }
+    }
+    const hid = cv.querySelector('input[type="hidden"]');
+    if (hid) return hid.value;
+  }
+  return null;
+}
+
+function syncPool() {
+  if (!ST.pool) return;
+  const v = mainNodeValue();
+  ST.pool.style.display = (v == null || v === 'urltest') ? '' : 'none';
+}
+
+function showErr(cv, e) {
+  cv.setAttribute('data-hp-picker', 'err');
+  console.error('[homeproxy-ui] 节点选择器', e);
+  const msg = el('div', 'hp-us-err', '节点选择器出错：' + (e && e.message ? e.message : e) + '（已保留原控件）');
+  cv.insertBefore(msg, cv.firstChild);
+}
+
+function scan() {
+  if (typeof ST.hashFn !== 'function') return;
+  try {
+    buildPool(ST.root && ST.root.isConnected ? ST.root : document);
+  } catch (e) {
+    console.error('[homeproxy-ui] 自动测速选择器（重建）', e);
+  }
+  const found = new Set();
+  [ ST.root, document ].forEach((scope) => {
+    if (scope && scope.querySelectorAll) scope.querySelectorAll('.cbi-value').forEach((cv) => found.add(cv));
+  });
+  let data = null;
+  found.forEach((cv) => {
+    if (cv.getAttribute('data-hp-picker')) return;
+    const name = cv.getAttribute('data-name') || '';
+    if (name === 'main_urltest_nodes') return;
+    let ok = LIST_OPT_RE.test(name);
+    if (!ok && !name) {
+      const t = cv.querySelector('.cbi-value-title');
+      ok = !!t && TITLE_RE.test(t.textContent || '');
+    }
+    if (!ok || !cv.querySelector('.cbi-dynlist, .cbi-dropdown')) return;
+    try {
+      if (!data) data = loadData();
+      enhance(cv, data);
+    } catch (e) {
+      showErr(cv, e);
+    }
+  });
+  syncPool();
+}
+
+function scheduleScan() {
+  if (ST.timer) return;
+  ST.timer = setTimeout(() => { ST.timer = null; scan(); }, 150);
+}
+
+function buildPool(root) {
+  /* HP_POOL_REBUILD: 保存/应用后 LuCI 会重画整张表单，原始“URLTest 节点”行会重新出现；
+     只要还有未接管的原始行就重建卡片选择器（之前只在首次 attach 时建一次，要刷新页面才恢复）。 */
+  const rawRow = (() => {
+    const l = root.querySelector('#cbi-homeproxy-config-main_urltest_nodes') || root.querySelector('[data-name="main_urltest_nodes"]') || root.querySelector('[id*="main_urltest_nodes"]');
+    return l ? (l.closest('.cbi-value') || l.parentElement) : null;
+  })();
+  if (!rawRow || rawRow.getAttribute('data-hp-picker')) return;
+  if (ST.pool && ST.pool.isConnected) ST.pool.remove();
+  root.querySelectorAll('.hp-urltest-selector').forEach((n) => n.remove());
+  const oldList = root.querySelector('#cbi-homeproxy-config-main_urltest_nodes') ||
+    root.querySelector('[data-name="main_urltest_nodes"]') ||
+    root.querySelector('[id*="main_urltest_nodes"]');
+  if (!oldList) return;
+  const oldRow = oldList.closest('.cbi-value') || oldList.parentElement;
+  oldRow.setAttribute('data-hp-picker', 'pool');
+  const data = loadData();
+  let mirror = null;
+  const oldBox = oldRow.querySelector('.cbi-dynlist');
+  if (oldBox) {
+    const oldInst = dom.findClassInstance(oldBox);
+    if (oldInst && typeof oldInst.setValue === 'function') mirror = { inst: oldInst, box: oldBox };
+  }
+  const ad = poolAdapter(data, mirror);
+  const ui = buildUI(data, ad);
+  if (ad.syncMirror) ad.syncMirror();
+  oldRow.style.setProperty('display', 'none', 'important');
+  ST.pool = ui;
+  if (oldRow.parentNode) oldRow.parentNode.insertBefore(ui, oldRow);
+  else root.appendChild(ui);
+}
+
+function attach(root, config, map, proxyNodes, hashFn) {
+  if (!root || typeof hashFn !== 'function') return;
+  ST.config = config || 'homeproxy';
+  ST.hashFn = hashFn;
+  ST.proxyNodes = proxyNodes || {};
+  ST.root = root;
+  injectCss();
+  hpLoadHealth();
+  try {
+    buildPool(root);
+  } catch (e) {
+    console.error('[homeproxy-ui] 自动测速选择器', e);
+    try { const r = root.querySelector('[data-name="main_urltest_nodes"]'); if (r) showErr(r, e); } catch (e2) { }
+  }
+  scan();
+  if (!ST.started) {
+    ST.started = true;
+    if (window.MutationObserver)
+      new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
+    document.addEventListener('widget-change', syncPool, true);
+    document.addEventListener('change', syncPool, true);
+  }
+}
+
+return baseclass.extend({ attach, fixNodeLabels });
+__HP_EOF__
 }
 
 hp_patches() {
@@ -10493,33 +14101,102 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +/* HP_CN_IP_RULE_PRIORITY_V2: China destination return precedes forced-proxy source rules. */
 +/* HP_CN_NEVER_CORE_V1: ignore the legacy bypass_china_ip switch in bypass mode. */
 +const bypass_cn_ip = (routing_mode === 'bypass_mainland_china');
-@@ -177,0 +230 @@
+@@ -117,0 +170,58 @@
++/* HP_WAN_PROXY_NODE_AUTO_V1: literal node server addresses belong to
++ * homeproxy_wan_proxy_addr_v4/v6. A node can sit inside a mainland CIDR (seen
++ * with MASQUE nodes in 103.192.208.0/21); without this, traffic to the node
++ * would hit the mainland return and bypass the proxy. The wan_proxy rule runs
++ * before the mainland return in every chain, so the sets need no subtraction.
++ * Domain nodes are handled by the dnsmasq nftset lists, not here. */
++function hp_ip_family(value) {
++	if (type(value) !== 'string')
++		return 0;
++	value = trim(value);
++	if (length(value) > 1 && substr(value, 0, 1) === '[' && substr(value, length(value) - 1) === ']')
++		value = substr(value, 1, length(value) - 2);
++	let addr = iptoarr(value);
++	if (!addr)
++		return 0;
++	if (length(addr) === 4)
++		return 4;
++	if (length(addr) === 16)
++		return 6;
++	return 0;
++}
++
++const hp_node_addr = { v4: [], v6: [] }, hp_node_addr_seen = {};
++function hp_node_addr_add(value) {
++	let fam = hp_ip_family(value);
++	if (!fam)
++		return;
++	let key = fam + ':' + value;
++	if (hp_node_addr_seen[key])
++		return;
++	hp_node_addr_seen[key] = true;
++	push((fam === 6) ? hp_node_addr.v6 : hp_node_addr.v4, value);
++}
++
++uci.foreach(cfgname, 'node', function (node) {
++	if (isEmpty(node.type))
++		return;
++	hp_node_addr_add(node.address);
++	/* sing-box JSON nodes keep the server inside masque_json */
++	if (length(node.masque_json)) {
++		let obj = null;
++		try { obj = json(node.masque_json); } catch (e) { obj = null; }
++		if (obj && type(obj.server) === 'string')
++			hp_node_addr_add(obj.server);
++	}
++});
++
++function hp_addr_union(manual, auto) {
++	let out = [];
++	for (let list in [ manual, auto ])
++		for (let addr in list || [])
++			push(out, addr);
++	return uniq(out);
++}
++
++const hp_wan_proxy_v4 = hp_addr_union(control_info.wan_proxy_ipv4_ips, hp_node_addr.v4);
++const hp_wan_proxy_v6 = hp_addr_union(control_info.wan_proxy_ipv6_ips, hp_node_addr.v6);
++
+@@ -177,0 +288 @@
 +	{% if (length(hp_cn_lists.v4) || length(hp_cn_manual.v4)): /* HP_CN_SET_SAFE_V2: an empty "elements = { }" is an nft syntax error */ %}
-@@ -179 +232 @@
+@@ -179 +290 @@
 -		{% for (let cnip4 in split(trim(readfile(resources_dir + '/china_ip4.txt')), /[\r\n]/)): %}
 +		{% for (let cnip4 in hp_cn_lists.v4): %}
-@@ -181,0 +235,3 @@
+@@ -181,0 +293,3 @@
 +		{% for (let hp_cidr in hp_cn_manual.v4): /* HP_CN_IP_MANUAL_V2 china_ip_manual.txt */ %}
 +		{{ hp_cidr }},
 +		{% endfor %}
-@@ -182,0 +239 @@
+@@ -182,0 +297 @@
 +	{% endif %}
-@@ -188,0 +246 @@
+@@ -188,0 +304 @@
 +	{% if (length(hp_cn_lists.v6) || length(hp_cn_manual.v6)): /* HP_CN_SET_SAFE_V2: an empty "elements = { }" is an nft syntax error */ %}
-@@ -190 +248 @@
+@@ -190 +306 @@
 -		{% for (let cnip6 in split(trim(readfile(resources_dir + '/china_ip6.txt')), /[\r\n]/)): %}
 +		{% for (let cnip6 in hp_cn_lists.v6): %}
-@@ -192,0 +251,3 @@
+@@ -192,0 +309,3 @@
 +		{% for (let hp_cidr in hp_cn_manual.v6): /* HP_CN_IP_MANUAL_V2 china_ip_manual.txt */ %}
 +		{{ hp_cidr }},
 +		{% endfor %}
-@@ -193,0 +255 @@
+@@ -193,0 +313 @@
 +	{% endif %}
-@@ -250 +312,2 @@
+@@ -203,2 +323,2 @@
+-{% if (control_info.wan_proxy_ipv4_ips): %}
+-	elements = { {{ join(', ', control_info.wan_proxy_ipv4_ips) }} }
++{% if (length(hp_wan_proxy_v4)): /* HP_WAN_PROXY_NODE_AUTO_V1 */ %}
++	elements = { {{ join(', ', hp_wan_proxy_v4) }} }
+@@ -213,2 +333,2 @@
+-{% if (control_info.wan_proxy_ipv6_ips): %}
+-	elements = { {{ join(', ', control_info.wan_proxy_ipv6_ips) }} }
++{% if (length(hp_wan_proxy_v6)): /* HP_WAN_PROXY_NODE_AUTO_V1 */ %}
++	elements = { {{ join(', ', hp_wan_proxy_v6) }} }
+@@ -250 +370,2 @@
 -{% if ((dns_redirect === '1') && (dns_hijacked !== '1')): %}
 +{% if (dns_redirect === '1'): %}
 +{# HP_IPV6_DNS_V1: IPv6 DNS always hijacked; IPv4 only if fw4 dns_redirect is off #}
-@@ -254,2 +317,5 @@
+@@ -254,2 +375,5 @@
 -	meta nfproto { ipv4, ipv6 } meta l4proto { tcp, udp } th dport 53 counter redirect to :{{ dns_port }} comment "!{{ cfgname }}: DNS hijack"
 -{% endif /* dns_hijacked */ %}
 +	meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 counter redirect to :{{ dns_port }} comment "!{{ cfgname }}: IPv6 DNS hijack"
@@ -10527,10 +14204,10 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 counter redirect to :{{ dns_port }} comment "!{{ cfgname }}: DNS hijack"
 +	{% endif /* dns_hijacked ipv4 */ %}
 +{% endif /* HP_IPV6_DNS_V1 */ %}
-@@ -321,0 +388,2 @@
+@@ -321,0 +446,2 @@
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
-@@ -326,0 +395,11 @@
+@@ -326,0 +453,11 @@
 +{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
 +	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 +	{% if (ipv6_support === '1'): %}
@@ -10542,25 +14219,25 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 +	{% endif /* ipv6_support */ %}
 +	{% endif /* bypass_cn_ip */ %}
-@@ -337,4 +415,0 @@
+@@ -337,4 +473,0 @@
 -	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
-@@ -342,6 +416,0 @@
+@@ -342,6 +474,0 @@
 -	{% if (bypass_cn_ip): %}
 -	ip daddr @homeproxy_mainland_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
 -	{% endif /* bypass_cn_ip */ %}
-@@ -391,0 +461,2 @@
+@@ -391,0 +519,2 @@
 +	{# HP_NFT_ORDER_V3: reply packets of connections the router/LAN accepted (router DNS/WireGuard replies, IPv6 relay inbound) are never diverted #}
 +	ct direction reply counter return
-@@ -437,0 +509,2 @@
+@@ -437,0 +567,2 @@
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
-@@ -442,0 +516,11 @@
+@@ -442,0 +574,11 @@
 +{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
 +	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 +	{% if (ipv6_support === '1'): %}
@@ -10572,31 +14249,33 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 +	{% endif /* ipv6_support */ %}
 +	{% endif /* bypass_cn_ip */ %}
-@@ -453,4 +536,0 @@
+@@ -453,4 +594,0 @@
 -	ip daddr @homeproxy_wan_direct_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_wan_direct_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
-@@ -458,6 +537,0 @@
+@@ -458,6 +595,0 @@
 -	{% if (bypass_cn_ip): %}
 -	ip daddr @homeproxy_mainland_addr_v4 counter return
 -	{% if (ipv6_support === '1'): %}
 -	ip6 daddr @homeproxy_mainland_addr_v6 counter return
 -	{% endif /* ipv6_support */ %}
 -	{% endif /* bypass_cn_ip */ %}
-@@ -488,0 +563,2 @@
+@@ -488,0 +621,2 @@
 +	{# HP_NFT_ORDER_V3: reply packets of connections the router/LAN accepted (router DNS/WireGuard replies, IPv6 relay inbound) are never diverted #}
 +	ct direction reply counter return
-@@ -502,0 +579,2 @@
+@@ -502,0 +637,2 @@
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
-@@ -580,0 +659,2 @@
+@@ -512 +647,0 @@
+-
+@@ -580,0 +716,2 @@
 +	{# HP_NFT_ORDER_V3: reply packets of connections the router/LAN accepted (router DNS/WireGuard replies, IPv6 relay inbound) are never diverted #}
 +	ct direction reply counter return
-@@ -596,0 +677,2 @@
+@@ -596,0 +734,2 @@
 +	{# HP_NFT_ORDER_V3: the router's own addresses (incl. global IPv6 in relay/PD mode) never enter the core #}
 +	fib daddr type local counter return
-@@ -602,10 +684 @@
+@@ -602,10 +741 @@
 -	{% if (!isEmpty(control_info.lan_global_proxy_ipv4_ips)): %}
 -	ip saddr {{ array_to_nftarr(control_info.lan_global_proxy_ipv4_ips) }} counter goto homeproxy_mangle_tun_mark
 -	{% endif /* lan_global_proxy_ipv4_ips */ %}
@@ -10608,9 +14287,9 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 -	{% endif /* lan_global_proxy_mac_addrs */ %}
 -
 +{# HP_CN_IP_RULE_PRIORITY_V2: China destination bypass precedes forced-proxy source rules. #}
-@@ -618 +690,0 @@
+@@ -618 +747,0 @@
 -
-@@ -624,0 +697,11 @@
+@@ -624,0 +754,11 @@
 +	{% if (!isEmpty(control_info.lan_global_proxy_ipv4_ips)): %}
 +	ip saddr {{ array_to_nftarr(control_info.lan_global_proxy_ipv4_ips) }} counter goto homeproxy_mangle_tun_mark
 +	{% endif /* lan_global_proxy_ipv4_ips */ %}
@@ -10623,6 +14302,7 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 +
 +
 __HP_EOF__
+
 hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 @@ -8,0 +9 @@
 +import { md5 } from 'digest';
@@ -10722,7 +14402,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +if (proxy_ipv4_domain_list)
 +  proxy_ipv4_domain_list = split(proxy_ipv4_domain_list, /[\r\n]/);
 +if (type(proxy_ipv4_domain_list) === 'array') proxy_ipv4_domain_list = filter(map(proxy_ipv4_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
-@@ -320,0 +392,317 @@
+@@ -320,0 +392,318 @@
 +/* HP MASQUE helper start: masque:// 链接 / sing-box JSON → hiddify-core 出站或 WARP 端点（照 hiddify ray2sing MasqueLinkSingbox 移植） */
 +const hp_mq_endpoint_types = { 'wireguard': true, 'warp': true, 'tailscale': true, 'masque-client': true, 'awg': true, 'amneziawg': true, 'openvpn-client': true, 'openvpn-server': true };
 +const hp_chain_meta = {};
@@ -11014,8 +14694,9 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	}
 +	obj.tag = tag;
 +	const is_group_detour = obj.hp_detour_group === '1' || obj.hp_detour_group === true;
-+	delete obj.hp_detour_group;
-+	delete obj.hp_detour_label;
++	/* Internal import markers (hp_*) must never reach the core JSON. */
++	for (let k in keys(obj))
++		if (substr(k, 0, 3) === 'hp_') delete obj[k];
 +	if (obj.detour === '') delete obj.detour;
 +	if (length(obj.detour) && tag !== 'probe') {
 +		hp_chain_meta[tag] = {
@@ -11040,17 +14721,17 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	return (type(o) === 'object' && hp_mq_endpoint_types[o.type]) ? true : false;
 +}
 +/* HP MASQUE helper end */
-@@ -321,0 +710,3 @@
+@@ -321,0 +711,3 @@
 +	/* HP MASQUE hook */
 +	if (type(node) === 'object' && node.type === 'masque')
 +		return hp_masque_node(node, node_out_tag(node['.name']));
-@@ -397,0 +789,3 @@
+@@ -397,0 +790,3 @@
 +	/* HP MASQUE hook */
 +	if (type(node) === 'object' && node.type === 'masque')
 +		return hp_masque_node(node, node_out_tag(node['.name']));
-@@ -732,0 +1127 @@
+@@ -732,0 +1128 @@
 +let hp_app_dns_rules = [];
-@@ -825,0 +1221,26 @@
+@@ -825,0 +1222,26 @@
 +  /* HP_PROXY_IPV4_DNS_V3 仅IPv4域名：必须在兜底 evaluate/respond 之前，否则 AAAA 先被回答、reject 轮不到。 */
 +  if (length(proxy_ipv4_domain_list)) {
 +    push(config.dns.rules, {
@@ -11077,9 +14758,9 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +    });
 +  }
 +  /* HP_PROXY_IPV4_DNS_V3_END */
-@@ -841,0 +1263 @@
+@@ -841,0 +1264 @@
 +	push(config.dns.rules, { _hp_app_dns_anchor: true });
-@@ -1008,0 +1431,154 @@
+@@ -1008,0 +1432,154 @@
 +/* HP_EP_PICK2：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
 + * 测速组 / 分流节点组里放几十上百个，会把路由器 CPU / 内存拖垮：服务显示“运行中”，但 DNS 和所有连接都超时（国内外全断）。
 + * 每个在用的组最多启用 N 个（默认 3：RT-AC42U 只有 256MB 内存；homeproxy.config.hp_tunnel_cap 可改，0 = 不限）。
@@ -11234,19 +14915,19 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
 +/* HP_EP_PICK2 end */
 +
-@@ -1053 +1629 @@
+@@ -1053 +1630 @@
 -		if (main_node_cfg.type === 'wireguard') {
 +		if (hp_node_is_endpoint(main_node_cfg)) {
-@@ -1069 +1645 @@
+@@ -1069 +1646 @@
 -		if (group_node.type === 'wireguard') {
 +		if (hp_node_is_endpoint(group_node)) {
-@@ -1127 +1703 @@
+@@ -1127 +1704 @@
 -	if (cfg.type === 'wireguard')
 +	if (hp_node_is_endpoint(cfg))
-@@ -1133 +1709 @@
+@@ -1133 +1710 @@
 -function valid_node_list(list) {
 +function hp_vnl_raw(list) {
-@@ -1145,0 +1722,324 @@
+@@ -1145,0 +1723,324 @@
 +/* HP_EP_CAP：分流规则的测速 / 故障转移 / 负载均衡组同样限制隧道节点数量 */
 +function valid_node_list(list) {
 +	return hp_ep_cap(hp_vnl_raw(list), '分流规则节点组');
@@ -11571,11 +15252,11 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +}
 +/* HP_RULE_SEL end */
 +
-@@ -1155,0 +2056,3 @@
+@@ -1155,0 +2057,3 @@
 +	if (hp_rule_sel_want(cfg)) return hp_rule_sel_outbound(cfg, app_rule_outbound({ ...cfg, hp_rule_sel_skip: true })); /* HP_RULE_SEL_HOOK */
 +	if (match(cfg.node || '', /^hp-ovpn-auto-[0-9]$/)) return hp_ovpn_grp_outbound(cfg); /* HP_OVPN_GRP_HOOK */
 +	if (cfg.node === 'hp-ovpn-auto') return hp_ovpn_auto_outbound(cfg); /* HP_OVPN_AUTO_HOOK */
-@@ -1303,0 +2207,58 @@
+@@ -1303,0 +2208,58 @@
 +  /* HP_PROXY_IPV4_ROUTE_V3 四个域名列表：用户显式列入，优先于分流规则与 CF 直连。
 +     直连_仅IPv4/代理_仅IPv4/代理域名列表在此统一出口；直连域名列表由上游紧随其后
 +     （direct-domain → direct-out，同样在分流规则之前）。
@@ -11634,7 +15315,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	return res;
 +}
 +
-@@ -1341 +2302,17 @@
+@@ -1341 +2303,17 @@
 -	/* Application based routing rules */
 +	
 +
@@ -11653,16 +15334,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      rules: [ { domain_keyword: direct_ipv4_domain_list } ]
 +    });
 +/* Application based routing rules */
-@@ -1358 +2335,2 @@
+@@ -1358 +2336,2 @@
 -				url
 +				url,
 +				update_interval: '1d' /* HP_RULESET_UPDATE_1D 每日更新 */
-@@ -1368 +2346,3 @@
+@@ -1368 +2347,3 @@
 -				for (let d in split(trim(cfg.custom_domains || ''), /\r?\n/)) {
 +				/* HP_CUSTOM_DOMAINS_WS_V1: one per line, but any whitespace separates (older
 +				   ensure-muse wrote one space-separated line; a domain never contains blanks) */
 +				for (let d in split(trim(cfg.custom_domains || ''), /[ \t\r\n]+/)) {
-@@ -1431 +2411,17 @@
+@@ -1431 +2412,17 @@
 -		if (!length(all_tags))
 +		
 +		/* HP_RULESET_V2 merge-enhance: QuixoticHeart srs attached to an existing
@@ -11681,16 +15362,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			}
 +		}
 +if (!length(all_tags))
-@@ -1440,0 +2437,2 @@
+@@ -1440,0 +2438,2 @@
 +		if (cfg.source === 'custom' && (cfg.custom_mode || 'url_domain') === 'domains' && index(domain_tags, base_tag) < 0)
 +			push(domain_tags, base_tag);
-@@ -1445 +2443 @@
+@@ -1445 +2444 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
-@@ -1450 +2448 @@
+@@ -1450 +2449 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
-@@ -1482,0 +2481,29 @@
+@@ -1482,0 +2482,29 @@
 +  /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
 +  if (!rule_set_defined('fzxb-cn4'))
 +    push(config.route.rule_set, {
@@ -11720,14 +15401,14 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      });
 +    push(hp_cn_direct_rule_sets, 'manual-cn-ip');
 +  }
-@@ -1496,0 +2524,6 @@
+@@ -1496,0 +2525,6 @@
 +			/* HP_CN_ROUTE_ORDER_V2: keep proxy endpoints above; China IP direct before forced source-MAC/IP proxy. */
 +			push(config.route.rules, {
 +				rule_set: hp_cn_direct_rule_sets,
 +				action: 'route',
 +				outbound: 'direct-out'
 +			});
-@@ -1522,7 +2554,0 @@
+@@ -1522,7 +2555,0 @@
 -			/* the proxy domain list wins over the China rule sets */
 -			if (length(proxy_domain_list))
 -				push(config.route.rules, {
@@ -11735,13 +15416,13 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 -					action: 'route',
 -					outbound: main_out_tag
 -				});
-@@ -1530,5 +2555,0 @@
+@@ -1530,5 +2556,0 @@
 -			push(config.route.rules, {
 -				rule_set: [ 'geosite-cn', 'geoip-cn' ],
 -				action: 'route',
 -				outbound: 'direct-out'
 -			});
-@@ -1541,0 +2563,256 @@
+@@ -1541,0 +2564,256 @@
 +/* HP_AI_DOMAINS_V4: muse.ai via hp_muse dedicated egress FIRST (dual-stack DNS+route,
 +   before proxy-ipv4-domain/proxy-domain/direct lists & ai_noncn); arena.ai via AI
 +   service group; huaren.live / huavod.com via foreign-video rule; no clone group. */
@@ -11838,14 +15519,14 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 + */
 +/* HP_AI_CORE_PROBE_V1: tags of the AI / Muse URLTest groups. With
 +   homeproxy.config.hp_ai_core_probe unset or '1' they keep the core URLTest
-+   (probe through the node: Gemini + Arena + Muse / muse.ai) and are left out of
++   (probe through the node: Gemini + ChatGPT + Muse / muse.ai) and are left out of
 +   the zero-quota selector conversion below; '0' puts them back under it. */
 +let hp_core_probe_tags = {};
 +const hp_ai_core_probe = (uci.get(uciconfig, ucimain, 'hp_ai_core_probe') !== '0');
 +;(function () {
 +	if (!config.outbounds) return;
 +	const AI_PROBE_PRIMARY = 'https://gemini.google.com/app';
-+	const AI_PROBE_SECONDARY = 'https://arena.ai/';
++	const AI_PROBE_SECONDARY = 'https://chatgpt.com/';
 +	for (let o in config.outbounds) {
 +		if (!o || o.type !== 'urltest' || type(o.tag) !== 'string') continue;
 +		const t = o.tag;
@@ -11998,9 +15679,9 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2904,532 @@
+@@ -1626,0 +2905,626 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
-+if (length(keys(hp_chain_meta))) {
++{
 +	config.outbounds = config.outbounds || [];
 +	config.endpoints = config.endpoints || [];
 +	let emitted_tags = {}, main_members = {};
@@ -12012,17 +15693,31 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	for (let e in config.endpoints)
 +		if (e && length(e.tag)) emitted_tags[e.tag] = true;
 +
-+	let label_to_id = {}, gh_fronts = {}, all_fronts = [];
++	let label_to_id = {}, gh_fronts = {}, gh_eps = {}, all_fronts = [];
++	const hp_ep_detour = function(ncfg) {
++		if (type(ncfg.masque_json) === 'string' && length(ncfg.masque_json)) {
++			let mj = null;
++			try { mj = json(ncfg.masque_json); } catch (e) { mj = null; }
++			if (type(mj) === 'object') return length(mj.detour) ? ('' + mj.detour) : '';
++		}
++		return length(ncfg.detour) ? ('' + ncfg.detour) : '';
++	};
 +	uci.foreach(uciconfig, ucinode, (ncfg) => {
 +		const nid = ncfg['.name'];
 +		if (length(ncfg.label)) label_to_id[ncfg.label] = nid;
-+		if (hp_node_is_endpoint(ncfg)) return;
++		const gh = ncfg.grouphash || 'manual';
++		if (hp_node_is_endpoint(ncfg)) {
++			/* HP_WARP_EP_CARRIER_V1: 同订阅里没有 detour 的端点（WARP/AmneziaWG/MASQUE）也能当链式前置载体 */
++			if (length(hp_ep_detour(ncfg))) return;
++			gh_eps[gh] = gh_eps[gh] || [];
++			push(gh_eps[gh], nid);
++			return;
++		}
 +		if (ncfg.type === 'masque' && length(ncfg.masque_json)) {
 +			let mj = null;
 +			try { mj = json(ncfg.masque_json); } catch (e) { mj = null; }
 +			if (!mj || length(mj.detour)) return;
 +		}
-+		const gh = ncfg.grouphash || 'manual';
 +		gh_fronts[gh] = gh_fronts[gh] || [];
 +		push(gh_fronts[gh], nid);
 +		push(all_fronts, nid);
@@ -12054,6 +15749,117 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		return emitted_tags[ntag] ? ntag : null;
 +	};
 +
++	/* HP_WARP_SELECTOR_V1: WARP.yaml 订阅的「🚀 节点选择」（WARP 载体）和「🏠 落地选择」
++	 * 落地默认首项「🚀 节点选择」= 不套落地；其余落地按国家代码 → 住宅先于机房 → 序号数值排序。 */
++	let hp_warp_carrier_tag = '', hp_warp_auto_tag = '', hp_warp_landing_tag = '', hp_warp_land_auto_tag = '';
++	let hp_warp_landings = [];
++	uci.foreach(uciconfig, ucinode, (ncfg) => {
++		if (!hp_node_is_endpoint(ncfg) || hp_ep_detour(ncfg) !== '🚀 节点选择') return;
++		const lbl = '' + (ncfg.label || '');
++		let kind = 1, num = 0, cc = '' + (ncfg.hp_landing_cc || '');
++		const m = match(lbl, /-(住宅|机房)-([0-9]+)$/);
++		if (m) { kind = (m[1] === '住宅') ? 0 : 1; num = int(m[2]); }
++		if (!length(cc) && ord(lbl, 0) === 0xF0 && ord(lbl, 1) === 0x9F && ord(lbl, 2) === 0x87 &&
++		    ord(lbl, 4) === 0xF0 && ord(lbl, 5) === 0x9F && ord(lbl, 6) === 0x87) {
++			const b3 = ord(lbl, 3), b7 = ord(lbl, 7);
++			if (b3 >= 0xA6 && b3 <= 0xBF && b7 >= 0xA6 && b7 <= 0xBF)
++				cc = chr(65 + b3 - 0xA6) + chr(65 + b7 - 0xA6);
++		}
++		push(hp_warp_landings, { id: ncfg['.name'], gh: ncfg.grouphash || 'manual', cc: cc, kind: kind, num: num, label: lbl });
++	});
++	const hp_uniq_out_tag = function(base) {
++		let t = base, n = 2;
++		while (emitted_tags[t] || outbound_tag_defined(t)) t = base + ' ' + (n++);
++		return t;
++	};
++	if (length(hp_warp_landings)) {
++		sort(hp_warp_landings, (a, b) => (a.cc < b.cc ? -1 : (a.cc > b.cc ? 1 : 0)) || (a.kind - b.kind) || (a.num - b.num) ||
++			(a.label < b.label ? -1 : (a.label > b.label ? 1 : 0)));
++		const wgh = hp_warp_landings[0].gh;
++		let raw_c = [];
++		for (let id in (gh_fronts[wgh] || [])) push(raw_c, id);
++		for (let id in (gh_eps[wgh] || [])) push(raw_c, id);
++		if (!length(raw_c)) for (let id in all_fronts) push(raw_c, id);
++		const car_ids = length(raw_c) ? hp_ep_cap(raw_c, 'WARP 节点选择（WARP 载体）') : [];
++		let car_tags = [];
++		for (let id in car_ids) {
++			const cfg = uci.get_all(uciconfig, id) || {};
++			if (!hp_node_is_endpoint(cfg)) continue;
++			const t = ensure_node_emitted(id);
++			if (t && index(car_tags, t) < 0) push(car_tags, t);
++		}
++		if (length(car_tags)) {
++			hp_warp_auto_tag = hp_uniq_out_tag('⚡ 自动选择');
++			push(config.outbounds, {
++				type: 'urltest', tag: hp_warp_auto_tag, outbounds: car_tags,
++				url: 'https://www.gstatic.com/generate_204', interval: hp_front_iv + 'm', tolerance: 80, idle_timeout: '60m'
++			});
++			emitted_tags[hp_warp_auto_tag] = true;
++			hp_warp_carrier_tag = hp_uniq_out_tag('🚀 节点选择');
++			let mem = [ hp_warp_auto_tag ];
++			for (let t in car_tags) push(mem, t);
++			push(config.outbounds, {
++				type: 'selector', tag: hp_warp_carrier_tag, outbounds: mem,
++				default: hp_warp_auto_tag, interrupt_exist_connections: true
++			});
++			emitted_tags[hp_warp_carrier_tag] = true;
++			/* 测速 / 故障转移组里的隧道节点上限由 hp_ep_cap 控制；落地节点本身不进入载体组 */
++		}
++		let land_tags = [];
++		if (length(hp_warp_carrier_tag)) {
++			for (let x in hp_warp_landings) {
++				const t = ensure_node_emitted(x.id);
++				if (!t) continue;
++				/* HP_WARP_LANDING_AUTO_V1: 每个落地都经「自动选择」WARP 载体（两跳链）。 */
++				for (let it in [ ...config.endpoints, ...config.outbounds ])
++					if (it && it.tag === t) { it.detour = hp_warp_auto_tag; break; }
++				push(land_tags, t);
++			}
++		}
++		if (length(hp_warp_carrier_tag) && length(land_tags)) {
++			/* 24 个住宅落地的自动测速组：自动切到当前可用的最快落地，AI 服务规则也走它。 */
++			hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
++			push(config.outbounds, {
++				type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: land_tags,
++				url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 100, idle_timeout: '60m'
++			});
++			emitted_tags[hp_warp_land_auto_tag] = true;
++			hp_warp_landing_tag = hp_uniq_out_tag('🏠 落地选择');
++			let mem = [ hp_warp_land_auto_tag, hp_warp_carrier_tag ];
++			for (let t in land_tags) push(mem, t);
++			push(config.outbounds, {
++				type: 'selector', tag: hp_warp_landing_tag, outbounds: mem,
++				default: hp_warp_land_auto_tag, interrupt_exist_connections: true
++			});
++			emitted_tags[hp_warp_landing_tag] = true;
++			/* AI 服务（hp_ai_noncn）改用同一个住宅落地自动组，不再重复测速。 */
++			if (emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
++				let hp_ai_hits = 0;
++				for (let r in config.route.rules)
++					if (r && r.outbound === 'app-ai_noncn-out') { r.outbound = hp_warp_land_auto_tag; hp_ai_hits++; }
++				if (hp_ai_hits) {
++					let hp_outs = [];
++					for (let o in config.outbounds)
++						if (!(o && o.tag === 'app-ai_noncn-out')) push(hp_outs, o);
++					config.outbounds = hp_outs;
++					delete emitted_tags['app-ai_noncn-out'];
++					hp_ep_cap_log(sprintf('AI 服务组改用「%s」（%d 个住宅落地自动选择）。', hp_warp_land_auto_tag, length(land_tags)));
++				}
++			}
++			hp_ep_cap_log(sprintf('WARP 落地选择：载体 %d 个（%s），落地 %d 个，自动组 %s；「%s」首项 %s。',
++				length(car_tags), hp_warp_auto_tag, length(land_tags), hp_warp_land_auto_tag, hp_warp_landing_tag, hp_warp_land_auto_tag));
++			/* 主节点是自动测速/故障转移/负载均衡时，主流量默认走自动住宅出口；设 hp_warp_landing=0 可关闭。
++			 * 在 HomeProxy 选具体落地节点作为主节点时 main_node 是节点 ID，保留该选择不被覆盖。 */
++			const hp_main_auto = (main_node === 'urltest' || main_node === 'fallback' || main_node === 'balancer');
++			if (hp_main_auto && uci.get(uciconfig, 'config', 'hp_warp_landing') !== '0' && config.route) {
++				config.route.final = hp_warp_landing_tag;
++				hp_ep_cap_log(sprintf('主流量出口已切到「%s」（默认首项「%s」；hp_warp_landing=0 可关闭）。',
++					hp_warp_landing_tag, hp_warp_land_auto_tag));
++			}
++		}
++	}
++
++	if (length(keys(hp_chain_meta)))
 +	for (let item in [ ...config.endpoints, ...config.outbounds ]) {
 +		if (!item || !length(item.detour)) continue;
 +		delete item.routing_mark;
@@ -12062,10 +15868,13 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			const t = ensure_node_emitted(label_to_id[item.detour]);
 +			if (t && t !== item.tag) { item.detour = t; continue; }
 +		}
++		if (length(hp_warp_carrier_tag) && item.detour === '🚀 节点选择') { item.detour = hp_warp_carrier_tag; continue; }
 +		const meta = hp_chain_meta[item.tag] || {};
 +		const gh = meta.grouphash || 'auto';
-+		const fg_key = length(gh_fronts[gh] || []) ? gh : 'any';
-+		const cand_ids = (fg_key === 'any') ? all_fronts : gh_fronts[gh];
++		let cand_ids = gh_fronts[gh] || [];
++		let fg_key = length(cand_ids) ? gh : 'any';
++		if (!length(cand_ids) && length(gh_eps[gh] || [])) { cand_ids = gh_eps[gh]; fg_key = 'ep:' + gh; }
++		if (!length(cand_ids)) cand_ids = all_fronts;
 +		if (length(cand_ids)) {
 +			const fg_tag = hp_front_tag(fg_key);
 +			if (!built_front_groups[fg_tag]) {
@@ -12349,10 +16158,12 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 + }
 +}
 +/* HP_SHARED_PROBE_V1 end */
-+/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2: with the firewall China bypass
-+   on, mainland IPv4/IPv6 destinations normally never reach the core. If a mainland
-+   IPv4 still does (empty or stale nft set), send it direct right after sniff, before
-+   any domain/app/source rule. Mainland IPv6 is intentionally NOT matched here: a
++/* HP_CN_CORE_FALLBACK_V1 HP_CN_CORE_FALLBACK_V2 HP_CN_CORE_FALLBACK_V3: with the
++   firewall China bypass on, mainland IPv4/IPv6 destinations normally never reach
++   the core. If a mainland IPv4 still does (empty or stale nft set), send it direct
++   only after every app rule (proxy/reject content filters) and the customsite
++   rules, so higher-priority Cloudflare/Google/Telegram/Twitter IP rules win over
++   the China direct fallback. Mainland IPv6 is intentionally NOT matched here: a
 +   core direct-out would use the router's own IPv6 address and break the page, so a
 +   leaked IPv6 instead goes to the main proxy. Forced proxy destinations (access
 +   control wan_proxy_*) are excluded so they keep their normal routing. fzxb-cn4 is
@@ -12376,45 +16187,9 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		{ type: 'logical', mode: 'and', rules: [ { rule_set: hp_fb_sets }, { ip_cidr: hp_fb_force, invert: true } ],
 +		  action: 'route', outbound: 'direct-out' } :
 +		{ rule_set: hp_fb_sets, action: 'route', outbound: 'direct-out' };
-+	/* Position: after sniff/DNS/inbound rules and after the leading domain-only rules
-+	   (Muse AI, proxy/direct lists). proxy_list domains are put into the firewall's
-+	   wan_proxy set by dnsmasq and reach the core even on a China IP, so they must keep
-+	   matching first; everything after (app rules, geosite, source rules) sees China
-+	   IPs go direct, as with a healthy firewall set. */
-+	const hp_fb_dom_keys = { domain: 1, domain_suffix: 1, domain_keyword: 1, domain_regex: 1 };
-+	let hp_fb_inline = {};
-+	for (let hp_rs in config.route.rule_set || [])
-+		if (hp_rs.type === 'inline') {
-+			let hp_ok = length(hp_rs.rules) > 0;
-+			for (let hp_x in hp_rs.rules)
-+				for (let hp_k in keys(hp_x))
-+					if (!hp_fb_dom_keys[hp_k]) hp_ok = false;
-+			hp_fb_inline[hp_rs.tag] = hp_ok;
-+		}
-+	function hp_fb_domain_only(r) {
-+		let hp_m = 0;
-+		for (let hp_k in keys(r)) {
-+			if (hp_k === 'action' || hp_k === 'outbound' || hp_k === 'ip_version')
-+				continue;
-+			if (hp_k === 'rule_set') {
-+				for (let hp_t in (type(r.rule_set) === 'array' ? r.rule_set : [ r.rule_set ]))
-+					if (!hp_fb_inline[hp_t]) return false;
-+			} else if (!hp_fb_dom_keys[hp_k])
-+				return false;
-+			hp_m++;
-+		}
-+		return hp_m > 0 && r.action === 'route';
-+	}
-+	let hp_fb_at = 0, hp_i = 0;
-+	for (; hp_i < length(config.route.rules); hp_i++) {
-+		const hp_r = config.route.rules[hp_i];
-+		if (hp_r.action === 'sniff' || hp_r.action === 'hijack-dns' || hp_r.inbound)
-+			hp_fb_at = hp_i + 1;
-+		else
-+			break;
-+	}
-+	for (; hp_i < length(config.route.rules) && hp_fb_domain_only(config.route.rules[hp_i]); hp_i++)
-+		hp_fb_at = hp_i + 1;
++	/* HP_CN_CORE_FALLBACK_V3: append after all app rules and customsite rules; only
++	   a leaked mainland IPv4 that matched none of them goes direct. */
++	const hp_fb_at = length(config.route.rules);
 +	if (length(hp_fb_sets))
 +		splice(config.route.rules, hp_fb_at, 0, hp_fb_rule);
 +}
@@ -12585,7 +16360,7 @@ hp_diff /etc/homeproxy/scripts/homeproxy.uc <<'__HP_EOF__'
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/update_crond.sh <<'__HP_EOF__'
 @@ -12 +11,0 @@
--"$SCRIPTS_DIR"/update_subscriptions.uc
+-"$SCRIPTS_DIR"/update_subscriptions.sh
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/update_resources.sh <<'__HP_EOF__'
 @@ -1,0 +2 @@
@@ -12759,10 +16534,10 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 -	reconcileUrltestNodes, validation, HP_DIR, RUN_DIR
 +	wGETResult, decodeBase64Str, getTime, isEmpty, parseURL,
 +	reconcileUrltestNodes, validation, executeCommand, shellQuote, HP_DIR, RUN_DIR
-@@ -36 +36 @@
+@@ -38 +38 @@
 -      subscription_urls = uci.get(uciconfig, ucisubscription, 'subscription_url') || [],
 +      all_subscription_urls = uci.get(uciconfig, ucisubscription, 'subscription_url') || [],
-@@ -40,0 +41,13 @@
+@@ -42,0 +43,13 @@
 +let update_target = '';
 +try {
 +  const target_fd = open(`${RUN_DIR}/subscription-update-target`, 'r');
@@ -12776,13 +16551,27 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +  if (!length(update_target) || md5(replace(url, /#.*$/, '')) === update_target)
 +    push(subscription_urls, url);
 +}
-@@ -73,0 +87,2 @@
+@@ -75,0 +89,2 @@
 +const hp_manual_core = {}, hp_other_core = {}, hp_run_core = {};
 +let hp_has_duplicate_nodes = false;
-@@ -88 +103 @@
+@@ -90 +105,154 @@
 -	return system([ '/etc/init.d/homeproxy', action ]);
 +	if (getenv('HP_DEFER_RESTART') === '1') { if (action === 'start') { const hpf = open(RUN_DIR + '/subscription-update.restart-pending', 'w'); if (hpf) { hpf.write('' + time()); hpf.close(); } } return 0; } return system([ '/etc/init.d/homeproxy', action ]);
-@@ -103,0 +119,1012 @@
++}
++
++/* Map an XHTTP xmux object onto the xhttp_xmux_* UCI options */
++function apply_xmux(config, prefix, xmux) {
++	if (!xmux)
++		return;
++
++	config[`${prefix}_max_concurrency`] = xmux.maxConcurrency || null;
++	config[`${prefix}_max_connections`] = xmux.maxConnections || null;
++	config[`${prefix}_c_max_reuse_times`] = xmux.cMaxReuseTimes || null;
++	config[`${prefix}_h_max_request_times`] = xmux.hMaxRequestTimes || null;
++	config[`${prefix}_h_max_reusable_secs`] = xmux.hMaxReusableSecs || null;
++	config[`${prefix}_h_keep_alive_period`] = xmux.hKeepAlivePeriod || null;
++}
++
 +/* HP_SUB_FETCH_PROXY_V1: external subscriptions are fetched through the
 + * existing main proxy group (local mixed inbound), with retries. MASQUE
 + * subscriptions also go through the proxy. Removing the speed-test clone
@@ -12921,8 +16710,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +	} catch (e) {
 +		return null;
 +	}
-+}
-+
+@@ -92,0 +261,980 @@
 +function hp_has_subscription_uri(source) {
 +	return match(source || '', /(^|\n)[ \t]*(masque|vless|vmess|trojan|ss|shadowsocks|hysteria|hysteria2|hy2|tuic|anytls|socks4a?|socks5h?|http|https):\/\//i) != null;
 +}
@@ -13118,7 +16906,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +function hp_masque_from_object(o) {
 +	let c = {};
 +	for (let k in o)
-+		if (k !== 'nodetype' && k !== 'hp_label') c[k] = o[k];
++		if (k !== 'nodetype' && k !== 'hp_label' && k !== 'hp_landing_cc') c[k] = o[k];
 +	const dev = (type(c.masque) === 'object' && type(c.masque.device) === 'object') ? c.masque.device :
 +		((type(c.device) === 'object') ? c.device : {});
 +	let addr = c.server, port = c.server_port;
@@ -13132,6 +16920,11 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		const m = match(e, /^\[?([^\]]*?)\]?:([0-9]+)$/);
 +		if (m) { addr = m[1]; port = m[2]; }
 +		else if (length(e)) addr = e;
++	}
++	/* HP_WARP_AWG_PEERS_V1: sing-box wireguard / awg 端点把服务器写在 peers 里 */
++	if (!addr && type(c.peers) === 'array' && type(c.peers[0]) === 'object') {
++		addr = c.peers[0].address;
++		if (c.peers[0].port) port = c.peers[0].port;
 +	}
 +	return {
 +		label: o.hp_label || c.tag || 'MASQUE',
@@ -13349,7 +17142,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		while (pos < n) {
 +			const d = substr(s, pos, 1);
 +			if (index(stops, d) >= 0) {
-+				if (d !== ':' || pos + 1 >= n || match(substr(s, pos + 1, 1), /[ \t,}\]]/)) break;
++				if (d !== ':' || pos + 1 >= n || match(substr(s, pos + 1, 1), /[ \t,}]/)) break;
 +			}
 +			pos++;
 +		}
@@ -13591,10 +17384,52 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +function hp_cy_alpn(p) {
 +	return (type(p.alpn) === 'array') ? join(',', p.alpn) : (p.alpn ? hp_cy_s(p.alpn) : null);
 +}
++/* HP_WARP_LANDING_V1: WARP.yaml Clash 订阅落地节点：国旗 + 中文国名 + 住宅/机房 + 序号 */
++const HP_CY_COUNTRY_CN = {
++	JP: '日本', US: '美国', KR: '韩国', TW: '台湾', HK: '香港', SG: '新加坡', GB: '英国', DE: '德国', FR: '法国',
++	CA: '加拿大', AU: '澳大利亚', NL: '荷兰', RU: '俄罗斯', IN: '印度', BR: '巴西', VN: '越南', TH: '泰国',
++	ID: '印度尼西亚', MY: '马来西亚', PH: '菲律宾', TR: '土耳其', IT: '意大利', ES: '西班牙', SE: '瑞典',
++	CH: '瑞士', PL: '波兰', UA: '乌克兰', RO: '罗马尼亚', AR: '阿根廷', MX: '墨西哥', CL: '智利', ZA: '南非',
++	KH: '柬埔寨', LA: '老挝', MN: '蒙古', KZ: '哈萨克斯坦', IR: '伊朗', IL: '以色列', AE: '阿联酋', EG: '埃及'
++};
++function hp_cy_flag_emoji(cc) {
++	if (!match(cc || '', /^[A-Z][A-Z]$/)) return '🏳️';
++	return chr(0xF0, 0x9F, 0x87, 0xA6 + ord(cc, 0) - 65) + chr(0xF0, 0x9F, 0x87, 0xA6 + ord(cc, 1) - 65);
++}
++/* 认旧格式 JP住宅-1 / KR机房-2 和新格式 🇯🇵 日本-住宅-1；返回 { cc, place, kind, num } 或 null */
++function hp_cy_landing_info(name) {
++	let cc = '', place = '', kind = '', num = 0;
++	let m = match(name, /^([A-Z0-9]{2})(住宅|机房)-([1-9][0-9]*)$/);
++	if (m) {
++		cc = (m[1] === 'UK') ? 'GB' : m[1];
++		kind = m[2];
++		num = int(m[3]);
++	} else {
++		const b0 = ord(name, 0), b1 = ord(name, 1), b2 = ord(name, 2), b3 = ord(name, 3);
++		const b4 = ord(name, 4), b5 = ord(name, 5), b6 = ord(name, 6), b7 = ord(name, 7);
++		if (b0 === 0xF0 && b1 === 0x9F && b2 === 0x87 && b3 >= 0xA6 && b3 <= 0xBF &&
++		    b4 === 0xF0 && b5 === 0x9F && b6 === 0x87 && b7 >= 0xA6 && b7 <= 0xBF) {
++			cc = chr(65 + b3 - 0xA6) + chr(65 + b7 - 0xA6);
++			const sp = index(name, ' ');
++			const rest = (sp >= 0) ? substr(name, sp + 1) : '';
++			const m2 = match(rest, /^(.+)-(住宅|机房)-([1-9][0-9]*)$/);
++			if (m2) { place = m2[1]; kind = m2[2]; num = int(m2[3]); }
++		}
++	}
++	if (!length(cc) || !length(kind)) return null;
++	if (cc === 'UK') cc = 'GB';
++	return { cc: cc, place: place || HP_CY_COUNTRY_CN[cc] || cc, kind: kind, num: num, orig: name };
++}
++function hp_cy_landing_cmp(a, b) {
++	return (a.cc < b.cc ? -1 : (a.cc > b.cc ? 1 : 0)) ||
++		((a.kind === '住宅' ? 0 : 1) - (b.kind === '住宅' ? 0 : 1)) ||
++		(a.num - b.num) || (a.i - b.i);
++}
 +/* 单个 Clash 代理 → { link } 或 { obj }；不支持返回 { skip: 原因 } */
 +function hp_cy_proxy(p) {
 +	const t = lc(hp_cy_s(p.type)), name = hp_cy_s(p.name), host = hp_cy_host(p.server), port = int(p.port || 0);
-+	if (!length(name) || !length(hp_cy_s(p.server)) || port < 1 || port > 65535)
++	const has_peers = (t === 'wireguard' && type(p.peers) === 'array' && length(p.peers) > 0);
++	if (!length(name) || (!has_peers && !length(hp_cy_s(p.server))) || (!has_peers && (port < 1 || port > 65535)))
 +		return { skip: 'missing server/port' };
 +	const frag = '#' + urlencode(name);
 +	const sni = p.servername || p.sni || null;
@@ -13697,13 +17532,49 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		let addr = [];
 +		if (p.ip) push(addr, index(hp_cy_s(p.ip), '/') >= 0 ? hp_cy_s(p.ip) : (hp_cy_s(p.ip) + '/32'));
 +		if (p.ipv6) push(addr, index(hp_cy_s(p.ipv6), '/') >= 0 ? hp_cy_s(p.ipv6) : (hp_cy_s(p.ipv6) + '/128'));
-+		if (!length(hp_cy_s(p['private-key'])) || !length(hp_cy_s(p['public-key'])) || !length(addr))
++		if (!length(hp_cy_s(p['private-key'])) || !length(addr))
 +			return { skip: 'wireguard missing keys/ip' };
-+		let peer = { address: hp_cy_s(p.server), port: port, public_key: hp_cy_s(p['public-key']),
-+			allowed_ips: (type(p['allowed-ips']) === 'array') ? p['allowed-ips'] : [ '0.0.0.0/0', '::/0' ] };
-+		if (p['pre-shared-key']) peer.pre_shared_key = hp_cy_s(p['pre-shared-key']);
-+		if (type(p.reserved) === 'array') peer.reserved = p.reserved;
-+		let ep = { type: 'wireguard', tag: name, address: addr, private_key: hp_cy_s(p['private-key']), peers: [ peer ] };
++		let peers = [];
++		if (has_peers) {
++			/* HP_WARP_AWG_PEERS_V1: Clash / WARP.yaml 的 peers 列表（AmneziaWG 也用它） */
++			for (let cp in p.peers) {
++				if (type(cp) !== 'object') continue;
++				const pa = hp_cy_s(cp.server), pp = int(cp.port || 0), pk = hp_cy_s(cp['public-key']);
++				if (!length(pa) || pp < 1 || pp > 65535 || !length(pk)) continue;
++				let peer = { address: pa, port: pp, public_key: pk };
++				let al = cp['allowed-ips'];
++				peer.allowed_ips = (type(al) === 'array' && length(al)) ? al : [ '0.0.0.0/0', '::/0' ];
++				const ka = int(cp['persistent-keepalive'] || 0);
++				if (ka > 0) peer.persistent_keepalive_interval = ka;
++				if (length(hp_cy_s(cp['pre-shared-key']))) peer.pre_shared_key = hp_cy_s(cp['pre-shared-key']);
++				if (type(cp.reserved) === 'array') peer.reserved = cp.reserved;
++				push(peers, peer);
++			}
++		} else {
++			if (!length(hp_cy_s(p['public-key'])))
++				return { skip: 'wireguard missing keys/ip' };
++			let peer = { address: hp_cy_s(p.server), port: port, public_key: hp_cy_s(p['public-key']),
++				allowed_ips: (type(p['allowed-ips']) === 'array') ? p['allowed-ips'] : [ '0.0.0.0/0', '::/0' ] };
++			if (p['pre-shared-key']) peer.pre_shared_key = hp_cy_s(p['pre-shared-key']);
++			if (type(p.reserved) === 'array') peer.reserved = p.reserved;
++			push(peers, peer);
++		}
++		if (!length(peers))
++			return { skip: 'wireguard missing peer' };
++		let ep = { type: 'wireguard', tag: name, address: addr, private_key: hp_cy_s(p['private-key']), peers: peers };
++		const ao = p['amnezia-wg-option'];
++		if (type(ao) === 'object' && length(keys(ao))) {
++			let awg = {};
++			for (let k in [ 'jc', 'jmin', 'jmax', 's1', 's2', 's3', 's4' ]) {
++				const v = int(ao[k] || 0);
++				if (v) awg[k] = v;
++			}
++			for (let k in [ 'h1', 'h2', 'h3', 'h4', 'i1', 'i2', 'i3', 'i4', 'i5' ]) {
++				const v = hp_cy_s(ao[k] == null ? '' : ao[k]);
++				if (length(v)) awg[k] = v;
++			}
++			if (length(keys(awg))) { ep.type = 'awg'; ep.awg = awg; }
++		}
 +		if (int(p.mtu || 0) >= 576) ep.mtu = int(p.mtu);
 +		return { obj: ep, udp: true };
 +	}
@@ -13745,6 +17616,30 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +	opts = opts || {};
 +	const y = hp_cy_parse(text);
 +	let nodes = [], outbounds = [], endpoints = [], names = {}, groups = {}, st = { links: 0, objs: 0, skipped: 0, chained: 0 };
++	/* HP_WARP_LANDING_V1: 落地节点统一改名并排序（国家代码升序 → 住宅先于机房 → 序号数值升序），WARP 节点保持原顺序在前 */
++	let ordered = [], landing = [];
++	for (let i = 0; i < length(y.proxies); i++) {
++		const p = y.proxies[i];
++		if (type(p) !== 'object') continue;
++		if (lc(hp_cy_s(p.type)) === 'openvpn') {
++			const info = hp_cy_landing_info(hp_cy_s(p.name));
++			if (info) { info.p = p; info.i = i; push(landing, info); continue; }
++		}
++		push(ordered, p);
++	}
++	if (length(landing)) {
++		sort(landing, hp_cy_landing_cmp);
++		let seq = {};
++		for (let x in landing) {
++			const k = x.cc + '|' + x.kind;
++			seq[k] = (seq[k] || 0) + 1;
++			x.p.name = hp_cy_flag_emoji(x.cc) + ' ' + x.place + '-' + x.kind + '-' + seq[k];
++			x.p.hp_landing_cc = x.cc;
++			push(ordered, x.p);
++		}
++		log(sprintf('Clash YAML: normalized %d landing nodes (country code -> residential before datacenter -> numeric index).', length(landing)));
++		y.proxies = ordered;
++	}
 +	for (let g in y.groups)
 +		if (type(g) === 'object' && length(hp_cy_s(g.name))) groups[hp_cy_s(g.name)] = g;
 +	for (let p in y.proxies)
@@ -13774,7 +17669,8 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			r.obj.detour = dp;
 +			st.chained++;
 +		}
-+		if (r.obj.type in [ 'openvpn-client', 'wireguard' ]) push(endpoints, r.obj);
++		if (length(hp_cy_s(p.hp_landing_cc))) r.obj.hp_landing_cc = hp_cy_s(p.hp_landing_cc);
++		if (r.obj.type in [ 'openvpn-client', 'wireguard', 'awg' ]) push(endpoints, r.obj);
 +		else push(outbounds, r.obj);
 +		st.objs++;
 +	}
@@ -13795,7 +17691,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		proxies: length(y.proxies), groups: length(y.groups) };
 +}
 +/* HP CLASH YAML end */
-@@ -104,0 +1132,10 @@
+@@ -93,0 +1242,10 @@
 +	/* HP CLASH YAML parse */
 +	if (type(uri) === 'object' && uri.nodetype === 'hp_clash_uri') {
 +		const hp_cyc = parse_uri(uri.link);
@@ -13806,11 +17702,10 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		return hp_masque_from_link(trim(uri));
 +	if (type(uri) === 'string' && match(trim(uri), /^ss:\/\//i))
 +		return hp_parse_shadowsocks_uri(trim(uri));
-@@ -121 +1158,12 @@
--	} else if (type(uri) === 'string') {
-+	
+@@ -109,0 +1268,11 @@
 +		else if (uri.nodetype === 'hp_singbox') {
 +			config = hp_masque_from_object(uri);
++			if (config && length(uri.hp_landing_cc)) config.hp_landing_cc = uri.hp_landing_cc;
 +		}
 +		else if (uri.nodetype === 'hp_masque_link') {
 +			config = hp_masque_from_link(uri.link);
@@ -13819,8 +17714,10 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		else if (uri.v == '2') {
 +			config = hp_parse_vmess_json(uri);
 +		}
+@@ -115 +1284 @@
+-	} else if (type(uri) === 'string') {
 +} else if (type(uri) === 'string') {
-@@ -606,4 +1654,11 @@
+@@ -583,4 +1752,11 @@
 -	if (via_proxy !== '1') {
 -		log('Stopping service...');
 -		service_action('stop');
@@ -13836,36 +17733,29 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			hp_other_core[key][cfg.grouphash] = true;
 +		}
 +	});
-@@ -617,3 +1672,3 @@
+@@ -594,3 +1770,3 @@
 -		const res = wGET(url, user_agent);
 -		if (isEmpty(res)) {
 -			log(sprintf('Failed to fetch resources from %s.', url));
 +		const fetch_result = fetch_subscription(url, user_agent);
 +		if (isEmpty(fetch_result.content)) {
 +			log(sprintf('Failed to fetch resources from %s: %s.', url, fetch_result.error || 'unknown error'));
-@@ -621,0 +1677,4 @@
+@@ -598,0 +1775,13 @@
 +		const res = fetch_result.content;
 +		let nodes = [], parsed = null, parsed_ok = false;
 +		let body = trim(res), decoded = null;
 +		let hp_payload_format = 'plain-text';
-@@ -623 +1682 @@
--		let nodes;
++
 +		/* First accept direct JSON (array, SIP008 servers, or one VMess JSON node). */
-@@ -625 +1684,6 @@
--			nodes = json(res).servers || json(res);
++		try {
 +			parsed = json(body);
 +			parsed_ok = true;
 +			hp_payload_format = 'json';
 +		} catch (e) {
 +			parsed_ok = false;
 +		}
-@@ -627,6 +1691,17 @@
--			/* Shadowsocks SIP008 format */
--			if (nodes[0].server && nodes[0].method)
--				map(nodes, (_, i) => nodes[i].nodetype = 'sip008');
--		} catch(e) {
--			nodes = decodeBase64Str(res);
--			nodes = nodes ? split(trim(replace(nodes, / /g, '_')), '\n') : [];
+@@ -600 +1789,18 @@
+-		const nodes = extract_nodes(trim(res));
 +		/* Next try URL-safe / wrapped Base64. It may decode to JSON or URI lines. */
 +		if (!parsed_ok) {
 +			decoded = hp_decode_subscription_base64(body);
@@ -13883,7 +17773,8 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +					}
 +				}
 +			}
-@@ -634,0 +1710,52 @@
++		}
+@@ -601,0 +1808,52 @@
 +		if (parsed_ok) {
 +			if (type(parsed) === 'array')
 +				nodes = parsed;
@@ -13936,7 +17827,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +/* SIP008 JSON entries need a marker understood by parse_uri(). */
 +		if (length(nodes) && type(nodes[0]) === 'object' && nodes[0].server && nodes[0].method)
 +			map(nodes, (_, i) => nodes[i].nodetype = 'sip008');
-@@ -643 +1770,23 @@
+@@ -610 +1868,23 @@
 -			const label = config.label;
 +			
 +			const hp_key = hp_core_key(config);
@@ -13961,26 +17852,26 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				}
 +			}
 +const label = config.label;
-@@ -672,0 +1822 @@
+@@ -639,0 +1920 @@
 +				hp_run_core[hp_key] = true;
-@@ -679 +1829 @@
+@@ -646 +1927 @@
 -			log(sprintf('No valid node found in %s.', url));
 +			log(sprintf('No valid node found in %s (response format: %s, lines: %s).', url, hp_payload_format, length(nodes)));
-@@ -684 +1834 @@
+@@ -651 +1932 @@
 -	if (isEmpty(node_result)) {
 +	if (isEmpty(node_result) && !hp_has_duplicate_nodes) {
-@@ -687,4 +1836,0 @@
+@@ -654,4 +1934,0 @@
 -		if (via_proxy !== '1') {
 -			log('Starting service...');
 -			service_action('start');
 -		}
-@@ -705 +1851 @@
+@@ -672 +1949 @@
 -		if (!cfg.grouphash || (node_cache[cfg.grouphash] && length(node_cache[cfg.grouphash]) === 0))
 +		if (!cfg.grouphash || !node_cache[cfg.grouphash] || length(node_cache[cfg.grouphash]) === 0)
-@@ -713 +1859 @@
+@@ -680 +1957 @@
 -	let added = 0, removed = 0;
 +	let added = 0, removed = 0, modified = 0;
-@@ -719,2 +1865,5 @@
+@@ -686,2 +1963,5 @@
 -		/* Empty object - failed to fetch nodes */
 -		if (length(node_cache[cfg.grouphash]) === 0)
 +		
@@ -13988,7 +17879,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			return null;
 +/* Empty object - failed to fetch nodes */
 +		if (cfg.grouphash in node_cache && length(node_cache[cfg.grouphash]) === 0)
-@@ -729,7 +1878,29 @@
+@@ -696,7 +1976,29 @@
 -			map(keys(cfg), (v) => {
 -				if (v in node_cache[cfg.grouphash][cfg['.name']])
 -					uci.set(uciconfig, cfg['.name'], v, node_cache[cfg.grouphash][cfg['.name']][v]);
@@ -14025,29 +17916,29 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				modified++;
 +			}
 +			refreshed_node.isExisting = true;
-@@ -755 +1926 @@
+@@ -722 +2024 @@
 -	let need_restart = true;
 +	let need_restart = (added > 0 || removed > 0 || modified > 0);
-@@ -767 +1938 @@
+@@ -734 +2036 @@
 -		log('Restarting service...');
 +		log((getenv('HP_DEFER_RESTART') === '1') ? 'Changes saved; HomeProxy restart deferred until all queued subscription updates finish.' : 'Restarting service...'); /* HP_DEFER_RESTART */
-@@ -772 +1943 @@
+@@ -739 +2041 @@
 -	log(sprintf('%s nodes added, %s removed.', added, removed));
 +	log(sprintf('%s nodes added, %s removed, %s modified.', added, removed, modified));
-@@ -776 +1947,4 @@
+@@ -743 +2045,4 @@
 -if (!isEmpty(subscription_urls))
 +if (length(update_target) && isEmpty(subscription_urls)) {
 +	log('[FATAL ERROR] Requested subscription group was not found.');
 +	exit(1);
 +} else if (!isEmpty(subscription_urls)) {
-@@ -778 +1952,5 @@
+@@ -745 +2050,5 @@
 -		call(main);
 +		const update_result = call(main);
 +		if (update_result === false) {
 +			log('Update failed; no valid subscription node was fetched. Existing nodes were preserved.');
 +			exit(1);
 +		}
-@@ -781,6 +1959,5 @@
+@@ -748,6 +2057,5 @@
 -		log(sprintf('%s: %s', e.type, e.message));
 -		log(e.stacktrace[0].context);
 -
@@ -14059,7 +17950,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			log(e.stacktrace[0].context || '');
 +		log('Update failed; HomeProxy service state was not changed by the fetch phase.');
 +		exit(1);
-@@ -787,0 +1965 @@
+@@ -754,0 +2063 @@
 +}
 __HP_EOF__
 hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'
@@ -14373,8 +18264,14 @@ hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'
 @@ -101 +394 @@
 -			/etc/init.d/cron restart
 +			/etc/init.d/cron restart >"/dev/null" 2>&1
-@@ -125 +418,17 @@
+@@ -125 +418,23 @@
 -		/etc/init.d/dnsmasq restart >"/dev/null" 2>&1
++		# HP_NODE_DOMAIN_SETS_V1：域名节点解析出的地址也进 homeproxy_wan_proxy_addr_v4/v6。
++		# 独立文件每轮重写，不会重复累积；直连保护会把它和代理域名配置一起移走。
++		if [ -s "$DNSMASQ_DIR/redirect-dns.conf" ] && [ -x "$HP_DIR/scripts/hp_node_sets.uc" ]; then
++			ucode -S "$HP_DIR/scripts/hp_node_sets.uc" > "$DNSMASQ_DIR/node_sets.conf" 2>"/dev/null" ||
++				rm -f "$DNSMASQ_DIR/node_sets.conf"
++		fi
 +		if hp_fail_closed; then
 +			# HP_FAILCLOSED：启动窗口不撤接管——DNS 先切国内直连版、防火墙照常生效，核心 DNS 就绪后由守护换回
 +			mkdir -p "$RUN_DIR/failclosed"
@@ -14386,13 +18283,13 @@ hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'
 +		elif hp_defer_ok; then
 +			# HP_FAST_START：DNS 转发等核心 DNS 就绪后由直连保护一次性生效
 +			mkdir -p "$RUN_DIR/failopen"
-+			for hp_f in redirect-dns.conf proxy_list.conf; do
++			for hp_f in redirect-dns.conf proxy_list.conf node_sets.conf; do
 +				[ -e "$DNSMASQ_DIR/$hp_f" ] && mv "$DNSMASQ_DIR/$hp_f" "$RUN_DIR/failopen/$hp_f"
 +			done
 +		else
 +			/etc/init.d/dnsmasq restart >"/dev/null" 2>&1
 +		fi
-@@ -164 +473,8 @@
+@@ -164 +479,8 @@
 -		uname -r | grep -Eq "^6\.6" && procd_set_param env "QUIC_GO_DISABLE_GSO"="true"
 +		# HP_FAST_START：低内存路由器给核心一个软内存上限（默认物理内存的 45%），GC 早点回收、少用交换分区；hp_core_memlimit=0 关闭
 +		local hp_env="" hp_ml
@@ -14402,9 +18299,9 @@ hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'
 +		[ "${hp_ml:-0}" -gt 0 ] 2>"/dev/null" && hp_env="$hp_env GOMEMLIMIT=${hp_ml}MiB"
 +		hp_localtime_gen && hp_env="$hp_env TZ=$RUN_DIR/localtime"
 +		[ -n "$hp_env" ] && procd_set_param env $hp_env
-@@ -175,0 +492 @@
+@@ -175,0 +498 @@
 +			[ ! -s "$RUN_DIR/localtime" ] || procd_add_jail_mount "$RUN_DIR/localtime"
-@@ -228,0 +546,10 @@
+@@ -228,0 +552,10 @@
 +	# HP_FAILOPEN：直连保护（核心卡死 / 崩溃 / 启动慢时国内不断网）；uci set homeproxy.config.hp_failopen=0 可关闭
 +	local hp_failopen
 +	config_get_bool hp_failopen "config" "hp_failopen" "1"
@@ -14415,12 +18312,12 @@ hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'
 +		procd_close_instance
 +	fi
 +
-@@ -240 +567 @@
+@@ -240 +573 @@
 -	chown -R hiddify-core:hiddify-core "$RUN_DIR"
 +	chown -R hiddify-core:hiddify-core "$RUN_DIR" 2>"/dev/null"
-@@ -241,0 +569 @@
+@@ -241,0 +575 @@
 +	hp_t3=$(date +%s)
-@@ -244 +572,9 @@
+@@ -244 +578,9 @@
 -	fw4 reload >"/dev/null" 2>&1
 +	if [ -d "$RUN_DIR/failopen" ]; then
 +		# HP_FAST_START：防火墙接管等核心 DNS 就绪后由直连保护一次性生效（期间全屋直连：国内正常，外网稍等）
@@ -14431,14 +18328,14 @@ hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'
 +	else
 +		fw4 reload >"/dev/null" 2>&1
 +	fi
-@@ -246 +582,5 @@
+@@ -246 +588,5 @@
 -	log "hiddify-core $("$PROG" version -n) started."
 +	hp_t4=$(date +%s)
 +	log "hiddify-core $(hp_core_version) started."
 +	[ -n "$hp_t1" ] && log "启动耗时 $((hp_t4 - hp_t0)) 秒：生成配置 $((hp_t1 - hp_t0))s，配置检查 $((${hp_t2:-$hp_t1} - hp_t1))s，DNS/路由/进程 $((${hp_t3:-$hp_t4} - ${hp_t2:-$hp_t1}))s，防火墙 $((hp_t4 - ${hp_t3:-$hp_t4}))s（核心自己初始化到 DNS 就绪的时间看 [GUARD] 那行）"
 +	[ -s "$RUN_DIR/hiddify-core-c.json" ] && hp_sig > "$RUN_DIR/hp-sig"
 +	[ -s "$RUN_DIR/hiddify-core-c.json" ] && hp_sig_env > "$RUN_DIR/hp-sig-env" && ln -f "$RUN_DIR/hiddify-core-c.json" "$RUN_DIR/.hp-run.json"
-@@ -249,0 +590,11 @@
+@@ -249,0 +596,11 @@
 +	# HP_FAILOPEN：先让直连保护停手，避免它在停止过程中把规则写回去
 +	mkdir -p "$RUN_DIR"; touch "$RUN_DIR/hp-guard.stop"
 +	rm -f "$RUN_DIR/hp-sig"
@@ -14450,7 +18347,7 @@ hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'
 +		sh "$HP_DIR/scripts/hp_blackhole.sh" >/dev/null 2>&1 && fw4 reload >/dev/null 2>&1
 +	fi
 +	rm -rf "$RUN_DIR/failclosed"
-@@ -307,0 +659,19 @@
+@@ -307,0 +665,19 @@
 +	# HP_MUSE_POOL_SEED: clone main URLTest pool once if Muse is still untouched at main-out
 +	[ ! -x /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ] || /usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh ensure-muse-pool >>/var/log/homeproxy-muse.log 2>&1 || :
 +	hp_dashboard_refresh # HP_DASH_REFRESH_RELOAD
@@ -14473,8 +18370,8 @@ hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'
 __HP_EOF__
 hp_diff /usr/share/rpcd/acl.d/luci-app-homeproxy.json <<'__HP_EOF__'
 @@ -6 +6 @@
--				"/etc/homeproxy/scripts/update_subscriptions.uc": [ "exec" ],
-+				"/etc/homeproxy/scripts/update_subscriptions.uc": [ "exec" ], "/etc/homeproxy/scripts/start_subscription_update.sh": [ "exec" ], "/etc/homeproxy/scripts/subscription_update_status.sh": [ "exec" ], "/etc/homeproxy/scripts/update_subscription_schedule.sh": [ "exec" ],
+-				"/etc/homeproxy/scripts/update_subscriptions.sh": [ "exec" ],
++"/etc/homeproxy/scripts/update_subscriptions.uc": [ "exec" ], "/etc/homeproxy/scripts/start_subscription_update.sh": [ "exec" ], "/etc/homeproxy/scripts/subscription_update_status.sh": [ "exec" ], "/etc/homeproxy/scripts/update_subscription_schedule.sh": [ "exec" ], "/etc/homeproxy/scripts/update_subscriptions.sh": [ "exec" ],
 @@ -19 +19 @@
 -				"/tmp/homeproxy_certificate.tmp": [ "write" ]
 +				"/tmp/homeproxy_cert_server_publickey.tmp": [ "write" ], "/tmp/homeproxy_cert_server_privatekey.tmp": [ "write" ], "/tmp/homeproxy_cert_client_ca.tmp": [ "write" ], "/tmp/homeproxy_cert_client_ech_conf.tmp": [ "write" ]
@@ -15078,7 +18975,7 @@ hp_diff /www/luci-static/resources/view/homeproxy/node.js <<'__HP_EOF__'
 +	
 +o=s.taboption('subscription',form.Button,'_save_subscriptions',_('Save subscriptions settings'),_('NOTE: Save current settings before updating subscriptions.'));o.inputstyle='apply';o.inputtitle=_('Save current settings');o.onclick=function(){return this.map.save(null,true).then(()=>{ui.changes.apply(true);});}
 @@ -112,3 +302,3 @@
--o.onclick=function(){return fs.exec_direct('/etc/homeproxy/scripts/update_subscriptions.uc').then((res)=>{return location.reload();}).catch((err)=>{ui.addNotification(null,E('p',_('An error occurred during updating subscriptions: %s').format(err)));return this.map.reset();});}
+-o.onclick=function(){return fs.exec_direct('/etc/homeproxy/scripts/update_subscriptions.sh').then((res)=>{return location.reload();}).catch((err)=>{ui.addNotification(null,E('p',_('An error occurred during updating subscriptions: %s').format(err)));return this.map.reset();});}
 -o=s.taboption('subscription',form.Button,'_remove_subscriptions',_('Remove all nodes from subscriptions'));o.inputstyle='reset';o.inputtitle=function(){let subnodes=[];uci.sections(data[0],'node',(res)=>{if(res.grouphash)
 -subnodes=subnodes.concat(res['.name'])});if(subnodes.length>0){return _('Remove %s nodes').format(subnodes.length);}else{this.readonly=true;return _('No subscription node');}}
 +o.onclick=function(){return hpNodeExtras.startAllUpdate().then((res)=>{}).catch((err)=>{console.error('[homeproxy-ui] update all',err);});}
