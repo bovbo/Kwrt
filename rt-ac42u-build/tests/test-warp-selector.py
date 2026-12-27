@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """WARP selector regression (lee 2026-12-27): carriers full (AWG/H2/H3 not
 squeezed out by hp_tunnel_cap), auto residential exit fixed at 24 residential
-landings, datacenter landings manual-only, opt-in gate kept. Static checks on
+landings, datacenter landings manual-only, landing default-on (lee restored opt-in). Static checks on
 the layer-embedded generate_client.uc diff."""
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,7 +31,9 @@ assert 'outbounds: land_tags' not in added
 assert 'for (let t in land_tags) push(mem, t);' in added
 assert 'res_total > length(auto_tags)' in added  # truncation log
 
-# opt-in gate unchanged
-assert "hp_warp_landing') === '1'" in added
-assert 'hp_warp_optin && length(auto_tags)' in added
+# lee 2026-12-27: opt-in restored to default-on; explicit 0 disables
+assert "hp_warp_landing') !== '0'" in added
+assert "hp_warp_landing') === '1'" not in added
+assert 'hp_warp_on && length(auto_tags)' in added
+assert 'hp_warp_on && hp_main_auto' in added
 print('PASS test-warp-selector')

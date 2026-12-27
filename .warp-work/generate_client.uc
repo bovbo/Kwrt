@@ -2998,9 +2998,9 @@ if (api_console_enabled)
 		while (emitted_tags[t] || outbound_tag_defined(t)) t = base + ' ' + (n++);
 		return t;
 	};
-	/* opt-in：只有显式 hp_warp_landing=1 才改 AI 服务组与主流量出口；默认只生成选择器供手动选，
-	 * 导入订阅本身不改变现有主节点 / AI 路由。 */
-	const hp_warp_optin = uci.get(uciconfig, 'config', 'hp_warp_landing') === '1';
+	/* lee 2026-12-27 决定还原默认开：有落地即改 AI 服务组与主流量出口，
+	 * 显式 hp_warp_landing=0 才关闭。 */
+	const hp_warp_on = uci.get(uciconfig, 'config', 'hp_warp_landing') !== '0';
 	if (length(hp_warp_landings)) {
 		sort(hp_warp_landings, (a, b) => (a.cc < b.cc ? -1 : (a.cc > b.cc ? 1 : 0)) || (a.kind - b.kind) || (a.num - b.num) ||
 			(a.label < b.label ? -1 : (a.label > b.label ? 1 : 0)));
@@ -3081,7 +3081,7 @@ if (api_console_enabled)
 			});
 			emitted_tags[hp_warp_landing_tag] = true;
 			/* AI 服务（hp_ai_noncn）改用同一个住宅落地自动组，不再重复测速。 */
-			if (hp_warp_optin && length(auto_tags) && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
+			if (hp_warp_on && length(auto_tags) && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
 				let hp_ai_hits = 0;
 				for (let r in config.route.rules)
 					if (r && r.outbound === 'app-ai_noncn-out') { r.outbound = hp_warp_land_auto_tag; hp_ai_hits++; }
@@ -3096,10 +3096,10 @@ if (api_console_enabled)
 			}
 			hp_ep_cap_log(sprintf('WARP 落地选择：载体 %d 个（%s），落地 %d 个（住宅 %d），自动组 %s（%d 个）；「%s」首项 %s。',
 				length(car_tags), hp_warp_auto_tag, length(land_tags), res_total, hp_warp_land_auto_tag || '无', length(auto_tags), hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
-			/* opt-in 后：主节点是自动测速/故障转移/负载均衡时，主流量走自动住宅出口。
+			/* 主节点是自动测速/故障转移/负载均衡时，主流量走自动住宅出口。
 			 * 在 HomeProxy 选具体落地节点作为主节点时 main_node 是节点 ID，保留该选择不被覆盖。 */
 			const hp_main_auto = (main_node === 'urltest' || main_node === 'fallback' || main_node === 'balancer');
-			if (hp_warp_optin && hp_main_auto && config.route) {
+			if (hp_warp_on && hp_main_auto && config.route) {
 				config.route.final = hp_warp_landing_tag;
 				hp_ep_cap_log(sprintf('主流量出口已切到「%s」（默认首项「%s」；hp_warp_landing=0 可关闭）。',
 					hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
