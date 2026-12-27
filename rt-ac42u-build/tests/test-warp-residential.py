@@ -44,15 +44,17 @@ assert "main_fallback_nodes = hp_ep_cap(main_fallback_nodes, '主节点故障转
 assert "main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组')" in gen
 assert 'hp_ep_cap(raw_c' not in gen, 'WARP carrier group must not be capped by hp_ep_cap'
 
-# --- carrier collection: multi-subscription + live fallback ---
-car = gen[gen.index('HP_WARP_CARRIER_ALL_V1: 载体从'):gen.index('if (length(hp_warp_carrier_tag)) {')]
-assert 'hp_warp_landings[0].gh' not in gen, 'must not use only the first landing subscription'
-assert 'land_ghs[x.gh] = true' in car and 'for (let gh in keys(land_ghs))' in car
-assert 'gh_fronts[gh]' in car and 'gh_eps[gh]' in car
+# --- carrier collection: same dominant landing subscription + endpoint fallback ---
+car = gen[gen.index('HP_WARP_CARRIER_ALL_V1: 载体与落地必须同订阅'):gen.index('if (length(hp_warp_carrier_tag)) {')]
+assert 'const wgh = hp_warp_landings[0].gh' not in gen, 'must not use only the first landing subscription'
+assert 'gh_cnt[x.gh] = (gh_cnt[x.gh] || 0) + 1' in car
+assert 'if (gh_cnt[x.gh] > gh_cnt[wgh]) wgh = x.gh' in car
+assert 'hp_warp_landings = filter(hp_warp_landings, (x) => x.gh === wgh)' in car
+assert 'let raw_c = gh_eps[wgh] || [];' in car
+assert 'for (let gh in keys(gh_eps)) raw_c = [ ...raw_c, ...gh_eps[gh] ]' in car
 assert 'hp_ep_carriers(raw_c' in car
-assert "if (!length(car_ids))" in car and 'for (let gh in keys(gh_eps))' in car
 assert 'for (let id in all_fronts)' not in car, 'dead all_fronts fallback must be gone'
-assert 'hp_ep_carriers(fall_c' in car
+assert 'gh_fronts[gh]' not in car, 'regular front nodes are not carriers'
 
 # --- fixed 24 residential landings in auto group; manual selector keeps all ---
 land = gen[gen.index('let land_tags = [], res_tags = [], seen_land = {};'):gen.index("if (length(keys(hp_chain_meta)))")]
@@ -89,6 +91,10 @@ assert upd.count('persistent_keepalive_interval') >= 2, 'persistent-keepalive mi
 assert upd.count("(type(al) === 'array' && length(al)) ? al : [ '0.0.0.0/0', '::/0' ]") >= 2, \
     'empty allowed-ips must fall back in both WG branches'
 assert "int(p['persistent-keepalive'] || 0)" in upd, 'single-peer persistent-keepalive dropped'
-assert "int(cp['persistent-keepalive'] || 0)" in upd
+assert "int(cp['persistent-keepalive'] || p['persistent-keepalive'] || 0)" in upd
+
+# --- no-endpoint config stays identical to pristine upstream ---
+assert 'if (config.endpoints && isEmpty(config.endpoints))' in gen
+assert 'config.endpoints = null;' in gen
 
 print('PASS WARP residential auto-exit / carrier-group static checks')

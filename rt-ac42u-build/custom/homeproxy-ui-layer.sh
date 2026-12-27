@@ -810,7 +810,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 6254ea6ca57f3d362e39116569a13ea74ab84120efe84851e68980a35c4e2dcb
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f e00b08eaff609094d85a730d9f58c53445df7e88a77c0f228a49d58bc33c9642
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -834,7 +834,7 @@ patch 755 /etc/homeproxy/scripts/update_crond.sh bea6204dde9e1e4cbc58fb26020e9ac
 patch 755 /etc/homeproxy/scripts/update_resources.sh 2a4c34b4eee8548670e5135d23813f706f6b37e86c4905a1679a95b5cc7f9f3b de60dbbdd5ce363e975fcf123d09cc24047faaa33f987bbf548d44d34eca4680
 new 755 /etc/homeproxy/scripts/update_subscription_one.sh - 9c588598411b4b7d46b18a2319b56615d60184b513e386b95d11d68caf97ef3d
 new 755 /etc/homeproxy/scripts/update_subscription_schedule.sh - 445ee3e671397f7346875309a09b964f66dc60f1314fe17f474ce8de79483ea0
-patch 755 /etc/homeproxy/scripts/update_subscriptions.uc 5b6e48911c0d4935ba90929ce48dacf15bb1fa03b5b25bad713daaa6c40fdf88 1fb96f64e72b3a9ab5a4abe26152d63e575f901831f27d22980eab07d9e0a17b
+patch 755 /etc/homeproxy/scripts/update_subscriptions.uc 5b6e48911c0d4935ba90929ce48dacf15bb1fa03b5b25bad713daaa6c40fdf88 a43ed30147a463237ec24f60c9184d7680766803f3d0c59cfac74cd88f8eb8e5
 patch 755 /etc/init.d/homeproxy 57b8b7e53c0437b61e647f226257e852dc224bcf41d24e40e58306e79968fdfa 4e356959182383d512c3844fd8be4b06ecaccc33725da10e5225cd55d01d4b12
 new 755 /etc/init.d/homeproxy-subscription-scheduler - 37d4eb058f70e14b752401665736c042d92c8cc8a128d55a5ebc3b383297a63d
 new 755 /etc/init.d/homeproxy-ui-layer - b062a4a59e0d56b65080cfe4834782cb7608cee6754d530a178ddeb99a9b0c9e
@@ -15716,7 +15716,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2942,657 @@
+@@ -1626,0 +2942,659 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -15812,22 +15812,19 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	if (length(hp_warp_landings)) {
 +		sort(hp_warp_landings, (a, b) => (a.cc < b.cc ? -1 : (a.cc > b.cc ? 1 : 0)) || (a.kind - b.kind) || (a.num - b.num) ||
 +			(a.label < b.label ? -1 : (a.label > b.label ? 1 : 0)));
-+		/* HP_WARP_CARRIER_ALL_V1: 载体从「所有提供落地的订阅」收集（不再只取第一个落地的订阅）。
-+		 * 找不到时回退到全部订阅的端点载体；原先回退到 all_fronts 只含普通前置节点，永远产不出载体。 */
-+		let raw_c = [], seen_c = {}, land_ghs = {};
-+		for (let x in hp_warp_landings) land_ghs[x.gh] = true;
-+		for (let gh in keys(land_ghs)) {
-+			for (let id in (gh_fronts[gh] || [])) if (!seen_c[id]) { seen_c[id] = true; push(raw_c, id); }
-+			for (let id in (gh_eps[gh] || [])) if (!seen_c[id]) { seen_c[id] = true; push(raw_c, id); }
++		/* HP_WARP_CARRIER_ALL_V1: 载体与落地必须同订阅：取落地最多的订阅作为 WARP 订阅，
++		 * 其余订阅的落地不进自动组（不再近乎任意地取排序后第一个落地的订阅）。
++		 * 载体只认同订阅无 detour 端点（gh_eps）；普通节点（gh_fronts/all_fronts）不是端点，
++		 * 混进来只会被下面过滤掉，是死分支。找不到同订阅载体时回退全部端点载体。 */
++		let gh_cnt = {}, wgh = hp_warp_landings[0].gh;
++		for (let x in hp_warp_landings) {
++			gh_cnt[x.gh] = (gh_cnt[x.gh] || 0) + 1;
++			if (gh_cnt[x.gh] > gh_cnt[wgh]) wgh = x.gh;
 +		}
-+		let car_ids = hp_ep_carriers(raw_c, 'WARP 节点选择（WARP 载体）');
-+		if (!length(car_ids)) {
-+			let fall_c = [], seen_f = {};
-+			for (let id in raw_c) if (!seen_f[id]) { seen_f[id] = true; push(fall_c, id); }
-+			for (let gh in keys(gh_eps))
-+				for (let id in gh_eps[gh]) if (!seen_f[id]) { seen_f[id] = true; push(fall_c, id); }
-+			car_ids = hp_ep_carriers(fall_c, 'WARP 节点选择（全部载体回退）');
-+		}
++		hp_warp_landings = filter(hp_warp_landings, (x) => x.gh === wgh);
++		let raw_c = gh_eps[wgh] || [];
++		if (!length(raw_c)) for (let gh in keys(gh_eps)) raw_c = [ ...raw_c, ...gh_eps[gh] ];
++		const car_ids = length(raw_c) ? hp_ep_carriers(raw_c, 'WARP 节点选择（WARP 载体）') : [];
 +		let car_tags = [];
 +		for (let id in car_ids) {
 +			const cfg = uci.get_all(uciconfig, id) || {};
@@ -16374,6 +16371,11 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		}
 +	}
 +/* HP_DNS_STRIP_NODROP_V1 end */
++/* HP_CHAIN_DETOUR_V1 re-created config.endpoints after upstream normalized an
++ * empty list to null; restore that normalization so a no-endpoint config stays
++ * byte-identical to pristine upstream. */
++if (config.endpoints && isEmpty(config.endpoints))
++	config.endpoints = null;
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/homeproxy.uc <<'__HP_EOF__'
 @@ -76 +76 @@
@@ -17612,7 +17614,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				let peer = { address: pa, port: pp, public_key: pk };
 +				let al = cp['allowed-ips'];
 +				peer.allowed_ips = (type(al) === 'array' && length(al)) ? al : [ '0.0.0.0/0', '::/0' ];
-+				const ka = int(cp['persistent-keepalive'] || 0);
++				const ka = int(cp['persistent-keepalive'] || p['persistent-keepalive'] || 0);
 +				if (ka > 0) peer.persistent_keepalive_interval = ka;
 +				if (length(hp_cy_s(cp['pre-shared-key']))) peer.pre_shared_key = hp_cy_s(cp['pre-shared-key']);
 +				if (type(cp.reserved) === 'array') peer.reserved = cp.reserved;

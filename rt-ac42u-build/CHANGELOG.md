@@ -3,12 +3,13 @@
 ## lee-20261227.3（2026-12-27，适配 HomeProxy 2026.12.26 上游）
 
 - HomeProxy 上游 `homeproxy-2026.12.26-r1` 修改了 `client.js`（新增 `fwtool.transformHostHints` 兼容处理），界面层 `client.js` 补丁按上游新版重新生成：原版哈希 `83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d`，目标哈希 `e19d84831e663b4b39274e7c85b64c2d6c9b29ff31ee026531a6137ee86506ba`。
-- 界面层版本升到 `lee-20261227.3`，两个 `homeproxy-theme.js` 副本哈希同步为 `b019bd09a0197b1168debb6f1773da6168f096f03801558aabf3a40088f4dfec`；`generate_client.uc` 哈希 `6254ea6ca57f3d362e39116569a13ea74ab84120efe84851e68980a35c4e2dcb`，`update_subscriptions.uc` 哈希 `1fb96f64e72b3a9ab5a4abe26152d63e575f901831f27d22980eab07d9e0a17b`。
+- 界面层版本升到 `lee-20261227.3`，两个 `homeproxy-theme.js` 副本哈希同步为 `b019bd09a0197b1168debb6f1773da6168f096f03801558aabf3a40088f4dfec`；`generate_client.uc` 哈希 `e00b08eaff609094d85a730d9f58c53445df7e88a77c0f228a49d58bc33c9642`，`update_subscriptions.uc` 哈希 `a43ed30147a463237ec24f60c9184d7680766803f3d0c59cfac74cd88f8eb8e5`。
 - 审查修复：`⚡ 自动住宅出口` 只收住宅类落地、排序后固定前 24 个（超过 24 个记中文日志；机房不进自动组；没有住宅不建自动组，默认回 `🚀 节点选择`）；`🏠 落地选择` 手动成员仍是全部落地。
 - `🚀 节点选择` / `⚡ 自动选择` 收全部载体（AWG 60 + H2 14 + H3 28 = 102），不再被 `hp_tunnel_cap` 截断，只保留完全重复去重和 CN 出口排除；主节点组、隧道前置组仍走 `hp_ep_cap` 上限。
-- 载体从所有有落地的订阅收集（不再只取第一个落地的订阅）；删除永远产不出载体的 `all_fronts` 回退死分支，改为端点载体回退。
+- 载体与落地同订阅：取落地最多的订阅作为 WARP 订阅，其余订阅的落地不进自动组；找不到同订阅载体时回退全部端点载体；删除永远产不出载体的 `all_fronts` 回退死分支。
 - `hp_warp_landing` 默认开启（有落地即改写 AI 组并切换主出口），显式设 `hp_warp_landing=0` 才同时关闭 AI 组改写和主出口切换；`land_tags` 去重。
-- Clash 导入：落地改名后同步改写 `dialer-proxy` 与 proxy-groups 成员引用；WireGuard 单 peer 分支与 peers 分支一致（`allowed-ips` 空数组回退、保留 `persistent-keepalive`）。
+- Clash 导入：落地改名后同步改写 `dialer-proxy` 与 proxy-groups 成员引用；WireGuard 单 peer 分支与 peers 分支一致（`allowed-ips` 空数组回退、保留 `persistent-keepalive`，peers 条目缺省时回退顶层值）。
+- 修复无条件生成的 `config.endpoints = []`：写配置前把空 endpoints 还原成 `null`，无端点时与上游原版输出逐字节一致（CI `installed-generator` nil 基线对比）。
 - 新增 `tests/test-warp-residential.py` 静态回归测试（接入 CI 预检）；删除仓库根 `.warp-work/` 工作副本（界面层内嵌 diff 已是唯一来源）。
 
 ## lee-20261227.2（2026-12-27，住宅自动出口与 AI 组两跳链）
