@@ -1,5 +1,13 @@
 # 更新说明
 
+## lee-20261227.3（2026-12-27，去除 OpenVPN 本机中转、住宅落地常驻）
+
+- lee 真机验证：面板「OpenVPN 前置本机中转」没开、24 个住宅落地仍全 65535ms，同一订阅在 FlClash 客户端住宅 OpenVPN 全活（139–397ms）。按 lee 指令全部去除冲突层，只保证 WARP 订阅链路与上游一致：删除 `HP_OVPN_RELAY_V1` 本机 socks 中转整段、面板 `hp_ovpn_relay`/`hp_ovpn_front_exclude` 开关与卡片行引用（核心已打 `HP_OVPN_DEADLINE` 补丁，detour 直连前置；只保留 `auth_retry=nointeract` 默认）。
+- 落地 detour 改回上游 `dialer-proxy` 原值 `🚀 节点选择`（selector，默认 `⚡ 自动选择`），不再改写到 urltest 组。
+- `⚡ 自动住宅出口` 固定 24 个住宅落地改为常驻连接（`on_demand=false`，如 FlClash），不再 24 路按需并发握手被探活判死；其余落地保持按需。24 条常驻隧道占内存，真机需盯可用内存。
+- OpenVPN 导入补字段映射：`ping`→`ping_interval`、`ping-restart`→`ping_restart`、`tls-crypt-v2`→`tls.control_wrap.type=tls_crypt_v2`（sing-box openvpn-client 选项均支持）。
+- 界面层版本升到 `lee-20261227.3`；清单哈希同步：`generate_client.uc` `cf1bde4b…`、`update_subscriptions.uc` `060d2b37…`、`client.js` 目标 `df1ffa1b…`、cards `77766094…`、theme `b019bd09…`。本地提交，未推送未编译，真机住宅是否通待验证。
+
 ## lee-20261227.2（2026-12-27，住宅自动出口与 AI 组两跳链）
 
 - WARP 审查补丁（未发布）：🚀节点选择/⚡自动选择 载体全量启用（AmneziaWG/MASQUE_H2/MASQUE_H3 全部进组，不再被 `hp_tunnel_cap` 按测速记录挤掉，完全重复与 CN 出口仍排除）；⚡自动住宅出口 固定取排序前 24 个住宅落地，机房落地只在 🏠落地选择 手动选；AI 组/主出口改写保持默认开（lee 2026-12-27 决定还原 opt-in，显式 `hp_warp_landing=0` 才关闭）；界面层清单同步上游 `homeproxy-2026.12.26-r1` 的 `client.js`（新版 LuCI Hosts 兼容块）。

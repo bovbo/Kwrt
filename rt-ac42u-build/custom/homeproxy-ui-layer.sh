@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.2'
+HP_LAYER_VERSION='lee-20261227.3'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -810,7 +810,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 0bdccd2982177a47306d7050dbb1636a49d783a1e827bb18c70848fd82a3f0aa
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f cf1bde4b4b3b0c8f4af131d5047918a30b0aaf72925b429a88ece3e8226a4b0e
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -834,7 +834,7 @@ patch 755 /etc/homeproxy/scripts/update_crond.sh bea6204dde9e1e4cbc58fb26020e9ac
 patch 755 /etc/homeproxy/scripts/update_resources.sh 2a4c34b4eee8548670e5135d23813f706f6b37e86c4905a1679a95b5cc7f9f3b de60dbbdd5ce363e975fcf123d09cc24047faaa33f987bbf548d44d34eca4680
 new 755 /etc/homeproxy/scripts/update_subscription_one.sh - 9c588598411b4b7d46b18a2319b56615d60184b513e386b95d11d68caf97ef3d
 new 755 /etc/homeproxy/scripts/update_subscription_schedule.sh - 445ee3e671397f7346875309a09b964f66dc60f1314fe17f474ce8de79483ea0
-patch 755 /etc/homeproxy/scripts/update_subscriptions.uc 5b6e48911c0d4935ba90929ce48dacf15bb1fa03b5b25bad713daaa6c40fdf88 a6918f63de7c3e5467b13b25d030a6c83f1496b0851560dfc410d8d9d538ed5e
+patch 755 /etc/homeproxy/scripts/update_subscriptions.uc 5b6e48911c0d4935ba90929ce48dacf15bb1fa03b5b25bad713daaa6c40fdf88 060d2b370e047d6688b2cdd56ab55d0012a61707fe3493c14907e3574eeebd75
 patch 755 /etc/init.d/homeproxy 57b8b7e53c0437b61e647f226257e852dc224bcf41d24e40e58306e79968fdfa 4e356959182383d512c3844fd8be4b06ecaccc33725da10e5225cd55d01d4b12
 new 755 /etc/init.d/homeproxy-subscription-scheduler - 37d4eb058f70e14b752401665736c042d92c8cc8a128d55a5ebc3b383297a63d
 new 755 /etc/init.d/homeproxy-ui-layer - b062a4a59e0d56b65080cfe4834782cb7608cee6754d530a178ddeb99a9b0c9e
@@ -843,22 +843,22 @@ new 644 /usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json - fb47ade63a56330b803
 new 644 /usr/share/rpcd/acl.d/luci-app-homeproxy-score.json - af8915ff3462144599eec677d4b87603ae37fff83df33a9471a52f91155d6745
 patch 644 /usr/share/rpcd/acl.d/luci-app-homeproxy.json 77052b4ab308c86e9e413700b53ee8749c325cd034ae2faa9033d1b585eac71d 9e1fd392c776e88eb7e4257517255e217c450c2deada7c1cf225faebf75834d9
 patch 755 /usr/share/rpcd/ucode/luci.homeproxy 25cff2f63ab0a488e80a1c53085083e9b7b78932a126c41a2021d3abe4762873 2d08ced0e5febfa8f1d7d66a12e076ef96b0f24d9d2460f70190c30f9573ebe1
-new 644 /www/luci-static/custom-layer/homeproxy-cards.js - 9f83c2c501ec80858427d669cf29c83f5a2f84737011b45f984a217cd5e2bdb4
+new 644 /www/luci-static/custom-layer/homeproxy-cards.js - 7776609415812685eec28dc27b05c0fd54c0eb147143ad80dbe5e066b467b83e
 new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 3a73f1e8fa8aa5e5ae7b78cfd4ab29d75a344b35833ba4d0308a2c65d7be91cc
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - b019bd09a0197b1168debb6f1773da6168f096f03801558aabf3a40088f4dfec
 new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
-new 644 /www/luci-static/resources/homeproxy-cards.js - 9f83c2c501ec80858427d669cf29c83f5a2f84737011b45f984a217cd5e2bdb4
+new 644 /www/luci-static/resources/homeproxy-cards.js - 7776609415812685eec28dc27b05c0fd54c0eb147143ad80dbe5e066b467b83e
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - 3a73f1e8fa8aa5e5ae7b78cfd4ab29d75a344b35833ba4d0308a2c65d7be91cc
+new 644 /www/luci-static/resources/homeproxy-theme.js - b019bd09a0197b1168debb6f1773da6168f096f03801558aabf3a40088f4dfec
 new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 92bb194b44f25beb4138286f71ca310aaec4a0d17f765e34fc4ec68f30674d00
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
-patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d e19d84831e663b4b39274e7c85b64c2d6c9b29ff31ee026531a6137ee86506ba
+patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d df1ffa1b1746d8e0bdecf1cd6195a897d1cb722b5a3d6f11594f2a9e552b4341
 patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a39012ff7e9f8120e1a431c912ba6785753e3b69938815 30102b6bdbcb22b2390075832151aaf5f2878f08b10ea052a0c2d5aff1b89906
 patch 644 /www/luci-static/resources/view/homeproxy/server.js dfff9f67b8eac6caeb605a2beaab00fa872bcc0627d3fd3ab4aaa2fb5956b0ab 2eeac9d7d043c7dc6d2bd9236bfb059510c00ca8dcf96a928433b7e99ce9735c
 patch 644 /www/luci-static/resources/view/homeproxy/status.js 3a1b6c29e74dbefe849a2e4ff4df50dcf1f6697088c4cad9289cb43a53879e97 bee4a094f2bd8ebce7f4435a9c4fe13031de9315f2cce98483529ad70c074405
@@ -6015,7 +6015,7 @@ function attach(root) {
     });
     /* HP_REBUILD_V2: OpenVPN four rows = independent sub-card inside its tab */
     if (!root.querySelector('.hp-ovpn-card')) {
-      const names = ['hp_ovpn_auto_interval', 'hp_ovpn_auto_tolerance', 'hp_ovpn_relay', 'hp_ovpn_front_exclude'];
+      const names = ['hp_ovpn_auto_interval', 'hp_ovpn_auto_tolerance'];
       const rows = names.map(n => root.querySelector('.cbi-value[data-name="' + n + '"]')).filter(Boolean);
       if (rows.length && rows[0].parentElement) {
         const card = el('div', 'hp-ovpn-card');
@@ -8032,7 +8032,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.2';
+const HP_LAYER_VERSION='lee-20261227.3';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -10237,7 +10237,7 @@ function attach(root) {
     });
     /* HP_REBUILD_V2: OpenVPN four rows = independent sub-card inside its tab */
     if (!root.querySelector('.hp-ovpn-card')) {
-      const names = ['hp_ovpn_auto_interval', 'hp_ovpn_auto_tolerance', 'hp_ovpn_relay', 'hp_ovpn_front_exclude'];
+      const names = ['hp_ovpn_auto_interval', 'hp_ovpn_auto_tolerance'];
       const rows = names.map(n => root.querySelector('.cbi-value[data-name="' + n + '"]')).filter(Boolean);
       if (rows.length && rows[0].parentElement) {
         const card = el('div', 'hp-ovpn-card');
@@ -12254,7 +12254,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.2';
+const HP_LAYER_VERSION='lee-20261227.3';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -14304,24 +14304,45 @@ hp_diff /etc/homeproxy/scripts/firewall_post.ut <<'__HP_EOF__'
 __HP_EOF__
 
 hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
-@@ -8,0 +9 @@
+@@ -6,6 +6,7 @@
+  */
+ 
+ 'use strict';
 +import { md5 } from 'digest';
-@@ -76,3 +77,3 @@
+ 
+ import { readfile, writefile } from 'fs';
+ import { isnan } from 'math';
+@@ -73,12 +74,12 @@
+ 	routing_mode = 'bypass_mainland_china';
+ 
+ /*
 - * When on, the firewall returns mainland China IPs before the core sees them.
 - * When off, all traffic enters the core, which sends the China domains and
 - * China IPs (geosite-cn / geoip-cn) direct on its own.
 + * HP_CN_NEVER_CORE_V1: in bypass_mainland_china mode the firewall always returns
 + * mainland IPv4/IPv6 before the core. Mainland IPv6 direct traffic must never
 + * enter the core; the legacy bypass_china_ip switch is ignored.
-@@ -80,2 +81,2 @@
+  */
 -const bypass_china_ip = (routing_mode === 'bypass_mainland_china') &&
 -	(uci.get(uciconfig, ucimain, 'bypass_china_ip') !== '0');
 +/* HP_CN_NEVER_CORE_V1: ignore the legacy bypass_china_ip switch in bypass mode. */
 +const bypass_china_ip = (routing_mode === 'bypass_mainland_china');
-@@ -122 +123 @@
+ 
+ let wan_dns = ubus.call('network.interface', 'status', {'interface': 'wan'})?.['dns-server']?.[0];
+ if (!wan_dns)
+@@ -119,7 +120,7 @@
+ const ipv6_support = uci.get(uciconfig, ucimain, 'ipv6_support') || '0';
+ 
+ let main_node, dns_server, china_dns_server,
 -    dns_default_strategy, direct_domain_list, proxy_domain_list;
 +    dns_default_strategy, direct_domain_list, proxy_domain_list, direct_ipv4_domain_list, proxy_ipv4_domain_list;
-@@ -131 +132,58 @@
+ 
+ main_node = uci.get(uciconfig, ucimain, 'main_node') || 'nil';
+ 
+@@ -128,18 +129,75 @@
+     main_node !== 'balancer' && type(uci.get_all(uciconfig, main_node)) !== 'object')
+ 	main_node = 'nil';
+ 
 -const main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));
 +let main_urltest_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_urltest_nodes'));
 +const hp_selector_enabled = uci.get(uciconfig, ucimain, 'hp_urltest_selector_enabled') === '1';
@@ -14381,15 +14402,31 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  }
 +  main_urltest_nodes = hp_effective_nodes;
 +}
-@@ -137 +195 @@
+ 
+ /* a group without members cannot be generated */
+ if (main_node === 'urltest' && !length(main_urltest_nodes))
+ 	main_node = 'nil';
+ 
 -const main_fallback_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_fallback_nodes'));
 +let main_fallback_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_fallback_nodes'));
-@@ -142 +200 @@
+ 
+ if (main_node === 'fallback' && !length(main_fallback_nodes))
+ 	main_node = 'nil';
+ 
 -const main_balancer_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_balancer_nodes'));
 +let main_balancer_nodes = normalizeList(uci.get(uciconfig, ucimain, 'main_balancer_nodes'));
-@@ -160,0 +219 @@
+ 
+ if (main_node === 'balancer' && !length(main_balancer_nodes))
+ 	main_node = 'nil';
+@@ -158,10 +216,23 @@
+ direct_domain_list = trim(readfile(HP_DIR + '/resources/direct_list.txt'));
+ if (direct_domain_list)
+ 	direct_domain_list = split(direct_domain_list, /[\r\n]/);
 +if (type(direct_domain_list) === 'array') direct_domain_list = filter(map(direct_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
-@@ -164,0 +224,12 @@
+ 
+ proxy_domain_list = trim(readfile(HP_DIR + '/resources/proxy_list.txt'));
+ if (proxy_domain_list)
+ 	proxy_domain_list = split(proxy_domain_list, /[\r\n]/);
 +if (type(proxy_domain_list) === 'array') proxy_domain_list = filter(map(proxy_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
 +
 +/* HP ipv4-only domain list load */
@@ -14402,7 +14439,13 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +if (proxy_ipv4_domain_list)
 +  proxy_ipv4_domain_list = split(proxy_ipv4_domain_list, /[\r\n]/);
 +if (type(proxy_ipv4_domain_list) === 'array') proxy_ipv4_domain_list = filter(map(proxy_ipv4_domain_list, (d) => trim(d)), (d) => length(d)); /* HP_LIST_FILTER */
-@@ -320,0 +392,318 @@
+ const proxy_mode = uci.get(uciconfig, ucimain, 'proxy_mode') || 'redirect_tproxy',
+       default_interface = uci.get(uciconfig, ucicontrol, 'bind_interface');
+ 
+@@ -318,7 +389,328 @@
+ 	return xmux;
+ }
+ 
 +/* HP MASQUE helper start: masque:// 链接 / sing-box JSON → hiddify-core 出站或 WARP 端点（照 hiddify ray2sing MasqueLinkSingbox 移植） */
 +const hp_mq_endpoint_types = { 'wireguard': true, 'warp': true, 'tailscale': true, 'masque-client': true, 'awg': true, 'amneziawg': true, 'openvpn-client': true, 'openvpn-server': true };
 +const hp_chain_meta = {};
@@ -14721,17 +14764,35 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	return (type(o) === 'object' && hp_mq_endpoint_types[o.type]) ? true : false;
 +}
 +/* HP MASQUE helper end */
-@@ -321,0 +711,3 @@
+ function generate_endpoint(node) {
 +	/* HP MASQUE hook */
 +	if (type(node) === 'object' && node.type === 'masque')
 +		return hp_masque_node(node, node_out_tag(node['.name']));
-@@ -397,0 +790,3 @@
+ 	if (type(node) !== 'object' || isEmpty(node))
+ 		return null;
+ 
+@@ -395,6 +787,9 @@
+ }
+ 
+ function generate_outbound(node) {
 +	/* HP MASQUE hook */
 +	if (type(node) === 'object' && node.type === 'masque')
 +		return hp_masque_node(node, node_out_tag(node['.name']));
-@@ -732,0 +1128 @@
+ 	if (type(node) !== 'object' || isEmpty(node))
+ 		return null;
+ 
+@@ -730,6 +1125,7 @@
+ 		domain_resolver: 'default-dns',
+ 	};
+ 
 +let hp_app_dns_rules = [];
-@@ -825,0 +1222,26 @@
+ /* DNS start */
+ /* Default settings */
+ config.dns = {
+@@ -823,6 +1219,32 @@
+ 	push_dns_group('main-dns', dns_server, 'tcp', main_out_tag,
+ 		(ipv6_support !== '1') ? 'ipv4_only' : null);
+ 	config.dns.final = 'main-dns';
 +  /* HP_PROXY_IPV4_DNS_V3 仅IPv4域名：必须在兜底 evaluate/respond 之前，否则 AAAA 先被回答、reject 轮不到。 */
 +  if (length(proxy_ipv4_domain_list)) {
 +    push(config.dns.rules, {
@@ -14758,9 +14819,21 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +    });
 +  }
 +  /* HP_PROXY_IPV4_DNS_V3_END */
-@@ -841,0 +1264 @@
+ 
+ 	if (length(direct_domain_list))
+ 		push(config.dns.rules, {
+@@ -839,6 +1261,7 @@
+ 			action: 'reject'
+ 		});
+ 
 +	push(config.dns.rules, { _hp_app_dns_anchor: true });
-@@ -1008,0 +1432,158 @@
+ 	if (routing_mode === 'bypass_mainland_china') {
+ 		push_dns_group('china-dns', china_dns_server, 'udp',
+ 			self_mark ? 'direct-out' : null, 'prefer_ipv6');
+@@ -1006,6 +1429,164 @@
+ 	}
+ ];
+ 
 +/* HP_EP_PICK2：MASQUE / WARP / WireGuard 节点每个都是常驻隧道（QUIC 连接 + 用户态网络栈），服务启动时全部建立。
 + * 测速组 / 分流节点组里放几十上百个，会把路由器 CPU / 内存拖垮：服务显示“运行中”，但 DNS 和所有连接都超时（国内外全断）。
 + * 每个在用的组最多启用 N 个（默认 3：RT-AC42U 只有 256MB 内存；homeproxy.config.hp_tunnel_cap 可改，0 = 不限）。
@@ -14919,19 +14992,47 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
 +/* HP_EP_PICK2 end */
 +
-@@ -1053 +1634 @@
+ /* Main outbounds */
+ if (!isEmpty(main_node)) {
+ 	let group_nodes = [];
+@@ -1050,7 +1631,7 @@
+ 		group_nodes = main_balancer_nodes;
+ 	} else {
+ 		const main_node_cfg = uci.get_all(uciconfig, main_node) || {};
 -		if (main_node_cfg.type === 'wireguard') {
 +		if (hp_node_is_endpoint(main_node_cfg)) {
-@@ -1069 +1650 @@
+ 			push(config.endpoints, generate_endpoint(main_node_cfg));
+ 			config.endpoints[length(config.endpoints)-1].tag = main_out_tag;
+ 		} else {
+@@ -1066,7 +1647,7 @@
+ 		if (isEmpty(group_node.type) || outbound_tag_defined(node_out_tag(i)))
+ 			continue;
+ 
 -		if (group_node.type === 'wireguard') {
 +		if (hp_node_is_endpoint(group_node)) {
-@@ -1127 +1708 @@
+ 			push(config.endpoints, generate_endpoint(group_node));
+ 			config.endpoints[length(config.endpoints)-1].tag = node_out_tag(i);
+ 		} else {
+@@ -1124,13 +1705,13 @@
+ 	if (isEmpty(cfg.type))
+ 		return;
+ 
 -	if (cfg.type === 'wireguard')
 +	if (hp_node_is_endpoint(cfg))
-@@ -1133 +1714 @@
+ 		push(config.endpoints, generate_endpoint(cfg));
+ 	else
+ 		push(config.outbounds, generate_outbound(cfg));
+ }
+ 
 -function valid_node_list(list) {
 +function hp_vnl_raw(list) {
-@@ -1145,0 +1727,324 @@
+ 	let nodes = [];
+ 
+ 	for (let id in normalizeList(list)) {
+@@ -1143,6 +1724,330 @@
+ 	return nodes;
+ }
+ 
 +/* HP_EP_CAP：分流规则的测速 / 故障转移 / 负载均衡组同样限制隧道节点数量 */
 +function valid_node_list(list) {
 +	return hp_ep_cap(hp_vnl_raw(list), '分流规则节点组');
@@ -15256,11 +15357,23 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +}
 +/* HP_RULE_SEL end */
 +
-@@ -1155,0 +2061,3 @@
+ function app_rule_label(cfg) {
+ 	if (cfg.source !== 'custom')
+ 		return cfg.source;
+@@ -1153,6 +2058,9 @@
+ 
+ /* Resolve the outbound an application rule should use */
+ function app_rule_outbound(cfg) {
 +	if (hp_rule_sel_want(cfg)) return hp_rule_sel_outbound(cfg, app_rule_outbound({ ...cfg, hp_rule_sel_skip: true })); /* HP_RULE_SEL_HOOK */
 +	if (match(cfg.node || '', /^hp-ovpn-auto-[0-9]$/)) return hp_ovpn_grp_outbound(cfg); /* HP_OVPN_GRP_HOOK */
 +	if (cfg.node === 'hp-ovpn-auto') return hp_ovpn_auto_outbound(cfg); /* HP_OVPN_AUTO_HOOK */
-@@ -1303,0 +2212,58 @@
+ 	const node = cfg.node || 'main-out';
+ 
+ 	switch (node) {
+@@ -1301,6 +2209,64 @@
+ }
+ 
+ /* Routing rules */
 +  /* HP_PROXY_IPV4_ROUTE_V3 四个域名列表：用户显式列入，优先于分流规则与 CF 直连。
 +     直连_仅IPv4/代理_仅IPv4/代理域名列表在此统一出口；直连域名列表由上游紧随其后
 +     （direct-domain → direct-out，同样在分流规则之前）。
@@ -15319,7 +15432,13 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	return res;
 +}
 +
-@@ -1341 +2307,17 @@
+ if (!isEmpty(main_node)) {
+ 
+ 	/* Direct list */
+@@ -1338,7 +2304,23 @@
+ 			]
+ 		});
+ 
 -	/* Application based routing rules */
 +	
 +
@@ -15338,16 +15457,34 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      rules: [ { domain_keyword: direct_ipv4_domain_list } ]
 +    });
 +/* Application based routing rules */
-@@ -1358 +2340,2 @@
+ 	uci.foreach(uciconfig, uciapprule, (cfg) => {
+ 		if (cfg.enabled !== '1' || isEmpty(cfg.source))
+ 			return;
+@@ -1355,7 +2337,8 @@
+ 				type: 'remote',
+ 				tag,
+ 				format,
 -				url
 +				url,
 +				update_interval: '1d' /* HP_RULESET_UPDATE_1D 每日更新 */
-@@ -1368 +2351,3 @@
+ 			});
+ 		};
+ 
+@@ -1365,7 +2348,9 @@
+ 			if (mode === 'domains') {
+ 				let domains = [];
+ 
 -				for (let d in split(trim(cfg.custom_domains || ''), /\r?\n/)) {
 +				/* HP_CUSTOM_DOMAINS_WS_V1: one per line, but any whitespace separates (older
 +				   ensure-muse wrote one space-separated line; a domain never contains blanks) */
 +				for (let d in split(trim(cfg.custom_domains || ''), /[ \t\r\n]+/)) {
-@@ -1431 +2416,17 @@
+ 					d = trim(d);
+ 					if (!isEmpty(d))
+ 						push(domains, d);
+@@ -1428,7 +2413,23 @@
+ 			}
+ 		}
+ 
 -		if (!length(all_tags))
 +		
 +		/* HP_RULESET_V2 merge-enhance: QuixoticHeart srs attached to an existing
@@ -15366,16 +15503,34 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			}
 +		}
 +if (!length(all_tags))
-@@ -1440,0 +2442,2 @@
+ 			return;
+ 
+ 		push(config.route.rules, {
+@@ -1438,16 +2439,18 @@
+ 		});
+ 
+ 		/* Let the corresponding DNS server resolve these domains */
 +		if (cfg.source === 'custom' && (cfg.custom_mode || 'url_domain') === 'domains' && index(domain_tags, base_tag) < 0)
 +			push(domain_tags, base_tag);
-@@ -1445 +2448 @@
+ 		if (!length(domain_tags))
+ 			return;
+ 
+ 		if (outbound === 'block-out')
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
-@@ -1450 +2453 @@
+ 				rule_set: domain_tags,
+ 				action: 'reject'
+ 			});
+ 		else
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
-@@ -1482,0 +2486,29 @@
+ 				rule_set: domain_tags,
+ 				action: 'route',
+ 				server: (outbound === 'direct-out') ?
+@@ -1480,6 +2483,35 @@
+ 		 * traffic. Order matters: the forced proxy entries first, then China
+ 		 * domains and China IPs go direct, everything else falls to the main node.
+ 		 */
 +  /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
 +  if (!rule_set_defined('fzxb-cn4'))
 +    push(config.route.rule_set, {
@@ -15405,14 +15560,26 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      });
 +    push(hp_cn_direct_rule_sets, 'manual-cn-ip');
 +  }
-@@ -1496,0 +2529,6 @@
+ 		if (!bypass_china_ip) {
+ 			/* proxy destinations of the access control tab: the firewall sends them
+ 			   to the core regardless of the China IP list */
+@@ -1494,6 +2526,12 @@
+ 					outbound: main_out_tag
+ 				});
+ 
 +			/* HP_CN_ROUTE_ORDER_V2: keep proxy endpoints above; China IP direct before forced source-MAC/IP proxy. */
 +			push(config.route.rules, {
 +				rule_set: hp_cn_direct_rule_sets,
 +				action: 'route',
 +				outbound: 'direct-out'
 +			});
-@@ -1522,7 +2559,0 @@
+ 			/* global proxy devices by MAC: the core resolves the device from the
+ 			   neighbor table (or the DHCP leases) on its own, no IP mapping */
+ 			const force_mac = filter(
+@@ -1519,19 +2557,7 @@
+ 					outbound: main_out_tag
+ 				});
+ 
 -			/* the proxy domain list wins over the China rule sets */
 -			if (length(proxy_domain_list))
 -				push(config.route.rules, {
@@ -15420,13 +15587,19 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 -					action: 'route',
 -					outbound: main_out_tag
 -				});
-@@ -1530,5 +2560,0 @@
+ 
 -			push(config.route.rules, {
 -				rule_set: [ 'geosite-cn', 'geoip-cn' ],
 -				action: 'route',
 -				outbound: 'direct-out'
 -			});
-@@ -1541,0 +2568,256 @@
+ 		}
+ 	}
+ 
+@@ -1539,6 +2565,262 @@
+ 		config.route.rule_set = null;
+ }
+ 
 +/* HP_AI_DOMAINS_V4: muse.ai via hp_muse dedicated egress FIRST (dual-stack DNS+route,
 +   before proxy-ipv4-domain/proxy-domain/direct lists & ai_noncn); arena.ai via AI
 +   service group; huaren.live / huavod.com via foreign-video rule; no clone group. */
@@ -15683,7 +15856,13 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2909,653 @@
+ /* Routing rules end */
+ 
+ /* Normalize empty collections */
+@@ -1624,5 +2906,586 @@
+ 	];
+ /* API service end */
+ 
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -15825,9 +16004,10 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			for (let x in hp_warp_landings) {
 +				const t = ensure_node_emitted(x.id);
 +				if (!t) continue;
-+				/* HP_WARP_LANDING_AUTO_V1: 每个落地都经「自动选择」WARP 载体（两跳链）。 */
++				/* lee 2026-12-27：落地 detour 用上游 dialer-proxy 原值 🚀节点选择（selector，
++				 * 默认即 ⚡自动选择），不再改写到 urltest 组、不再经本机中转，与 FlClash 一致。 */
 +				for (let it in [ ...config.endpoints, ...config.outbounds ])
-+					if (it && it.tag === t) { it.detour = hp_warp_auto_tag; break; }
++					if (it && it.tag === t) { it.detour = hp_warp_carrier_tag; break; }
 +				if (index(land_tags, t) < 0) push(land_tags, t);
 +				/* lee 2026-12-27：自动组固定 24 个住宅落地（排序后前 24），机房不进自动组、只留手动选。 */
 +				if (x.kind === 0) {
@@ -15840,6 +16020,12 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			/* 固定 24 个住宅落地的自动测速组：自动切到当前可用的最快住宅落地，AI 服务规则也走它；
 +			 * 无住宅落地时不建自动组，🏠落地选择 默认 🚀节点选择。 */
 +			if (length(auto_tags)) {
++				/* lee 2026-12-27：自动组 24 个住宅常驻（on_demand=false，如 FlClash 常驻隧道），
++				 * 不再 24 路按需并发握手被探活判死；其余落地保持 on_demand。24 条常驻
++				 * OpenVPN 隧道占内存，真机盯可用内存（刷机时 43MB）。 */
++				for (let it in config.endpoints)
++					if (it && index(auto_tags, it.tag) >= 0) it.on_demand = false;
++				hp_ep_cap_log(sprintf('⚡ 自动住宅出口：%d 个住宅落地常驻连接（on_demand=false），其余落地按需连接。', length(auto_tags)));
 +				hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
 +				push(config.outbounds, {
 +					type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: auto_tags,
@@ -15873,7 +16059,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				}
 +			}
 +			hp_ep_cap_log(sprintf('WARP 落地选择：载体 %d 个（%s），落地 %d 个（住宅 %d），自动组 %s（%d 个）；「%s」首项 %s。',
-+				length(car_tags), hp_warp_auto_tag, length(land_tags), res_total, hp_warp_land_auto_tag || '无', length(auto_tags), hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
++				length(car_tags), hp_warp_carrier_tag, length(land_tags), res_total, hp_warp_land_auto_tag || '无', length(auto_tags), hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
 +			/* 主节点是自动测速/故障转移/负载均衡时，主流量走自动住宅出口。
 +			 * 在 HomeProxy 选具体落地节点作为主节点时 main_node 是节点 ID，保留该选择不被覆盖。 */
 +			const hp_main_auto = (main_node === 'urltest' || main_node === 'fallback' || main_node === 'balancer');
@@ -15934,91 +16120,12 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	}
 +}
 +/* HP_CHAIN_DETOUR end */
-+/* HP_OVPN_RELAY_V1: hiddify-core 的 openvpn-client（sing-openvpn）握手和保活都靠 SetReadDeadline；
-+ * VLESS/WS 这类前置连接调用 SetReadDeadline 直接返回 invalid argument → 刚发完 TLS 就
-+ * “use of closed network connection”，所有 OpenVPN 端点都连不上。
-+ * 处理：每个前置目标开一个仅本机的 socks 中转（socks 出站拿到的是普通 TCP 连接，支持读超时），
-+ * 端点 detour 改走这个中转，中转入站再按规则交给原来的前置（组）。
-+ * 前置是测速组时，中转改用去掉“只放行 443”前置（默认按名字 CFAPEX1.6 排除）的新组。
-+ * 另外：VPNGate 偶发 AUTH_FAILED 时默认 auth_retry=none 会把端点永久停掉 → 默认改成 nointeract（自动重试）。 */
-+if (type(config.endpoints) == 'array' && length(config.endpoints)) {
-+	let hp_ovr_used = {}, hp_ovr_type = {}, hp_ovr_obj = {}, hp_ovr_map = {}, hp_ovr_rules = [], hp_ovr_n = 0, hp_ovr_port = 5350;
-+	let hp_ovr_self = {}, hp_ovr_copies = {};
-+	/* 面板「客户端设置 → 路由设置 → OpenVPN 前置本机中转」：hp_ovpn_relay=0 关闭（核心已打 HP_OVPN_DEADLINE 补丁时可以关） */
-+	const hp_ovr_off = uci.get(uciconfig, 'config', 'hp_ovpn_relay') === '0';
-+	config.inbounds = config.inbounds || [];
-+	config.outbounds = config.outbounds || [];
-+	for (let i in config.inbounds) if (i && i.listen_port) hp_ovr_used[i.listen_port] = true;
-+	for (let o in config.outbounds) if (o && length(o.tag)) { hp_ovr_type[o.tag] = o.type; hp_ovr_obj[o.tag] = o; }
-+	for (let e in config.endpoints) if (e && length(e.tag)) hp_ovr_type[e.tag] = e.type;
-+	for (let e in config.endpoints) {
-+		if (!e || e.type != 'openvpn-client') continue;
-+		/* VPNGate（SoftEther）偶尔回 AUTH_FAILED，默认 auth_retry=none 会让端点永久停掉，改成自动重试 */
-+		if (!length(e.auth_retry)) e.auth_retry = 'nointeract';
-+		if (hp_ovr_off || !length(e.detour)) continue;
-+		if (!match(e.network || '', /^tcp/)) continue;
-+		const tgt = e.detour, tt = hp_ovr_type[tgt];
-+		if (!tt || tt == 'direct' || tt == 'block' || hp_ovr_self[tgt]) continue;
-+		if (!hp_ovr_map[tgt]) {
-+			while (hp_ovr_used[hp_ovr_port]) hp_ovr_port++;
-+			hp_ovr_used[hp_ovr_port] = true;
-+			const n = hp_ovr_n++;
-+			push(config.inbounds, { type: 'socks', tag: 'hp-ovr-in-' + n, listen: '127.0.0.1', listen_port: hp_ovr_port });
-+			const obtag = 'OpenVPN本机中转' + (n ? (n + 1) : '');
-+			hp_ovr_self[obtag] = true;
-+			let ob = { type: 'socks', tag: obtag, server: '127.0.0.1', server_port: hp_ovr_port, version: '5' };
-+			if (length(self_mark)) ob.routing_mark = int(self_mark);
-+			push(config.outbounds, ob);
-+			/* 前置是测速组时另建一个去掉“只放行 443”前置的组：这类前置（如 CFAPEX1.6）测 google.com:443 延迟最低、
-+			 * 会被选中，但 VPNGate 的 995/1959 等端口全被它掐断。测速记录是按节点全局共享的，没法用别的测速地址
-+			 * 区分，只能按名字排除：uci homeproxy.config.hp_ovpn_front_exclude（空格/逗号分隔，默认 CFAPEX1.6）。 */
-+			let rt = tgt;
-+			const g = hp_ovr_obj[tgt];
-+			if (g && g.type == 'urltest' && type(g.outbounds) == 'array' && length(g.outbounds) > 1) {
-+				let ex = uci.get(uciconfig, 'config', 'hp_ovpn_front_exclude');
-+				if (ex == null) ex = 'CFAPEX1.6';
-+				const pats = filter(split(type(ex) == 'array' ? join(' ', ex) : ('' + ex), /[ ,;|]+/), (x) => length(x));
-+				const keep = filter(g.outbounds, (t) => {
-+					for (let x in pats) if (index(lc(t), lc(x)) >= 0) return false;
-+					return true;
-+				});
-+				if (length(keep) && length(keep) < length(g.outbounds)) {
-+					rt = tgt + '-OpenVPN用';
-+					let ng = { ...g, tag: rt, outbounds: keep };
-+					push(config.outbounds, ng);
-+					hp_ovr_self[rt] = true;
-+					hp_ovr_copies[rt] = tgt;
-+				}
-+			}
-+			push(hp_ovr_rules, { inbound: 'hp-ovr-in-' + n, action: 'route', outbound: rt });
-+			hp_ovr_map[tgt] = obtag;
-+		}
-+		e.detour = hp_ovr_map[tgt];
-+		delete e.routing_mark;
-+	}
-+	/* 原测速组只剩 OpenVPN 在用、现在都改走中转了 → 删掉原组，去掉排除前置的新组接管原名（面板里不再出现两个几乎一样的组） */
-+	for (let rt in keys(hp_ovr_copies)) {
-+		const src = hp_ovr_copies[rt];
-+		let used = false;
-+		for (let x in [ ...config.endpoints, ...config.outbounds ]) {
-+			if (!x || x.tag === rt || x.tag === src) continue;
-+			if (x.detour === src || (type(x.outbounds) == 'array' && index(x.outbounds, src) >= 0)) { used = true; break; }
-+		}
-+		const rr = (config.route || {}).rules || [];
-+		for (let r in rr) if (r && r.outbound === src) used = true;
-+		if ((config.route || {}).final === src) used = true;
-+		for (let d in ((config.dns || {}).servers || [])) if (d && d.detour === src) used = true;
-+		if (used) continue;
-+		config.outbounds = filter(config.outbounds, (o) => !(o && o.tag === src));
-+		for (let o in config.outbounds) if (o && o.tag === rt) o.tag = src;
-+		for (let r in hp_ovr_rules) if (r.outbound === rt) r.outbound = src;
-+	}
-+	if (length(hp_ovr_rules)) {
-+		config.route = config.route || {};
-+		config.route.rules = [ ...hp_ovr_rules, ...(config.route.rules || []) ];
-+	}
-+}
-+/* HP_OVPN_RELAY end */
++/* lee 2026-12-27：HP_OVPN_RELAY 本机 socks 中转整段去除（面板开关没开住宅仍全死，
++ * 与 FlClash 直连 detour 不一致）；核心已打 HP_OVPN_DEADLINE 补丁，detour 直连前置。
++ * 只保留 auth_retry 默认：VPNGate 偶发 AUTH_FAILED 时默认 none 会把端点永久停掉。 */
++if (type(config.endpoints) == 'array')
++	for (let e in config.endpoints)
++		if (e && e.type == 'openvpn-client' && !length(e.auth_retry)) e.auth_retry = 'nointeract';
 +/* HP_NETQ_PATH_V1: loopback-only measurement inbounds, forced before all
 + * split rules. hp-netq-direct -> direct-out (Aliyun, china-dns).
 + * hp-netq-proxy -> current proxy outbound (lee 2026-12-15: Google/GitHub/
@@ -16337,6 +16444,8 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 + * byte-identical to pristine upstream. */
 +if (config.endpoints && isEmpty(config.endpoints))
 +	config.endpoints = null;
+ system('mkdir -p ' + RUN_DIR);
+ writefile(RUN_DIR + '/hiddify-core-c.json', sprintf('%.J\n', removeBlankAttrs(config)));
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/homeproxy.uc <<'__HP_EOF__'
 @@ -76 +76 @@
@@ -16560,15 +16669,27 @@ hp_diff /etc/homeproxy/scripts/update_resources.sh <<'__HP_EOF__'
 +	/etc/homeproxy/scripts/homeproxy-cn-ip-update.sh 6
 __HP_EOF__
 hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
-@@ -18,2 +18,2 @@
+@@ -15,8 +15,8 @@
+ import { urldecode, urlencode } from 'luci.http';
+ 
+ import {
 -	wGET, decodeBase64Str, getTime, isEmpty, parseURL,
 -	reconcileUrltestNodes, validation, HP_DIR, RUN_DIR
 +	wGETResult, decodeBase64Str, getTime, isEmpty, parseURL,
 +	reconcileUrltestNodes, validation, executeCommand, shellQuote, HP_DIR, RUN_DIR
-@@ -38 +38 @@
+ } from 'homeproxy';
+ 
+ import { apply_xhttp_extra, parse_object_node, parse_clash_yaml } from 'subscription_formats';
+@@ -35,11 +35,24 @@
+       filter_mode = uci.get(uciconfig, ucisubscription, 'filter_nodes') || 'disabled',
+       filter_keywords = uci.get(uciconfig, ucisubscription, 'filter_keywords') || [],
+       packet_encoding = uci.get(uciconfig, ucisubscription, 'packet_encoding') || 'xudp',
 -      subscription_urls = uci.get(uciconfig, ucisubscription, 'subscription_url') || [],
 +      all_subscription_urls = uci.get(uciconfig, ucisubscription, 'subscription_url') || [],
-@@ -42,0 +43,13 @@
+       user_agent = uci.get(uciconfig, ucisubscription, 'user_agent'),
+       via_proxy = uci.get(uciconfig, ucisubscription, 'update_via_proxy') || '0';
+ 
+ /* UCI config end */
 +let update_target = '';
 +try {
 +  const target_fd = open(`${RUN_DIR}/subscription-update-target`, 'r');
@@ -16582,10 +16703,22 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +  if (!length(update_target) || md5(replace(url, /#.*$/, '')) === update_target)
 +    push(subscription_urls, url);
 +}
-@@ -75,0 +89,2 @@
+ 
+ /* String helper start */
+ function reserve_label(used, label, fallback) {
+@@ -73,6 +86,8 @@
+ /* Common var start */
+ const node_cache = {},
+       node_result = [];
 +const hp_manual_core = {}, hp_other_core = {}, hp_run_core = {};
 +let hp_has_duplicate_nodes = false;
-@@ -90 +105,154 @@
+ 
+ const ubus = connect();
+ const core_features = ubus.call('luci.homeproxy', 'core_get_features', {}) || {};
+@@ -87,10 +102,1162 @@
+ }
+ 
+ function service_action(action) {
 -	return system([ '/etc/init.d/homeproxy', action ]);
 +	if (getenv('HP_DEFER_RESTART') === '1') { if (action === 'start') { const hpf = open(RUN_DIR + '/subscription-update.restart-pending', 'w'); if (hpf) { hpf.write('' + time()); hpf.close(); } } return 0; } return system([ '/etc/init.d/homeproxy', action ]);
 +}
@@ -16741,7 +16874,8 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +	} catch (e) {
 +		return null;
 +	}
-@@ -92,0 +261,985 @@
+ }
+ 
 +function hp_has_subscription_uri(source) {
 +	return match(source || '', /(^|\n)[ \t]*(masque|vless|vmess|trojan|ss|shadowsocks|hysteria|hysteria2|hy2|tuic|anytls|socks4a?|socks5h?|http|https):\/\//i) != null;
 +}
@@ -17530,10 +17664,11 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		}
 +		let tls = { certificate: ca, certificate_profile: 'legacy',
 +			remote_certificate_tls: (p['remote-cert-tls'] === 'server') ? 'server' : 'none' };
-+		const cert = hp_cy_pem(p.cert), key = hp_cy_pem(p.key), tc = hp_cy_pem(p['tls-crypt']), ta = hp_cy_pem(p['tls-auth']);
++		const cert = hp_cy_pem(p.cert), key = hp_cy_pem(p.key), tc = hp_cy_pem(p['tls-crypt']), ta = hp_cy_pem(p['tls-auth']), tc2 = hp_cy_pem(p['tls-crypt-v2']);
 +		if (length(cert)) tls.client_certificate = cert;
 +		if (length(key)) tls.client_key = key;
-+		if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
++		if (length(tc2)) tls.control_wrap = { type: 'tls_crypt_v2', key: tc2 };
++		else if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
 +		else if (length(ta)) {
 +			tls.control_wrap = { type: 'tls_auth', key: ta };
 +			const kd = hp_cy_s(p['key-direction']);
@@ -17549,6 +17684,9 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			tls: tls
 +		};
 +		if (length(hp_cy_s(p.username))) { ep.username = hp_cy_s(p.username); ep.password = hp_cy_s(p.password); }
++		const ping = int(p.ping || 0), ping_restart = int(p['ping-restart'] || 0);
++		if (ping >= 1 && ping <= 3600) ep.ping_interval = ping + 's';
++		if (ping_restart >= 1 && ping_restart <= 86400) ep.ping_restart = ping_restart + 's';
 +		const hs = int(p['handshake-timeout'] || p['hand-window'] || 0);
 +		if (hs >= 5 && hs <= 300) ep.handshake_window = hs + 's';
 +		const mtu = int(p.mtu || p['tun-mtu'] || 0);
@@ -17727,7 +17865,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		proxies: length(y.proxies), groups: length(y.groups) };
 +}
 +/* HP CLASH YAML end */
-@@ -93,0 +1247,10 @@
+ function parse_uri(uri) {
 +	/* HP CLASH YAML parse */
 +	if (type(uri) === 'object' && uri.nodetype === 'hp_clash_uri') {
 +		const hp_cyc = parse_uri(uri.link);
@@ -17738,7 +17876,13 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		return hp_masque_from_link(trim(uri));
 +	if (type(uri) === 'string' && match(trim(uri), /^ss:\/\//i))
 +		return hp_parse_shadowsocks_uri(trim(uri));
-@@ -109,0 +1273,11 @@
+ 	let config, url, params;
+ 
+ 	if (type(uri) === 'object') {
+@@ -107,12 +1274,23 @@
+ 				shadowsocks_plugin_opts: uri.plugin_opts
+ 			};
+ 		}
 +		else if (uri.nodetype === 'hp_singbox') {
 +			config = hp_masque_from_object(uri);
 +			if (config && length(uri.hp_landing_cc)) config.hp_landing_cc = uri.hp_landing_cc;
@@ -17750,10 +17894,20 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		else if (uri.v == '2') {
 +			config = hp_parse_vmess_json(uri);
 +		}
-@@ -115 +1289 @@
+ 		else if (uri.nodetype in ['mihomo', 'singbox']) {
+ 			config = parse_object_node(uri, core_features);
+ 			if (!config)
+ 				log(sprintf('Skipping unsupported node: %s.', uri.name || uri.tag || 'NULL'));
+ 		}
 -	} else if (type(uri) === 'string') {
 +} else if (type(uri) === 'string') {
-@@ -583,4 +1757,11 @@
+ 		uri = split(trim(uri), '://');
+ 
+ 		switch (uri[0]) {
+@@ -580,10 +1758,17 @@
+ }
+ 
+ function main() {
 -	if (via_proxy !== '1') {
 -		log('Stopping service...');
 -		service_action('stop');
@@ -17769,14 +17923,21 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			hp_other_core[key][cfg.grouphash] = true;
 +		}
 +	});
-@@ -594,3 +1775,3 @@
+ 
+ 	for (let url in subscription_urls) {
+ 		url = replace(url, /#.*$/, '');
+@@ -591,14 +1776,96 @@
+ 		node_cache[groupHash] = {};
+ 		const label_occurrences = {};
+ 
 -		const res = wGET(url, user_agent);
 -		if (isEmpty(res)) {
 -			log(sprintf('Failed to fetch resources from %s.', url));
 +		const fetch_result = fetch_subscription(url, user_agent);
 +		if (isEmpty(fetch_result.content)) {
 +			log(sprintf('Failed to fetch resources from %s: %s.', url, fetch_result.error || 'unknown error'));
-@@ -598,0 +1780,13 @@
+ 			continue;
+ 		}
 +		const res = fetch_result.content;
 +		let nodes = [], parsed = null, parsed_ok = false;
 +		let body = trim(res), decoded = null;
@@ -17790,7 +17951,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +		} catch (e) {
 +			parsed_ok = false;
 +		}
-@@ -600 +1794,18 @@
+ 
 -		const nodes = extract_nodes(trim(res));
 +		/* Next try URL-safe / wrapped Base64. It may decode to JSON or URI lines. */
 +		if (!parsed_ok) {
@@ -17810,7 +17971,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				}
 +			}
 +		}
-@@ -601,0 +1813,52 @@
+ 
 +		if (parsed_ok) {
 +			if (type(parsed) === 'array')
 +				nodes = parsed;
@@ -17863,7 +18024,13 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +/* SIP008 JSON entries need a marker understood by parse_uri(). */
 +		if (length(nodes) && type(nodes[0]) === 'object' && nodes[0].server && nodes[0].method)
 +			map(nodes, (_, i) => nodes[i].nodetype = 'sip008');
-@@ -610 +1873,23 @@
+ 		let count = 0;
+ 		for (let node in nodes) {
+ 			let config;
+@@ -607,7 +1874,29 @@
+ 			if (isEmpty(config))
+ 				continue;
+ 
 -			const label = config.label;
 +			
 +			const hp_key = hp_core_key(config);
@@ -17888,26 +18055,57 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				}
 +			}
 +const label = config.label;
-@@ -639,0 +1925 @@
+ 			config.label = null;
+ 			const confHash = md5(sprintf('%J', config));
+ 			config.label = label;
+@@ -637,24 +1926,21 @@
+ 				push(node_result[length(node_result)-1], config);
+ 				node_cache[groupHash][confHash] = config;
+ 				node_cache[groupHash][nameHash] = config;
 +				hp_run_core[hp_key] = true;
-@@ -646 +1932 @@
+ 
+ 				count++;
+ 			}
+ 		}
+ 
+ 		if (count == 0)
 -			log(sprintf('No valid node found in %s.', url));
 +			log(sprintf('No valid node found in %s (response format: %s, lines: %s).', url, hp_payload_format, length(nodes)));
-@@ -651 +1937 @@
+ 		else
+ 			log(sprintf('Successfully fetched %s nodes of total %s from %s.', count, length(nodes), url));
+ 	}
+ 
 -	if (isEmpty(node_result)) {
 +	if (isEmpty(node_result) && !hp_has_duplicate_nodes) {
-@@ -654,4 +1939,0 @@
+ 		log('Failed to update subscriptions: no valid node found.');
+ 
 -		if (via_proxy !== '1') {
 -			log('Starting service...');
 -			service_action('start');
 -		}
-@@ -672 +1954 @@
+ 
+ 		return false;
+ 	}
+@@ -669,7 +1955,7 @@
+ 		'tailscale-out': true
+ 	};
+ 	uci.foreach(uciconfig, ucinode, (cfg) => {
 -		if (!cfg.grouphash || (node_cache[cfg.grouphash] && length(node_cache[cfg.grouphash]) === 0))
 +		if (!cfg.grouphash || !node_cache[cfg.grouphash] || length(node_cache[cfg.grouphash]) === 0)
-@@ -680 +1962 @@
+ 			reserve_label(used_labels, cfg.label, cfg['.name']);
+ 	});
+ 	for (let nodes in node_result)
+@@ -677,14 +1963,17 @@
+ 			node.label = reserve_label(used_labels, node.label, node.__section_id);
+ 		});
+ 
 -	let added = 0, removed = 0;
 +	let added = 0, removed = 0, modified = 0;
-@@ -686,2 +1968,5 @@
+ 	uci.foreach(uciconfig, ucinode, (cfg) => {
+ 		/* Nodes created by the user */
+ 		if (!cfg.grouphash)
+ 			return null;
+ 
 -		/* Empty object - failed to fetch nodes */
 -		if (length(node_cache[cfg.grouphash]) === 0)
 +		
@@ -17915,7 +18113,13 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			return null;
 +/* Empty object - failed to fetch nodes */
 +		if (cfg.grouphash in node_cache && length(node_cache[cfg.grouphash]) === 0)
-@@ -696,7 +1981,29 @@
+ 			return null;
+ 
+ 		if (!node_cache[cfg.grouphash] || !node_cache[cfg.grouphash][cfg['.name']]) {
+@@ -693,13 +1982,35 @@
+ 
+ 			log(sprintf('Removing node: %s.', cfg.label || cfg['name']));
+ 		} else {
 -			map(keys(cfg), (v) => {
 -				if (v in node_cache[cfg.grouphash][cfg['.name']])
 -					uci.set(uciconfig, cfg['.name'], v, node_cache[cfg.grouphash][cfg['.name']][v]);
@@ -17952,29 +18156,47 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +				modified++;
 +			}
 +			refreshed_node.isExisting = true;
-@@ -722 +2029 @@
+ 		}
+ 	});
+ 	for (let nodes in node_result)
+@@ -719,7 +2030,7 @@
+ 		});
+ 	uci.commit(uciconfig);
+ 
 -	let need_restart = true;
 +	let need_restart = (added > 0 || removed > 0 || modified > 0);
-@@ -734 +2041 @@
+ 
+ 	/* Drop references to nodes that disappeared with this update: the URLTest
+ 	   lists of the main node and of the routing rules, and stale main nodes. */
+@@ -731,24 +2042,31 @@
+ 	}
+ 
+ 	if (need_restart) {
 -		log('Restarting service...');
 +		log((getenv('HP_DEFER_RESTART') === '1') ? 'Changes saved; HomeProxy restart deferred until all queued subscription updates finish.' : 'Restarting service...'); /* HP_DEFER_RESTART */
-@@ -739 +2046 @@
+ 		service_action('stop');
+ 		service_action('start');
+ 	}
+ 
 -	log(sprintf('%s nodes added, %s removed.', added, removed));
 +	log(sprintf('%s nodes added, %s removed, %s modified.', added, removed, modified));
-@@ -743 +2050,4 @@
+ 	log('Successfully updated subscriptions.');
+ }
+ 
 -if (!isEmpty(subscription_urls))
 +if (length(update_target) && isEmpty(subscription_urls)) {
 +	log('[FATAL ERROR] Requested subscription group was not found.');
 +	exit(1);
 +} else if (!isEmpty(subscription_urls)) {
-@@ -745 +2055,5 @@
+ 	try {
 -		call(main);
 +		const update_result = call(main);
 +		if (update_result === false) {
 +			log('Update failed; no valid subscription node was fetched. Existing nodes were preserved.');
 +			exit(1);
 +		}
-@@ -748,6 +2062,5 @@
+ 	} catch(e) {
+ 		log('[FATAL ERROR] An error occurred during updating subscriptions:');
 -		log(sprintf('%s: %s', e.type, e.message));
 -		log(e.stacktrace[0].context);
 -
@@ -17986,7 +18208,7 @@ hp_diff /etc/homeproxy/scripts/update_subscriptions.uc <<'__HP_EOF__'
 +			log(e.stacktrace[0].context || '');
 +		log('Update failed; HomeProxy service state was not changed by the fetch phase.');
 +		exit(1);
-@@ -754,0 +2068 @@
+ 	}
 +}
 __HP_EOF__
 hp_diff /etc/init.d/homeproxy <<'__HP_EOF__'
@@ -18540,7 +18762,7 @@ hp_diff /www/luci-static/resources/view/homeproxy/client.js <<'__HP_EOF__'
 @@ -26 +26 @@
 -let proxy_nodes={};uci.sections(data[0],'node',(res)=>{let nodeaddr=((res.type==='direct')?res.override_address:res.address)||'',nodeport=((res.type==='direct')?res.override_port:res.port)||'';proxy_nodes[res['.name']]=String.format('[%s] %s',res.type,res.label||((stubValidator.apply('ip6addr',nodeaddr)?String.format('[%s]',nodeaddr):nodeaddr)+':'+nodeport));});m=new form.Map('homeproxy',_('HomeProxy'),_('The modern ImmortalWrt proxy platform for ARM64/AMD64. Powered by Hiddify-Core'));let statusNode,statusHTML='',serviceRunning=false;s=m.section(form.TypedSection);s.render=function(){statusNode=E('p',{id:'service_status'},_('Collecting data...'));if(statusHTML)
 +let proxy_nodes={};uci.sections(data[0],'node',(res)=>{let nodeaddr=((res.type==='direct')?res.override_address:res.address)||'',nodeport=((res.type==='direct')?res.override_port:res.port)||'';proxy_nodes[res['.name']]=String.format('[%s] %s',res.type,res.label||((stubValidator.apply('ip6addr',nodeaddr)?String.format('[%s]',nodeaddr):nodeaddr)+':'+nodeport));});void hpUrltestSelector.fixNodeLabels(proxy_nodes, data[0]), m=new form.Map('homeproxy',_('HomeProxy'),_('The modern ImmortalWrt proxy platform for ARM64/AMD64. Powered by Hiddify-Core'));let statusNode,statusHTML='',serviceRunning=false;s=m.section(form.TypedSection);s.render=function(){statusNode=E('p',{id:'service_status'},_('Collecting data...'));if(statusHTML)
-@@ -32 +32,128 @@
+@@ -32 +32,119 @@
 -o.value(i,proxy_nodes[i]);o.depends('main_node','balancer');o.rmempty=false;o.retain=true;o=s.taboption('routing',form.ListValue,'main_balancer_strategy',_('Strategy'),_('How a node is picked for a new connection.'));o.value('round-robin',_('Round-robin'));o.value('lowest-delay',_('Lowest delay'));o.value('consistent-hashing',_('Consistent hashing'));o.value('sticky-sessions',_('Sticky sessions'));o.value('pool',_('Pool'));o.default='round-robin';o.depends('main_node','balancer');o.retain=true;o=s.taboption('routing',form.Flag,'main_balancer_interrupt_exist_connections',_('Interrupt existing connections'));o.default=o.disabled;o.depends('main_node','balancer');o.retain=true;o=s.taboption('dns',form.DynamicList,'dns_server',_('DNS server'),_('Support UDP, TCP, DoH, DoQ, DoT. TCP protocol will be used if not specified. Multiple servers are queried as one group.'));o.value('wan',_('WAN DNS (read from interface)'));o.value('8.8.8.8',_('Google Public DNS (8.8.8.8)'));o.value('1.1.1.1',_('CloudFlare Public DNS (1.1.1.1)'));o.value('9.9.9.9',_('Quad9 Public DNS (9.9.9.9)'));o.value('94.140.14.14',_('AdGuard Public DNS (94.140.14.14)'));o.value('https://dns.google/dns-query',_('Google Public DNS (DoH)'));o.value('https://cloudflare-dns.com/dns-query',_('CloudFlare Public DNS (DoH)'));o.value('https://dns.quad9.net/dns-query',_('Quad9 Public DNS (DoH)'));o.value('https://dns.adguard-dns.com/dns-query',_('AdGuard Public DNS (DoH)'));o.rmempty=false;o.validate=validateDnsServer;o=s.taboption('dns',form.DynamicList,'china_dns_server',_('China DNS server'),_('The dns server for resolving China domains. Support UDP, TCP, DoH, DoQ, DoT. Multiple servers are queried as one group.'));o.value('wan',_('WAN DNS (read from interface)'));o.value('223.5.5.5',_('Aliyun Public DNS (223.5.5.5)'));o.value('119.29.29.29',_('Tencent Public DNS (119.29.29.29)'));o.value('180.184.1.1',_('TrafficRoute Public DNS (180.184.1.1)'));o.value('117.50.10.10',_('ThreatBook Public DNS (117.50.10.10)'));o.value('https://dns.alidns.com/dns-query',_('Aliyun Public DNS (DoH)'));o.value('https://doh.pub/dns-query',_('Tencent Public DNS (DoH)'));o.value('https://doh.360.cn/dns-query',_('360 Public DNS (DoH)'));o.value('https://doh-pure.onedns.net/dns-query',_('ThreatBook Public DNS (DoH)'));o.depends('routing_mode','bypass_mainland_china');o.rmempty=false;o.retain=true;o.validate=validateDnsServer;o=s.taboption('dns',form.ListValue,'dns_fallback_strategy',_('DNS group strategy'),_('How the servers listed above are queried.'));o.value('parallel',_('Parallel (query all at once)'));o.value('sequential',_('Sequential (try in order)'));o.value('fastest',_('Fastest (re-test periodically)'));o.value('stable',_('Stable (keep the working server)'));o.default='parallel';o.rmempty=false;o=s.taboption('routing',form.ListValue,'routing_mode',_('Routing mode'));o.value('bypass_mainland_china',_('Bypass mainland China'));o.value('global',_('Global'));o.default='bypass_mainland_china';o.rmempty=false;o=s.taboption('routing',form.Value,'routing_port',_('Routing ports'),_('Specify target ports to be proxied. Multiple ports must be separated by commas.'));o.value('',_('All ports'));o.value('common',_('Common ports only (bypass P2P traffic)'));o.validate=function(section_id,value){if(section_id&&value&&value!=='common'){let ports=[];for(let i of value.split(',')){if(!stubValidator.apply('port',i)&&!stubValidator.apply('portrange',i))
 +o.value(i,proxy_nodes[i]);o.depends('main_node','balancer');o.rmempty=false;o.retain=true;o=s.taboption('routing',form.ListValue,'main_balancer_strategy',_('Strategy'),_('How a node is picked for a new connection.'));o.value('round-robin',_('Round-robin'));o.value('lowest-delay',_('Lowest delay'));o.value('consistent-hashing',_('Consistent hashing'));o.value('sticky-sessions',_('Sticky sessions'));o.value('pool',_('Pool'));o.default='round-robin';o.depends('main_node','balancer');o.retain=true;o=s.taboption('routing',form.Flag,'main_balancer_interrupt_exist_connections',_('Interrupt existing connections'));o.default=o.disabled;o.depends('main_node','balancer');o.retain=true;o=s.taboption('dns',form.DynamicList,'dns_server',_('DNS server'),_('Support UDP, TCP, DoH, DoQ, DoT. TCP protocol will be used if not specified. Multiple servers are queried as one group.'));o.value('wan',_('WAN DNS (read from interface)'));o.value('8.8.8.8',_('Google Public DNS (8.8.8.8)'));o.value('1.1.1.1',_('CloudFlare Public DNS (1.1.1.1)'));o.value('9.9.9.9',_('Quad9 Public DNS (9.9.9.9)'));o.value('94.140.14.14',_('AdGuard Public DNS (94.140.14.14)'));o.value('https://dns.google/dns-query',_('Google Public DNS (DoH)'));o.value('https://cloudflare-dns.com/dns-query',_('CloudFlare Public DNS (DoH)'));o.value('https://dns.quad9.net/dns-query',_('Quad9 Public DNS (DoH)'));o.value('https://dns.adguard-dns.com/dns-query',_('AdGuard Public DNS (DoH)'));o.rmempty=false;o.validate=validateDnsServer;o=s.taboption('dns',form.DynamicList,'china_dns_server',_('China DNS server'),_('The dns server for resolving China domains. Support UDP, TCP, DoH, DoQ, DoT. Multiple servers are queried as one group.'));o.value('wan',_('WAN DNS (read from interface)'));o.value('223.5.5.5',_('Aliyun Public DNS (223.5.5.5)'));o.value('119.29.29.29',_('Tencent Public DNS (119.29.29.29)'));o.value('180.184.1.1',_('TrafficRoute Public DNS (180.184.1.1)'));o.value('117.50.10.10',_('ThreatBook Public DNS (117.50.10.10)'));o.value('https://dns.alidns.com/dns-query',_('Aliyun Public DNS (DoH)'));o.value('https://doh.pub/dns-query',_('Tencent Public DNS (DoH)'));o.value('https://doh.360.cn/dns-query',_('360 Public DNS (DoH)'));o.value('https://doh-pure.onedns.net/dns-query',_('ThreatBook Public DNS (DoH)'));o.depends('routing_mode','bypass_mainland_china');o.rmempty=false;o.retain=true;o.validate=validateDnsServer;o=s.taboption('dns',form.ListValue,'dns_fallback_strategy',_('DNS group strategy'),_('How the servers listed above are queried.'));o.value('parallel',_('Parallel (query all at once)'));o.value('sequential',_('Sequential (try in order)'));o.value('fastest',_('Fastest (re-test periodically)'));o.value('stable',_('Stable (keep the working server)'));o.default='parallel';o.rmempty=false;
 +/* HP_OVPN_UI_V1 global */ o = s.taboption('routing', form.Value, 'hp_ovpn_auto_interval', 'OpenVPN 自动测速组：测速间隔（秒）',
@@ -18553,15 +18775,6 @@ hp_diff /www/luci-static/resources/view/homeproxy/client.js <<'__HP_EOF__'
 +		o.datatype = 'uinteger';
 +		o.placeholder = '150';
 +
-+		o = s.taboption('routing', form.Flag, 'hp_ovpn_relay', 'OpenVPN 前置本机中转',
-+			'OpenVPN 节点经 VLESS/WS 前置时，先进本机 socks 中转再交给前置（兼容未打 HP_OVPN_DEADLINE 补丁的 hiddify-core；已打补丁的核心可以关）。默认开。');
-+		o.default = '1';
-+		o.rmempty = false;
-+
-+		o = s.taboption('routing', form.Value, 'hp_ovpn_front_exclude', 'OpenVPN 前置排除（名称关键字）',
-+			'前置是测速组时，名字含这些关键字的前置不给 OpenVPN 用（只放行 443/80 端口的前置，如 CFAPEX1.6）。空格或逗号分隔；默认 CFAPEX1.6。');
-+		o.placeholder = 'CFAPEX1.6';
-+		o.depends('hp_ovpn_relay', '1');
 +
 +		
 +/* HP_OVPN_REFILL_UI */ o = s.taboption('routing', form.Flag, 'hp_ovpn_refill', 'OpenVPN 节点自动补充',
@@ -18670,7 +18883,7 @@ hp_diff /www/luci-static/resources/view/homeproxy/client.js <<'__HP_EOF__'
 +		o.default = '1';
 +		o.rmempty = false;
 +o=s.taboption('routing',form.ListValue,'routing_mode',_('Routing mode'));o.value('bypass_mainland_china',_('Bypass mainland China'));o.value('global',_('Global'));o.default='bypass_mainland_china';o.rmempty=false;o=s.taboption('routing',form.Value,'routing_port',_('Routing ports'),_('Specify target ports to be proxied. Multiple ports must be separated by commas.'));o.value('',_('All ports'));o.value('common',_('Common ports only (bypass P2P traffic)'));o.validate=function(section_id,value){if(section_id&&value&&value!=='common'){let ports=[];for(let i of value.split(',')){if(!stubValidator.apply('port',i)&&!stubValidator.apply('portrange',i))
-@@ -43,2 +170,61 @@
+@@ -43,2 +161,61 @@
 -return true;};so=ss.option(form.ListValue,'node',_('Node'));so.value('main-out',_('Same as main node'));so.value('urltest',_('Separate URLTest'));so.value('fallback',_('Separate Fallback'));so.value('balancer',_('Separate Balancer'));so.value('direct-out',_('Direct'));so.value('reject-out',_('Reject'));so.value('tailscale',_('[Tailscale] Tailscale'));for(let i in proxy_nodes)
 -so.value(i,proxy_nodes[i]);so.default='main-out';so.rmempty=false;so.editable=true;so=ss.option(hp.CBIStaticList,'urltest_nodes',_('URLTest nodes'),_('List of nodes to test.'));for(let i in proxy_nodes)
 +return true;};so=ss.option(form.ListValue,'node',_('Node'));so.value('main-out',_('Same as main node'));so.value('urltest',_('Separate URLTest'));so.value('fallback',_('Separate Fallback'));so.value('balancer',_('Separate Balancer'));so.value('hp-ovpn-auto', 'OpenVPN 自动测速组（订阅自动同步）');/* HP_OVPN_GRP_DD */ [ 1, 2, 3 ].forEach(function(i) { var nm = uci.get('homeproxy', 'config', 'hp_ovpn_g' + i + '_name') || [ '家宽', '视频', '双跳' ][i - 1], on = uci.get('homeproxy', 'config', 'hp_ovpn_groups') !== '0' && uci.get('homeproxy', 'config', 'hp_ovpn_g' + i + '_on') !== '0'; so.value('hp-ovpn-auto-' + i, 'OpenVPN 自动测速组-' + nm + (on ? '' : '（已关，暂按全部 OpenVPN 节点）')); });so.value('direct-out',_('Direct'));so.value('reject-out',_('Reject'));so.value('tailscale',_('[Tailscale] Tailscale'));for(let i in proxy_nodes)
@@ -18734,7 +18947,7 @@ hp_diff /www/luci-static/resources/view/homeproxy/client.js <<'__HP_EOF__'
 +		});
 +		
 +so=ss.option(hp.CBIStaticList,'urltest_nodes',_('URLTest nodes'),_('List of nodes to test.'));for(let i in proxy_nodes)
-@@ -47 +233,32 @@
+@@ -47 +224,32 @@
 -so.value(i,proxy_nodes[i]);so.depends('node','balancer');so.rmempty=false;so.modalonly=true;so.retain=true;so=ss.option(form.ListValue,'balancer_strategy',_('Strategy'),_('How a node is picked for a new connection.'));so.value('round-robin',_('Round-robin'));so.value('lowest-delay',_('Lowest delay'));so.value('consistent-hashing',_('Consistent hashing'));so.value('sticky-sessions',_('Sticky sessions'));so.value('pool',_('Pool'));so.default='round-robin';so.depends('node','balancer');so.modalonly=true;so.retain=true;so=ss.option(form.Flag,'balancer_interrupt_exist_connections',_('Interrupt existing connections'));so.default=so.disabled;so.depends('node','balancer');so.modalonly=true;so.retain=true;s.tab('dashboard',_('Dashboard'));o=s.taboption('dashboard',form.Value,'dashboard_port',_('Listen port'));o.default='9096';o.datatype='port';o.rmempty=false;o=s.taboption('dashboard',form.Value,'dashboard_secret',_('API secret'));o.password=true;o.rmempty=true;o=s.taboption('dashboard',form.Button,'_open_dashboard',_('Dashboard'));o.inputtitle=_('Open dashboard');o.inputstyle='apply';o.onclick=function(){if(!serviceRunning)
 +so.value(i,proxy_nodes[i]);so.depends('node','balancer');so.rmempty=false;so.modalonly=true;so.retain=true;so=ss.option(form.ListValue,'balancer_strategy',_('Strategy'),_('How a node is picked for a new connection.'));so.value('round-robin',_('Round-robin'));so.value('lowest-delay',_('Lowest delay'));so.value('consistent-hashing',_('Consistent hashing'));so.value('sticky-sessions',_('Sticky sessions'));so.value('pool',_('Pool'));so.default='round-robin';so.depends('node','balancer');so.modalonly=true;so.retain=true;so=ss.option(form.Flag,'balancer_interrupt_exist_connections',_('Interrupt existing connections'));so.default=so.disabled;so.depends('node','balancer');so.modalonly=true;so.retain=true;
 +/* HP_RULE_SEL_UI rule */ (function() {
@@ -18768,7 +18981,7 @@ hp_diff /www/luci-static/resources/view/homeproxy/client.js <<'__HP_EOF__'
 +			ss.children.splice(ss.children.indexOf(first), 0, ss.children.pop());
 +		})();
 +s.tab('dashboard',_('Dashboard'));o=s.taboption('dashboard',form.Value,'dashboard_port',_('Listen port'));o.default='9096';o.datatype='port';o.rmempty=false;o=s.taboption('dashboard',form.Value,'dashboard_secret',_('API secret'));o.password=true;o.rmempty=true;o=s.taboption('dashboard',form.Button,'_open_dashboard',_('Dashboard'));o.inputtitle=_('Open dashboard');o.inputstyle='apply';o.onclick=function(){if(!serviceRunning)
-@@ -62,0 +280,28 @@
+@@ -62,0 +271,28 @@
 +/* HP ipv4-only domain list UI */
 +const extraDomainLists = [
 +  ['proxy_ipv4_domain_list', '代理_仅IPv4域名'],
@@ -18797,7 +19010,7 @@ hp_diff /www/luci-static/resources/view/homeproxy/client.js <<'__HP_EOF__'
 +    return true;
 +  };
 +}
-@@ -70 +315 @@
+@@ -70 +306 @@
 -return _('An exit node cannot be used and advertised at the same time.');return true;};so=ss.option(form.Value,'listen_port',_('Listen port'),_('UDP port used for WireGuard and peer-to-peer traffic. A port is chosen automatically when empty.'));so.datatype='port';so.rmempty=true;so.retain=true;so.depends('enabled','1');return m.render().then((node)=>{poll.add(refreshStatus);return refreshStatus().then(()=>node);});}});
 +return _('An exit node cannot be used and advertised at the same time.');return true;};so=ss.option(form.Value,'listen_port',_('Listen port'),_('UDP port used for WireGuard and peer-to-peer traffic. A port is chosen automatically when empty.'));so.datatype='port';so.rmempty=true;so.retain=true;so.depends('enabled','1');return m.render().then((node)=>{ hpCards.attach(node); hpScore.attach(node); hpNetq.attach(node); hpUrltestSelector.attach(node, data[0], m, proxy_nodes, hp.calcStringMD5);poll.add(refreshStatus);return refreshStatus().then(()=>node);});}});
 __HP_EOF__

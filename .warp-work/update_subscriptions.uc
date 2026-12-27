@@ -1046,10 +1046,11 @@ function hp_cy_proxy(p) {
 		}
 		let tls = { certificate: ca, certificate_profile: 'legacy',
 			remote_certificate_tls: (p['remote-cert-tls'] === 'server') ? 'server' : 'none' };
-		const cert = hp_cy_pem(p.cert), key = hp_cy_pem(p.key), tc = hp_cy_pem(p['tls-crypt']), ta = hp_cy_pem(p['tls-auth']);
+		const cert = hp_cy_pem(p.cert), key = hp_cy_pem(p.key), tc = hp_cy_pem(p['tls-crypt']), ta = hp_cy_pem(p['tls-auth']), tc2 = hp_cy_pem(p['tls-crypt-v2']);
 		if (length(cert)) tls.client_certificate = cert;
 		if (length(key)) tls.client_key = key;
-		if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
+		if (length(tc2)) tls.control_wrap = { type: 'tls_crypt_v2', key: tc2 };
+		else if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
 		else if (length(ta)) {
 			tls.control_wrap = { type: 'tls_auth', key: ta };
 			const kd = hp_cy_s(p['key-direction']);
@@ -1065,6 +1066,9 @@ function hp_cy_proxy(p) {
 			tls: tls
 		};
 		if (length(hp_cy_s(p.username))) { ep.username = hp_cy_s(p.username); ep.password = hp_cy_s(p.password); }
+		const ping = int(p.ping || 0), ping_restart = int(p['ping-restart'] || 0);
+		if (ping >= 1 && ping <= 3600) ep.ping_interval = ping + 's';
+		if (ping_restart >= 1 && ping_restart <= 86400) ep.ping_restart = ping_restart + 's';
 		const hs = int(p['handshake-timeout'] || p['hand-window'] || 0);
 		if (hs >= 5 && hs <= 300) ep.handshake_window = hs + 's';
 		const mtu = int(p.mtu || p['tun-mtu'] || 0);

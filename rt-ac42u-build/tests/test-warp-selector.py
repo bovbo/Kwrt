@@ -36,4 +36,16 @@ assert "hp_warp_landing') !== '0'" in added
 assert "hp_warp_landing') === '1'" not in added
 assert 'hp_warp_on && length(auto_tags)' in added
 assert 'hp_warp_on && hp_main_auto' in added
+
+# lee 2026-12-27 23:09: relay removed, detour = selector, auto residential resident
+assert 'HP_OVPN_RELAY_V1' not in layer and 'hp-ovr-in-' not in layer and 'hp_ovpn_relay' not in layer
+assert 'OpenVPN本机中转' not in layer and 'hp_ovpn_front_exclude' not in layer
+assert 'it.detour = hp_warp_carrier_tag' in added
+assert 'it.detour = hp_warp_auto_tag' not in added
+assert 'index(auto_tags, it.tag) >= 0) it.on_demand = false' in added
+u = layer.index('hp_diff /etc/homeproxy/scripts/update_subscriptions.uc')
+uadded = '\n'.join(l[1:] for l in layer[u:].splitlines() if l.startswith('+'))
+assert "type: 'tls_crypt_v2'" in uadded
+assert 'ep.ping_interval' in uadded and 'ep.ping_restart' in uadded
+
 print('PASS test-warp-selector')

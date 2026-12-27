@@ -3047,9 +3047,10 @@ if (api_console_enabled)
 			for (let x in hp_warp_landings) {
 				const t = ensure_node_emitted(x.id);
 				if (!t) continue;
-				/* HP_WARP_LANDING_AUTO_V1: 每个落地都经「自动选择」WARP 载体（两跳链）。 */
+				/* lee 2026-12-27：落地 detour 用上游 dialer-proxy 原值 🚀节点选择（selector，
+				 * 默认即 ⚡自动选择），不再改写到 urltest 组、不再经本机中转，与 FlClash 一致。 */
 				for (let it in [ ...config.endpoints, ...config.outbounds ])
-					if (it && it.tag === t) { it.detour = hp_warp_auto_tag; break; }
+					if (it && it.tag === t) { it.detour = hp_warp_carrier_tag; break; }
 				if (index(land_tags, t) < 0) push(land_tags, t);
 				/* lee 2026-12-27：自动组固定 24 个住宅落地（排序后前 24），机房不进自动组、只留手动选。 */
 				if (x.kind === 0) {
@@ -3062,6 +3063,12 @@ if (api_console_enabled)
 			/* 固定 24 个住宅落地的自动测速组：自动切到当前可用的最快住宅落地，AI 服务规则也走它；
 			 * 无住宅落地时不建自动组，🏠落地选择 默认 🚀节点选择。 */
 			if (length(auto_tags)) {
+				/* lee 2026-12-27：自动组 24 个住宅常驻（on_demand=false，如 FlClash 常驻隧道），
+				 * 不再 24 路按需并发握手被探活判死；其余落地保持 on_demand。24 条常驻
+				 * OpenVPN 隧道占内存，真机盯可用内存（刷机时 43MB）。 */
+				for (let it in config.endpoints)
+					if (it && index(auto_tags, it.tag) >= 0) it.on_demand = false;
+				hp_ep_cap_log(sprintf('⚡ 自动住宅出口：%d 个住宅落地常驻连接（on_demand=false），其余落地按需连接。', length(auto_tags)));
 				hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
 				push(config.outbounds, {
 					type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: auto_tags,
@@ -3095,7 +3102,7 @@ if (api_console_enabled)
 				}
 			}
 			hp_ep_cap_log(sprintf('WARP 落地选择：载体 %d 个（%s），落地 %d 个（住宅 %d），自动组 %s（%d 个）；「%s」首项 %s。',
-				length(car_tags), hp_warp_auto_tag, length(land_tags), res_total, hp_warp_land_auto_tag || '无', length(auto_tags), hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
+				length(car_tags), hp_warp_carrier_tag, length(land_tags), res_total, hp_warp_land_auto_tag || '无', length(auto_tags), hp_warp_landing_tag, length(auto_tags) ? hp_warp_land_auto_tag : hp_warp_carrier_tag));
 			/* 主节点是自动测速/故障转移/负载均衡时，主流量走自动住宅出口。
 			 * 在 HomeProxy 选具体落地节点作为主节点时 main_node 是节点 ID，保留该选择不被覆盖。 */
 			const hp_main_auto = (main_node === 'urltest' || main_node === 'fallback' || main_node === 'balancer');
@@ -3156,91 +3163,12 @@ if (api_console_enabled)
 	}
 }
 /* HP_CHAIN_DETOUR end */
-/* HP_OVPN_RELAY_V1: hiddify-core 的 openvpn-client（sing-openvpn）握手和保活都靠 SetReadDeadline；
- * VLESS/WS 这类前置连接调用 SetReadDeadline 直接返回 invalid argument → 刚发完 TLS 就
- * “use of closed network connection”，所有 OpenVPN 端点都连不上。
- * 处理：每个前置目标开一个仅本机的 socks 中转（socks 出站拿到的是普通 TCP 连接，支持读超时），
- * 端点 detour 改走这个中转，中转入站再按规则交给原来的前置（组）。
- * 前置是测速组时，中转改用去掉“只放行 443”前置（默认按名字 CFAPEX1.6 排除）的新组。
- * 另外：VPNGate 偶发 AUTH_FAILED 时默认 auth_retry=none 会把端点永久停掉 → 默认改成 nointeract（自动重试）。 */
-if (type(config.endpoints) == 'array' && length(config.endpoints)) {
-	let hp_ovr_used = {}, hp_ovr_type = {}, hp_ovr_obj = {}, hp_ovr_map = {}, hp_ovr_rules = [], hp_ovr_n = 0, hp_ovr_port = 5350;
-	let hp_ovr_self = {}, hp_ovr_copies = {};
-	/* 面板「客户端设置 → 路由设置 → OpenVPN 前置本机中转」：hp_ovpn_relay=0 关闭（核心已打 HP_OVPN_DEADLINE 补丁时可以关） */
-	const hp_ovr_off = uci.get(uciconfig, 'config', 'hp_ovpn_relay') === '0';
-	config.inbounds = config.inbounds || [];
-	config.outbounds = config.outbounds || [];
-	for (let i in config.inbounds) if (i && i.listen_port) hp_ovr_used[i.listen_port] = true;
-	for (let o in config.outbounds) if (o && length(o.tag)) { hp_ovr_type[o.tag] = o.type; hp_ovr_obj[o.tag] = o; }
-	for (let e in config.endpoints) if (e && length(e.tag)) hp_ovr_type[e.tag] = e.type;
-	for (let e in config.endpoints) {
-		if (!e || e.type != 'openvpn-client') continue;
-		/* VPNGate（SoftEther）偶尔回 AUTH_FAILED，默认 auth_retry=none 会让端点永久停掉，改成自动重试 */
-		if (!length(e.auth_retry)) e.auth_retry = 'nointeract';
-		if (hp_ovr_off || !length(e.detour)) continue;
-		if (!match(e.network || '', /^tcp/)) continue;
-		const tgt = e.detour, tt = hp_ovr_type[tgt];
-		if (!tt || tt == 'direct' || tt == 'block' || hp_ovr_self[tgt]) continue;
-		if (!hp_ovr_map[tgt]) {
-			while (hp_ovr_used[hp_ovr_port]) hp_ovr_port++;
-			hp_ovr_used[hp_ovr_port] = true;
-			const n = hp_ovr_n++;
-			push(config.inbounds, { type: 'socks', tag: 'hp-ovr-in-' + n, listen: '127.0.0.1', listen_port: hp_ovr_port });
-			const obtag = 'OpenVPN本机中转' + (n ? (n + 1) : '');
-			hp_ovr_self[obtag] = true;
-			let ob = { type: 'socks', tag: obtag, server: '127.0.0.1', server_port: hp_ovr_port, version: '5' };
-			if (length(self_mark)) ob.routing_mark = int(self_mark);
-			push(config.outbounds, ob);
-			/* 前置是测速组时另建一个去掉“只放行 443”前置的组：这类前置（如 CFAPEX1.6）测 google.com:443 延迟最低、
-			 * 会被选中，但 VPNGate 的 995/1959 等端口全被它掐断。测速记录是按节点全局共享的，没法用别的测速地址
-			 * 区分，只能按名字排除：uci homeproxy.config.hp_ovpn_front_exclude（空格/逗号分隔，默认 CFAPEX1.6）。 */
-			let rt = tgt;
-			const g = hp_ovr_obj[tgt];
-			if (g && g.type == 'urltest' && type(g.outbounds) == 'array' && length(g.outbounds) > 1) {
-				let ex = uci.get(uciconfig, 'config', 'hp_ovpn_front_exclude');
-				if (ex == null) ex = 'CFAPEX1.6';
-				const pats = filter(split(type(ex) == 'array' ? join(' ', ex) : ('' + ex), /[ ,;|]+/), (x) => length(x));
-				const keep = filter(g.outbounds, (t) => {
-					for (let x in pats) if (index(lc(t), lc(x)) >= 0) return false;
-					return true;
-				});
-				if (length(keep) && length(keep) < length(g.outbounds)) {
-					rt = tgt + '-OpenVPN用';
-					let ng = { ...g, tag: rt, outbounds: keep };
-					push(config.outbounds, ng);
-					hp_ovr_self[rt] = true;
-					hp_ovr_copies[rt] = tgt;
-				}
-			}
-			push(hp_ovr_rules, { inbound: 'hp-ovr-in-' + n, action: 'route', outbound: rt });
-			hp_ovr_map[tgt] = obtag;
-		}
-		e.detour = hp_ovr_map[tgt];
-		delete e.routing_mark;
-	}
-	/* 原测速组只剩 OpenVPN 在用、现在都改走中转了 → 删掉原组，去掉排除前置的新组接管原名（面板里不再出现两个几乎一样的组） */
-	for (let rt in keys(hp_ovr_copies)) {
-		const src = hp_ovr_copies[rt];
-		let used = false;
-		for (let x in [ ...config.endpoints, ...config.outbounds ]) {
-			if (!x || x.tag === rt || x.tag === src) continue;
-			if (x.detour === src || (type(x.outbounds) == 'array' && index(x.outbounds, src) >= 0)) { used = true; break; }
-		}
-		const rr = (config.route || {}).rules || [];
-		for (let r in rr) if (r && r.outbound === src) used = true;
-		if ((config.route || {}).final === src) used = true;
-		for (let d in ((config.dns || {}).servers || [])) if (d && d.detour === src) used = true;
-		if (used) continue;
-		config.outbounds = filter(config.outbounds, (o) => !(o && o.tag === src));
-		for (let o in config.outbounds) if (o && o.tag === rt) o.tag = src;
-		for (let r in hp_ovr_rules) if (r.outbound === rt) r.outbound = src;
-	}
-	if (length(hp_ovr_rules)) {
-		config.route = config.route || {};
-		config.route.rules = [ ...hp_ovr_rules, ...(config.route.rules || []) ];
-	}
-}
-/* HP_OVPN_RELAY end */
+/* lee 2026-12-27：HP_OVPN_RELAY 本机 socks 中转整段去除（面板开关没开住宅仍全死，
+ * 与 FlClash 直连 detour 不一致）；核心已打 HP_OVPN_DEADLINE 补丁，detour 直连前置。
+ * 只保留 auth_retry 默认：VPNGate 偶发 AUTH_FAILED 时默认 none 会把端点永久停掉。 */
+if (type(config.endpoints) == 'array')
+	for (let e in config.endpoints)
+		if (e && e.type == 'openvpn-client' && !length(e.auth_retry)) e.auth_retry = 'nointeract';
 /* HP_NETQ_PATH_V1: loopback-only measurement inbounds, forced before all
  * split rules. hp-netq-direct -> direct-out (Aliyun, china-dns).
  * hp-netq-proxy -> current proxy outbound (lee 2026-12-15: Google/GitHub/
