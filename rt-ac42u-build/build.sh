@@ -188,13 +188,14 @@ preflight() {
   case "$HIDDIFY_EMBED" in none) ;; *) in_list "$HIDDIFY_EMBED" $HIDDIFY_BUILDS || die "HIDDIFY_EMBED=$HIDDIFY_EMBED 不在 HIDDIFY_BUILDS（$HIDDIFY_BUILDS）里";; esac
   case "$HP_DASHBOARD" in full|slim|none) ;; *) die "HP_DASHBOARD 只能是 full|slim|none";; esac
   local f
-  for f in "$UI_LAYER" "$DASH_ZH_LAYER" "$CUSTOM_DIR/homeproxy-cn-schedule.sh" "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" "$CUSTOM_DIR/cfip-user-config" "$CFIP_SEED_POOL" "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless,firewall,sysctl.conf}; do
+  for f in "$UI_LAYER" "$DASH_ZH_LAYER" "$CUSTOM_DIR/homeproxy-cn-schedule.sh" "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" "$CUSTOM_DIR/cfip-user-config" "$CFIP_SEED_POOL" "$CUSTOM_DIR/homeip/main.go" "$CUSTOM_DIR/homeip/go.mod" "$CUSTOM_DIR/homeip/main_test.go" "$CUSTOM_DIR/homeip/patch-homeproxy.py" "$CUSTOM_DIR/homeip/homeip.js" "$CUSTOM_DIR/homeip/keep.d/homeip" "$CUSTOM_DIR"/router-defaults/{network,dhcp,wireless,firewall,sysctl.conf}; do
     [ -s "$f" ] || die "缺少自定义文件：$f"
   done
   if grep -q $'\r' "$UI_LAYER" "$CUSTOM_DIR"/router-defaults/*; then
     die "custom/ 里有 Windows 换行（CRLF），请转成 LF：sed -i 's/\\r\$//' custom/homeproxy-ui-layer.sh custom/router-defaults/*"
   fi
   busybox ash -n "$UI_LAYER" || die "custom/homeproxy-ui-layer.sh 语法错误"
+  python3 -m py_compile "$CUSTOM_DIR/homeip/patch-homeproxy.py" || die "HomeIP HomeProxy 集成脚本语法错误"
   busybox ash -n "$DASH_ZH_LAYER" || die "custom/homeproxy-dashboard-zh.sh 语法错误"
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-schedule.sh" || die "国内 IP 定时脚本语法错误"
   busybox ash -n "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" || die "国内 IP 双源更新器语法错误"
@@ -469,6 +470,46 @@ pack_hiddify_built() { # profile
   readelf -h "$bin" | grep -Eq 'Class:[[:space:]]+ELF32' || die "不是 ELF32"
   readelf -h "$bin" | grep -Eq 'Machine:[[:space:]]+ARM$' || die "不是 ARM"
   readelf -A "$bin" | grep -Eq 'Tag_CPU_arch: v7' || warn "未读到 Tag_CPU_arch: v7（纯 Go 静态程序可能没有该属性，按 file 输出判断）"
+  # Hiddify Core must parse both native endpoints used by HomeIP before we ship them.
+  cat > "$WORKDIR/homeip-core-smoke.json" <<'EOF_HOMEIP_CORE_SMOKE'
+{
+  "log": { "disabled": true },
+  "inbounds": [],
+  "outbounds": [
+    { "type": "direct", "tag": "direct-out" }
+  ],
+  "endpoints": [
+    {
+      "type": "warp",
+      "tag": "homeip-warp",
+      "mode": "masque",
+      "detour": "direct-out",
+      "masque": { "enabled": true, "vhttp": "h2" }
+    },
+    {
+      "type": "openvpn-client",
+      "tag": "homeip-openvpn-smoke",
+      "server": "192.0.2.8",
+      "server_port": 443,
+      "network": "tcp",
+      "username": "vpn",
+      "password": "vpn",
+      "detour": "homeip-warp",
+      "tls": {
+        "peer_fingerprint": ["0000000000000000000000000000000000000000000000000000000000000000"],
+        "remote_certificate_tls": "server",
+        "version_min": "1.0"
+      },
+      "explicit_exit_notify": 3,
+      "mtu": 1400
+    }
+  ],
+  "route": { "final": "direct-out" }
+}
+EOF_HOMEIP_CORE_SMOKE
+  qemu-arm-static "$bin" parse "$WORKDIR/homeip-core-smoke.json" >"$LOG_DIR/hiddify-$prof-homeip-endpoints.log" 2>&1 \
+    || { cat "$LOG_DIR/hiddify-$prof-homeip-endpoints.log"; die "Hiddify Core $prof 不支持 HomeIP 所需的 OpenVPN Client / WARP MASQUE Endpoint"; }
+  echo "Hiddify Core $prof：OpenVPN Client + WARP MASQUE Endpoint 解析通过"
   "$bin" version 2>/dev/null || true   # 主机上跑不了是正常的
 
   hc_rel="$(sed -n 's/^PKG_RELEASE:=//p' package/hiddify-core/Makefile)"
@@ -691,6 +732,28 @@ PY_RULES
   done
 
   ui_layer_run "$hp_stage" verify || die "打包前界面层文件校验失败（后续步骤改动了界面层文件）"
+
+  # HomeIP 路由端移植：仅编译一个无 CGO 的 ARMv7 Go helper，不带 Windows
+  # 托盘/注册表/Wintun，也不带 usque/OpenVPN/Mihomo 三个独立内核。
+  log "编译 HomeIP 路由端（VPNGate + HomeProxy/Hiddify OpenVPN + WARP MASQUE）"
+  (
+    cd "$CUSTOM_DIR/homeip"
+    "$GO_BOOT/bin/go" test ./...
+    GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 \
+      "$GO_BOOT/bin/go" build -trimpath -ldflags="-s -w" -o "$hp_stage/usr/bin/homeip" .
+  ) || die "HomeIP Go 测试或 ARMv7 交叉编译失败"
+  chmod 0755 "$hp_stage/usr/bin/homeip"
+  file "$hp_stage/usr/bin/homeip" | grep -q 'ELF 32-bit.*ARM' || die "HomeIP 不是 32 位 ARM 二进制"
+  readelf -h "$hp_stage/usr/bin/homeip" | grep -Eq 'Machine:[[:space:]]+ARM$' || die "HomeIP ELF 架构不是 ARM"
+  install -D -m 0644 "$CUSTOM_DIR/homeip/keep.d/homeip" "$hp_stage/lib/upgrade/keep.d/homeip"
+  python3 "$CUSTOM_DIR/homeip/patch-homeproxy.py" "$hp_stage" || die "HomeIP HomeProxy/Hiddify 集成补丁失败"
+  install -D -m 0644 "$CUSTOM_DIR/homeip/homeip.js" "$hp_stage/www/luci-static/resources/view/homeproxy/homeip.js"
+  grep -Fq 'HP_HOMEIP_OPENVPN_V1' "$hp_stage/etc/homeproxy/scripts/generate_client.uc" || die "HomeIP OpenVPN Endpoint 没有进入 HomeProxy 生成器"
+  grep -Fq 'HP_HOMEIP_WARP_V1' "$hp_stage/etc/homeproxy/scripts/generate_client.uc" || die "HomeIP WARP MASQUE Endpoint 没有进入 HomeProxy 生成器"
+  grep -Fq 'HP_HOMEIP_RPC_V1' "$hp_stage/usr/share/rpcd/ucode/luci.homeproxy" || die "HomeIP RPC 没有进入 HomeProxy"
+  [ -s "$hp_stage/www/luci-static/resources/view/homeproxy/homeip.js" ] || die "HomeIP LuCI 页面缺失"
+  [ -s "$hp_stage/lib/upgrade/keep.d/homeip" ] || die "HomeIP 持久化清单缺失"
+  echo "HomeIP 路由端已集成：$(du -h "$hp_stage/usr/bin/homeip" | cut -f1)，不含 1.3 MiB Windows seed.csv"
   pack_ipk "$hp_stage" "$IPK_DIR/luci-app-homeproxy_${hp_ver}-r${hp_rel}_all.ipk" \
     luci-app-homeproxy "${hp_ver}-r${hp_rel}" all "$(cat "$IPK_DIR/luci-app-homeproxy.depends")" \
     "$IPK_DIR/luci-app-homeproxy.conffiles" "HomeProxy LuCI (XiaoHaiSly, Hiddify Core) + custom UI layer" 1
@@ -1085,6 +1148,7 @@ stage_verify() {
   chk "HomeProxy 一体化：订阅定时服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-subscription-scheduler >/dev/null 2>&1'
   chk "HomeProxy 一体化：维护脚本与 custom/ 一致" 'cmp -s "$UI_LAYER" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"'
   chk "HomeProxy 一体化：界面层文件 sha256 全部一致" 'ui_layer_run "$r" verify >/dev/null'
+  chk "HomeIP 路由端：ARM helper + Hiddify OpenVPN/WARP + LuCI 页面 + sysupgrade 保留" '[ -x "$r/usr/bin/homeip" ] && [ -s "$r/www/luci-static/resources/view/homeproxy/homeip.js" ] && grep -Fq HP_HOMEIP_OPENVPN_V1 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq HP_HOMEIP_WARP_V1 "$r/etc/homeproxy/scripts/generate_client.uc" && grep -Fq HP_HOMEIP_RPC_V1 "$r/usr/share/rpcd/ucode/luci.homeproxy" && grep -Fq "homeproxy/homeip" "$r/usr/share/luci/menu.d/luci-app-homeproxy.json" && grep -Fxq "/etc/homeip" "$r/lib/upgrade/keep.d/homeip" && grep -Fxq "/etc/homeproxy/homeip" "$r/lib/upgrade/keep.d/homeip"'
   chk "base64 / timeout 命令"                  '[ "$(readlink "$r/bin/base64" || readlink "$r/usr/bin/base64")" = /usr/libexec/base64-coreutils ] && [ "$(readlink "$r/usr/bin/timeout" || readlink "$r/bin/timeout")" = /usr/libexec/timeout-coreutils ]'
   chk "IPv6 中继 network/dhcp + 无线 + 防火墙默认配置" 'cmp -s "$CUSTOM_DIR/router-defaults/network" "$r/etc/ac42u-defaults/network" && cmp -s "$CUSTOM_DIR/router-defaults/dhcp" "$r/etc/ac42u-defaults/dhcp" && cmp -s "$CUSTOM_DIR/router-defaults/wireless" "$r/etc/ac42u-defaults/wireless" && cmp -s "$CUSTOM_DIR/router-defaults/firewall" "$r/etc/ac42u-defaults/firewall"'
   chk "内核参数优化 + 软件流量卸载默认开启"     'cmp -s "$CUSTOM_DIR/router-defaults/sysctl.conf" "$r/etc/sysctl.conf" && grep -Fq "flow_offloading '\''1'\''" "$r/etc/ac42u-defaults/firewall" && grep -Fq "flow_offloading_hw '\''0'\''" "$r/etc/ac42u-defaults/firewall" && grep -Fq ac42u_optv "$r/etc/uci-defaults/zzzz-ac42u-custom"'
@@ -1111,6 +1175,7 @@ stage_verify() {
     echo "kwrt_ib=$KWRT_IB_FILE sha256=$(sha256sum "$WORKDIR/$KWRT_IB_FILE" | cut -d' ' -f1)"
     echo "openwrt_sdk=$SDK_FILE"
     echo "homeproxy=$HP_REPO@$HP_REF"
+    echo "homeip_router=0.1.0 scope=VPNGate-only no-VPS no-Windows-binaries Hiddify-openvpn-client+WARP-MASQUE GOARCH=arm GOARM=7 embedded-in-luci-app-homeproxy"
     echo "golang_feed=$PACKAGES_REPO@$PACKAGES_GOLANG_REF"
     echo "hiddify=$HIDDIFY_VERSION source=XiaoHaiSly/hiddify-core ipk=\"$HIDDIFY_BUILDS\" embedded=$HIDDIFY_EMBED dashboard=$HP_DASHBOARD"
     [ "$HIDDIFY_EMBED" = none ] && echo "install_core=刷机后把 ipk/hiddify-core_*_slim.ipk 传到路由器 /tmp，运行 opkg install --force-space --force-reinstall /tmp/hiddify-core_*_slim.ipk && rm -f /tmp/hiddify-core_*.ipk && /etc/init.d/homeproxy restart"

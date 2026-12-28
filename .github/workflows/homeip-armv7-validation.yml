@@ -1,0 +1,62 @@
+name: HomeIP ARMv7 validation
+
+on:
+  push:
+    branches:
+      - ac42u-hiddify-6
+    paths:
+      - rt-ac42u-build/custom/homeip/**
+      - .github/workflows/homeip-armv7-validation.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homeip-armv7-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: true
+          cache-dependency-path: rt-ac42u-build/custom/homeip/go.mod
+
+      - name: Run router helper unit tests
+        working-directory: rt-ac42u-build/custom/homeip
+        run: go test -v ./...
+
+      - name: Cross-compile static ARMv7 helper
+        working-directory: rt-ac42u-build/custom/homeip
+        env:
+          GOOS: linux
+          GOARCH: arm
+          GOARM: '7'
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          go build -trimpath -ldflags='-s -w' -o "$RUNNER_TEMP/homeip" .
+          file "$RUNNER_TEMP/homeip" | grep -q 'ELF 32-bit.*ARM'
+          readelf -h "$RUNNER_TEMP/homeip" | grep -Eq 'Machine:[[:space:]]+ARM$'
+          sha256sum "$RUNNER_TEMP/homeip"
+
+      - name: Execute self-test under ARM emulation
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user-static
+          qemu-arm-static "$RUNNER_TEMP/homeip" selftest
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homeip-router-armv7
+          path: ${{ runner.temp }}/homeip
+          if-no-files-found: error
+          retention-days: 30
