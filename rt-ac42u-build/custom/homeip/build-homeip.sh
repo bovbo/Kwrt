@@ -98,5 +98,7 @@ IPK="$OUTDIR/homeip_0.1.0-r1_${ARCH_PKG}.ipk"
   cd "$WORKDIR"
   tar --owner=0 --group=0 --numeric-owner -czf "$IPK" ./debian-binary ./data.tar.gz ./control.tar.gz
 )
-tar -xzOf "$IPK" ./control.tar.gz | tar -xzO ./control/control | grep -q '^Package: homeip$'
+tar -xzOf "$IPK" ./control.tar.gz | tar -xzO ./control | grep -q '^Package: homeip
+echo "Built $IPK ($(du -h "$IPK" | cut -f1))"
+
 echo "Built $IPK ($(du -h "$IPK" | cut -f1))"
