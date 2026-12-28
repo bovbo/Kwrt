@@ -1612,8 +1612,7 @@ if (!isEmpty(main_node)) {
 		push(config.outbounds, {
 			type: 'fallback',
 			tag: 'main-out',
-			outbounds: map(main_fallback_nodes, (k) => node_out_tag(k)),
-			blacklist_timeout: strToTime(uci.get(uciconfig, ucimain, 'main_fallback_blacklist_timeout'))
+			outbounds: map(main_fallback_nodes, (k) => node_out_tag(k))
 		});
 		group_nodes = main_fallback_nodes;
 	} else if (main_node === 'balancer') {
@@ -1769,7 +1768,7 @@ function hp_ovpn_auto_outbound(cfg) {
 					tag: hp_ovpn_auto_ut,
 					outbounds: map(ids, (k) => node_out_tag(k)),
 					url: 'https://www.google.com/generate_204',
-					interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
+					interval: '60m', idle_timeout: '30m' /* HP_URLTEST_INTERVAL_60M */,
 					tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
 				});
 			for (let id in ids)
@@ -1785,8 +1784,7 @@ function hp_ovpn_auto_outbound(cfg) {
 		push(config.outbounds, {
 			type: 'fallback',
 			tag: HP_OVPN_OUT_TAG,
-			outbounds: [ hp_ovpn_auto_ut, main_out_tag ],
-			blacklist_timeout: '2m'
+			outbounds: [ hp_ovpn_auto_ut, main_out_tag ]
 		});
 	return HP_OVPN_OUT_TAG;
 }
@@ -1866,7 +1864,7 @@ function hp_ovpn_bak_outbound(i) {
 		tag: tag,
 		outbounds: map(ids, (k) => node_out_tag(k)),
 		url: 'https://www.gstatic.com/generate_204',
-		interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
+		interval: '60m', idle_timeout: '30m' /* HP_URLTEST_INTERVAL_60M */,
 		tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
 	});
 	for (let id in ids)
@@ -1901,7 +1899,7 @@ function hp_ovpn_grp_outbound(cfg) {
 					tag: tag,
 					outbounds: map(ids, (k) => node_out_tag(k)),
 					url: 'https://www.youtube.com/generate_204',
-					interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
+					interval: '60m', idle_timeout: '30m' /* HP_URLTEST_INTERVAL_60M */,
 					tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
 				});
 				for (let id in ids)
@@ -1934,7 +1932,7 @@ function hp_ovpn_grp_outbound(cfg) {
 				tag: pt,
 				outbounds: [ ut, bk ],
 				url: 'https://cp.cloudflare.com/generate_204',
-				interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
+				interval: '60m', idle_timeout: '30m' /* HP_URLTEST_INTERVAL_60M */,
 				tolerance: match('' + (tl2 || ''), /^[0-9]+$/) ? +tl2 : 150
 			});
 			hp_ep_cap_log(sprintf('%s 与备用组一起测速选快的（组名：%s）。', ut, pt));
@@ -1948,8 +1946,7 @@ function hp_ovpn_grp_outbound(cfg) {
 		push(config.outbounds, {
 			type: 'fallback',
 			tag: ft,
-			outbounds: [ head, main_out_tag ],
-			blacklist_timeout: '2m'
+			outbounds: [ head, main_out_tag ]
 		});
 	}
 	return ft;
@@ -2087,6 +2084,7 @@ function app_rule_outbound(cfg) {
 				tag,
 				outbounds: map(nodes, (k) => node_out_tag(k)),
 				interval: strToTime(cfg.urltest_interval || '120'),
+				idle_timeout: '30m',
 				tolerance: strToInt(cfg.urltest_tolerance),
 				interrupt_exist_connections: strToBool(cfg.urltest_interrupt_exist_connections),
 				mode: strToBool(cfg.urltest_failover) ? 'failover' : null
@@ -2110,8 +2108,7 @@ function app_rule_outbound(cfg) {
 			push(config.outbounds, {
 				type: 'fallback',
 				tag,
-				outbounds: map(nodes, (k) => node_out_tag(k)),
-				blacklist_timeout: strToTime(cfg.fallback_blacklist_timeout)
+				outbounds: map(nodes, (k) => node_out_tag(k))
 			});
 		}
 
@@ -2953,7 +2950,7 @@ if (api_console_enabled)
 	let built_front_groups = {}, hp_front_names = {}, hp_front_n = 0;
 	/* HP_FRONT_IV / HP_URLTEST_INTERVAL_30M：隧道前置测速统一 30 分钟、空闲 60 分钟停测；
 	 * 旧 UCI 里填的短间隔不再生效（省 CF 请求额度），idle_timeout 必须 ≥ interval。 */
-	const hp_front_iv = 30;
+	const hp_front_iv = 60;
 	/* 组名用中文（Clash 面板「组」里直接显示）：全部订阅共用的叫「隧道前置-全部订阅」，按订阅分的依次叫「隧道前置」「隧道前置2」… */
 	const hp_front_tag = function(key) {
 		if (!hp_front_names[key])
@@ -3036,7 +3033,7 @@ if (api_console_enabled)
 		 * (hp_warp_carrier_cap，0=全量)，按测速记录优选、AWG/H2/H3 轮转保底各协议；
 		 * 🚀节点选择手动仍保留全部载体。实际同时只用1条载体，其余待命测速白烧CPU。 */
 		const hp_car_cap_raw = uci.get(uciconfig, 'config', 'hp_warp_carrier_cap');
-		const hp_car_cap = (hp_car_cap_raw != null && match('' + hp_car_cap_raw, /^[0-9]+$/)) ? +hp_car_cap_raw : 24;
+		const hp_car_cap = (hp_car_cap_raw != null && match('' + hp_car_cap_raw, /^[0-9]+$/)) ? +hp_car_cap_raw : 12;
 		let auto_car_tags = car_tags;
 		if (hp_car_cap > 0 && length(car_meta) > hp_car_cap) {
 			let buckets = {}, protos = [];
@@ -3110,7 +3107,7 @@ if (api_console_enabled)
 				/* HP_WARP_RESIDENT_V1：自动组仍24，常驻仅优先国家前N（默认8，
 				 * hp_warp_resident，0=全常驻），其余 on_demand 选中唤醒，降握手/保活CPU。 */
 				const hp_res_raw = uci.get(uciconfig, 'config', 'hp_warp_resident');
-				const hp_res_cap = (hp_res_raw != null && match('' + hp_res_raw, /^[0-9]+$/)) ? +hp_res_raw : 8;
+				const hp_res_cap = (hp_res_raw != null && match('' + hp_res_raw, /^[0-9]+$/)) ? +hp_res_raw : 4;
 				let resident_tags = [];
 				if (hp_res_cap === 0) resident_tags = auto_tags;
 				else {
@@ -3127,18 +3124,17 @@ if (api_console_enabled)
 				hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
 				push(config.outbounds, {
 					type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: auto_tags,
-					url: 'https://www.gstatic.com/generate_204', interval: '10m', tolerance: 50, idle_timeout: '60m', interrupt_exist_connections: true
+					url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 50, idle_timeout: '30m', interrupt_exist_connections: true
 				});
 				emitted_tags[hp_warp_land_auto_tag] = true;
 				/* HP_WARP_GATE_V1 健康门控：fallback[住宅自动组, 🚀节点选择]。
 				 * 住宅优先不变（fallback 按序试，住宅通就永远走住宅，不像 urltest 混组
-				 * 按延迟选载体）；住宅全死拨号失败才切节点选择，blacklist 45s 后重试住宅，
+				 * 按延迟选载体）；住宅全死拨号失败才切节点选择，拨号失败切备用、恢复自动切回，
 				 * 恢复自动切回。主出口/AI 走门控组，不再走死链。 */
 				hp_warp_gate_tag = hp_uniq_out_tag('🏠 住宅优先出口');
 				push(config.outbounds, {
 					type: 'fallback', tag: hp_warp_gate_tag,
-					outbounds: [ hp_warp_land_auto_tag, hp_warp_carrier_tag ],
-					blacklist_timeout: '45s'
+					outbounds: [ hp_warp_land_auto_tag, hp_warp_carrier_tag ]
 				});
 				emitted_tags[hp_warp_gate_tag] = true;
 				if (res_total > length(auto_tags))
@@ -3192,8 +3188,7 @@ if (api_console_enabled)
 					let hp_ai_gate_tag = hp_uniq_out_tag('🏠 AI 住宅优先出口');
 					push(config.outbounds, {
 						type: 'fallback', tag: hp_ai_gate_tag,
-						outbounds: [ hp_warp_land_auto_tag, 'app-ai_noncn-out' ],
-						blacklist_timeout: '45s'
+						outbounds: [ hp_warp_land_auto_tag, 'app-ai_noncn-out' ]
 					});
 					emitted_tags[hp_ai_gate_tag] = true;
 					for (let r in config.route.rules)

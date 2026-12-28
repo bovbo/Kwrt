@@ -61,15 +61,15 @@ assert hc.count("type: 'tls_crypt_v2'") == 2, 'hp_chain both paths need tls-cryp
 assert "'tls-crypt-v2': 'tls_crypt_v2'" in hc and 'tls-crypt-v2|tls-crypt' in hc
 assert hc.count('ep.ping_interval') == 2 and hc.count('ep.ping_restart') == 2
 assert 'on_demand: false' not in hc, 'hp_chain landings stay on-demand; only auto group resident'
-assert layer.count('lee-20261227.18') >= 3
+assert layer.count('lee-20261227.19') >= 3
 assert layer.count('HP_WARP_SETTINGS_UI_V18') == 4 and layer.count('hp-warp-settings') >= 4 and 'lee-20261227.11' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],
 # residential priority kept (not urltest-mixed), AI + landing default via gate
 assert "type: 'fallback', tag: hp_warp_gate_tag" in added
 assert 'outbounds: [ hp_warp_land_auto_tag, hp_warp_carrier_tag ]' in added
-assert "blacklist_timeout: '45s'" in added
+assert 'blacklist_timeout' not in added, 'core 6.2.1 rejects blacklist_timeout (AI gate Invalid on device)'
 assert 'HP_WARP_LANDING_UI' in layer and 'hp_residential_health.sh.disabled-by-layer' in layer
-assert "interval: '10m', tolerance: 50" in added
+assert "interval: '30m', tolerance: 50, idle_timeout: '30m'" in added
 assert 'HP_AI_GATE_V1' in added and "hp_uniq_out_tag('🏠 AI 住宅优先出口')" in added
 assert "outbounds: [ hp_warp_land_auto_tag, 'app-ai_noncn-out' ]" in added, 'AI gate must fall back to lee designated AI group, not carrier'
 assert 'r.outbound = hp_ai_gate_tag' in added
@@ -99,3 +99,9 @@ assert 'outbounds: auto_car_tags' in added and 'buckets[pr][round].t' in added
 assert 'HP_WARP_RESIDENT_V1' in added and "hp_warp_resident" in added
 assert 'hp_warp_carrier_cap' in layer and '载体自动组上限' in layer
 assert 'hp_warp_resident' in layer and '住宅常驻数' in layer
+
+# lee 2026-12-28 .19 load cut + warp settings card-wrap visibility
+assert layer.count('HP_WARP_SETTINGS_UI_V19') == 4
+assert ': 12;' in added and ': 4;' in added and 'const hp_front_iv = 60;' in added
+assert added.count("idle_timeout: '30m'") >= 5
+print('PASS .19 assertions')

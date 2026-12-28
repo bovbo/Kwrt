@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.18'
+HP_LAYER_VERSION='lee-20261227.19'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -812,7 +812,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f fb1be071d335f7ca3789c40038cc3071e4c68fbb844f6dc6cf2e55d38f04601d
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 646117be83e58cd1bc38f7765f96dff3215933dc79826d5166418339d6678914
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -845,20 +845,20 @@ new 644 /usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json - fb47ade63a56330b803
 new 644 /usr/share/rpcd/acl.d/luci-app-homeproxy-score.json - af8915ff3462144599eec677d4b87603ae37fff83df33a9471a52f91155d6745
 patch 644 /usr/share/rpcd/acl.d/luci-app-homeproxy.json 77052b4ab308c86e9e413700b53ee8749c325cd034ae2faa9033d1b585eac71d 9e1fd392c776e88eb7e4257517255e217c450c2deada7c1cf225faebf75834d9
 patch 755 /usr/share/rpcd/ucode/luci.homeproxy 25cff2f63ab0a488e80a1c53085083e9b7b78932a126c41a2021d3abe4762873 2d08ced0e5febfa8f1d7d66a12e076ef96b0f24d9d2460f70190c30f9573ebe1
-new 644 /www/luci-static/custom-layer/homeproxy-cards.js - 7776609415812685eec28dc27b05c0fd54c0eb147143ad80dbe5e066b467b83e
+new 644 /www/luci-static/custom-layer/homeproxy-cards.js - 2beed72376e4b06b244899054cba747f0583078136b9087132fedff4ed230fe6
 new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 91653674e42da0a3242caa6c4f5b369caf32ded3ebfb3826783b78e5d1b82197
-new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - f65462de17137e4eb0abd97d2a5b00f1a1540d884dbc09f70a90d12d38abe11e
-new 644 /www/luci-static/resources/homeproxy-cards.js - 7776609415812685eec28dc27b05c0fd54c0eb147143ad80dbe5e066b467b83e
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 4f7f49cb0090edf64d2245c9acfd6873885ba372649e987e8e1af70015417c1c
+new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 2ad488ea2e504fa071e74735c1ea94c57e11ee68320a76d7f30a79313a57fb63
+new 644 /www/luci-static/resources/homeproxy-cards.js - 2beed72376e4b06b244899054cba747f0583078136b9087132fedff4ed230fe6
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - 91653674e42da0a3242caa6c4f5b369caf32ded3ebfb3826783b78e5d1b82197
-new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - f65462de17137e4eb0abd97d2a5b00f1a1540d884dbc09f70a90d12d38abe11e
+new 644 /www/luci-static/resources/homeproxy-theme.js - 4f7f49cb0090edf64d2245c9acfd6873885ba372649e987e8e1af70015417c1c
+new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 2ad488ea2e504fa071e74735c1ea94c57e11ee68320a76d7f30a79313a57fb63
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
 patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a39012ff7e9f8120e1a431c912ba6785753e3b69938815 30102b6bdbcb22b2390075832151aaf5f2878f08b10ea052a0c2d5aff1b89906
@@ -5754,6 +5754,9 @@ function attach(root) {
       const pool = w.querySelector(':scope > .hp-urltest-selector');
       if (pool) {
         if (sizeObserver && !observedPools.has(pool)) { sizeObserver.observe(pool); observedPools.add(pool); }
+        /* HP_WARP_SETTINGS_UI_V19: warpSet is sibling of pool in same card wrap;
+           hiding wrap with pool hid the always-visible settings too */
+        if (w.querySelector(':scope > .hp-warp-settings')) return false;
         return pool.style.display === 'none';
       }
       const row = w.querySelector(':scope > .cbi-value');
@@ -8039,7 +8042,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.18';
+const HP_LAYER_VERSION='lee-20261227.19';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -9307,8 +9310,8 @@ function buildUI(data, ad) {
   ccBox.append(ccRow);
   details.appendChild(ccBox);
   /* HP_WARP_CAP_UI：载体自动组上限/住宅常驻数，写 hp_warp_carrier_cap/hp_warp_resident */
-  [['载体自动组上限（默认 24，0=全量；手动保留全部）：','hp_warp_carrier_cap','24'],
-   ['住宅常驻数（默认 8，0=自动组全常驻；其余按需唤醒）：','hp_warp_resident','8']].forEach(([label,key,def]) => {
+  [['载体自动组上限（默认 12，0=全量；手动保留全部）：','hp_warp_carrier_cap','12'],
+   ['住宅常驻数（默认 4，0=自动组全常驻；其余按需唤醒）：','hp_warp_resident','4']].forEach(([label,key,def]) => {
     const box = el('div', 'hp-us-warpcap', ''); box.style.cssText = capBox.style.cssText.replace('display:none;','');
     const row = el('div', '', ''); row.style.cssText = capRow.style.cssText;
     const input = document.createElement('input'); input.type = 'number';
@@ -9811,7 +9814,11 @@ function buildPool(root) {
     const l = root.querySelector('#cbi-homeproxy-config-main_urltest_nodes') || root.querySelector('[data-name="main_urltest_nodes"]') || root.querySelector('[id*="main_urltest_nodes"]');
     return l ? (l.closest('.cbi-value') || l.parentElement) : null;
   })();
-  if (!rawRow || rawRow.getAttribute('data-hp-picker')) return;
+  if (!rawRow) return;
+  if (rawRow.getAttribute('data-hp-picker')) {
+    if (root.querySelector('.hp-warp-settings')) return;
+    rawRow.removeAttribute('data-hp-picker'); /* HP_WARP_SETTINGS_UI_V19: settings lost, rebuild */
+  }
   if (ST.pool && ST.pool.isConnected) ST.pool.remove();
   root.querySelectorAll('.hp-urltest-selector').forEach((n) => n.remove());
   root.querySelectorAll('.hp-warp-settings').forEach((n) => n.remove());
@@ -10027,6 +10034,9 @@ function attach(root) {
       const pool = w.querySelector(':scope > .hp-urltest-selector');
       if (pool) {
         if (sizeObserver && !observedPools.has(pool)) { sizeObserver.observe(pool); observedPools.add(pool); }
+        /* HP_WARP_SETTINGS_UI_V19: warpSet is sibling of pool in same card wrap;
+           hiding wrap with pool hid the always-visible settings too */
+        if (w.querySelector(':scope > .hp-warp-settings')) return false;
         return pool.style.display === 'none';
       }
       const row = w.querySelector(':scope > .cbi-value');
@@ -12312,7 +12322,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.18';
+const HP_LAYER_VERSION='lee-20261227.19';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -13580,8 +13590,8 @@ function buildUI(data, ad) {
   ccBox.append(ccRow);
   details.appendChild(ccBox);
   /* HP_WARP_CAP_UI：载体自动组上限/住宅常驻数，写 hp_warp_carrier_cap/hp_warp_resident */
-  [['载体自动组上限（默认 24，0=全量；手动保留全部）：','hp_warp_carrier_cap','24'],
-   ['住宅常驻数（默认 8，0=自动组全常驻；其余按需唤醒）：','hp_warp_resident','8']].forEach(([label,key,def]) => {
+  [['载体自动组上限（默认 12，0=全量；手动保留全部）：','hp_warp_carrier_cap','12'],
+   ['住宅常驻数（默认 4，0=自动组全常驻；其余按需唤醒）：','hp_warp_resident','4']].forEach(([label,key,def]) => {
     const box = el('div', 'hp-us-warpcap', ''); box.style.cssText = capBox.style.cssText.replace('display:none;','');
     const row = el('div', '', ''); row.style.cssText = capRow.style.cssText;
     const input = document.createElement('input'); input.type = 'number';
@@ -14084,7 +14094,11 @@ function buildPool(root) {
     const l = root.querySelector('#cbi-homeproxy-config-main_urltest_nodes') || root.querySelector('[data-name="main_urltest_nodes"]') || root.querySelector('[id*="main_urltest_nodes"]');
     return l ? (l.closest('.cbi-value') || l.parentElement) : null;
   })();
-  if (!rawRow || rawRow.getAttribute('data-hp-picker')) return;
+  if (!rawRow) return;
+  if (rawRow.getAttribute('data-hp-picker')) {
+    if (root.querySelector('.hp-warp-settings')) return;
+    rawRow.removeAttribute('data-hp-picker'); /* HP_WARP_SETTINGS_UI_V19: settings lost, rebuild */
+  }
   if (ST.pool && ST.pool.isConnected) ST.pool.remove();
   root.querySelectorAll('.hp-urltest-selector').forEach((n) => n.remove());
   root.querySelectorAll('.hp-warp-settings').forEach((n) => n.remove());
@@ -15028,19 +15042,23 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	main_balancer_nodes = hp_ep_cap(main_balancer_nodes, '主节点负载均衡组');
 +/* HP_EP_PICK2 end */
 +
-@@ -1053 +1634 @@
+@@ -1034,2 +1615 @@
+-			outbounds: map(main_fallback_nodes, (k) => node_out_tag(k)),
+-			blacklist_timeout: strToTime(uci.get(uciconfig, ucimain, 'main_fallback_blacklist_timeout'))
++			outbounds: map(main_fallback_nodes, (k) => node_out_tag(k))
+@@ -1053 +1633 @@
 -		if (main_node_cfg.type === 'wireguard') {
 +		if (hp_node_is_endpoint(main_node_cfg)) {
-@@ -1069 +1650 @@
+@@ -1069 +1649 @@
 -		if (group_node.type === 'wireguard') {
 +		if (hp_node_is_endpoint(group_node)) {
-@@ -1127 +1708 @@
+@@ -1127 +1707 @@
 -	if (cfg.type === 'wireguard')
 +	if (hp_node_is_endpoint(cfg))
-@@ -1133 +1714 @@
+@@ -1133 +1713 @@
 -function valid_node_list(list) {
 +function hp_vnl_raw(list) {
-@@ -1145,0 +1727,324 @@
+@@ -1145,0 +1726,322 @@
 +/* HP_EP_CAP：分流规则的测速 / 故障转移 / 负载均衡组同样限制隧道节点数量 */
 +function valid_node_list(list) {
 +	return hp_ep_cap(hp_vnl_raw(list), '分流规则节点组');
@@ -15086,7 +15104,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +					tag: hp_ovpn_auto_ut,
 +					outbounds: map(ids, (k) => node_out_tag(k)),
 +					url: 'https://www.google.com/generate_204',
-+					interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
++					interval: '60m', idle_timeout: '30m' /* HP_URLTEST_INTERVAL_60M */,
 +					tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
 +				});
 +			for (let id in ids)
@@ -15102,8 +15120,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		push(config.outbounds, {
 +			type: 'fallback',
 +			tag: HP_OVPN_OUT_TAG,
-+			outbounds: [ hp_ovpn_auto_ut, main_out_tag ],
-+			blacklist_timeout: '2m'
++			outbounds: [ hp_ovpn_auto_ut, main_out_tag ]
 +		});
 +	return HP_OVPN_OUT_TAG;
 +}
@@ -15183,7 +15200,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		tag: tag,
 +		outbounds: map(ids, (k) => node_out_tag(k)),
 +		url: 'https://www.gstatic.com/generate_204',
-+		interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
++		interval: '60m', idle_timeout: '30m' /* HP_URLTEST_INTERVAL_60M */,
 +		tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
 +	});
 +	for (let id in ids)
@@ -15218,7 +15235,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +					tag: tag,
 +					outbounds: map(ids, (k) => node_out_tag(k)),
 +					url: 'https://www.youtube.com/generate_204',
-+					interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
++					interval: '60m', idle_timeout: '30m' /* HP_URLTEST_INTERVAL_60M */,
 +					tolerance: match('' + (tl || ''), /^[0-9]+$/) ? +tl : 150
 +				});
 +				for (let id in ids)
@@ -15251,7 +15268,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				tag: pt,
 +				outbounds: [ ut, bk ],
 +				url: 'https://cp.cloudflare.com/generate_204',
-+				interval: '30m', idle_timeout: '60m' /* HP_URLTEST_INTERVAL_30M */,
++				interval: '60m', idle_timeout: '30m' /* HP_URLTEST_INTERVAL_60M */,
 +				tolerance: match('' + (tl2 || ''), /^[0-9]+$/) ? +tl2 : 150
 +			});
 +			hp_ep_cap_log(sprintf('%s 与备用组一起测速选快的（组名：%s）。', ut, pt));
@@ -15265,8 +15282,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		push(config.outbounds, {
 +			type: 'fallback',
 +			tag: ft,
-+			outbounds: [ head, main_out_tag ],
-+			blacklist_timeout: '2m'
++			outbounds: [ head, main_out_tag ]
 +		});
 +	}
 +	return ft;
@@ -15365,11 +15381,17 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +}
 +/* HP_RULE_SEL end */
 +
-@@ -1155,0 +2061,3 @@
+@@ -1155,0 +2058,3 @@
 +	if (hp_rule_sel_want(cfg)) return hp_rule_sel_outbound(cfg, app_rule_outbound({ ...cfg, hp_rule_sel_skip: true })); /* HP_RULE_SEL_HOOK */
 +	if (match(cfg.node || '', /^hp-ovpn-auto-[0-9]$/)) return hp_ovpn_grp_outbound(cfg); /* HP_OVPN_GRP_HOOK */
 +	if (cfg.node === 'hp-ovpn-auto') return hp_ovpn_auto_outbound(cfg); /* HP_OVPN_AUTO_HOOK */
-@@ -1303,0 +2212,58 @@
+@@ -1181,0 +2087 @@
++				idle_timeout: '30m',
+@@ -1205,2 +2111 @@
+-				outbounds: map(nodes, (k) => node_out_tag(k)),
+-				blacklist_timeout: strToTime(cfg.fallback_blacklist_timeout)
++				outbounds: map(nodes, (k) => node_out_tag(k))
+@@ -1303,0 +2209,58 @@
 +  /* HP_PROXY_IPV4_ROUTE_V3 四个域名列表：用户显式列入，优先于分流规则与 CF 直连。
 +     直连_仅IPv4/代理_仅IPv4/代理域名列表在此统一出口；直连域名列表由上游紧随其后
 +     （direct-domain → direct-out，同样在分流规则之前）。
@@ -15428,7 +15450,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	return res;
 +}
 +
-@@ -1341 +2307,17 @@
+@@ -1341 +2304,17 @@
 -	/* Application based routing rules */
 +	
 +
@@ -15447,16 +15469,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      rules: [ { domain_keyword: direct_ipv4_domain_list } ]
 +    });
 +/* Application based routing rules */
-@@ -1358 +2340,2 @@
+@@ -1358 +2337,2 @@
 -				url
 +				url,
 +				update_interval: '1d' /* HP_RULESET_UPDATE_1D 每日更新 */
-@@ -1368 +2351,3 @@
+@@ -1368 +2348,3 @@
 -				for (let d in split(trim(cfg.custom_domains || ''), /\r?\n/)) {
 +				/* HP_CUSTOM_DOMAINS_WS_V1: one per line, but any whitespace separates (older
 +				   ensure-muse wrote one space-separated line; a domain never contains blanks) */
 +				for (let d in split(trim(cfg.custom_domains || ''), /[ \t\r\n]+/)) {
-@@ -1431 +2416,17 @@
+@@ -1431 +2413,17 @@
 -		if (!length(all_tags))
 +		
 +		/* HP_RULESET_V2 merge-enhance: QuixoticHeart srs attached to an existing
@@ -15475,16 +15497,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			}
 +		}
 +if (!length(all_tags))
-@@ -1440,0 +2442,2 @@
+@@ -1440,0 +2439,2 @@
 +		if (cfg.source === 'custom' && (cfg.custom_mode || 'url_domain') === 'domains' && index(domain_tags, base_tag) < 0)
 +			push(domain_tags, base_tag);
-@@ -1445 +2448 @@
+@@ -1445 +2445 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
-@@ -1450 +2453 @@
+@@ -1450 +2450 @@
 -			push(config.dns.rules, {
 +			push(hp_app_dns_rules, {
-@@ -1482,0 +2486,29 @@
+@@ -1482,0 +2483,29 @@
 +  /* HP_CN_IP_RULESET_V1: fzxb geo-rules (sing-box 1.14+), auto-refresh daily. */
 +  if (!rule_set_defined('fzxb-cn4'))
 +    push(config.route.rule_set, {
@@ -15514,14 +15536,14 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +      });
 +    push(hp_cn_direct_rule_sets, 'manual-cn-ip');
 +  }
-@@ -1496,0 +2529,6 @@
+@@ -1496,0 +2526,6 @@
 +			/* HP_CN_ROUTE_ORDER_V2: keep proxy endpoints above; China IP direct before forced source-MAC/IP proxy. */
 +			push(config.route.rules, {
 +				rule_set: hp_cn_direct_rule_sets,
 +				action: 'route',
 +				outbound: 'direct-out'
 +			});
-@@ -1522,7 +2559,0 @@
+@@ -1522,7 +2556,0 @@
 -			/* the proxy domain list wins over the China rule sets */
 -			if (length(proxy_domain_list))
 -				push(config.route.rules, {
@@ -15529,13 +15551,13 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 -					action: 'route',
 -					outbound: main_out_tag
 -				});
-@@ -1530,5 +2560,0 @@
+@@ -1530,5 +2557,0 @@
 -			push(config.route.rules, {
 -				rule_set: [ 'geosite-cn', 'geoip-cn' ],
 -				action: 'route',
 -				outbound: 'direct-out'
 -			});
-@@ -1541,0 +2568,257 @@
+@@ -1541,0 +2565,257 @@
 +/* HP_AI_DOMAINS_V5: muse.ai + arena.ai (incl. subdomains) via hp_muse dedicated
 +   egress FIRST (dual-stack DNS+route, before proxy-ipv4-domain/proxy-domain/
 +   direct lists, ai_noncn & AI residential rewrite; arena residential exit is
@@ -15793,7 +15815,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2910,684 @@
+@@ -1626,0 +2907,682 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -15840,7 +15862,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	let built_front_groups = {}, hp_front_names = {}, hp_front_n = 0;
 +	/* HP_FRONT_IV / HP_URLTEST_INTERVAL_30M：隧道前置测速统一 30 分钟、空闲 60 分钟停测；
 +	 * 旧 UCI 里填的短间隔不再生效（省 CF 请求额度），idle_timeout 必须 ≥ interval。 */
-+	const hp_front_iv = 30;
++	const hp_front_iv = 60;
 +	/* 组名用中文（Clash 面板「组」里直接显示）：全部订阅共用的叫「隧道前置-全部订阅」，按订阅分的依次叫「隧道前置」「隧道前置2」… */
 +	const hp_front_tag = function(key) {
 +		if (!hp_front_names[key])
@@ -15923,7 +15945,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		 * (hp_warp_carrier_cap，0=全量)，按测速记录优选、AWG/H2/H3 轮转保底各协议；
 +		 * 🚀节点选择手动仍保留全部载体。实际同时只用1条载体，其余待命测速白烧CPU。 */
 +		const hp_car_cap_raw = uci.get(uciconfig, 'config', 'hp_warp_carrier_cap');
-+		const hp_car_cap = (hp_car_cap_raw != null && match('' + hp_car_cap_raw, /^[0-9]+$/)) ? +hp_car_cap_raw : 24;
++		const hp_car_cap = (hp_car_cap_raw != null && match('' + hp_car_cap_raw, /^[0-9]+$/)) ? +hp_car_cap_raw : 12;
 +		let auto_car_tags = car_tags;
 +		if (hp_car_cap > 0 && length(car_meta) > hp_car_cap) {
 +			let buckets = {}, protos = [];
@@ -15997,7 +16019,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				/* HP_WARP_RESIDENT_V1：自动组仍24，常驻仅优先国家前N（默认8，
 +				 * hp_warp_resident，0=全常驻），其余 on_demand 选中唤醒，降握手/保活CPU。 */
 +				const hp_res_raw = uci.get(uciconfig, 'config', 'hp_warp_resident');
-+				const hp_res_cap = (hp_res_raw != null && match('' + hp_res_raw, /^[0-9]+$/)) ? +hp_res_raw : 8;
++				const hp_res_cap = (hp_res_raw != null && match('' + hp_res_raw, /^[0-9]+$/)) ? +hp_res_raw : 4;
 +				let resident_tags = [];
 +				if (hp_res_cap === 0) resident_tags = auto_tags;
 +				else {
@@ -16014,18 +16036,17 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
 +				push(config.outbounds, {
 +					type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: auto_tags,
-+					url: 'https://www.gstatic.com/generate_204', interval: '10m', tolerance: 50, idle_timeout: '60m', interrupt_exist_connections: true
++					url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 50, idle_timeout: '30m', interrupt_exist_connections: true
 +				});
 +				emitted_tags[hp_warp_land_auto_tag] = true;
 +				/* HP_WARP_GATE_V1 健康门控：fallback[住宅自动组, 🚀节点选择]。
 +				 * 住宅优先不变（fallback 按序试，住宅通就永远走住宅，不像 urltest 混组
-+				 * 按延迟选载体）；住宅全死拨号失败才切节点选择，blacklist 45s 后重试住宅，
++				 * 按延迟选载体）；住宅全死拨号失败才切节点选择，拨号失败切备用、恢复自动切回，
 +				 * 恢复自动切回。主出口/AI 走门控组，不再走死链。 */
 +				hp_warp_gate_tag = hp_uniq_out_tag('🏠 住宅优先出口');
 +				push(config.outbounds, {
 +					type: 'fallback', tag: hp_warp_gate_tag,
-+					outbounds: [ hp_warp_land_auto_tag, hp_warp_carrier_tag ],
-+					blacklist_timeout: '45s'
++					outbounds: [ hp_warp_land_auto_tag, hp_warp_carrier_tag ]
 +				});
 +				emitted_tags[hp_warp_gate_tag] = true;
 +				if (res_total > length(auto_tags))
@@ -16079,8 +16100,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +					let hp_ai_gate_tag = hp_uniq_out_tag('🏠 AI 住宅优先出口');
 +					push(config.outbounds, {
 +						type: 'fallback', tag: hp_ai_gate_tag,
-+						outbounds: [ hp_warp_land_auto_tag, 'app-ai_noncn-out' ],
-+						blacklist_timeout: '45s'
++						outbounds: [ hp_warp_land_auto_tag, 'app-ai_noncn-out' ]
 +					});
 +					emitted_tags[hp_ai_gate_tag] = true;
 +					for (let r in config.route.rules)
