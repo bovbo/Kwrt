@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.14'
+HP_LAYER_VERSION='lee-20261227.15'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -812,7 +812,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 7fa66543b6573b09c0d29329492b169deb40f4ca467236e454b2e4ca715441ca
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 7befffa5942401fe09612a11ffe5eb552d29c308ebaf4e24874fb5a19bce4a5e
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -850,14 +850,14 @@ new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 5d5af3110f6d4a4f1d4176b7929bcf31dd05b77505f8b5eb491908b41bcc5238
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 2acd96d60a1751f176bf740a9d9915825e82de4be3a98b6228eda5f33e1d8a33
 new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - f9b6a89f19a850f6ef21619c77675a651d3aa785592faffc730d1ed448bb9fcc
 new 644 /www/luci-static/resources/homeproxy-cards.js - 7776609415812685eec28dc27b05c0fd54c0eb147143ad80dbe5e066b467b83e
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - 5d5af3110f6d4a4f1d4176b7929bcf31dd05b77505f8b5eb491908b41bcc5238
+new 644 /www/luci-static/resources/homeproxy-theme.js - 2acd96d60a1751f176bf740a9d9915825e82de4be3a98b6228eda5f33e1d8a33
 new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - f9b6a89f19a850f6ef21619c77675a651d3aa785592faffc730d1ed448bb9fcc
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
@@ -8039,7 +8039,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.14';
+const HP_LAYER_VERSION='lee-20261227.15';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12303,7 +12303,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.14';
+const HP_LAYER_VERSION='lee-20261227.15';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -15775,7 +15775,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2910,674 @@
+@@ -1626,0 +2910,673 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -15943,8 +15943,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		/* lee 2026-12-28：hp_warp_cc 指定国家优先（默认 JP,KR，空=全部原排序），
 +		 * 指定国家住宅全取优先，不足按原排序补其他住宅到 24。 */
 +		const hp_warp_cc_raw = uci.get(uciconfig, 'config', 'hp_warp_cc');
-+		const hp_warp_cc = (hp_warp_cc_raw == null ? 'JP,KR' : hp_warp_cc_raw)
-+			.split(',').map((c) => trim(uc(c))).filter((c) => length(c));
++		const hp_warp_cc = filter(map(split(hp_warp_cc_raw == null ? 'JP,KR' : hp_warp_cc_raw, ','), (c) => trim(uc(c))), (c) => length(c));
 +		if (length(hp_warp_carrier_tag)) {
 +			for (let x in hp_warp_landings) {
 +				const t = ensure_node_emitted(x.id);

@@ -1,5 +1,9 @@
 # 更新说明
 
+## lee-20261227.15（2026-12-28，修 hp_warp_cc ucode 方法调用）
+
+- generate_client.uc hp_warp_cc 解析由 .split/.map/.filter 方法调用改为 ucode 全局函数 filter(map(split(...)))；真机 .13 曾因此 Reference error 配置生成失败。
+
 ## lee-20261227.14（2026-12-28，muse-rule stage 测试同步 arena）
 
 - test-muse-rule.py 两处断言同步 .10 arena.ai 入 Muse 专组（muse-domains-route 恒含 muse.ai+arena.ai，22 域名用例期望 23）；生成器功能不变。修 run 52215039727 QEMU stage 失败。

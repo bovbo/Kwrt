@@ -1,5 +1,5 @@
 --- .warp-work/generate_client.orig.uc	2026-12-27 10:54:38.556038182 +0000
-+++ .warp-work/generate_client.uc	2026-12-27 18:56:04.570130635 +0000
++++ .warp-work/generate_client.uc	2026-12-28 03:51:25.492599238 +0000
 @@ -8,0 +9 @@
 +import { md5 } from 'digest';
 @@ -76,3 +77,3 @@
@@ -1380,7 +1380,7 @@
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2910,674 @@
+@@ -1626,0 +2910,673 @@
 +/* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 +{
 +	config.outbounds = config.outbounds || [];
@@ -1548,8 +1548,7 @@
 +		/* lee 2026-12-28：hp_warp_cc 指定国家优先（默认 JP,KR，空=全部原排序），
 +		 * 指定国家住宅全取优先，不足按原排序补其他住宅到 24。 */
 +		const hp_warp_cc_raw = uci.get(uciconfig, 'config', 'hp_warp_cc');
-+		const hp_warp_cc = (hp_warp_cc_raw == null ? 'JP,KR' : hp_warp_cc_raw)
-+			.split(',').map((c) => trim(uc(c))).filter((c) => length(c));
++		const hp_warp_cc = filter(map(split(hp_warp_cc_raw == null ? 'JP,KR' : hp_warp_cc_raw, ','), (c) => trim(uc(c))), (c) => length(c));
 +		if (length(hp_warp_carrier_tag)) {
 +			for (let x in hp_warp_landings) {
 +				const t = ensure_node_emitted(x.id);

@@ -3074,8 +3074,7 @@ if (api_console_enabled)
 		/* lee 2026-12-28：hp_warp_cc 指定国家优先（默认 JP,KR，空=全部原排序），
 		 * 指定国家住宅全取优先，不足按原排序补其他住宅到 24。 */
 		const hp_warp_cc_raw = uci.get(uciconfig, 'config', 'hp_warp_cc');
-		const hp_warp_cc = (hp_warp_cc_raw == null ? 'JP,KR' : hp_warp_cc_raw)
-			.split(',').map((c) => trim(uc(c))).filter((c) => length(c));
+		const hp_warp_cc = filter(map(split(hp_warp_cc_raw == null ? 'JP,KR' : hp_warp_cc_raw, ','), (c) => trim(uc(c))), (c) => length(c));
 		if (length(hp_warp_carrier_tag)) {
 			for (let x in hp_warp_landings) {
 				const t = ensure_node_emitted(x.id);
