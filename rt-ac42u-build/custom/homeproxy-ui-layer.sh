@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.17'
+HP_LAYER_VERSION='lee-20261227.18'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -850,15 +850,15 @@ new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - f7ba8a4fd1d05255c04af916fce3ad2e70857247de82fdfa4c99a0633a9fd82d
-new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - b9f8653cb05fd33242fd809817700aadaecbad211686658a31ffcb0ec7c8dcda
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 91653674e42da0a3242caa6c4f5b369caf32ded3ebfb3826783b78e5d1b82197
+new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - f65462de17137e4eb0abd97d2a5b00f1a1540d884dbc09f70a90d12d38abe11e
 new 644 /www/luci-static/resources/homeproxy-cards.js - 7776609415812685eec28dc27b05c0fd54c0eb147143ad80dbe5e066b467b83e
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - f7ba8a4fd1d05255c04af916fce3ad2e70857247de82fdfa4c99a0633a9fd82d
-new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - b9f8653cb05fd33242fd809817700aadaecbad211686658a31ffcb0ec7c8dcda
+new 644 /www/luci-static/resources/homeproxy-theme.js - 91653674e42da0a3242caa6c4f5b369caf32ded3ebfb3826783b78e5d1b82197
+new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - f65462de17137e4eb0abd97d2a5b00f1a1540d884dbc09f70a90d12d38abe11e
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
 patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a39012ff7e9f8120e1a431c912ba6785753e3b69938815 30102b6bdbcb22b2390075832151aaf5f2878f08b10ea052a0c2d5aff1b89906
@@ -8039,7 +8039,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.17';
+const HP_LAYER_VERSION='lee-20261227.18';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -9275,6 +9275,8 @@ function buildUI(data, ad) {
   capRow.append(capLabel, capInput, capHint);
   capBox.append(capInfo, capRow);
   details.appendChild(capBox);
+  /* HP_WARP_SETTINGS_UI_V18：四项只在主节点池生成，buildPool 移到池外常显区 */
+  if (ad.pool) {
   /* HP_WARP_LANDING_UI：住宅落地总开关，写 hp_warp_landing（默认开，0=关） */
   const landBox = el('div', 'hp-us-warpland', ''); landBox.style.cssText = capBox.style.cssText.replace('display:none;','');
   const landRow = el('div', '', ''); landRow.style.cssText = capRow.style.cssText;
@@ -9317,6 +9319,7 @@ function buildUI(data, ad) {
     input.addEventListener('change', () => { let v = parseInt(input.value, 10); if (!(v >= 0)) v = parseInt(def, 10); if (v > 106) v = 106; input.value = String(v); uci.set(ST.config || 'homeproxy', 'config', key, String(v)); hint.textContent = '（已记下 ' + v + '，保存并应用后生效）'; });
     row.append(el('span', '', label), input, hint); box.append(row); details.appendChild(box);
   });
+  }
   details.appendChild(el('div', 'hp-us-foot', ad.foot));
   root.appendChild(details);
 
@@ -9811,6 +9814,7 @@ function buildPool(root) {
   if (!rawRow || rawRow.getAttribute('data-hp-picker')) return;
   if (ST.pool && ST.pool.isConnected) ST.pool.remove();
   root.querySelectorAll('.hp-urltest-selector').forEach((n) => n.remove());
+  root.querySelectorAll('.hp-warp-settings').forEach((n) => n.remove());
   const oldList = root.querySelector('#cbi-homeproxy-config-main_urltest_nodes') ||
     root.querySelector('[data-name="main_urltest_nodes"]') ||
     root.querySelector('[id*="main_urltest_nodes"]');
@@ -9831,6 +9835,11 @@ function buildPool(root) {
   ST.pool = ui;
   if (oldRow.parentNode) oldRow.parentNode.insertBefore(ui, oldRow);
   else root.appendChild(ui);
+  /* HP_WARP_SETTINGS_UI_V18：住宅四项移到池外常显，主节点非自动测速时 syncPool 藏池也不藏设置 */
+  const warpSet = el('section', 'hp-warp-settings');
+  warpSet.appendChild(el('h4', '', '住宅落地设置'));
+  ui.querySelectorAll('.hp-us-warpland,.hp-us-warpcc,.hp-us-warpcap').forEach((n) => warpSet.appendChild(n));
+  if (ui.parentNode) ui.parentNode.insertBefore(warpSet, ui);
 }
 
 function attach(root, config, map, proxyNodes, hashFn) {
@@ -12303,7 +12312,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.17';
+const HP_LAYER_VERSION='lee-20261227.18';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -13539,6 +13548,8 @@ function buildUI(data, ad) {
   capRow.append(capLabel, capInput, capHint);
   capBox.append(capInfo, capRow);
   details.appendChild(capBox);
+  /* HP_WARP_SETTINGS_UI_V18：四项只在主节点池生成，buildPool 移到池外常显区 */
+  if (ad.pool) {
   /* HP_WARP_LANDING_UI：住宅落地总开关，写 hp_warp_landing（默认开，0=关） */
   const landBox = el('div', 'hp-us-warpland', ''); landBox.style.cssText = capBox.style.cssText.replace('display:none;','');
   const landRow = el('div', '', ''); landRow.style.cssText = capRow.style.cssText;
@@ -13581,6 +13592,7 @@ function buildUI(data, ad) {
     input.addEventListener('change', () => { let v = parseInt(input.value, 10); if (!(v >= 0)) v = parseInt(def, 10); if (v > 106) v = 106; input.value = String(v); uci.set(ST.config || 'homeproxy', 'config', key, String(v)); hint.textContent = '（已记下 ' + v + '，保存并应用后生效）'; });
     row.append(el('span', '', label), input, hint); box.append(row); details.appendChild(box);
   });
+  }
   details.appendChild(el('div', 'hp-us-foot', ad.foot));
   root.appendChild(details);
 
@@ -14075,6 +14087,7 @@ function buildPool(root) {
   if (!rawRow || rawRow.getAttribute('data-hp-picker')) return;
   if (ST.pool && ST.pool.isConnected) ST.pool.remove();
   root.querySelectorAll('.hp-urltest-selector').forEach((n) => n.remove());
+  root.querySelectorAll('.hp-warp-settings').forEach((n) => n.remove());
   const oldList = root.querySelector('#cbi-homeproxy-config-main_urltest_nodes') ||
     root.querySelector('[data-name="main_urltest_nodes"]') ||
     root.querySelector('[id*="main_urltest_nodes"]');
@@ -14095,6 +14108,11 @@ function buildPool(root) {
   ST.pool = ui;
   if (oldRow.parentNode) oldRow.parentNode.insertBefore(ui, oldRow);
   else root.appendChild(ui);
+  /* HP_WARP_SETTINGS_UI_V18：住宅四项移到池外常显，主节点非自动测速时 syncPool 藏池也不藏设置 */
+  const warpSet = el('section', 'hp-warp-settings');
+  warpSet.appendChild(el('h4', '', '住宅落地设置'));
+  ui.querySelectorAll('.hp-us-warpland,.hp-us-warpcc,.hp-us-warpcap').forEach((n) => warpSet.appendChild(n));
+  if (ui.parentNode) ui.parentNode.insertBefore(warpSet, ui);
 }
 
 function attach(root, config, map, proxyNodes, hashFn) {
