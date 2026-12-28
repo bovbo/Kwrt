@@ -25,7 +25,8 @@ assert 'if (seen_key[key])' in added and 'hp_tun_cn_label(cfg.label)' in added
 
 # auto exit: residential only, first 24 after sort; manual selector keeps all
 assert 'if (x.kind === 0)' in added
-assert 'length(auto_tags) < 24' in added
+# .24 homeip 占位后自动组总量仍 ≤24（hp_auto_cap = 24 - 家宽数）
+assert 'length(auto_tags) < hp_auto_cap' in added and '24 - length(hp_homeip_eps)' in added
 assert 'outbounds: auto_tags' in added
 assert 'outbounds: land_tags' not in added
 assert 'for (let t in land_tags) push(mem, t);' in added
@@ -61,7 +62,7 @@ assert hc.count("type: 'tls_crypt_v2'") == 2, 'hp_chain both paths need tls-cryp
 assert "'tls-crypt-v2': 'tls_crypt_v2'" in hc and 'tls-crypt-v2|tls-crypt' in hc
 assert hc.count('ep.ping_interval') == 2 and hc.count('ep.ping_restart') == 2
 assert 'on_demand: false' not in hc, 'hp_chain landings stay on-demand; only auto group resident'
-assert layer.count('lee-20261227.23') >= 3
+assert layer.count('lee-20261227.24') >= 3
 assert 'HP_CRITICAL_PROBE_V1' in layer
 assert layer.count('HP_WARP_SETTINGS_UI_V18') == 4 and layer.count('hp-warp-settings') >= 4 and 'lee-20261227.11' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],

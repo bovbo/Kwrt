@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.23'
+HP_LAYER_VERSION='lee-20261227.24'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -812,7 +812,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 75b52aea7fb292ae5e9aa235e76e6a77f70002c6d655cf832fb930df96b7855b
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f e8e3f229d96c1c5d930d9d0a0f5837b885f0eaf5bfe707fb01c23f524202879d
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -850,24 +850,306 @@ new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 6af649dde6708f15baae3d4e5af8c529ab00ae3c3ea97b706dd6a19b8169c341
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 23722b98e863ca1138fc2042938b841009990f2604a7d35071573ce430bbe7d9
 new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 40f32c2945ad10f624db7f531d14f67d868d47ad56e437726f17ea1f12c56934
 new 644 /www/luci-static/resources/homeproxy-cards.js - 2beed72376e4b06b244899054cba747f0583078136b9087132fedff4ed230fe6
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - 6af649dde6708f15baae3d4e5af8c529ab00ae3c3ea97b706dd6a19b8169c341
+new 644 /www/luci-static/resources/homeproxy-theme.js - 23722b98e863ca1138fc2042938b841009990f2604a7d35071573ce430bbe7d9
 new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 40f32c2945ad10f624db7f531d14f67d868d47ad56e437726f17ea1f12c56934
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
 patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a39012ff7e9f8120e1a431c912ba6785753e3b69938815 30102b6bdbcb22b2390075832151aaf5f2878f08b10ea052a0c2d5aff1b89906
 patch 644 /www/luci-static/resources/view/homeproxy/server.js dfff9f67b8eac6caeb605a2beaab00fa872bcc0627d3fd3ab4aaa2fb5956b0ab 2eeac9d7d043c7dc6d2bd9236bfb059510c00ca8dcf96a928433b7e99ce9735c
 patch 644 /www/luci-static/resources/view/homeproxy/status.js 3a1b6c29e74dbefe849a2e4ff4df50dcf1f6697088c4cad9289cb43a53879e97 bee4a094f2bd8ebce7f4435a9c4fe13031de9315f2cce98483529ad70c074405
+new 755 /etc/init.d/homeip - a2033174feebc4f8d530a53c95ff50a71f065892412627a8d4cd70887bd66520
+new 755 /usr/libexec/homeip/homeip.sh - cd4d1c3c8949e459b22d3b94ed8a7270684089d93246d591fe8e24d54bbb00da
+new 755 /usr/libexec/homeip/homeip.uc - ad16acabb58d9f2add0c68cae59a27909d3e90754569bd07c7c30b6f863a2f71
+new 644 /usr/share/luci/menu.d/luci-app-homeip.json - f525f3ce956a833c03fda78b17358a20b8c03e43af1275be3c7c64c11c84f380
+new 644 /usr/share/rpcd/acl.d/luci-app-homeip.json - a22ea2e9cf8b4678bb557960993bcc9cc2f088383e880a0c8495c7afa6b2d334
+new 644 /www/luci-static/resources/view/homeip/homeip.js - 8ef8d72f3dc0b4a9a8ec57bdc9ab365e4a49e7b12647c88982f2af01e3fea989
 __HP_MANIFEST__
 }
 
 hp_payloads() {
+hp_put /www/luci-static/resources/view/homeip/homeip.js <<'__HP_EOF__'
+'use strict';
+'require view';
+'require fs';
+'require uci';
+'require ui';
+/* 家宽节点（HP_HOMEIP_V1）：VPNGate 免费家宽，注入 HomeProxy 自动住宅组。
+ * 列表/国家筛选/切换说明/出口验活；测速与切换复用 HomeProxy urltest/selector。 */
+return view.extend({
+	load: function() {
+		return Promise.all([
+			uci.load('homeip').catch(function() { return null; }),
+			fs.exec('/usr/libexec/homeip/homeip.sh', ['status']).then(function(r) { return r.stdout || ''; }).catch(function() { return ''; }),
+			fs.exec('/usr/libexec/homeip/homeip.sh', ['list']).then(function(r) { return r.stdout || ''; }).catch(function() { return ''; })
+		]);
+	},
+	render: function(data) {
+		var status = data[1], list = data[2];
+		var enabled = uci.get('homeip', 'config', 'enabled') !== '0';
+		var cap = uci.get('homeip', 'config', 'cap') || '12';
+		var cc = uci.get('homeip', 'config', 'cc') || 'JP,KR';
+		var nodes = list.split('\n').filter(function(s) { return s.trim(); });
+		var filterInput = E('input', { 'type': 'text', 'placeholder': '国家筛选，如 JP', 'style': 'margin:6px 0' });
+		var listBox = E('div', {});
+		function draw() {
+			var q = filterInput.value.trim().toUpperCase();
+			listBox.innerHTML = '';
+			nodes.filter(function(n) { return !q || n.toUpperCase().indexOf(q) >= 0; })
+				.forEach(function(n) { listBox.appendChild(E('div', {}, n)); });
+			if (!listBox.children.length) listBox.appendChild(E('div', {}, '无节点，点「更新清单」'));
+		}
+		filterInput.addEventListener('input', draw); draw();
+		var verifyOut = E('pre', {}, '');
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, '家宽节点'),
+			E('div', { 'class': 'cbi-section' }, [
+				E('p', {}, 'VPNGate 免费家宽出口，经 WARP 载体拨号，进 HomeProxy「⚡ 自动住宅出口」自动测速切换；手动切换在分组面板「🏠 落地选择」。国内 IPv4/IPv6 直连不受影响。'),
+				E('pre', {}, status),
+				E('label', {}, ['启用 ', E('input', { 'type': 'checkbox', 'checked': enabled ? '' : null,
+					'change': function(ev) { uci.set('homeip', 'config', 'enabled', ev.target.checked ? '1' : '0'); uci.save(); } })]),
+				E('div', {}, ['节点上限（12–24） ', E('input', { 'type': 'number', 'value': cap, 'min': '1', 'max': '24',
+					'change': function(ev) { uci.set('homeip', 'config', 'cap', ev.target.value); uci.save(); } })]),
+				E('div', {}, ['优先国家 ', E('input', { 'type': 'text', 'value': cc,
+					'change': function(ev) { uci.set('homeip', 'config', 'cc', ev.target.value); uci.save(); } })]),
+				E('button', { 'class': 'btn cbi-button-action', 'click': function() {
+					ui.showModal('更新清单', [E('p', {}, '正在拉取 VPNGate 清单…')]);
+					fs.exec('/usr/libexec/homeip/homeip.sh', ['update']).then(function() {
+						ui.hideModal(); location.reload();
+					}).catch(function(e) { ui.hideModal(); ui.addNotification(null, E('p', {}, '更新失败：' + e)); });
+				} }, '更新清单'),
+				' ',
+				E('button', { 'class': 'btn', 'click': function() {
+					verifyOut.textContent = '验活中…';
+					fs.exec('/usr/libexec/homeip/homeip.sh', ['verify']).then(function(r) {
+						verifyOut.textContent = r.stdout || '出口验活失败';
+					}).catch(function() { verifyOut.textContent = '出口验活失败：经核心查不到出口 IP'; });
+				} }, '出口验活'),
+				verifyOut,
+				E('h3', {}, '节点列表'),
+				filterInput,
+				listBox
+			])
+		]);
+	},
+	handleSaveApply: null, handleSave: null, handleReset: null
+});
+__HP_EOF__
+hp_put /usr/share/rpcd/acl.d/luci-app-homeip.json <<'__HP_EOF__'
+{"luci-app-homeip":{"description":"HomeIP VPNGate residential nodes","read":{"file":{"/usr/libexec/homeip/homeip.sh list":["exec"],"/usr/libexec/homeip/homeip.sh status":["exec"],"/usr/libexec/homeip/homeip.sh verify":["exec"]},"uci":["homeip"]},"write":{"file":{"/usr/libexec/homeip/homeip.sh blacklist *":["exec"],"/usr/libexec/homeip/homeip.sh update":["exec"]},"uci":["homeip"]}}}
+__HP_EOF__
+hp_put /usr/share/luci/menu.d/luci-app-homeip.json <<'__HP_EOF__'
+{"admin/services/homeip":{"action":{"path":"homeip/homeip","type":"view"},"depends":{"acl":["luci-app-homeip"]},"order":61,"title":"家宽节点"}}
+__HP_EOF__
+hp_put /usr/libexec/homeip/homeip.uc <<'__HP_EOF__'
+#!/usr/bin/ucode
+/* homeip: VPNGate 清单解析（HP_HOMEIP_V1，lee 2026-12-29 第一版）
+ * 输入 CSV（VPNGate api/iphone 格式），输出 /tmp/homeip/nodes.json：
+ * OpenVPN endpoint 数组（detour 由生成器注入时改写为 🚀节点选择）。
+ * 排序：指定国家优先（uci homeip.cc，默认 JP,KR）→ ping 升序 → 速度降序；
+ * 黑名单 /etc/homeip/blacklist.txt（每行一个 IP 或 host）跳过。
+ * 只借 laobing-homeip 的思路（清单/黑名单/真出口验活），代码自写。 */
+'use strict';
+import { readfile, writefile } from 'fs';
+import { cursor } from 'uci';
+
+const uci = cursor();
+uci.load('homeip');
+const cap_raw = uci.get('homeip', 'config', 'cap');
+let cap = (cap_raw != null && match('' + cap_raw, /^[0-9]+$/)) ? +cap_raw : 12;
+if (cap > 24) cap = 24;
+const cc_raw = uci.get('homeip', 'config', 'cc');
+const pref_cc = filter(map(split(cc_raw == null ? 'JP,KR' : cc_raw, ','), (c) => trim(uc(c))), (c) => length(c));
+
+const csv_path = ARGV[0] || '/tmp/homeip/vpngate.csv';
+const out_path = ARGV[1] || '/tmp/homeip/nodes.json';
+const csv = readfile(csv_path) || '';
+const blacklist = {};
+for (let l in split(readfile('/etc/homeip/blacklist.txt') || '', '\n')) {
+	l = trim(l);
+	if (length(l) && substr(l, 0, 1) !== '#') blacklist[l] = true;
+}
+
+function b64dec(s) {
+	/* ucode 无内建 base64 解码时用外部命令太重；VPNGate 配置为标准 base64，
+	 * 这里实现纯 ucode 解码（清单几百 KB，可接受）。 */
+	const tbl = {};
+	const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+	for (let i = 0; i < 64; i++) tbl[substr(alpha, i, 1)] = i;
+	let out = '', buf = 0, bits = 0;
+	for (let i = 0; i < length(s); i++) {
+		const c = substr(s, i, 1);
+		if (c === '=' || !(c in tbl)) continue;
+		buf = (buf << 6) | tbl[c]; bits += 6;
+		if (bits >= 8) { bits -= 8; out += chr((buf >> bits) & 0xff); }
+	}
+	return out;
+}
+
+function pem_block(conf, name) {
+	const m = match(conf, new RegExp('<' + name + '>([\\s\\S]*?)</' + name + '>'));
+	return m ? trim(m[1]) + '\n' : '';
+}
+
+function parse_ovpn(conf) {
+	let remote = '', port = 0, proto = 'udp', cipher = '', auth = '';
+	for (let l in split(conf, '\n')) {
+		l = trim(l);
+		let m;
+		if ((m = match(l, /^remote\s+(\S+)\s+([0-9]+)/))) { remote = m[1]; port = +m[2]; }
+		else if ((m = match(l, /^proto\s+(\S+)/))) proto = lc(m[1]);
+		else if ((m = match(l, /^cipher\s+(\S+)/))) cipher = m[1];
+		else if ((m = match(l, /^auth\s+(\S+)/))) auth = m[1];
+	}
+	const ca = pem_block(conf, 'ca');
+	if (!length(remote) || !port || !length(ca)) return null;
+	let tls = { certificate: ca, certificate_profile: 'legacy', remote_certificate_tls: 'none' };
+	const cert = pem_block(conf, 'cert'), key = pem_block(conf, 'key');
+	const tc = pem_block(conf, 'tls-crypt'), ta = pem_block(conf, 'tls-auth');
+	if (length(cert)) tls.client_certificate = cert;
+	if (length(key)) tls.client_key = key;
+	if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
+	else if (length(ta)) tls.control_wrap = { type: 'tls_auth', key: ta, direction: 'client' };
+	const fb = cipher || 'AES-128-CBC';
+	return {
+		type: 'openvpn-client', mode: 'tls',
+		network: (index(proto, 'tcp') >= 0) ? 'tcp' : 'udp',
+		server: remote, server_port: port,
+		on_demand: true, block_ipv6: true, auth_retry: 'nointeract',
+		username: 'vpn', password: 'vpn',
+		data_ciphers: [ fb, 'AES-256-GCM', 'AES-128-GCM', 'CHACHA20-POLY1305', 'AES-128-CBC' ],
+		data_ciphers_fallback: fb,
+		auth: auth || 'SHA1',
+		ping_interval: '10s', ping_restart: '60s',
+		tls: tls
+	};
+}
+
+let nodes = [];
+for (let line in split(csv, '\n')) {
+	line = trim(line);
+	if (!length(line) || substr(line, 0, 1) === '*' || substr(line, 0, 1) === '#') continue;
+	const f = split(line, ',');
+	/* VPNGate 列: HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,
+	 * NumVpnSessions,Uptime,TotalUsers,TotalTraffic,LogType,Operator,Message,OpenVPN_ConfigData_Base64 */
+	if (length(f) < 15 || f[0] === 'HostName') continue;
+	const host = f[0], ip = f[1], ping = int(f[3]), speed = int(f[4]), cc = uc(trim(f[6]));
+	if (blacklist[ip] || blacklist[host]) continue;
+	if (!length(f[14])) continue;
+	push(nodes, { host: host, ip: ip, ping: ping > 0 ? ping : 9999, speed: speed, cc: cc, conf64: f[14] });
+}
+sort(nodes, (a, b) => {
+	const pa = (!length(pref_cc) || index(pref_cc, a.cc) >= 0) ? 0 : 1;
+	const pb = (!length(pref_cc) || index(pref_cc, b.cc) >= 0) ? 0 : 1;
+	return (pa - pb) || (a.ping - b.ping) || (b.speed - a.speed);
+});
+
+let out = [], seen = {};
+for (let n in nodes) {
+	if (length(out) >= cap) break;
+	if (seen[n.ip]) continue;
+	const ep = parse_ovpn(b64dec(n.conf64));
+	if (!ep) continue;
+	seen[n.ip] = true;
+	ep.tag = '🏠 家宽-' + n.cc + '-' + (length(out) + 1);
+	ep.hp_homeip = { cc: n.cc, host: n.host, ip: n.ip, ping: n.ping, speed: n.speed };
+	push(out, ep);
+}
+writefile(out_path, sprintf('%J\n', { version: 1, count: length(out), nodes: out }));
+print(sprintf('homeip: 清单 %d 个候选，选中 %d 个写入 %s\n', length(nodes), length(out), out_path));
+__HP_EOF__
+hp_put /usr/libexec/homeip/homeip.sh <<'__HP_EOF__'
+#!/bin/sh
+# homeip 服务（HP_HOMEIP_V1）：VPNGate 免费家宽清单 → /tmp/homeip/nodes.json，
+# 由 HomeProxy 生成器注入自动住宅组（detour 🚀节点选择）。零新内核。
+# 用法: homeip.sh update|status|list|verify|blacklist <ip>
+set -u
+DIR=/tmp/homeip
+ETC=/etc/homeip
+mkdir -p "$DIR" "$ETC"
+log() { logger -t homeip "$*" 2>/dev/null; echo "[homeip] $*"; }
+cfg() { uci -q get "homeip.config.$1" 2>/dev/null; }
+
+# 六个候选源轮换（官方 + 镜像域名/协议变体），uci homeip.sources 可覆盖（空格分隔）
+sources() {
+  _s=$(cfg sources)
+  if [ -n "$_s" ]; then echo "$_s"; return; fi
+  echo "https://www.vpngate.net/api/iphone/ https://vpngate.net/api/iphone/ http://www.vpngate.net/api/iphone/ https://www.vpngate.net/api/iphone https://public-vpn-219.opengw.net/api/iphone/ https://public-vpn-196.opengw.net/api/iphone/"
+}
+
+fetch() {
+  # 经主代理组拉取（mixed 5330），失败再直连；国内直连规则不动
+  for _u in $(sources); do
+    if curl -fsSL -m 30 -x http://127.0.0.1:5330 -o "$DIR/vpngate.csv.new" "$_u" 2>/dev/null \
+       || curl -fsSL -m 30 -o "$DIR/vpngate.csv.new" "$_u" 2>/dev/null; then
+      if head -c 200 "$DIR/vpngate.csv.new" | grep -q "vpngate\|HostName"; then
+        mv "$DIR/vpngate.csv.new" "$DIR/vpngate.csv"
+        log "清单拉取成功：$_u"
+        return 0
+      fi
+    fi
+    log "清单源失败，换下一个：$_u"
+  done
+  rm -f "$DIR/vpngate.csv.new"
+  return 1
+}
+
+case "${1:-update}" in
+  update)
+    [ "$(cfg enabled)" = "0" ] && { log "homeip 已关闭（homeip.config.enabled=0）"; exit 0; }
+    if fetch; then cp "$DIR/vpngate.csv" "$ETC/vpngate.csv.cache" 2>/dev/null; 
+    elif [ -f "$ETC/vpngate.csv.cache" ]; then cp "$ETC/vpngate.csv.cache" "$DIR/vpngate.csv"; log "六源全失败，用上次缓存清单";
+    else log "清单拉取失败且无缓存，保留旧 nodes.json"; exit 1; fi
+    ucode /usr/libexec/homeip/homeip.uc "$DIR/vpngate.csv" "$DIR/nodes.json" || exit 1
+    date +%s > "$DIR/updated_at"
+    # 节点变了才重生成 HomeProxy 配置
+    /etc/init.d/homeproxy restart >/dev/null 2>&1 &
+    ;;
+  status)
+    _n=0; [ -f "$DIR/nodes.json" ] && _n=$(grep -o '"tag"' "$DIR/nodes.json" | wc -l)
+    _t=从未; [ -f "$DIR/updated_at" ] && _t=$(date -d "@$(cat "$DIR/updated_at")" '+%F %T' 2>/dev/null || cat "$DIR/updated_at")
+    echo "启用: $([ "$(cfg enabled)" = 0 ] && echo 否 || echo 是)"
+    echo "节点数: $_n（上限 $(cfg cap || echo 12)）"
+    echo "优先国家: $(cfg cc || echo JP,KR)"
+    echo "上次更新: $_t"
+    ;;
+  list)
+    [ -f "$DIR/nodes.json" ] && grep -o '"tag": "[^"]*"' "$DIR/nodes.json" | sed 's/"tag": "//;s/"$//' || echo "无节点，先更新清单"
+    ;;
+  verify)
+    # 真出口验活：经核心 mixed 口查出口 IP，不看进程状态
+    _ip=$(curl -fsS -m 15 -x http://127.0.0.1:5330 https://api.ipify.org 2>/dev/null)
+    if [ -n "$_ip" ]; then echo "出口 IP: $_ip（经核心）"; else echo "出口验活失败：经核心查不到出口 IP"; exit 1; fi
+    ;;
+  blacklist)
+    [ -n "${2:-}" ] || { echo "用法: homeip.sh blacklist <ip或host>"; exit 1; }
+    grep -qx "$2" "$ETC/blacklist.txt" 2>/dev/null || echo "$2" >> "$ETC/blacklist.txt"
+    echo "已加入黑名单: $2（下次更新生效）"
+    ;;
+  *) echo "用法: homeip.sh update|status|list|verify|blacklist <ip>"; exit 1 ;;
+esac
+__HP_EOF__
+hp_put /etc/init.d/homeip <<'__HP_EOF__'
+#!/bin/sh /etc/rc.common
+# homeip 家宽节点服务（HP_HOMEIP_V1）：开机拉清单 + 每 6 小时更新
+START=99
+USE_PROCD=1
+start_service() {
+  [ "$(uci -q get homeip.config.enabled)" = "0" ] && return 0
+  procd_open_instance
+  procd_set_param command /bin/sh -c '/usr/libexec/homeip/homeip.sh update; while sleep 21600; do /usr/libexec/homeip/homeip.sh update; done'
+  procd_set_param respawn 3600 5 0
+  procd_set_param stdout 1
+  procd_set_param stderr 1
+  procd_close_instance
+}
+__HP_EOF__
 hp_put /etc/homeproxy/resources/default-app-rules.uci <<'__HP_EOF__'
 config app_rule 'hp_rs_adrules'
 	option enabled '1'
@@ -8042,7 +8324,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.23';
+const HP_LAYER_VERSION='lee-20261227.24';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12322,7 +12604,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.23';
+const HP_LAYER_VERSION='lee-20261227.24';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -15815,7 +16097,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2907,729 @@
+@@ -1626,0 +2907,757 @@
 +/* HP_GATE_NO_SHARED_PROBE_V1 lee 2026-12-28：门控组 tag 必须在顶层声明，
 + * 下面的零额度共享测速循环要用；放在 CHAIN_DETOUR 块内会报 undeclared variable。 */
 +let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
@@ -16010,9 +16292,26 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				}
 +			}
 +		}
-+		for (let pass = 0; pass < 2 && length(auto_tags) < 24; pass++)
++		/* HP_HOMEIP_V1 lee 2026-12-29：VPNGate 家宽节点注入自动住宅组。
++		 * homeip 服务写 /tmp/homeip/nodes.json（OpenVPN endpoint 数组），
++		 * 上限 hp_homeip_cap（默认12，最大24），自动组总量仍 ≤24：
++		 * 家宽占位、WARP 住宅补其余。detour 改写 🚀节点选择（WARP 前置拨号），
++		 * 零新内核；无载体组时不注入，避免悬空引用。 */
++		let hp_homeip_eps = [];
++		if (uci.get(uciconfig, 'config', 'hp_homeip') !== '0' && length(hp_warp_carrier_tag)) {
++			try {
++				const hj = json(readfile('/tmp/homeip/nodes.json') || '{}');
++				if (hj && type(hj.nodes) === 'array') hp_homeip_eps = hj.nodes;
++			} catch (e) { hp_homeip_eps = []; }
++		}
++		const hp_homeip_cap_raw = uci.get(uciconfig, 'config', 'hp_homeip_cap');
++		let hp_homeip_cap = (hp_homeip_cap_raw != null && match('' + hp_homeip_cap_raw, /^[0-9]+$/)) ? +hp_homeip_cap_raw : 12;
++		if (hp_homeip_cap > 24) hp_homeip_cap = 24;
++		if (length(hp_homeip_eps) > hp_homeip_cap) hp_homeip_eps = slice(hp_homeip_eps, 0, hp_homeip_cap);
++		const hp_auto_cap = 24 - length(hp_homeip_eps);
++		for (let pass = 0; pass < 2 && length(auto_tags) < hp_auto_cap; pass++)
 +			for (let r in res_list) {
-+				if (length(auto_tags) >= 24) break;
++				if (length(auto_tags) >= hp_auto_cap) break;
 +				const pref = !length(hp_warp_cc) || index(hp_warp_cc, r.cc) >= 0;
 +				if ((pass === 0) === pref && index(auto_tags, r.t) < 0) push(auto_tags, r.t);
 +			}
@@ -16052,6 +16351,17 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +					}
 +				auto_tags = filter(auto_tags, (t) => index(land_tags, t) >= 0);
 +				resident_tags = filter(resident_tags, (t) => index(land_tags, t) >= 0);
++			/* HP_HOMEIP_V1：家宽 endpoint 发出并进自动组+落地选择 */
++			for (let ep in hp_homeip_eps) {
++				if (!ep || type(ep) !== 'object' || !length(ep.tag || '') || emitted_tags[ep.tag]) continue;
++				delete ep.hp_homeip;
++				ep.detour = hp_warp_carrier_tag;
++				push(config.endpoints, ep);
++				emitted_tags[ep.tag] = true;
++				push(auto_tags, ep.tag);
++				push(land_tags, ep.tag);
++			}
++			if (length(hp_homeip_eps)) hp_ep_cap_log(sprintf('🏠 家宽节点注入 %d 个（VPNGate，经 🚀节点选择 拨号），自动住宅组共 %d 个。', length(hp_homeip_eps), length(auto_tags)));
 +				hp_ep_cap_log(sprintf('落地 endpoints 只发 %d/%d 个（住宅常驻+当前选中），其余不常驻。', length(land_tags), length(land_all)));
 +				for (let it in config.endpoints)
 +					if (it && index(resident_tags, it.tag) >= 0) it.on_demand = false;

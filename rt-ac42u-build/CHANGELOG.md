@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261227.24（2026-12-29，homeip 家宽节点第一版）
+
+- 新项目 homeip（借 laobing-homeip 思路自写，零新内核、无 VPS 配对）：独立服务 `/etc/init.d/homeip` + `/usr/libexec/homeip/`，六源轮换经主代理拉 VPNGate 清单，解析排序（优先国家默认 JP,KR、ping 升序）、黑名单 `/etc/homeip/blacklist.txt`、临时 `/tmp/homeip`、缓存兜底。
+- 节点以 OpenVPN endpoint 注入 HomeProxy「⚡ 自动住宅出口」，detour 改写 🚀节点选择（WARP 前置拨号）；上限 `hp_homeip_cap` 默认 12（最大 24），自动组总量仍 ≤24，家宽占位、WARP 住宅补其余。无载体组不注入。
+- LuCI 中文页「家宽节点」：列表/国家筛选/启用/上限/优先国家/更新清单/出口验活（经核心查出口 IP）；测速切换复用 urltest/selector。国内直连与 nftables 不动。
+
 ## lee-20261227.23（2026-12-28，关键组密探根治上游假死）
 
 - 真机根因：上游 MASQUE_H2-5 真死，探活间隔 48m 滞后拖死住宅全组 65535。关键组 main-out/⚡自动选择/⚡自动住宅出口改 5-10m 错峰密探、idle 30m 不停、tolerance 50、中断现有连接快速切换；其余组保持 45-70m 省 CPU。
