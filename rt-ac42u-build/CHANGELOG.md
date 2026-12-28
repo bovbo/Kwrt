@@ -1,18 +1,109 @@
 # 更新说明
 
-## lee-20261227.3（2026-12-27，适配 HomeProxy 2026.12.26 上游）
+## lee-20261227.22（2026-12-28，修 .21 门控变量作用域）
 
-- HomeProxy 上游 `homeproxy-2026.12.26-r1` 修改了 `client.js`（新增 `fwtool.transformHostHints` 兼容处理），界面层 `client.js` 补丁按上游新版重新生成：原版哈希 `83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d`，目标哈希 `e19d84831e663b4b39274e7c85b64c2d6c9b29ff31ee026531a6137ee86506ba`。
-- 界面层版本升到 `lee-20261227.3`，两个 `homeproxy-theme.js` 副本哈希同步为 `b019bd09a0197b1168debb6f1773da6168f096f03801558aabf3a40088f4dfec`；`generate_client.uc` 哈希 `e00b08eaff609094d85a730d9f58c53445df7e88a77c0f228a49d58bc33c9642`，`update_subscriptions.uc` 哈希 `a43ed30147a463237ec24f60c9184d7680766803f3d0c59cfac74cd88f8eb8e5`。
-- 审查修复：`⚡ 自动住宅出口` 只收住宅类落地、排序后固定前 24 个（超过 24 个记中文日志；机房不进自动组；没有住宅不建自动组，默认回 `🚀 节点选择`）；`🏠 落地选择` 手动成员仍是全部落地。
-- `🚀 节点选择` / `⚡ 自动选择` 收全部载体（AWG 60 + H2 14 + H3 28 = 102），不再被 `hp_tunnel_cap` 截断，只保留完全重复去重和 CN 出口排除；主节点组、隧道前置组仍走 `hp_ep_cap` 上限。
-- 载体与落地同订阅：取落地最多的订阅作为 WARP 订阅，其余订阅的落地不进自动组；找不到同订阅载体时回退全部端点载体；删除永远产不出载体的 `all_fronts` 回退死分支。
-- `hp_warp_landing` 默认开启（有落地即改写 AI 组并切换主出口），显式设 `hp_warp_landing=0` 才同时关闭 AI 组改写和主出口切换；`land_tags` 去重。
-- Clash 导入：落地改名后同步改写 `dialer-proxy` 与 proxy-groups 成员引用；WireGuard 单 peer 分支与 peers 分支一致（`allowed-ips` 空数组回退、保留 `persistent-keepalive`，peers 条目缺省时回退顶层值）。
-- 修复无条件生成的 `config.endpoints = []`：写配置前把空 endpoints 还原成 `null`，无端点时与上游原版输出逐字节一致（CI `installed-generator` nil 基线对比）。
-- 新增 `tests/test-warp-residential.py` 静态回归测试（接入 CI 预检）；删除仓库根 `.warp-work/` 工作副本（界面层内嵌 diff 已是唯一来源）。
+- 修复 `.21` 的 `HP_GATE_NO_SHARED_PROBE_V1` 在共享测速循环里读取 `hp_warp_gate_tag` / `hp_ai_gate_tag` 报 `Reference error: access to undeclared variable` 导致配置生成失败、核心停跑：两个 tag 改为顶层声明，CHAIN_DETOUR 块内只赋值。门控保持 fallback 2 成员，载体 12 / 自动组 24 / 落地 24 不变。
+
+## lee-20261227.21（2026-12-28，健康门不被共享测速展开；载体12/自动组24/落地24）
+
+- 真机发现「🏠 AI 住宅优先出口」被 HP_SHARED_PROBE_V1 展开成 selector 12 成员、默认固定日本住宅-1：门成员含普通代理组 app-ai_noncn-out，非纯隧道，零额度共享测速把 fallback 展平，住宅全死不自动回退。修：主门与 AI 门按 tag 排除共享测速候选，保持 fallback[⚡自动住宅出口, 回退组] 2 成员；成员组各自测速不变。
+- lee 定版尺寸：载体自动组上限 12、自动住宅组 24、落地常驻 24（住宅常驻默认 8→24，面板默认同步 24；已填值不覆盖）。endpoints 约 36。
+- 端到端回退（杀住宅切载体/AI 组、恢复切回）待真机验证。
+
+## lee-20261227.20（2026-12-28，无感流畅定版：endpoints 只发优选+选中+常驻）
+
+- lee 定版无感流畅优先。真机 .19 排查：130 个 endpoints（awg64+warp42+openvpn24）常驻握手保活+多层转发，核心 71–88% CPU、负载约 5.0；探活 46–51m 不密，调上限/间隔无效（上限只截自动组名单，载体先全量发出）。
+- 生成逻辑改：载体只发自动优选（上限默认 12）+当前手动选中（主节点/已被分流引用），其余不发不常驻；落地只发住宅常驻+当前选中，自动住宅组即已发常驻。面板节点列表仍全量可见，选为主/分流节点后下次生成即发出；选择器只列已发出的。
+- 住宅常驻默认 4→8（载体 106→12 省下的预算补住宅池，面板已填值不覆盖）；hp_warp_resident=0 时自动组 24 全发，hp_warp_carrier_cap=0 时载体全发（手动全量逃生口保留）。
+- 模拟 endpoints：130 → 约 20（载体 12 + 住宅常驻 8，另加当前选中若不在优选内）。真机负载待复测。
+
+## lee-20261227.19（2026-12-28，fallback 字段/四项常显真因/降载）
+
+- 真机 .18 体检：AI 门控组 Invalid，核心 6.2.1 报 unknown field blacklist_timeout。去掉全部 6 处生成点（住宅门/AI 门/OpenVPN 两组 + 上游主节点/分流 fallback 同病），fallback 按序试、恢复自动切回不变。
+- 四输入框仍不显示真因：常显区与自动测速池同在 cards 卡片 wrap 内，池隐藏时 cards 整卡隐藏。cards 改为 wrap 含常显区不藏；selector 常显区丢失时重建。两份 payload 同步。
+- 降载（真机负载 5.5、核心 67% CPU）：载体自动组上限默认 24→12、住宅常驻默认 8→4（面板已填值不覆盖）、住宅探活 10m→30m、载体/前置/OpenVPN 组探活 30m→60m、闲置组 idle_timeout 30m 停探。
+
+## lee-20261227.18（2026-12-28，住宅四项设置常显）
+
+- 真机 .17 复查四输入框仍无：四项只挂在自动测速池卡片内，主节点非自动测速时 syncPool 整池隐藏。改为四项只在主节点池生成并移到池外「住宅落地设置」常显区（两份 payload 同步），主节点切手动也不藏。
+
+## lee-20261227.17（2026-12-28，AI 住宅不通回退指定 AI 组）
+
+- AI 服务组 app-ai_noncn-out 不再被住宅改写删除；新建「🏠 AI 住宅优先出口」fallback[⚡自动住宅出口, app-ai_noncn-out] blacklist 45s，AI 规则指向它。住宅全死回退 lee 指定 AI 节点组，不再回退未实测的 WARP 载体组。主流量门控不变；AI 组不存在/main/direct 时维持现状。
+
+## lee-20261227.16（2026-12-28，修面板住宅输入框隐藏）
+
+- 住宅落地总开关/优先国家/载体自动组上限/住宅常驻数四项复制 capBox 样式带 display:none 且从不解除，面板永远看不到；改为复制时去掉 display:none（两份 payload 同步）。
+
+## lee-20261227.15（2026-12-28，修 hp_warp_cc ucode 方法调用）
+
+- generate_client.uc hp_warp_cc 解析由 .split/.map/.filter 方法调用改为 ucode 全局函数 filter(map(split(...)))；真机 .13 曾因此 Reference error 配置生成失败。
+
+## lee-20261227.14（2026-12-28，muse-rule stage 测试同步 arena）
+
+- test-muse-rule.py 两处断言同步 .10 arena.ai 入 Muse 专组（muse-domains-route 恒含 muse.ai+arena.ai，22 域名用例期望 23）；生成器功能不变。修 run 52215039727 QEMU stage 失败。
+
+## lee-20261227.13（2026-12-28，编译校验标记同步）
+
+- build.sh 界面层校验 HP_AI_DOMAINS_V4 同步为 V5（arena/muse 专组已升 V5，功能不变），修 run 52155979390 校验失败。
+
+## lee-20261227.12（2026-12-28，一次性收尾优化）
+
+- 面板新增住宅落地总开关（`hp_warp_landing`，默认开）。
+- 安装时停用旧 `hp_residential_health.sh` guard（改名保留），fallback 门控接管防打架。
+- 住宅 urltest 10 分钟/tolerance 50/interrupt，fallback blacklist 45 秒，假死恢复更快。
+
+## lee-20261227.11（2026-12-28，无感流畅优化）
+
+- 载体自动组上限默认 24（UCI `hp_warp_carrier_cap`，0=全量）：按测速记录优选、AWG/MASQUE_H2/H3 轮转保底各协议；手动节点选择保留全部载体。
+- 住宅自动组仍 24（日韩优先补满），常驻仅优先国家前 8（UCI `hp_warp_resident`，0=全常驻），其余 on_demand 选中唤醒。
+- urltest 探活间隔拉长错峰 45–70 分钟、idle 120 分钟；fallback 健康门控保留。
+- 面板新增载体上限/住宅常驻数输入框。
+
+## lee-20261227.10（2026-12-28，arena.ai 分到 Muse AI 专组）
+
+- arena.ai 及子域改走 Muse AI 专组（与 muse.ai 同组，DNS+路由双优先于 AI 服务住宅改写/AI_仅IPV4/CF 直连）；住宅日本出口被 Cloudflare 拦截。无 Muse 组时回退 AI 服务组。
+
+## lee-20261227.9（2026-12-28，住宅自动出口日韩优先）
+
+- 新增 UCI `hp_warp_cc`（默认 `JP,KR`，空=全部原排序）：自动住宅出口指定国家住宅优先全取，不足按原排序补其他住宅到 24，常驻范围同步；订阅仍全量导入，手动落地选择保留全部。
+- 面板新增「住宅自动出口优先国家」输入框（中文说明，保存并应用生效）。
+
+## lee-20261227.8（2026-12-28，探活 DNS 循环依赖修复）
+
+- 新增独立 `probe-dns`（8.8.8.8+1.1.1.1 TCP，detour 🚀 节点选择载体）：探活域名（gstatic/google/youtube/cp.cloudflare）解析不再走 main-dns（其 detour 为 main-out/住宅门控，urltest 探活先要解析、解析又等探活选出口，循环依赖致 empty result 全体 65535 假死）。
+- 探活域名 reject AAAA（query_type 28/64/65）强制 IPv4，避免住宅 block_ipv6 拒拨。
+- 无节点选择（无 WARP）时回退 main-dns，不生成悬空引用；probe-dns 已存在不重复添加。
+
+## lee-20261227.7（2026-12-28，住宅健康门控 + 探活错峰）
+
+- 健康门控回退：新增 fallback 组「🏠 住宅优先出口」=[⚡ 自动住宅出口, 🚀 节点选择]，🏠 落地选择默认与 AI 服务规则改走门控组。住宅通永远走住宅（fallback 按序，不像 urltest 混组按延迟选载体）；住宅全死拨号失败自动切节点选择，blacklist 2 分钟后重试住宅、恢复自动切回。主出口不再走死链。
+- 探活错峰：全部 urltest 组间隔按组名错峰 30–44 分钟（原统一 30 分钟同步探活），idle 90 分钟，减轻 RT-AC42U/DNS 同步风暴与 65535 假死。
+- 探活 DNS：www.gstatic.com/www.google.com/www.youtube.com/cp.cloudflare.com 解析直走 main-dns，不经国内 evaluate 链，避免国内解析空结果拖死全体探活。
+- 握手分批：核心 OpenVPN 端点无延迟启动字段，未硬改；24 常驻保留，靠探活错峰+门控兜底。面板断开统计：现有 sing-box 面板无断开次数数据源，本版不做。
+
+## lee-20261227.6（2026-12-28，合并 hp_chain 映射与 ping 兜底）
+
+- 以 feature `02965515` 为基吸收对方路由器侧改动：`hp_chain_sub.uc` 两条 OpenVPN 路径补 `tls-crypt-v2` 映射（Clash YAML 与 .ovpn 解析）与 ping/ping-restart 映射；`update_subscriptions.uc` ping 改为订阅值映射、缺失兜底 10s/60s，不写死覆盖。
+- on_demand 口径统一：仅自动住宅组 24 个常驻，其余落地（含 hp_chain）保持按需，不全关。
+- 对方 .5 未推仓库（rules 仍 `5c834485`），按描述在 feature 侧实现；层号升 `.6` 避开两边 .3/.5，manifest/theme 哈希同步，diff 保持 `-U0`。
+- test-warp-residential 断言适配并入 test-warp-selector。
+
+## lee-20261227.3（2026-12-27，去除 OpenVPN 本机中转、住宅落地常驻）
+
+- lee 真机验证：面板「OpenVPN 前置本机中转」没开、24 个住宅落地仍全 65535ms，同一订阅在 FlClash 客户端住宅 OpenVPN 全活（139–397ms）。按 lee 指令全部去除冲突层，只保证 WARP 订阅链路与上游一致：删除 `HP_OVPN_RELAY_V1` 本机 socks 中转整段、面板 `hp_ovpn_relay`/`hp_ovpn_front_exclude` 开关与卡片行引用（核心已打 `HP_OVPN_DEADLINE` 补丁，detour 直连前置；只保留 `auth_retry=nointeract` 默认）。
+- 落地 detour 改回上游 `dialer-proxy` 原值 `🚀 节点选择`（selector，默认 `⚡ 自动选择`），不再改写到 urltest 组。
+- `⚡ 自动住宅出口` 固定 24 个住宅落地改为常驻连接（`on_demand=false`，如 FlClash），不再 24 路按需并发握手被探活判死；其余落地保持按需。24 条常驻隧道占内存，真机需盯可用内存。
+- OpenVPN 导入补字段映射：`ping`→`ping_interval`、`ping-restart`→`ping_restart`、`tls-crypt-v2`→`tls.control_wrap.type=tls_crypt_v2`（sing-box openvpn-client 选项均支持）。
+- 界面层版本升到 `lee-20261227.3`；清单哈希同步：`generate_client.uc` `cf1bde4b…`、`update_subscriptions.uc` `060d2b37…`、`client.js` 目标 `9d63dcbf…`、cards `77766094…`、theme `b019bd09…`。真机住宅是否通待验证。
+- 修复 CI run 52129223523 界面层应用失败：`generate_client.uc`/`update_subscriptions.uc` 内嵌 diff 误用带 context 的格式（引擎只认 `-U0`，context 行直接判补丁应用失败），重新生成 `-U0` diff；`client.js` 清单目标哈希误算为无尾换行版 `df1ffa1b…`，引擎生成结果带尾换行，改为 `9d63dcbf…`。上游仍为 `homeproxy-2026.12.26-r1`，原版哈希全部复现无漂移；本地完整 stage 模拟 fresh install（55 文件）/repeat（0 更新）/verify 全过。
 
 ## lee-20261227.2（2026-12-27，住宅自动出口与 AI 组两跳链）
+
+- WARP 审查补丁（未发布）：🚀节点选择/⚡自动选择 载体全量启用（AmneziaWG/MASQUE_H2/MASQUE_H3 全部进组，不再被 `hp_tunnel_cap` 按测速记录挤掉，完全重复与 CN 出口仍排除）；⚡自动住宅出口 固定取排序前 24 个住宅落地，机房落地只在 🏠落地选择 手动选；AI 组/主出口改写保持默认开（lee 2026-12-27 决定还原 opt-in，显式 `hp_warp_landing=0` 才关闭）；界面层清单同步上游 `homeproxy-2026.12.26-r1` 的 `client.js`（新版 LuCI Hosts 兼容块）。
+- 修复载体全量改动误删 `generate_client.uc` 中主出口改写 `if (hp_warp_on && hp_main_auto && config.route)` 的闭合大括号（CI run 52102820508 stage 测试 `Muse AI 独立出口 stage 测试失败`，生成器语法错误 `Expecting '}'`）；恢复大括号并同步界面层 diff 与清单哈希（`generate_client.uc` 目标 `b73521adca591e62f0d4401a399df3ea43dc522947339452c6b11d5c5f50dc0b`）。
+- CI precheck 新增 ucode 语法门（`HP_UCODE_SYNTAX_GATE_V1`）：现编 host ucode（pin `c26214c6`）对 `generate_client.uc`/`update_subscriptions.uc` 做 parse-only 校验（import 用自动生成 stub 满足），语法错误在 precheck 直接失败，不再等 build stage 才爆。
+- 修复 `HP_CHAIN_DETOUR_V1` 在上游把空 `config.endpoints` 归一化为 `null` 之后又重建为 `[]`，无端点配置（`main_node=nil`）与上游原版不再逐字节一致（CI run 52105521236 stage 测试 `安装后生成器/DNS loopback stage 测试失败`，断言 `run(db)==run(db,scripts=baseline)`）；写 `hiddify-core-c.json` 前恢复空 endpoints 归一化，同步界面层 diff 与清单哈希（`generate_client.uc` 目标 `0bdccd2982177a47306d7050dbb1636a49d783a1e827bb18c70848fd82a3f0aa`）。
 
 - `generate_client.uc` 新增 `⚡ 自动住宅出口` URLTest 组，自动选择 24 个住宅落地节点（`https://www.gstatic.com/generate_204`，30 分钟间隔）；所有落地节点经 `⚡ 自动选择`（WARP 载体）形成两跳链。
 - AI 服务规则改走 `⚡ 自动住宅出口`，移除重复的 `app-ai_noncn-out` 组；`🏠 落地选择` 默认选 `⚡ 自动住宅出口`，其成员顺序为 `⚡ 自动住宅出口` → `🚀 节点选择` → 24 个具体落地节点。

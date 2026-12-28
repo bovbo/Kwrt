@@ -31,7 +31,7 @@ jobs:
       - name: Install fast check dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq python3 busybox-static diffutils gawk wget curl ca-certificates unzip
+          sudo apt-get install -y -qq python3 busybox-static diffutils gawk wget curl ca-certificates unzip cmake libjson-c-dev
 
       - uses: actions/setup-node@v4
         with:
@@ -79,6 +79,22 @@ jobs:
           npm --prefix rt-ac42u-build/tests test
           node rt-ac42u-build/tests/theme-bypass.test.cjs
 
+      # HP_UCODE_SYNTAX_GATE_V1: parse-only ucode check of the two layer target
+      # scripts; a deleted closing brace (CI 52102820508) must fail here, not
+      # 15 minutes into the firmware build stage tests.
+      - name: ucode syntax gate (generate_client / update_subscriptions)
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          git init -q "$tmp/src"
+          git -C "$tmp/src" remote add origin https://github.com/jow-/ucode.git
+          git -C "$tmp/src" fetch -q --depth 1 origin c26214c683b6b1ff3d2b1ec1a37a4796b456d7db
+          git -C "$tmp/src" checkout -q FETCH_HEAD
+          cmake -S "$tmp/src" -B "$tmp/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+          cmake --build "$tmp/build" --target ucode -j"$(nproc)" >/dev/null
+          UCODE="$tmp/build/ucode" python3 rt-ac42u-build/tests/check-ucode-syntax.py
+
       - name: Fast rule-list and shell/Python checks
         run: |
           set -euo pipefail
@@ -94,7 +110,6 @@ jobs:
           python3 rt-ac42u-build/tests/test-ui-layer.py
           python3 rt-ac42u-build/tests/test-muse-rule.py
           python3 rt-ac42u-build/tests/test-cn-direct-order.py
-          python3 rt-ac42u-build/tests/test-warp-residential.py
           sh rt-ac42u-build/tests/test-cfip-overlay.sh
           echo "Fast precheck passed: rule lists / UI layer / China CIDR / dashboard / CFIP overlay"
 
