@@ -50,6 +50,7 @@ jobs:
           grep -Fq 'SO_MARK' rt-ac42u-build/custom/homeip/openvpn.go
           grep -Fq 'fetchNodesViaWarp' rt-ac42u-build/custom/homeip/nodes.go
           grep -Fq 'homeip_free' rt-ac42u-build/custom/homeip/files/homeip.init
+          grep -Fxq '/etc/homeip' rt-ac42u-build/custom/homeip/keep.d/homeip
 
       - name: Run router helper unit tests and vet
         working-directory: rt-ac42u-build/custom/homeip
@@ -71,6 +72,7 @@ jobs:
           readelf -h out/homeip-work/stage/usr/bin/usque | grep -Eq 'Machine:[[:space:]]+ARM$'
           test -x out/homeip-work/stage/usr/share/rpcd/ucode/luci.homeip
           test -L out/homeip-work/stage/etc/rc.d/S99homeip
+          grep -Fxq '/etc/homeip' out/homeip-work/stage/lib/upgrade/keep.d/homeip
           qemu-arm-static -cpu cortex-a7 out/homeip-work/stage/usr/bin/homeipd -version
           (cd out/ipk && sha256sum ./*.ipk > SHA256SUMS)
 

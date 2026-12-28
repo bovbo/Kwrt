@@ -28,6 +28,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/usr/bin" "$STAGE/etc/init.d" "$STAGE/etc/rc.d" \
   "$STAGE/usr/share/rpcd/ucode" "$STAGE/usr/share/rpcd/acl.d" \
   "$STAGE/usr/share/luci/menu.d" "$STAGE/www/luci-static/resources/view/homeproxy"
+install -D -m 0644 "$ROOT/keep.d/homeip" "$STAGE/lib/upgrade/keep.d/homeip"
 
 export CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 GOTOOLCHAIN=local
 "$GO_BIN" build -trimpath -ldflags="-s -w" -o "$STAGE/usr/bin/homeipd" .
