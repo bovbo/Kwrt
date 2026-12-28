@@ -77,7 +77,7 @@ func TestBuildOpenVPNConfigRejectsUnknownInlineBlock(t *testing.T) {
 
 func TestBuildOpenVPNConfigRejectsMalformedCA(t *testing.T) {
 	input := "client\nproto tcp\nremote 198.51.100.2 443\n<ca>\nnot a certificate\n</ca>\n"
-	if _, err := buildOpenVPNConfig(input, "127.0.0.1", 24000, "/tmp/auth"); err == nil {
+	if _, err := buildOpenVPNConfig(input, "127.0.0.1", 24000, "/tmp/auth", "hip0"); err == nil {
 		t.Fatal("expected invalid CA PEM to be rejected")
 	}
 }
