@@ -16,9 +16,9 @@ import (
 	"time"
 )
 
-func buildOpenVPNConfig(source, remote string, port int, authFile string) (string, error) {
-	if !isValidNodeIP(remote) || port < 1 || port > 65535 {
-		return "", errors.New("OpenVPN remote 地址或端口无效")
+func buildOpenVPNConfig(source, remote string, port int, authFile, tunName string) (string, error) {
+	if !isValidNodeIP(remote) || port < 1 || port > 65535 || !validTunName(tunName) {
+		return "", errors.New("OpenVPN remote 地址、端口或 TUN 名称无效")
 	}
 	if len(source) > 512*1024 {
 		return "", errors.New("VPNGate OpenVPN 配置超过 512 KiB")
@@ -80,7 +80,7 @@ func buildOpenVPNConfig(source, remote string, port int, authFile string) (strin
 	}
 
 	header := fmt.Sprintf(`client
-dev hip0
+dev %s
 proto tcp-client
 remote %s %d tcp-client
 nobind
@@ -100,7 +100,7 @@ mssfix 1160
 verb 3
 mute 20
 remote-cert-tls server
-`, remote, port, authFile)
+`, tunName, remote, port, authFile)
 
 	var safeOptions []string
 	for _, name := range []string{"cipher", "data-ciphers", "auth", "tls-version-min"} {
@@ -108,6 +108,15 @@ remote-cert-tls server
 	}
 	safeOptions = append(safeOptions, "<ca>", ca, "</ca>")
 	return header + strings.Join(safeOptions, "\n") + "\n", nil
+}
+
+func validTunName(name string) bool {
+	if len(name) == 0 || len(name) > 15 { return false }
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') &&
+			!(r >= '0' && r <= '9') && r != '_' && r != '-' { return false }
+	}
+	return true
 }
 
 func safeCipherList(value string) bool {
@@ -121,19 +130,15 @@ func safeCipherList(value string) bool {
 	return true
 }
 
-func (m *Manager) tryNode(ctx context.Context, n Node, warp bool) (string, error) {
-	remote, port := n.IP, n.Port
-	var err error
-	if warp {
-		m.stopForwarder()
-		port, err = m.startForwarder(ctx, n.IP, n.Port)
-		if err != nil { return "", fmt.Errorf("WARP 本地 TCP 转发器启动失败：%w", err) }
-		remote = "127.0.0.1"
-	}
-	if !warp { m.stopForwarder() }
+func (m *Manager) tryNode(ctx context.Context, n Node) (string, error) {
+	// Every VPNGate endpoint is reached through the shared verified WARP SOCKS.
+	m.stopForwarder()
+	port, err := m.startForwarder(ctx, n.IP, n.Port)
+	if err != nil { return "", fmt.Errorf("WARP 本地 TCP 转发器启动失败：%w", err) }
+
 	authPath := filepath.Join(m.cfg.RunDir, "auth.txt")
 	if err := os.WriteFile(authPath, []byte("vpn\nvpn\n"), 0600); err != nil { return "", err }
-	configText, err := buildOpenVPNConfig(n.OpenVPNConfig, remote, port, authPath)
+	configText, err := buildOpenVPNConfig(n.OpenVPNConfig, "127.0.0.1", port, authPath, m.cfg.TunName)
 	if err != nil { return "", err }
 	configPath := filepath.Join(m.cfg.RunDir, "openvpn.conf")
 	if err := os.WriteFile(configPath, []byte(configText), 0600); err != nil { return "", err }
@@ -192,6 +197,11 @@ func (m *Manager) tryNode(ctx context.Context, n Node, warp bool) (string, error
 	}
 	m.mu.Lock()
 	m.openvpn = &managedProcess{cmd: cmd.Process, done: done}
+	m.connected = true
+	m.connecting = false
+	m.current = n
+	m.exitIP = exitIP
+	m.mode = "warp"
 	m.mu.Unlock()
 	go m.watchOpenVPN(cmd.Process, done)
 	return exitIP, nil
@@ -205,13 +215,17 @@ func (m *Manager) watchOpenVPN(process *os.Process, done <-chan error) {
 		m.openvpn = nil
 		m.connected = false
 		m.exitIP = ""
+		m.current = Node{}
+		m.mode = ""
 		m.lastError = fmt.Sprintf("OpenVPN 隧道意外退出：%v", err)
 	}
+	callback, ip := m.onDisconnected, m.sessionIP
 	m.mu.Unlock()
 	if ours {
 		m.note("OpenVPN 隧道退出，关闭 SOCKS 与策略路由：%v", err)
 		m.stopSOCKS()
 		m.removePolicyRoute()
+		if callback != nil { callback(ip, m) }
 	}
 }
 
@@ -278,7 +292,7 @@ func (m *Manager) installPolicyRoute() error {
 	if err := runIP(m.cfg, "route", "add", "default", "dev", m.cfg.TunName, "table", strconv.Itoa(m.cfg.Table)); err != nil {
 		return fmt.Errorf("添加 table %d 默认路由：%w", m.cfg.Table, err)
 	}
-	if err := runIP(m.cfg, "rule", "add", "fwmark", strconv.Itoa(m.cfg.Mark), "table", strconv.Itoa(m.cfg.Table), "priority", "1060"); err != nil {
+	if err := runIP(m.cfg, "rule", "add", "fwmark", strconv.Itoa(m.cfg.Mark), "table", strconv.Itoa(m.cfg.Table), "priority", strconv.Itoa(m.cfg.Priority)); err != nil {
 		m.removePolicyRoute()
 		return fmt.Errorf("添加 fwmark 策略规则：%w", err)
 	}
@@ -291,7 +305,7 @@ func (m *Manager) installPolicyRoute() error {
 }
 
 func (m *Manager) removePolicyRoute() {
-	_ = exec.Command(m.cfg.IP, "rule", "del", "fwmark", strconv.Itoa(m.cfg.Mark), "table", strconv.Itoa(m.cfg.Table), "priority", "1060").Run()
+	_ = exec.Command(m.cfg.IP, "rule", "del", "fwmark", strconv.Itoa(m.cfg.Mark), "table", strconv.Itoa(m.cfg.Table), "priority", strconv.Itoa(m.cfg.Priority)).Run()
 	// Delete only the route installed by HomeIP; never flush other table entries.
 	_ = exec.Command(m.cfg.IP, "route", "del", "default", "dev", m.cfg.TunName, "table", strconv.Itoa(m.cfg.Table)).Run()
 }
@@ -636,7 +650,7 @@ func (m *Manager) stopAll() {
 	m.connectCancel = nil
 	m.mu.Unlock()
 	if cancel != nil { cancel() }
-	m.stopTunnel()
+	m.stopSessions()
 	m.stopWarp()
 	m.mu.Lock()
 	m.warpReady = false

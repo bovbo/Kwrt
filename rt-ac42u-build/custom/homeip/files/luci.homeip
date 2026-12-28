@@ -30,8 +30,8 @@ const methods = {
 	nodes: { call: function() { return api('nodes', null); } },
 	refresh_nodes: { call: function() { return api('nodes?refresh=1', null); } },
 	connect: {
-		args: { ip: 'ip' },
-		call: function(req) { return api('connect', { ip: req.args?.ip || '' }); }
+		args: { ips: 'ips' },
+		call: function(req) { return api('connect', { ips: req.args?.ips || [] }); }
 	},
 	disconnect: { call: function() { return api('disconnect', {}); } }
 };

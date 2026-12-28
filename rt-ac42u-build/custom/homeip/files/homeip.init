@@ -3,21 +3,9 @@ USE_PROCD=1
 START=99
 STOP=10
 
-ensure_homeproxy_node() {
-	[ "$(uci -q get homeproxy.homeip_free)" = "node" ] || uci -q set homeproxy.homeip_free='node'
-	uci -q set homeproxy.homeip_free.type='socks'
-	uci -q set homeproxy.homeip_free.address='127.0.0.1'
-	uci -q set homeproxy.homeip_free.port='10888'
-	uci -q set homeproxy.homeip_free.socks_version='5'
-	uci -q set homeproxy.homeip_free.udp_over_tcp='0'
-	[ -n "$(uci -q get homeproxy.homeip_free.label)" ] || uci -q set homeproxy.homeip_free.label='HomeIP · VPNGate 家宽'
-	uci -q commit homeproxy
-}
-
 start_service() {
 	mkdir -p /etc/homeip /var/run/homeip
 	chmod 700 /etc/homeip /var/run/homeip
-	ensure_homeproxy_node
 	procd_open_instance
 	procd_set_param command /usr/bin/homeipd \
 		-listen 127.0.0.1:18089 \
@@ -25,7 +13,7 @@ start_service() {
 		-run-dir /var/run/homeip \
 		-openvpn /usr/sbin/openvpn \
 		-usque /usr/bin/usque \
-		-tun hip0 -table 4242 -mark 4242
+		-tun hip0 -table 4242 -mark 4242 -priority 1060 -max-tunnels 3
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1

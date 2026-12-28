@@ -17,7 +17,7 @@ const refreshNodes = rpc.declare({
 	object: 'luci.homeip', method: 'refresh_nodes', expect: { '': {} }
 });
 const connectNode = rpc.declare({
-	object: 'luci.homeip', method: 'connect', params: [ 'ip' ], expect: { '': {} }
+	object: 'luci.homeip', method: 'connect', params: [ 'ips' ], expect: { '': {} }
 });
 const disconnectNode = rpc.declare({
 	object: 'luci.homeip', method: 'disconnect', expect: { '': {} }
@@ -42,19 +42,22 @@ return view.extend({
 		const logBox = E('pre', {
 			'style': 'max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word'
 		});
-		let selectedIP = '';
+		let selectedIPs = [];
 
 		function renderStatus(s) {
 			const state = s.state || (s.connected ? 'connected' : 'disconnected');
 			const stateText = state === 'connected' ? '已连接' :
 				(state === 'connecting' ? '正在连接' : '未连接');
-			const detail = s.node ? (value(s.node.country) + ' · ' + value(s.node.ip)) : '尚无活动节点';
+			const sessions = s.sessions || [];
+			const sessionRows = sessions.map((item) => E('li', {}, [
+				value(item.node?.country) + ' · ' + value(item.ip) +
+				' → 出口 ' + value(item.exit_ip) + ' · ' + value(item.socks) +
+				' · ' + (item.state === 'connected' ? '已连接' : (item.state === 'connecting' ? '连接中' : '异常'))
+			]));
 			statusBox.replaceChildren(
-				E('h3', {}, [ '连接状态：' + stateText ]),
-				E('p', {}, [ '当前节点：' + detail ]),
-				E('p', {}, [ '实际出口 IPv4：' + value(s.exit_ip) ]),
-				E('p', {}, [ 'WARP 前置：' + (s.warp ? '已启用' : '未启用（拒绝直连）') ]),
-				E('p', {}, [ 'HomeProxy 本地 SOCKS：127.0.0.1:10888' ]),
+				E('h3', {}, [ '独立隧道：' + sessions.length + '/' + value(s.max_tunnels || 3) ]),
+				sessions.length ? E('ul', {}, sessionRows) : E('p', {}, [ '当前没有活动隧道' ]),
+				E('p', {}, [ 'WARP 共享前置：' + (s.warp ? '已启用' : '未启用（拒绝直连）') ]),
 				s.last_error ? E('p', { 'style': 'color:#c0392b' }, [ '最近错误：' + s.last_error ]) : ''
 			);
 			logBox.textContent = (s.logs || []).join('\n');
@@ -72,9 +75,17 @@ return view.extend({
 				const ip = String(n.ip || '');
 				rows.push(E('tr', {}, [
 					E('td', {}, [ E('input', {
-						'type': 'radio', 'name': 'homeip-node',
-						'checked': selectedIP === ip ? 'checked' : null,
-						'change': function() { selectedIP = ip; }
+						'type': 'checkbox', 'name': 'homeip-node',
+						'checked': selectedIPs.includes(ip) ? 'checked' : null,
+						'change': function(ev) {
+							if (ev.target.checked) {
+								if (!selectedIPs.includes(ip) && selectedIPs.length < 3)
+									selectedIPs.push(ip);
+								else if (selectedIPs.length >= 3 && !selectedIPs.includes(ip))
+									ui.addNotification(null, E('p', {}, [ '最多同时选择 3 台独立隧道。' ]), 'warning');
+							}
+							else selectedIPs = selectedIPs.filter((item) => item !== ip);
+						}
 					}) ]),
 					E('td', {}, [ value(n.country) + ' (' + value(n.country_short) + ')' ]),
 					E('td', {}, [ ip ]), E('td', {}, [ value(n.score) ]),
@@ -83,7 +94,7 @@ return view.extend({
 			});
 			nodeBox.replaceChildren(
 				E('h3', {}, [ 'VPNGate 免费节点（' + (nodes || []).length + ' 台显示）' ]),
-				E('p', {}, [ '来源：' + value(source) + '。自动连接优先试 443 端口、按 /24 分散；所有 VPNGate 节点数据与 OpenVPN 连接强制经 WARP；WARP 不可用即拒绝连接。' ]),
+				E('p', {}, [ '来源：' + value(source) + '。可同时选择最多 3 台；每台独立建立 OpenVPN/TUN、策略路由和 SOCKS5 节点。所有节点数据与连接强制经 WARP；WARP 不可用即拒绝连接。' ]),
 				E('div', { 'class': 'right' }, [
 					E('button', {
 						'class': 'btn cbi-button cbi-button-action',
@@ -97,12 +108,12 @@ return view.extend({
 					E('button', {
 						'class': 'btn cbi-button cbi-button-positive',
 						'click': ui.createHandlerFn(this, function() {
-							return L.resolveDefault(connectNode(selectedIP), {}).then((r) => {
+							return L.resolveDefault(connectNode(selectedIPs), {}).then((r) => {
 								if (!r.ok) ui.addNotification(null, E('p', {}, [ r.error || '连接启动失败' ]), 'error');
 								else ui.addNotification(null, E('p', {}, [ '已启动连接任务；状态和日志会自动刷新。' ]), 'info');
 							});
 						})
-					}, [ selectedIP ? '连接选中节点' : '自动连接可用节点' ]),
+					}, [ selectedIPs.length ? '连接选中 ' + selectedIPs.length + ' 台独立节点' : '自动建立最多 3 台独立节点' ]),
 					' ',
 					E('button', {
 						'class': 'btn cbi-button cbi-button-negative',
@@ -125,10 +136,10 @@ return view.extend({
 
 		root.appendChild(E('h2', {}, [ 'HomeIP · VPNGate 家宽出口' ]));
 		root.appendChild(E('p', {}, [
-			'本页只管理 VPNGate 免费家宽出口。连接成功后，HomeProxy 使用「HomeIP · VPNGate 家宽」本地 SOCKS5 出站；VPNGate 候选目前由本页点选，尚未分别注册为 HomeProxy 独立节点。'
+			'每台 VPNGate 候选在 HomeProxy 中注册为独立 SOCKS5 节点。连接成功后可分别 URLTest，并进入 HomeProxy 节点组。'
 		]));
 		root.appendChild(E('p', { 'class': 'alert-message warning' }, [
-			'使用方式：先在本页选择 VPNGate 候选并连接。HomeProxy 目前只看到一个「HomeIP · VPNGate 家宽」本地出站，它代表当前活动候选；不能用 HomeProxy URLTest 分别测速本页所有候选。中国大陆 IPv4/IPv6 直连仍由 HomeProxy 的现有防火墙分流保护。'
+			'节点映射：每台使用独立 SOCKS 端口（10888–10890）、TUN（hip0–hip2）、路由表、fwmark。自定义路由模式会创建命名 URLTest 路由节点；普通模式会把 HomeIP 节点加入 HomeProxy 主 URLTest 成员列表。需要在 HomeProxy 保存并应用后启用。中国大陆 IPv4/IPv6 直连规则不变。'
 		]));
 		root.appendChild(statusBox);
 		root.appendChild(nodeBox);

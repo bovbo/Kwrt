@@ -49,7 +49,9 @@ jobs:
           grep -Fq 'S99homeip' rt-ac42u-build/custom/homeip/build-homeip.sh
           grep -Fq 'SO_MARK' rt-ac42u-build/custom/homeip/openvpn.go
           grep -Fq 'fetchNodesViaWarp' rt-ac42u-build/custom/homeip/nodes.go
-          grep -Fq 'homeip_free' rt-ac42u-build/custom/homeip/files/homeip.init
+          grep -Fq -- '-max-tunnels 3' rt-ac42u-build/custom/homeip/files/homeip.init
+          grep -Fq 'homeip_vpngate_group' rt-ac42u-build/custom/homeip/homeproxy.go
+          grep -Fq 'cfg.Priority = base.Priority + slot' rt-ac42u-build/custom/homeip/homeipd.go
           grep -Fxq '/etc/homeip' rt-ac42u-build/custom/homeip/keep.d/homeip
 
       - name: Run router helper unit tests and vet

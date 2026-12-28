@@ -58,7 +58,7 @@ func TestBuildOpenVPNConfigUsesAllowlist(t *testing.T) {
 		"plugin /tmp/evil.so\nconfig /tmp/evil.conf\nscript-security 2\nup /tmp/evil.sh\n" +
 		"remote-cert-tls server\ncipher AES-128-CBC\nauth SHA1\n" +
 		"<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
-	out, err := buildOpenVPNConfig(input, "127.0.0.1", 24000, "/var/run/homeip/auth.txt")
+	out, err := buildOpenVPNConfig(input, "127.0.0.1", 24000, "/var/run/homeip/auth.txt", "hip0")
 	if err != nil { t.Fatal(err) }
 	for _, forbidden := range []string{"redirect-gateway def1", "route 0.0.0.0", "plugin ", "config /tmp", "script-security", "up /tmp", "remote 198.51.100.2"} {
 		if strings.Contains(out, forbidden) { t.Fatalf("config retained forbidden directive %q: %s", forbidden, out) }
@@ -70,7 +70,7 @@ func TestBuildOpenVPNConfigUsesAllowlist(t *testing.T) {
 
 func TestBuildOpenVPNConfigRejectsUnknownInlineBlock(t *testing.T) {
 	input := "client\nproto tcp\nremote 198.51.100.2 443\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n<tls-crypt>\nEVIL\n</tls-crypt>\n"
-	if _, err := buildOpenVPNConfig(input, "127.0.0.1", 24000, "/tmp/auth"); err == nil {
+	if _, err := buildOpenVPNConfig(input, "127.0.0.1", 24000, "/tmp/auth", "hip0"); err == nil {
 		t.Fatal("expected non-whitelisted inline block to be rejected")
 	}
 }
@@ -106,6 +106,27 @@ func TestStopSOCKSClosesAcceptedConnections(t *testing.T) {
 	if _, err := client.Read(b[:]); err == nil {
 		t.Fatal("accepted SOCKS connection remained open after stopSOCKS")
 	}
+}
+
+func TestTunnelConfigSlotsAreIsolated(t *testing.T) {
+	base := Config{RunDir:"/var/run/homeip", Table:4242, Mark:4242, Priority:1060, SocksPort:10888}
+	seenTun, seenTable, seenMark, seenPriority, seenPort := map[string]bool{}, map[int]bool{}, map[int]bool{}, map[int]bool{}, map[int]bool{}
+	for slot:=0; slot<maxHomeIPTunnels; slot++ {
+		ip := "198.51.100." + string(rune('1'+slot))
+		cfg, err := tunnelConfigForSlot(base, slot, ip)
+		if err != nil { t.Fatal(err) }
+		if seenTun[cfg.TunName] || seenTable[cfg.Table] || seenMark[cfg.Mark] || seenPriority[cfg.Priority] || seenPort[cfg.SocksPort] {
+			t.Fatalf("slot %d reuses another tunnel resource: %#v", slot, cfg)
+		}
+		seenTun[cfg.TunName]=true; seenTable[cfg.Table]=true; seenMark[cfg.Mark]=true
+		seenPriority[cfg.Priority]=true; seenPort[cfg.SocksPort]=true
+	}
+	if _,err:=tunnelConfigForSlot(base,maxHomeIPTunnels,"198.51.100.20"); err==nil { t.Fatal("slot above configured maximum must be rejected") }
+}
+
+func TestHomeProxyNodeIDUsesStableIPv4Identity(t *testing.T) {
+	if got:=homeProxyNodeID("198.51.100.23"); got!="homeip_vg_198_51_100_23" { t.Fatalf("unexpected node section id: %s", got) }
+	if got:=homeProxyNodeID("2001:db8::1"); got!="" { t.Fatalf("IPv6 node IP must not be accepted: %s", got) }
 }
 
 func TestParseSocksUDPAndZeroBindPort(t *testing.T) {
