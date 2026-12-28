@@ -1,5 +1,18 @@
 # 更新说明
 
+## lee-20261227.27（2026-12-29，homeip 混合方案）
+
+- 家宽上限改 3（最多3条隧道，endpoint注入零新内核）、一键连接自动换台回退（健康门）、导入链接多协议解析（vless/vmess/hy2/tuic/anytls/ss/trojan/socks5/订阅）、真连接测速（经核心generate_204计时）、国内直连不动。
+
+## lee-20261227.26（2026-12-29，隧道总数硬上限）
+
+- lee 要求必须限制同时运行隧道数量：`hp_tunnel_total_cap` 默认 36、面板可调（0=不限逃生口），载体+住宅+家宽共用预算、已发 endpoints 计入，优先级手动选中>自动优选>常驻>家宽，超限截断不发。生成日志报隧道总数/上限。
+
+## lee-20261227.25（2026-12-29，homeip 第二版：节点浏览器合并）
+
+- 合并 boat VPNGate 节点浏览器浏览筛选进 LuCI「家宽节点」页：全量节点浏览（本地清单 browse.json 前 200，不依赖在线 Worker）、国家下拉筛选、延迟/速度/国家排序、搜索、一键加入自动组（pin 优先注入，/etc/homeip/pinned.txt）、黑名单按钮。
+- 解析器 HP_HOMEIP_V2：pinned 节点最优先选中，输出 browse.json（host/ip/国家/延迟/速度/pinned/selected）；homeip.sh 新增 pin/unpin，立即重选并重生成 HomeProxy 配置。自动组总量仍 ≤24，国内直连与 nftables 不动。
+
 ## lee-20261227.24（2026-12-29，homeip 家宽节点第一版）
 
 - 新项目 homeip（借 laobing-homeip 思路自写，零新内核、无 VPS 配对）：独立服务 `/etc/init.d/homeip` + `/usr/libexec/homeip/`，六源轮换经主代理拉 VPNGate 清单，解析排序（优先国家默认 JP,KR、ping 升序）、黑名单 `/etc/homeip/blacklist.txt`、临时 `/tmp/homeip`、缓存兜底。

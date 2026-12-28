@@ -62,7 +62,7 @@ assert hc.count("type: 'tls_crypt_v2'") == 2, 'hp_chain both paths need tls-cryp
 assert "'tls-crypt-v2': 'tls_crypt_v2'" in hc and 'tls-crypt-v2|tls-crypt' in hc
 assert hc.count('ep.ping_interval') == 2 and hc.count('ep.ping_restart') == 2
 assert 'on_demand: false' not in hc, 'hp_chain landings stay on-demand; only auto group resident'
-assert layer.count('lee-20261227.24') >= 3
+assert layer.count('lee-20261227.27') >= 3
 assert 'HP_CRITICAL_PROBE_V1' in layer
 assert layer.count('HP_WARP_SETTINGS_UI_V18') == 4 and layer.count('hp-warp-settings') >= 4 and 'lee-20261227.11' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],
@@ -110,8 +110,8 @@ print('PASS .19 assertions')
 
 # lee 2026-12-28 .20 emit-slim: endpoints only auto-picked + selected + resident
 assert added.count('HP_WARP_EMIT_SLIM_V1') == 2
-assert 'index(auto_car_tags, m.t) >= 0 || m.id === main_node || emitted_tags[m.t]' in added
-assert 'index(resident_tags, y.t) >= 0 || y.id === main_node || emitted_tags[y.t]' in added
+assert 'index(auto_car_tags, m.t) < 0 && !hp_sel' in added
+assert 'index(resident_tags, y.t) >= 0 || hp_sel' in added
 assert 'const t = ensure_node_emitted(id);' not in added.split('HP_WARP_EMIT_SLIM_V1')[0].split('car_all_tags')[-1]
 print('PASS .20 emit-slim assertions')
 
@@ -128,3 +128,9 @@ print('PASS .21 gate assertions')
 assert '\nlet hp_warp_gate_tag = \'\', hp_ai_gate_tag = \'\';' in added
 assert "let hp_warp_carrier_tag = '', hp_warp_auto_tag = '', hp_warp_landing_tag = '', hp_warp_land_auto_tag = '';" in added
 print('PASS .22 gate scope assertions')
+
+# lee 2026-12-29 .26 tunnel total hard cap
+assert 'HP_TUNNEL_TOTAL_CAP_V1' in added and 'hp_tunnel_total_cap' in added and ': 36;' in added
+assert 'hp_tunnel_total_cap' in layer and '同时运行隧道总数硬上限' in layer
+assert layer.count('hp_tunnel_total_cap') >= 4
+print('PASS .26 tunnel total cap assertions')

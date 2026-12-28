@@ -3053,13 +3053,25 @@ let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
 			}
 			hp_ep_cap_log(sprintf('⚡ 自动选择：载体共 %d 个，自动组上限 %d 个（测速优选、AWG/H2/H3 轮转保底），面板列表保留全部。', length(car_all_tags), length(auto_car_tags)));
 		}
+		/* HP_TUNNEL_TOTAL_CAP_V1 lee 2026-12-29：同时运行隧道总数硬上限
+		 * hp_tunnel_total_cap 默认36（面板可调，0=不限逃生口）。载体+住宅+家宽
+		 * 共用预算，已发 endpoints 计入；优先级 手动选中>自动优选>常驻>家宽，
+		 * 超限截断不发，避免 130 隧道常驻打满 RT-AC42U。 */
+		const hp_tot_raw = uci.get(uciconfig, 'config', 'hp_tunnel_total_cap');
+		const hp_tot_cap = (hp_tot_raw != null && match('' + hp_tot_raw, /^[0-9]+$/)) ? +hp_tot_raw : 36;
+		let hp_tot_used = length(config.endpoints || []);
+		const hp_tot_room = () => hp_tot_cap === 0 || hp_tot_used < hp_tot_cap;
 		/* HP_WARP_EMIT_SLIM_V1 lee 2026-12-28 无感流畅定版：endpoints 只发自动优选+当前手动选中
 		 * （主节点/已被分流引用），其余载体不发不常驻；面板列表仍全量，选为主/分流节点后下次生成发出。
 		 * 真机 130 个 endpoints 常驻核心 83% CPU，上限只截自动组名单减不了常驻。 */
-		for (let m in car_meta)
-			if (index(auto_car_tags, m.t) >= 0 || m.id === main_node || emitted_tags[m.t]) {
+		for (let pass = 0; pass < 2; pass++)
+			for (let m in car_meta) {
+				const hp_sel = m.id === main_node || emitted_tags[m.t];
+				if ((pass === 0) !== !!hp_sel) continue;
+				if (index(auto_car_tags, m.t) < 0 && !hp_sel) continue;
+				if (!emitted_tags[m.t] && !hp_tot_room()) continue;
 				const t = ensure_node_emitted(m.id);
-				if (t && index(car_tags, t) < 0) push(car_tags, t);
+				if (t && index(car_tags, t) < 0) { push(car_tags, t); hp_tot_used = length(config.endpoints || []); }
 			}
 		auto_car_tags = filter(auto_car_tags, (t) => index(car_tags, t) >= 0);
 		if (length(car_all_tags)) hp_ep_cap_log(sprintf('载体 endpoints 只发 %d/%d 个（自动优选+当前选中），其余不常驻。', length(car_tags), length(car_all_tags)));
@@ -3147,27 +3159,36 @@ let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
 				}
 				/* HP_WARP_EMIT_SLIM_V1：落地只发住宅常驻+当前选中，其余不发；自动住宅组即已发常驻
 				 * （hp_warp_resident=0 时自动组 24 全发）。载体省下的预算常驻默认恢复 8。 */
-				for (let y in land_all)
-					if (index(resident_tags, y.t) >= 0 || y.id === main_node || emitted_tags[y.t]) {
+				for (let pass = 0; pass < 2; pass++)
+				 for (let y in land_all) {
+					const hp_sel = y.id === main_node || emitted_tags[y.t];
+					if ((pass === 0) !== !!hp_sel) continue;
+					if (index(resident_tags, y.t) >= 0 || hp_sel) {
+						if (!emitted_tags[y.t] && !hp_tot_room()) continue;
 						const t = ensure_node_emitted(y.id);
 						if (!t) continue;
+						hp_tot_used = length(config.endpoints || []);
 						for (let it in [ ...config.endpoints, ...config.outbounds ])
 							if (it && it.tag === t) { it.detour = hp_warp_carrier_tag; break; }
 						if (index(land_tags, t) < 0) push(land_tags, t);
 					}
+				 }
 				auto_tags = filter(auto_tags, (t) => index(land_tags, t) >= 0);
 				resident_tags = filter(resident_tags, (t) => index(land_tags, t) >= 0);
 			/* HP_HOMEIP_V1：家宽 endpoint 发出并进自动组+落地选择 */
 			for (let ep in hp_homeip_eps) {
 				if (!ep || type(ep) !== 'object' || !length(ep.tag || '') || emitted_tags[ep.tag]) continue;
+				if (!hp_tot_room()) continue;
 				delete ep.hp_homeip;
 				ep.detour = hp_warp_carrier_tag;
 				push(config.endpoints, ep);
 				emitted_tags[ep.tag] = true;
 				push(auto_tags, ep.tag);
 				push(land_tags, ep.tag);
+				hp_tot_used = length(config.endpoints || []);
 			}
 			if (length(hp_homeip_eps)) hp_ep_cap_log(sprintf('🏠 家宽节点注入 %d 个（VPNGate，经 🚀节点选择 拨号），自动住宅组共 %d 个。', length(hp_homeip_eps), length(auto_tags)));
+				hp_ep_cap_log(sprintf('隧道总数 %d/%s（硬上限 hp_tunnel_total_cap，手动>自动>常驻>家宽截断）。', length(config.endpoints || []), hp_tot_cap ? ('' + hp_tot_cap) : '不限'));
 				hp_ep_cap_log(sprintf('落地 endpoints 只发 %d/%d 个（住宅常驻+当前选中），其余不常驻。', length(land_tags), length(land_all)));
 				for (let it in config.endpoints)
 					if (it && index(resident_tags, it.tag) >= 0) it.on_demand = false;
