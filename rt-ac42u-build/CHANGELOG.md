@@ -7,7 +7,7 @@
 - HomeIP 本地 API 为 127.0.0.1:18089，SOCKS5 节点为 127.0.0.1:10888。SOCKS 出站只使用 SO_MARK=4242 和独立路由表 4242，清理时仅删除自身的 default dev hip0 路由，不 flush 整张路由表，不修改系统默认路由。
 - OpenVPN 隧道固定 IPv4；HomeIP 不接管 IPv6。保留 Kwrt 原有 IPv6 中继、HomeProxy 国内 IPv4 / IPv6 直连规则。
 - 不把 Windows 版约 1.3 MB seed.csv 内置到固件；节点在线获取后缓存到 /etc/homeip，减少 flash 占用。
-- 新增 .github/workflows/homeip-armv7.yml：Go 测试 / vet、集成资源语法检查、ARMv7 ELF32 编译、QEMU Cortex-A7 冒烟和 IPK artifact。
+- 新增 .github/workflows/homeip-armv7-validation.yml：Go 测试 / vet、集成资源语法检查、ARMv7 ELF32 编译、QEMU Cortex-A7 冒烟和 IPK artifact。
 - **验证状态：** 初始源码集成完成，完整 Actions 结果尚待本次推送后的 CI 回报。未标记为真机验证。
 
 # 更新说明

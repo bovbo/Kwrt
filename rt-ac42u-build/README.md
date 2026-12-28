@@ -101,7 +101,7 @@ HomeIP 以独立路由端守护进程接入 HomeProxy，不移植 Windows 托盘
 
 **明确不移植：** VPS 配对、面板 API、VPS 切换出口、Windows 系统代理、Wintun、Mihomo，以及重复实现的通用机场订阅导入。订阅仍由 HomeProxy 原生管理。为节省 NAND / overlay，不把 Windows 版约 1.3 MB 的 seed.csv 快照塞进固件；第一次使用优先在线拉取，成功后缓存到 /etc/homeip。
 
-**CI：** .github/workflows/homeip-armv7.yml 单独验证 Go 单元测试、go vet、HomeProxy/LuCI 文件、ARMv7 ELF32 交叉编译和 QEMU Cortex-A7 冒烟，并上传 HomeIP IPK。它不改变原有主固件工作流的手动触发方式。
+**CI：** .github/workflows/homeip-armv7-validation.yml 单独验证 Go 单元测试、go vet、HomeProxy/LuCI 文件、ARMv7 ELF32 交叉编译和 QEMU Cortex-A7 冒烟，并上传 HomeIP IPK。它不改变原有主固件工作流的手动触发方式。
 
 ## 界面层（`custom/homeproxy-ui-layer.sh`）
 

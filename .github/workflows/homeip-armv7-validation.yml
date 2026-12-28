@@ -5,8 +5,9 @@ on:
     branches:
       - ac42u-hiddify-6
     paths:
-      - rt-ac42u-build/custom/homeip/**
-      - .github/workflows/homeip-armv7-validation.yml
+      - 'rt-ac42u-build/custom/homeip/**'
+      - 'rt-ac42u-build/build.sh'
+      - '.github/workflows/homeip-armv7-validation.yml'
   workflow_dispatch:
 
 permissions:
@@ -19,44 +20,68 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: true
           cache-dependency-path: rt-ac42u-build/custom/homeip/go.mod
 
-      - name: Run router helper unit tests
-        working-directory: rt-ac42u-build/custom/homeip
-        run: go test -v ./...
-
-      - name: Cross-compile static ARMv7 helper
-        working-directory: rt-ac42u-build/custom/homeip
-        env:
-          GOOS: linux
-          GOARCH: arm
-          GOARM: '7'
-          CGO_ENABLED: '0'
+      - name: Install ARM emulator and validation tools
         run: |
-          set -euo pipefail
-          go build -trimpath -ldflags='-s -w' -o "$RUNNER_TEMP/homeip" .
-          file "$RUNNER_TEMP/homeip" | grep -q 'ELF 32-bit.*ARM'
-          readelf -h "$RUNNER_TEMP/homeip" | grep -Eq 'Machine:[[:space:]]+ARM$'
-          sha256sum "$RUNNER_TEMP/homeip"
-
-      - name: Execute self-test under ARM emulation
-        run: |
-          set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static
-          qemu-arm-static "$RUNNER_TEMP/homeip" selftest
+          sudo apt-get install -y -qq qemu-user-static binutils file
+
+      - name: Validate firmware integration and LuCI assets
+        run: |
+          set -euo pipefail
+          bash -n rt-ac42u-build/build.sh
+          bash -n rt-ac42u-build/custom/homeip/build-homeip.sh
+          sh -n rt-ac42u-build/custom/homeip/files/homeip.init
+          node --check rt-ac42u-build/custom/homeip/files/homeip.js
+          python3 -m json.tool rt-ac42u-build/custom/homeip/files/luci-app-homeip.json >/dev/null
+          python3 -m json.tool rt-ac42u-build/custom/homeip/files/homeip-menu.json >/dev/null
+          grep -Fq 'homeip openvpn-openssl' rt-ac42u-build/build.sh
+          grep -Fq 'homeip_*_' rt-ac42u-build/build.sh
+          grep -Fq 'S99homeip' rt-ac42u-build/custom/homeip/build-homeip.sh
+          grep -Fq 'SO_MARK' rt-ac42u-build/custom/homeip/openvpn.go
+          grep -Fq 'fetchNodesViaWarp' rt-ac42u-build/custom/homeip/nodes.go
+          grep -Fq 'homeip_free' rt-ac42u-build/custom/homeip/files/homeip.init
+
+      - name: Run router helper unit tests and vet
+        working-directory: rt-ac42u-build/custom/homeip
+        run: |
+          go test -v ./...
+          go vet ./...
+
+      - name: Cross-compile static ARMv7 binaries and package IPK
+        run: |
+          set -euo pipefail
+          chmod +x rt-ac42u-build/custom/homeip/build-homeip.sh
+          GO_BIN="$(command -v go)" \
+            rt-ac42u-build/custom/homeip/build-homeip.sh \
+            "$GITHUB_WORKSPACE/out/ipk" "$GITHUB_WORKSPACE/out/homeip-work"
+          file out/homeip-work/stage/usr/bin/homeipd out/homeip-work/stage/usr/bin/usque
+          readelf -h out/homeip-work/stage/usr/bin/homeipd | grep -Eq 'Class:[[:space:]]+ELF32'
+          readelf -h out/homeip-work/stage/usr/bin/homeipd | grep -Eq 'Machine:[[:space:]]+ARM$'
+          readelf -h out/homeip-work/stage/usr/bin/usque | grep -Eq 'Class:[[:space:]]+ELF32'
+          readelf -h out/homeip-work/stage/usr/bin/usque | grep -Eq 'Machine:[[:space:]]+ARM$'
+          test -x out/homeip-work/stage/usr/share/rpcd/ucode/luci.homeip
+          test -L out/homeip-work/stage/etc/rc.d/S99homeip
+          qemu-arm-static -cpu cortex-a7 out/homeip-work/stage/usr/bin/homeipd -version
+          (cd out/ipk && sha256sum ./*.ipk > SHA256SUMS)
 
       - uses: actions/upload-artifact@v4
+        if: success()
         with:
-          name: homeip-router-armv7
-          path: ${{ runner.temp }}/homeip
+          name: homeip-vpngate-armv7
+          path: |
+            out/ipk/*.ipk
+            out/ipk/SHA256SUMS
+            out/homeip-work/stage/usr/bin/homeipd
+            out/homeip-work/stage/usr/bin/usque
           if-no-files-found: error
           retention-days: 30
