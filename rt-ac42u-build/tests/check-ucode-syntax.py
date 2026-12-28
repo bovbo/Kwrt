@@ -57,6 +57,20 @@ def write_stubs(modules, stub_dir):
             fh.write("\n".join(lines) + "\n")
 
 
+def extract_homeip_uc(dest):
+    """homeip.uc 只存在于 layer payload（真机 .28 new RegExp Syntax error
+    就是它漏过语法门）；抽出到临时文件一并 parse 检查。"""
+    layer = os.path.join(ROOT, "rt-ac42u-build", "custom", "homeproxy-ui-layer.sh")
+    with open(layer, encoding="utf-8") as fh:
+        s = fh.read()
+    head = "hp_put /usr/libexec/homeip/homeip.uc <<'__HP_EOF__'\n"
+    rest = s[s.index(head) + len(head):]
+    payload = rest[:rest.index("\n__HP_EOF__\n") + 1]
+    with open(dest, "w", encoding="utf-8") as fh:
+        fh.write(payload)
+    return dest
+
+
 def main(argv):
     files = argv[1:] or DEFAULT_FILES
     ucode = os.environ.get("UCODE", "ucode")
@@ -66,6 +80,10 @@ def main(argv):
             modules.setdefault(module, set()).update(names)
     failed = False
     with tempfile.TemporaryDirectory(prefix="hp-ucode-stubs-") as stub_dir:
+        if not argv[1:]:
+            files = files + [extract_homeip_uc(os.path.join(stub_dir, "homeip.uc"))]
+            for module, names in collect_imports(files[-1]).items():
+                modules.setdefault(module, set()).update(names)
         write_stubs(modules, stub_dir)
         for path in files:
             proc = subprocess.run(

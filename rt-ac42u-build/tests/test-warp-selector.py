@@ -62,7 +62,7 @@ assert hc.count("type: 'tls_crypt_v2'") == 2, 'hp_chain both paths need tls-cryp
 assert "'tls-crypt-v2': 'tls_crypt_v2'" in hc and 'tls-crypt-v2|tls-crypt' in hc
 assert hc.count('ep.ping_interval') == 2 and hc.count('ep.ping_restart') == 2
 assert 'on_demand: false' not in hc, 'hp_chain landings stay on-demand; only auto group resident'
-assert layer.count('lee-20261227.28') >= 3
+assert layer.count('lee-20261227.29') >= 3
 assert 'HP_CRITICAL_PROBE_V1' in layer
 assert layer.count('HP_WARP_SETTINGS_UI_V18') == 4 and layer.count('hp-warp-settings') >= 4 and 'lee-20261227.11' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],

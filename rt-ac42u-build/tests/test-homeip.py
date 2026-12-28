@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""homeip .28 还原上游断言：服务/注入/LuCI 文件齐全，生成器注入标记与上限纪律。"""
+"""homeip .29 还原上游断言：服务/注入/LuCI 文件齐全，生成器注入标记与上限纪律。"""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,5 +22,7 @@ assert 'hp_homeip_dial' in diff and 'delete ep.detour' in diff and 'ep.detour = 
 assert '24 - length(hp_homeip_eps)' in diff  # 自动组总量 ≤24
 view = hp_layer.payload('/www/luci-static/resources/view/homeip/homeip.js')
 assert '家宽节点' in view and '出口验活' in view and '节点浏览' in view and '一键连接' in view and '全部国家' in view and '按评分排序' in view
-assert hp_layer.text().count('lee-20261227.28') == 3
+assert 'new RegExp' not in uc and not __import__('re').search(r'\bnew\s+\w', uc)  # ucode 无 new（真机 .28 Syntax error）
+assert 'index(conf, open)' in uc  # pem_block 字符串查找
+assert hp_layer.text().count('lee-20261227.29') == 3
 print('PASS homeip v4 upstream-restore: service/inject/luci files, cap discipline, version x3')

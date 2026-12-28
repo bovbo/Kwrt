@@ -1,5 +1,9 @@
 # 更新说明
 
+## lee-20261227.29（2026-12-29，homeip ucode 语法修复）
+
+- 真机 .28 connect 报 Syntax error：homeip.uc pem_block 用了 JS 的 `new RegExp`，ucode 不支持。改字符串查找（index/substr）取 ca/cert/key/tls-crypt/tls-auth 块；全文件扫 JS 语法无其他处。ucode 语法门扩到 homeip.uc payload，防再犯。
+
 ## lee-20261227.28（2026-12-29，homeip 还原 laobing 上游）
 
 - 读上游 v0.6.15 源码（app/nodes.go + main.go 两阶段）还原口径：六源原样（官方 + zjh012600.github.io 镜像等）并行竞速先到者胜、直连全拦改经主代理组拉、缓存兜底；评分降序底序、点选/上次连通排第一、443 端口优先、同 /24 打散、AUTH 黑名单沉底不删、只试 proto tcp。
