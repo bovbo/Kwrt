@@ -3353,8 +3353,17 @@ if (config.outbounds) {
       压垮 RT-AC42U/DNS 造成 65535 假死；idle 90m ≥ 间隔。 */
    let hp_uti_h = 0;
    for (let hp_uti_i = 0; hp_uti_i < length(hp_uti_o.tag || ''); hp_uti_i++) hp_uti_h += ord(hp_uti_o.tag, hp_uti_i);
-   hp_uti_o.interval = (45 + (hp_uti_h % 26)) + 'm'; /* HP_PROBE_STAGGER_V2 45-70m */
-   hp_uti_o.idle_timeout = '120m';
+   /* HP_CRITICAL_PROBE_V1 .23：关键组 5-10m 错峰密探，上游死亡快速切换；
+      其余组 45-70m 省 CPU。idle 均 ≥ 间隔不停探。 */
+   if (hp_uti_o.tag == 'main-out' || hp_uti_o.tag == '⚡ 自动选择' || hp_uti_o.tag == '⚡ 自动住宅出口') {
+    hp_uti_o.interval = (5 + (hp_uti_h % 6)) + 'm';
+    hp_uti_o.idle_timeout = '30m';
+    hp_uti_o.tolerance = 50;
+    hp_uti_o.interrupt_exist_connections = true;
+   } else {
+    hp_uti_o.interval = (45 + (hp_uti_h % 26)) + 'm'; /* HP_PROBE_STAGGER_V2 45-70m */
+    hp_uti_o.idle_timeout = '120m';
+   }
   }
  }
 }

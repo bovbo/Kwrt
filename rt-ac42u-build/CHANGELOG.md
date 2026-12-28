@@ -1,5 +1,9 @@
 # 更新说明
 
+## lee-20261227.23（2026-12-28，关键组密探根治上游假死）
+
+- 真机根因：上游 MASQUE_H2-5 真死，探活间隔 48m 滞后拖死住宅全组 65535。关键组 main-out/⚡自动选择/⚡自动住宅出口改 5-10m 错峰密探、idle 30m 不停、tolerance 50、中断现有连接快速切换；其余组保持 45-70m 省 CPU。
+
 ## lee-20261227.22（2026-12-28，修 .21 门控变量作用域）
 
 - 修复 `.21` 的 `HP_GATE_NO_SHARED_PROBE_V1` 在共享测速循环里读取 `hp_warp_gate_tag` / `hp_ai_gate_tag` 报 `Reference error: access to undeclared variable` 导致配置生成失败、核心停跑：两个 tag 改为顶层声明，CHAIN_DETOUR 块内只赋值。门控保持 fallback 2 成员，载体 12 / 自动组 24 / 落地 24 不变。
