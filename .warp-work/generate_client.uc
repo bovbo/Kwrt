@@ -3110,21 +3110,24 @@ let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
 				}
 			}
 		}
-		/* HP_HOMEIP_V1 lee 2026-12-29：VPNGate 家宽节点注入自动住宅组。
-		 * homeip 服务写 /tmp/homeip/nodes.json（OpenVPN endpoint 数组），
-		 * 上限 hp_homeip_cap（默认12，最大24），自动组总量仍 ≤24：
-		 * 家宽占位、WARP 住宅补其余。detour 改写 🚀节点选择（WARP 前置拨号），
-		 * 零新内核；无载体组时不注入，避免悬空引用。 */
-		let hp_homeip_eps = [];
-		if (uci.get(uciconfig, 'config', 'hp_homeip') !== '0' && length(hp_warp_carrier_tag)) {
+		/* HP_HOMEIP_V4 lee 2026-12-29 还原 laobing 上游：VPNGate 家宽注入。
+		 * homeip 写 /tmp/homeip/nodes.json（试连名单排序后同时发 cap 台，
+		 * 默认3最大3，隧道纪律），自动组总量仍 ≤24。dial=warp 时 detour
+		 * 改写 🚀节点选择（WARP 前置拨号）；dial=direct 时不设 detour，
+		 * 直连拨号（无 WARP 前置也是家宽出口，上游阶段2回退），无载体组
+		 * 也能注入。零新内核。 */
+		let hp_homeip_eps = [], hp_homeip_dial = 'warp';
+		if (uci.get(uciconfig, 'config', 'hp_homeip') !== '0') {
 			try {
 				const hj = json(readfile('/tmp/homeip/nodes.json') || '{}');
 				if (hj && type(hj.nodes) === 'array') hp_homeip_eps = hj.nodes;
+				if (hj && hj.dial === 'direct') hp_homeip_dial = 'direct';
 			} catch (e) { hp_homeip_eps = []; }
 		}
+		if (hp_homeip_dial !== 'direct' && !length(hp_warp_carrier_tag)) hp_homeip_eps = [];
 		const hp_homeip_cap_raw = uci.get(uciconfig, 'config', 'hp_homeip_cap');
-		let hp_homeip_cap = (hp_homeip_cap_raw != null && match('' + hp_homeip_cap_raw, /^[0-9]+$/)) ? +hp_homeip_cap_raw : 12;
-		if (hp_homeip_cap > 24) hp_homeip_cap = 24;
+		let hp_homeip_cap = (hp_homeip_cap_raw != null && match('' + hp_homeip_cap_raw, /^[0-9]+$/)) ? +hp_homeip_cap_raw : 3;
+		if (hp_homeip_cap > 3) hp_homeip_cap = 3;
 		if (length(hp_homeip_eps) > hp_homeip_cap) hp_homeip_eps = slice(hp_homeip_eps, 0, hp_homeip_cap);
 		const hp_auto_cap = 24 - length(hp_homeip_eps);
 		for (let pass = 0; pass < 2 && length(auto_tags) < hp_auto_cap; pass++)
@@ -3175,19 +3178,20 @@ let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
 				 }
 				auto_tags = filter(auto_tags, (t) => index(land_tags, t) >= 0);
 				resident_tags = filter(resident_tags, (t) => index(land_tags, t) >= 0);
-			/* HP_HOMEIP_V1：家宽 endpoint 发出并进自动组+落地选择 */
+			/* HP_HOMEIP_V4：家宽 endpoint 发出并进自动组+落地选择 */
 			for (let ep in hp_homeip_eps) {
 				if (!ep || type(ep) !== 'object' || !length(ep.tag || '') || emitted_tags[ep.tag]) continue;
 				if (!hp_tot_room()) continue;
 				delete ep.hp_homeip;
-				ep.detour = hp_warp_carrier_tag;
+				if (hp_homeip_dial === 'direct') delete ep.detour;
+				else ep.detour = hp_warp_carrier_tag;
 				push(config.endpoints, ep);
 				emitted_tags[ep.tag] = true;
 				push(auto_tags, ep.tag);
 				push(land_tags, ep.tag);
 				hp_tot_used = length(config.endpoints || []);
 			}
-			if (length(hp_homeip_eps)) hp_ep_cap_log(sprintf('🏠 家宽节点注入 %d 个（VPNGate，经 🚀节点选择 拨号），自动住宅组共 %d 个。', length(hp_homeip_eps), length(auto_tags)));
+			if (length(hp_homeip_eps)) hp_ep_cap_log(sprintf('🏠 家宽节点注入 %d 个（VPNGate，%s），自动住宅组共 %d 个。', length(hp_homeip_eps), hp_homeip_dial === 'direct' ? '直连拨号，无 WARP 前置也是家宽出口' : '经 🚀节点选择 WARP 前置拨号', length(auto_tags)));
 				hp_ep_cap_log(sprintf('隧道总数 %d/%s（硬上限 hp_tunnel_total_cap，手动>自动>常驻>家宽截断）。', length(config.endpoints || []), hp_tot_cap ? ('' + hp_tot_cap) : '不限'));
 				hp_ep_cap_log(sprintf('落地 endpoints 只发 %d/%d 个（住宅常驻+当前选中），其余不常驻。', length(land_tags), length(land_all)));
 				for (let it in config.endpoints)
