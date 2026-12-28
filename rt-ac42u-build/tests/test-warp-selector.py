@@ -24,14 +24,9 @@ for capped in ("hp_ep_cap(main_urltest_nodes, '主节点自动测速组')",
 assert 'if (seen_key[key])' in added and 'hp_tun_cn_label(cfg.label)' in added
 
 # auto exit: residential only, first 24 after sort; manual selector keeps all
-assert 'if (x.kind !== 0) continue;' in added
+assert 'if (x.kind === 0)' in added
+assert 'length(auto_tags) < 24' in added
 assert 'outbounds: auto_tags' in added
-# lee 2026-12-28 .20: tunnel cap limits WARP endpoint generation (no 130 endpoints)
-assert 'HP_EP_GEN_CAP_V1' in added
-assert 'const hp_land_target = (hp_ep_cap_max > 0 && hp_ep_cap_max < 24)' in added
-assert 'hp_ep_cap_max > 0 && (hp_car_cap === 0 || hp_car_cap > hp_ep_cap_max)' in added
-assert 'for (let m in car_sel)' in added and 'ensure_node_emitted(m.id)' in added
-assert 'for (let id in land_ids)' in added and 'if (index(land_ids, x.id) >= 0) continue;' in added
 assert 'outbounds: land_tags' not in added
 assert 'for (let t in land_tags) push(mem, t);' in added
 assert 'res_total > length(auto_tags)' in added  # truncation log
@@ -66,7 +61,7 @@ assert hc.count("type: 'tls_crypt_v2'") == 2, 'hp_chain both paths need tls-cryp
 assert "'tls-crypt-v2': 'tls_crypt_v2'" in hc and 'tls-crypt-v2|tls-crypt' in hc
 assert hc.count('ep.ping_interval') == 2 and hc.count('ep.ping_restart') == 2
 assert 'on_demand: false' not in hc, 'hp_chain landings stay on-demand; only auto group resident'
-assert layer.count('lee-20261227.20') >= 3
+assert layer.count('lee-20261227.21') >= 3
 assert layer.count('HP_WARP_SETTINGS_UI_V18') == 4 and layer.count('hp-warp-settings') >= 4 and 'lee-20261227.11' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],
 # residential priority kept (not urltest-mixed), AI + landing default via gate
@@ -100,17 +95,29 @@ print('PASS test-warp-selector')
 
 # lee 2026-12-28 smooth: carrier cap 24 protocol round-robin, resident 8
 assert 'HP_WARP_CARRIER_CAP_V1' in added and "hp_warp_carrier_cap" in added
-assert 'outbounds: auto_car_tags' in added and 'buckets[pr][round]' in added
+assert 'outbounds: auto_car_tags' in added and 'buckets[pr][round].t' in added
 assert 'HP_WARP_RESIDENT_V1' in added and "hp_warp_resident" in added
 assert 'hp_warp_carrier_cap' in layer and '载体自动组上限' in layer
 assert 'hp_warp_resident' in layer and '住宅常驻数' in layer
 
 # lee 2026-12-28 .19 load cut + warp settings card-wrap visibility
 assert layer.count('HP_WARP_SETTINGS_UI_V19') == 4
-assert ': 12;' in added and ': 4;' in added and 'const hp_front_iv = 60;' in added
+assert ': 12;' in added and 'hp_res_cap' in added and ': 24;' in added and 'const hp_front_iv = 60;' in added
 assert added.count("idle_timeout: '30m'") >= 5
 print('PASS .19 assertions')
 
-# lee 2026-12-28 .20: tunnel cap limits WARP endpoint generation
-assert 'HP_EP_GEN_CAP_V1' in added and 'car_sel' in added and 'land_ids' in added
-print('PASS .20 assertions')
+# lee 2026-12-28 .20 emit-slim: endpoints only auto-picked + selected + resident
+assert added.count('HP_WARP_EMIT_SLIM_V1') == 2
+assert 'index(auto_car_tags, m.t) >= 0 || m.id === main_node || emitted_tags[m.t]' in added
+assert 'index(resident_tags, y.t) >= 0 || y.id === main_node || emitted_tags[y.t]' in added
+assert 'const t = ensure_node_emitted(id);' not in added.split('HP_WARP_EMIT_SLIM_V1')[0].split('car_all_tags')[-1]
+print('PASS .20 emit-slim assertions')
+
+# lee 2026-12-28 .21 gate shape: health gates stay fallback 2-member,
+# never expanded by shared probe; sizes carrier12/auto24/landing24
+assert 'HP_GATE_NO_SHARED_PROBE_V1' in added
+assert 't == hp_warp_gate_tag' in added and 't == hp_ai_gate_tag' in added
+assert "hp_ai_gate_tag = ''," in added or "hp_ai_gate_tag = ''" in added
+assert "['住宅常驻数（默认 24" in layer and "'hp_warp_resident','24'" in layer
+assert "['载体自动组上限（默认 12" in layer
+print('PASS .21 gate assertions')
