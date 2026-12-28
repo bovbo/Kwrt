@@ -20,31 +20,65 @@ func buildOpenVPNConfig(source, remote string, port int, authFile string) (strin
 	if !isValidNodeIP(remote) || port < 1 || port > 65535 {
 		return "", errors.New("OpenVPN remote 地址或端口无效")
 	}
-	strip := map[string]bool{
-		"client": true, "dev": true, "dev-type": true, "proto": true, "remote": true,
-		"auth-user-pass": true, "auth-nocache": true, "auth-retry": true,
-		"connect-retry": true, "connect-retry-max": true, "resolv-retry": true,
-		"redirect-gateway": true, "route": true, "route-ipv6": true, "route-nopull": true,
-		"socks-proxy": true, "socks-proxy-retry": true, "http-proxy": true,
-		"http-proxy-option": true, "http-proxy-retry": true, "daemon": true,
-		"writepid": true, "status": true, "log": true, "log-append": true,
-		"verb": true, "mute": true, "persist-key": true, "persist-tun": true,
-		"nobind": true, "tun-mtu": true, "mssfix": true, "script-security": true,
-		"up": true, "down": true, "up-restart": true, "down-pre": true,
-		"block-outside-dns": true, "register-dns": true,
+	if len(source) > 512*1024 {
+		return "", errors.New("VPNGate OpenVPN 配置超过 512 KiB")
 	}
-	var body []string
-	inline := false
+
+	// VPNGate profiles are untrusted. Keep only one CA PEM block and
+	// explicitly reviewed TLS/crypto directives. All executable hooks,
+	// config includes, route changes, and proxy directives are discarded.
+	allowed := make(map[string]string)
+	var caLines []string
+	inCA, sawCA, closedCA := false, false, false
 	for _, line := range strings.Split(strings.ReplaceAll(source, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "<") && !strings.HasPrefix(trimmed, "</") { inline = true }
-		if !inline && trimmed != "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, ";") {
-			fields := strings.Fields(trimmed)
-			if len(fields) > 0 && strip[fields[0]] { continue }
+		if inCA {
+			if trimmed == "</ca>" {
+				inCA, closedCA = false, true
+				continue
+			}
+			if strings.ContainsAny(trimmed, "<>") || strings.ContainsRune(trimmed, 0) {
+				return "", errors.New("VPNGate CA 内嵌证书块格式无效")
+			}
+			caLines = append(caLines, trimmed)
+			continue
 		}
-		body = append(body, line)
-		if strings.HasPrefix(trimmed, "</") { inline = false }
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+		if trimmed == "<ca>" {
+			if sawCA { return "", errors.New("VPNGate 配置包含多个 CA 证书块") }
+			sawCA, inCA = true, true
+			continue
+		}
+		if strings.HasPrefix(trimmed, "<") || strings.HasPrefix(trimmed, "</") {
+			return "", errors.New("VPNGate 配置包含非白名单内嵌块")
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) != 2 { continue }
+		name, value := fields[0], fields[1]
+		switch name {
+		case "auth":
+			if value == "SHA1" || value == "SHA256" || value == "SHA384" || value == "SHA512" {
+				allowed[name] = value
+			}
+		case "cipher", "data-ciphers":
+			if len(value) <= 128 && safeCipherList(value) { allowed[name] = value }
+		case "tls-version-min":
+			if value == "1.0" || value == "1.1" || value == "1.2" || value == "1.3" {
+				allowed[name] = value
+			}
+		}
 	}
+	if inCA || !sawCA || !closedCA {
+		return "", errors.New("VPNGate 配置缺少完整 CA 证书块")
+	}
+	ca := strings.Join(caLines, "\n")
+	if !strings.Contains(ca, "-----BEGIN CERTIFICATE-----") ||
+		!strings.Contains(ca, "-----END CERTIFICATE-----") {
+		return "", errors.New("VPNGate CA 证书 PEM 内容无效")
+	}
+
 	header := fmt.Sprintf(`client
 dev hip0
 proto tcp-client
@@ -65,8 +99,26 @@ tun-mtu 1200
 mssfix 1160
 verb 3
 mute 20
+remote-cert-tls server
 `, remote, port, authFile)
-	return header + strings.Join(body, "\n"), nil
+
+	var safeOptions []string
+	for _, name := range []string{"cipher", "data-ciphers", "auth", "tls-version-min"} {
+		if value, ok := allowed[name]; ok { safeOptions = append(safeOptions, name+" "+value) }
+	}
+	safeOptions = append(safeOptions, "<ca>", ca, "</ca>")
+	return header + strings.Join(safeOptions, "\n") + "\n", nil
+}
+
+func safeCipherList(value string) bool {
+	if value == "" { return false }
+	for _, r := range value {
+		if !(r >= 'A' && r <= 'Z') && !(r >= 'a' && r <= 'z') &&
+			!(r >= '0' && r <= '9') && r != '_' && r != '-' && r != ':' && r != ',' {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Manager) tryNode(ctx context.Context, n Node, warp bool) (string, error) {
@@ -168,13 +220,27 @@ func (m *Manager) startForwarder(_ context.Context, targetIP string, targetPort 
 	if err != nil { return 0, err }
 	m.mu.Lock()
 	m.forwarder = ln
+	if m.forwarderConns == nil { m.forwarderConns = make(map[net.Conn]struct{}) }
 	m.mu.Unlock()
 	go func() {
 		for {
 			in, err := ln.Accept()
 			if err != nil { return }
+			m.mu.Lock()
+			if m.forwarder != ln {
+				m.mu.Unlock()
+				_ = in.Close()
+				continue
+			}
+			m.forwarderConns[in] = struct{}{}
+			m.mu.Unlock()
 			go func(client net.Conn) {
 				defer client.Close()
+				defer func() {
+					m.mu.Lock()
+					delete(m.forwarderConns, client)
+					m.mu.Unlock()
+				}()
 				dialCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 				defer cancel()
 				upstream, err := socksDial(dialCtx, net.JoinHostPort("127.0.0.1", fmt.Sprint(m.cfg.WarpPort)), net.JoinHostPort(targetIP, strconv.Itoa(targetPort)))
@@ -191,8 +257,12 @@ func (m *Manager) stopForwarder() {
 	m.mu.Lock()
 	ln := m.forwarder
 	m.forwarder = nil
+	conns := make([]net.Conn, 0, len(m.forwarderConns))
+	for conn := range m.forwarderConns { conns = append(conns, conn) }
+	m.forwarderConns = make(map[net.Conn]struct{})
 	m.mu.Unlock()
 	if ln != nil { _ = ln.Close() }
+	for _, conn := range conns { _ = conn.Close() }
 }
 
 func (m *Manager) installPolicyRoute() error {
@@ -237,12 +307,29 @@ func (m *Manager) startHomeProxySOCKS() error {
 	if err != nil { return fmt.Errorf("HomeProxy SOCKS 端口监听失败：%w", err) }
 	m.mu.Lock()
 	m.socksListener = ln
+	if m.socksConns == nil { m.socksConns = make(map[net.Conn]struct{}) }
 	m.mu.Unlock()
 	go func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil { return }
-			go m.handleSOCKS(conn)
+			m.mu.Lock()
+			if m.socksListener != ln {
+				m.mu.Unlock()
+				_ = conn.Close()
+				continue
+			}
+			m.socksConns[conn] = struct{}{}
+			m.mu.Unlock()
+			go func(client net.Conn) {
+				defer client.Close()
+				defer func() {
+					m.mu.Lock()
+					delete(m.socksConns, client)
+					m.mu.Unlock()
+				}()
+				m.handleSOCKS(client)
+			}(conn)
 		}
 	}()
 	return nil
@@ -252,8 +339,14 @@ func (m *Manager) stopSOCKS() {
 	m.mu.Lock()
 	ln := m.socksListener
 	m.socksListener = nil
+	conns := make([]net.Conn, 0, len(m.socksConns))
+	for conn := range m.socksConns { conns = append(conns, conn) }
+	m.socksConns = make(map[net.Conn]struct{})
 	m.mu.Unlock()
 	if ln != nil { _ = ln.Close() }
+	// Close active streams and UDP ASSOCIATE control channels before
+	// removing the HomeIP policy route; no accepted flow may outlive it.
+	for _, conn := range conns { _ = conn.Close() }
 }
 
 func (m *Manager) probeHomeIP(ctx context.Context) (string, error) {

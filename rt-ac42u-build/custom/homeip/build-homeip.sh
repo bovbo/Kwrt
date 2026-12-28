@@ -62,7 +62,7 @@ install -m 0644 "$ROOT/files/homeip.js" "$STAGE/www/luci-static/resources/view/h
 mkdir -p "$STAGE/control"
 cat > "$STAGE/control/control" <<EOF
 Package: homeip
-Version: 0.1.0-r1
+Version: 0.1.1-r1
 Depends: libc, openvpn-openssl, kmod-tun, ip-full, ca-bundle, curl, ucode, luci-app-homeproxy
 Source: https://github.com/zjh012600/laobing-homeip-windows (router port)
 Section: net
@@ -93,7 +93,7 @@ chmod 0755 "$STAGE/control/postinst" "$STAGE/control/prerm"
 )
 
 echo '2.0' > "$WORKDIR/debian-binary"
-IPK="$OUTDIR/homeip_0.1.0-r1_${ARCH_PKG}.ipk"
+IPK="$OUTDIR/homeip_0.1.1-r1_${ARCH_PKG}.ipk"
 (
   cd "$WORKDIR"
   tar --owner=0 --group=0 --numeric-owner -czf "$IPK" ./debian-binary ./data.tar.gz ./control.tar.gz

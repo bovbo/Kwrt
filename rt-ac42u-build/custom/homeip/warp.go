@@ -16,6 +16,15 @@ import (
 )
 
 func (m *Manager) startWarp(ctx context.Context) error {
+	m.warpMu.Lock()
+	defer m.warpMu.Unlock()
+
+	m.mu.Lock()
+	existing := m.usque
+	m.mu.Unlock()
+	if existing != nil {
+		if err := m.probeWarp(ctx); err == nil { return nil }
+	}
 	if _, err := os.Stat(m.cfg.Usque); err != nil { return errors.New("usque ARMv7 内核未安装") }
 	configPath := filepath.Join(m.cfg.StateDir, "warp.json")
 	if _, err := os.Stat(configPath); err != nil {

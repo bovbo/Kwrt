@@ -24,7 +24,6 @@ var vpnGateSources = []string{
 	"https://cdn.jsdelivr.net/gh/zjh012600/laobing-homeip@main/mirror/vpngate.csv",
 	"https://ghfast.top/https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv",
 	"https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv",
-	"http://www.vpngate.net/api/iphone/",
 }
 
 type Node struct {
@@ -41,13 +40,11 @@ type Node struct {
 	OpenVPNConfig string `json:"-"`
 }
 
-func (m *Manager) fetchNodes(ctx context.Context, force bool) ([]Node, string, error) {
-	return m.fetchNodesWithTransport(ctx, force, nil)
-}
+
 
 // fetchNodesViaWarp mirrors the Windows client fallback: when direct VPNGate
 // sources are blocked, fetch the same CSV feeds through the verified WARP SOCKS.
-func (m *Manager) fetchNodesViaWarp(ctx context.Context) ([]Node, string, error) {
+func (m *Manager) fetchNodesViaWarp(ctx context.Context, force bool) ([]Node, string, error) {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			proxyAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(m.cfg.WarpPort))
@@ -55,7 +52,7 @@ func (m *Manager) fetchNodesViaWarp(ctx context.Context) ([]Node, string, error)
 		},
 	}
 	defer transport.CloseIdleConnections()
-	nodes, source, err := m.fetchNodesWithTransport(ctx, true, transport)
+	nodes, source, err := m.fetchNodesWithTransport(ctx, force, transport)
 	if err != nil {
 		return nil, "", err
 	}
@@ -63,6 +60,9 @@ func (m *Manager) fetchNodesViaWarp(ctx context.Context) ([]Node, string, error)
 }
 
 func (m *Manager) fetchNodesWithTransport(ctx context.Context, force bool, transport *http.Transport) ([]Node, string, error) {
+	if transport == nil {
+		return nil, "", errors.New("VPNGate 节点清单必须通过 WARP 获取；拒绝直连")
+	}
 	m.mu.Lock()
 	if !force && len(m.nodes) > 0 && time.Since(m.nodesAt) < 10*time.Minute {
 		nodes, src := append([]Node(nil), m.nodes...), m.nodesSource
@@ -80,7 +80,17 @@ func (m *Manager) fetchNodesWithTransport(ctx context.Context, force bool, trans
 	results := make(chan result, len(vpnGateSources))
 	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	client := &http.Client{Timeout: 12 * time.Second, Transport: transport}
+	client := &http.Client{
+		Timeout: 12 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" {
+				return errors.New("拒绝 VPNGate 节点源 HTTPS 降级重定向")
+			}
+			if len(via) >= 4 { return http.ErrUseLastResponse }
+			return nil
+		},
+	}
 	for _, source := range vpnGateSources {
 		go func(source string) {
 			req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, source, nil)
@@ -178,7 +188,7 @@ func parseVPNGateCSV(text string) ([]Node, error) {
 		addr, err := netip.ParseAddr(ip)
 		if err != nil || !addr.Is4() || seen[ip] { continue }
 		configBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(row[14]))
-		if err != nil || len(configBytes) == 0 { continue }
+		if err != nil || len(configBytes) == 0 || len(configBytes) > 512*1024 { continue }
 		config := string(configBytes)
 		port := openVPNRemotePort(config)
 		if port == 0 || !hasTCPProto(config) { continue }

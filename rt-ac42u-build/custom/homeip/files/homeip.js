@@ -53,7 +53,7 @@ return view.extend({
 				E('h3', {}, [ '连接状态：' + stateText ]),
 				E('p', {}, [ '当前节点：' + detail ]),
 				E('p', {}, [ '实际出口 IPv4：' + value(s.exit_ip) ]),
-				E('p', {}, [ 'WARP 前置：' + (s.warp ? '已启用' : '未启用 / 已回退直连') ]),
+				E('p', {}, [ 'WARP 前置：' + (s.warp ? '已启用' : '未启用（拒绝直连）') ]),
 				E('p', {}, [ 'HomeProxy 本地 SOCKS：127.0.0.1:10888' ]),
 				s.last_error ? E('p', { 'style': 'color:#c0392b' }, [ '最近错误：' + s.last_error ]) : ''
 			);
@@ -83,7 +83,7 @@ return view.extend({
 			});
 			nodeBox.replaceChildren(
 				E('h3', {}, [ 'VPNGate 免费节点（' + (nodes || []).length + ' 台显示）' ]),
-				E('p', {}, [ '来源：' + value(source) + '。自动连接优先试 443 端口、按 /24 分散；WARP 优先，失败后回退直连。' ]),
+				E('p', {}, [ '来源：' + value(source) + '。自动连接优先试 443 端口、按 /24 分散；所有 VPNGate 节点数据与 OpenVPN 连接强制经 WARP；WARP 不可用即拒绝连接。' ]),
 				E('div', { 'class': 'right' }, [
 					E('button', {
 						'class': 'btn cbi-button cbi-button-action',
@@ -125,7 +125,7 @@ return view.extend({
 
 		root.appendChild(E('h2', {}, [ 'HomeIP · VPNGate 家宽出口' ]));
 		root.appendChild(E('p', {}, [
-			'本页只管理 VPNGate 免费家宽出口。连接成功后，HomeProxy 会提供「HomeIP · VPNGate 家宽」本地 SOCKS5 节点。'
+			'本页只管理 VPNGate 免费家宽出口。连接成功后，HomeProxy 使用「HomeIP · VPNGate 家宽」本地 SOCKS5 出站；VPNGate 候选目前由本页点选，尚未分别注册为 HomeProxy 独立节点。'
 		]));
 		root.appendChild(E('p', { 'class': 'alert-message warning' }, [
 			'使用方式：先连接成功，再到 HomeProxy → 客户端设置选择「HomeIP · VPNGate 家宽」作为主节点或加入自动测速/故障转移组。中国大陆 IPv4/IPv6 直连仍由 HomeProxy 的现有防火墙分流保护。'

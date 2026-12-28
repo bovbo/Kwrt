@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
+	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseVPNGateCSVAndNodeFilter(t *testing.T) {
-	config := "client\nproto tcp\nremote 198.51.100.10 443\n<ca>\nMIIB\n</ca>\n"
+	config := "client\nproto tcp\nremote 198.51.100.10 443\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
 	encoded := base64.StdEncoding.EncodeToString([]byte(config))
 	csv := "#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions, uptime, totalUsers, totalTraffic, logType, operator, message, OpenVPN_ConfigData_Base64\n" +
 		"Tokyo,198.51.100.10,900,20,1000000,Japan,JP,10,1,2,3,4,5,ok," + encoded + "\n"
@@ -23,6 +26,21 @@ func TestParseVPNGateCSVRejectsUDP(t *testing.T) {
 	if _, err := parseVPNGateCSV(csv); err == nil { t.Fatal("expected no eligible nodes") }
 }
 
+func TestVPNGateSourcesAreHTTPSOnly(t *testing.T) {
+	for _, source := range vpnGateSources {
+		if !strings.HasPrefix(source, "https://") {
+			t.Fatalf("insecure VPNGate source is present: %s", source)
+		}
+	}
+}
+
+func TestFetchNodesRejectsDirectTransport(t *testing.T) {
+	m := NewManager(Config{StateDir: t.TempDir()})
+	if _, _, err := m.fetchNodesWithTransport(context.Background(), true, nil); err == nil {
+		t.Fatal("expected direct node-source transport to be rejected")
+	}
+}
+
 func TestOrderNodesSelectedAndSpread(t *testing.T) {
 	nodes := []Node{
 		{IP:"198.51.100.1", Port:443, Score:100},
@@ -35,35 +53,73 @@ func TestOrderNodesSelectedAndSpread(t *testing.T) {
 	if len(ordered) != len(nodes) { t.Fatalf("node count changed: %d", len(ordered)) }
 }
 
-func TestBuildOpenVPNConfigNeverInstallsDefaultRoute(t *testing.T) {
-	input := "client\nproto tcp\nremote 198.51.100.2 443\nredirect-gateway def1\nroute 0.0.0.0 0.0.0.0\n<ca>\nABC\n</ca>\n"
+func TestBuildOpenVPNConfigUsesAllowlist(t *testing.T) {
+	input := "client\nproto tcp\nremote 198.51.100.2 443\nredirect-gateway def1\nroute 0.0.0.0 0.0.0.0\n" +
+		"plugin /tmp/evil.so\nconfig /tmp/evil.conf\nscript-security 2\nup /tmp/evil.sh\n" +
+		"remote-cert-tls server\ncipher AES-128-CBC\nauth SHA1\n" +
+		"<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
 	out, err := buildOpenVPNConfig(input, "127.0.0.1", 24000, "/var/run/homeip/auth.txt")
 	if err != nil { t.Fatal(err) }
-	for _, forbidden := range []string{"redirect-gateway def1", "route 0.0.0.0", "remote 198.51.100.2"} {
+	for _, forbidden := range []string{"redirect-gateway def1", "route 0.0.0.0", "plugin ", "config /tmp", "script-security", "up /tmp", "remote 198.51.100.2"} {
 		if strings.Contains(out, forbidden) { t.Fatalf("config retained forbidden directive %q: %s", forbidden, out) }
 	}
-	for _, wanted := range []string{"dev hip0", "remote 127.0.0.1 24000 tcp-client", "route-nopull", "auth-user-pass /var/run/homeip/auth.txt", "<ca>"} {
+	for _, wanted := range []string{"dev hip0", "remote 127.0.0.1 24000 tcp-client", "route-nopull", "auth-user-pass /var/run/homeip/auth.txt", "cipher AES-128-CBC", "auth SHA1", "<ca>"} {
 		if !strings.Contains(out, wanted) { t.Fatalf("config missing %q: %s", wanted, out) }
+	}
+}
+
+func TestBuildOpenVPNConfigRejectsUnknownInlineBlock(t *testing.T) {
+	input := "client\nproto tcp\nremote 198.51.100.2 443\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n<tls-crypt>\nEVIL\n</tls-crypt>\n"
+	if _, err := buildOpenVPNConfig(input, "127.0.0.1", 24000, "/tmp/auth"); err == nil {
+		t.Fatal("expected non-whitelisted inline block to be rejected")
+	}
+}
+
+func TestBuildOpenVPNConfigRejectsMalformedCA(t *testing.T) {
+	input := "client\nproto tcp\nremote 198.51.100.2 443\n<ca>\nnot a certificate\n</ca>\n"
+	if _, err := buildOpenVPNConfig(input, "127.0.0.1", 24000, "/tmp/auth"); err == nil {
+		t.Fatal("expected invalid CA PEM to be rejected")
+	}
+}
+
+func TestStopSOCKSClosesAcceptedConnections(t *testing.T) {
+	m := NewManager(Config{SocksPort: 0})
+	if err := m.startHomeProxySOCKS(); err != nil { t.Fatal(err) }
+	m.mu.Lock()
+	addr := m.socksListener.Addr().String()
+	m.mu.Unlock()
+	client, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil { t.Fatal(err) }
+	defer client.Close()
+	deadline := time.Now().Add(time.Second)
+	for {
+		m.mu.Lock()
+		accepted := len(m.socksConns)
+		m.mu.Unlock()
+		if accepted > 0 { break }
+		if time.Now().After(deadline) { t.Fatal("SOCKS connection was not accepted") }
+		time.Sleep(5 * time.Millisecond)
+	}
+	m.stopSOCKS()
+	_ = client.SetReadDeadline(time.Now().Add(time.Second))
+	var b [1]byte
+	if _, err := client.Read(b[:]); err == nil {
+		t.Fatal("accepted SOCKS connection remained open after stopSOCKS")
 	}
 }
 
 func TestParseSocksUDPAndZeroBindPort(t *testing.T) {
 	packet := []byte{0, 0, 0, 1, 198, 51, 100, 5, 0x01, 0xbb, 1, 2, 3}
 	host, port, payload, err := parseSocksUDP(packet)
-	if err != nil {
-		t.Fatal(err)
-	}
+	if err != nil { t.Fatal(err) }
 	if host != "198.51.100.5" || port != 443 || string(payload) != string([]byte{1, 2, 3}) {
-		t.Fatalf("unexpected UDP packet: %s %d %v", host, port, payload)
+		t.Fatalf("unexpected SOCKS UDP packet: %s %d %v", host, port, payload)
 	}
 	if _, _, _, err := parseSocksUDP([]byte{0, 0, 1, 1}); err == nil {
 		t.Fatal("fragmented SOCKS UDP packet must be rejected")
 	}
-
 	bindHost, bindPort, err := readSocksAddress(strings.NewReader(string([]byte{127, 0, 0, 1, 0, 0})), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	if err != nil { t.Fatal(err) }
 	if bindHost != "127.0.0.1" || bindPort != 0 {
 		t.Fatalf("UDP ASSOCIATE zero bind port must be accepted: %s:%d", bindHost, bindPort)
 	}
