@@ -1,5 +1,9 @@
 # 更新说明
 
+## lee-20261227.14（2026-12-28，muse-rule stage 测试同步 arena）
+
+- test-muse-rule.py 两处断言同步 .10 arena.ai 入 Muse 专组（muse-domains-route 恒含 muse.ai+arena.ai，22 域名用例期望 23）；生成器功能不变。修 run 52215039727 QEMU stage 失败。
+
 ## lee-20261227.13（2026-12-28，编译校验标记同步）
 
 - build.sh 界面层校验 HP_AI_DOMAINS_V4 同步为 V5（arena/muse 专组已升 V5，功能不变），修 run 52155979390 校验失败。

@@ -277,7 +277,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
         # Global IPv6 untouched
         assert cfg['route'].get('ipv6_fallback') is True
         rs_map = {rs['tag']: rs for rs in cfg['route']['rule_set']}
-        assert rs_map['muse-domains-route']['rules'] == [{'domain_suffix': ['muse.ai']}], rs_map['muse-domains-route']
+        assert rs_map['muse-domains-route']['rules'] == [{'domain_suffix': ['muse.ai', 'arena.ai']}]  # .10: arena.ai in Muse group, rs_map['muse-domains-route']
         rr = cfg['route']['rules']
         muse_idx = next(i for i, x in enumerate(rr) if x.get('rule_set') == 'muse-domains-route')
         ranked_muse_idx = next(i for i, x in enumerate(rr) if 'muse.ai' in (x.get('domain_suffix') or []))
@@ -300,7 +300,7 @@ foreach:function(n,k,fn){for(let x in keys(db))if(db[x]['.type']==k)fn(db[x]);}}
             scfg = json.loads((r / 'run/hiddify-core-c.json').read_text())
             smap = {rs['tag']: rs for rs in scfg['route']['rule_set']}
             route_dom = smap['muse-domains-route']['rules'][0]['domain_suffix']
-            assert sorted(route_dom) == sorted(want) and len(route_dom) == 22, (repr(sep), route_dom)
+            assert sorted(route_dom) == sorted(want + ['arena.ai']) and len(route_dom) == 23  # 22 muse + arena.ai (.10), (repr(sep), route_dom)
             kw = smap['app-rule-custom-hp_muse']['rules'][0]['domain_keyword'] if 'app-rule-custom-hp_muse' in smap else \
                  next(rs for t, rs in smap.items() if 'hp_muse' in t)['rules'][0]['domain_keyword']
             assert sorted(kw) == sorted(want), (repr(sep), kw)
