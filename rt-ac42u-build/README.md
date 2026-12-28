@@ -91,7 +91,7 @@ reboot
 
 HomeIP 以独立路由端守护进程接入 HomeProxy，不移植 Windows 托盘、注册表、Wintun 或 Mihomo。路由器端只保留以下功能：
 
-- VPNGate 免费节点清单：六个来源并行拉取，解析 TCP/OpenVPN 节点；缓存写入 /etc/homeip/nodes.csv，重启后可继续使用。
+- VPNGate 免费节点清单：六个来源并行拉取，解析 TCP/OpenVPN 节点；直连没有新鲜清单时，改经已验活的 WARP SOCKS 再拉一次；缓存写入 /etc/homeip/nodes.csv，重启后可继续使用。
 - WARP 前置：首次连接时用 usque 注册设备并保存 /etc/homeip/warp.json；使用 MASQUE-H2 SOCKS 前置，通过 Cloudflare trace 确认 warp=on/plus 后才开始优先尝试 WARP 通道。
 - OpenVPN 自动连接：WARP 通道优先，失败后回退直连；优先选择上次成功节点，443 端口节点优先并按 /24 分散；每台必须完成握手和真实出口 IPv4 验活，不把进程启动误报为连接成功。
 - 连接成功后，HomeProxy UCI 自动注册 HomeIP · VPNGate 家宽 SOCKS5 节点（127.0.0.1:10888）。在本页连接成功后，到 HomeProxy → 节点设置 / 客户端设置将该节点选为主节点，或加入 URLTest / 故障转移组，再保存并应用。

@@ -216,30 +216,85 @@ func (m *Manager) connect(ctx context.Context, selectedIP string) error {
 	m.connected, m.exitIP, m.current, m.mode = false, "", Node{}, ""
 	m.warpReady = false
 	m.mu.Unlock()
-	nodes, source, err := m.fetchNodes(ctx, true)
-	if err != nil { return fmt.Errorf("VPNGate 节点清单不可用：%w", err) }
+
+	type nodesResult struct {
+		nodes []Node
+		source string
+		err error
+	}
+	nodesCh := make(chan nodesResult, 1)
+	warpCh := make(chan error, 1)
+	go func() {
+		ns, source, err := m.fetchNodes(ctx, true)
+		nodesCh <- nodesResult{nodes: ns, source: source, err: err}
+	}()
+	go func() {
+		warpCh <- m.startWarp(ctx)
+	}()
+
+	// Fetching the six VPNGate feeds and bringing up WARP are independent
+	// preparation tasks. Do both concurrently so the normal direct path
+	// does not pay the WARP startup delay.
+	nr := <-nodesCh
+	nodes, source, err := nr.nodes, nr.source, nr.err
+	warpErr := <-warpCh
+
+	// A stale disk cache is a useful fallback, but when WARP is alive we still
+	// try to obtain a fresh CSV through its SOCKS tunnel before using it.
+	if warpErr == nil && (err != nil || strings.Contains(source, "本地缓存")) {
+		m.note("直连 VPNGate 清单没有拿到新鲜数据，改经 WARP 拉取……")
+		wn, wsrc, werr := m.fetchNodesViaWarp(ctx)
+		if werr == nil && len(wn) > 0 && !strings.Contains(wsrc, "本地缓存") {
+			nodes, source, err = wn, wsrc, nil
+		} else if err == nil && len(nodes) > 0 {
+			m.note("经 WARP 也没拿到新鲜清单，继续使用本地缓存")
+		} else if werr != nil {
+			err = werr
+		}
+	}
+
+	if err != nil || len(nodes) == 0 {
+		if err == nil {
+			err = errors.New("VPNGate 清单为空")
+		}
+		return fmt.Errorf("VPNGate 节点清单不可用：%w", err)
+	}
+
 	nodes, found := orderNodes(nodes, selectedIP, readLastIP(m.cfg.StateDir))
-	if selectedIP != "" && !found { m.note("点选节点 %s 已不在清单，改为自动选择", selectedIP) }
+	if selectedIP != "" && !found {
+		m.note("点选节点 %s 已不在清单，改为自动选择", selectedIP)
+	}
 	m.note("VPNGate 清单 %d 台，来源：%s；443 端口优先并按 /24 打散", len(nodes), source)
 
-	warpErr := m.startWarp(ctx)
 	phases := []bool{false}
 	if warpErr == nil {
 		phases = []bool{true, false}
-		m.mu.Lock(); m.warpReady = true; m.mu.Unlock()
+		m.mu.Lock()
+		m.warpReady = true
+		m.mu.Unlock()
 		m.note("WARP MASQUE-H2 已通过 Cloudflare trace 验活，优先尝试 WARP 前置")
 	} else {
 		m.note("WARP 前置不可用，回退 OpenVPN 直连：%v", warpErr)
 	}
 	for _, warp := range phases {
 		maxTry, mode := 8, "direct"
-		if warp { maxTry, mode = 10, "warp" }
+		if warp {
+			maxTry, mode = 10, "warp"
+		}
 		tried := 0
 		for _, n := range nodes {
-			if tried >= maxTry { break }
-			if !n.TCP || n.Port <= 0 { continue }
-			if m.isBlacklisted(n.IP, warp) && n.IP != selectedIP { continue }
-			if err := ctx.Err(); err != nil { return err }
+			if tried >= maxTry {
+				break
+			}
+			if !n.TCP || n.Port <= 0 {
+				continue
+			}
+			if m.isBlacklisted(n.IP, warp) && n.IP != selectedIP {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			tried++
 			m.note("试连 %s %s:%d（%s，第 %d/%d 台）", n.CountryShort, n.IP, n.Port, mode, tried, maxTry)
 			exitIP, err := m.tryNode(ctx, n, warp)
@@ -263,7 +318,9 @@ func (m *Manager) connect(ctx context.Context, selectedIP string) error {
 		if warp {
 			m.note("WARP 阶段已试完，停止 WARP，进入 OpenVPN 直连回退")
 			m.stopWarp()
-			m.mu.Lock(); m.warpReady = false; m.mu.Unlock()
+			m.mu.Lock()
+			m.warpReady = false
+			m.mu.Unlock()
 		}
 	}
 	return errors.New("VPNGate 候选节点均未通过 OpenVPN 建链和真实出口验活")

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -41,6 +42,27 @@ type Node struct {
 }
 
 func (m *Manager) fetchNodes(ctx context.Context, force bool) ([]Node, string, error) {
+	return m.fetchNodesWithTransport(ctx, force, nil)
+}
+
+// fetchNodesViaWarp mirrors the Windows client fallback: when direct VPNGate
+// sources are blocked, fetch the same CSV feeds through the verified WARP SOCKS.
+func (m *Manager) fetchNodesViaWarp(ctx context.Context) ([]Node, string, error) {
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			proxyAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(m.cfg.WarpPort))
+			return socksDial(ctx, proxyAddr, address)
+		},
+	}
+	defer transport.CloseIdleConnections()
+	nodes, source, err := m.fetchNodesWithTransport(ctx, true, transport)
+	if err != nil {
+		return nil, "", err
+	}
+	return nodes, source + "（经 WARP）", nil
+}
+
+func (m *Manager) fetchNodesWithTransport(ctx context.Context, force bool, transport *http.Transport) ([]Node, string, error) {
 	m.mu.Lock()
 	if !force && len(m.nodes) > 0 && time.Since(m.nodesAt) < 10*time.Minute {
 		nodes, src := append([]Node(nil), m.nodes...), m.nodesSource
@@ -49,34 +71,51 @@ func (m *Manager) fetchNodes(ctx context.Context, force bool) ([]Node, string, e
 	}
 	m.mu.Unlock()
 
-	type result struct { nodes []Node; source string; body string; err error }
+	type result struct {
+		nodes []Node
+		source string
+		body string
+		err error
+	}
 	results := make(chan result, len(vpnGateSources))
 	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	client := &http.Client{Timeout: 12*time.Second}
+	client := &http.Client{Timeout: 12 * time.Second, Transport: transport}
 	for _, source := range vpnGateSources {
 		go func(source string) {
 			req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, source, nil)
-			if err != nil { results <- result{err: err}; return }
+			if err != nil {
+				results <- result{err: err}
+				return
+			}
 			req.Header.Set("User-Agent", "HomeIP-Router/"+daemonVersion)
 			resp, err := client.Do(req)
-			if err != nil { results <- result{err: err}; return }
+			if err != nil {
+				results <- result{err: err}
+				return
+			}
 			defer resp.Body.Close()
 			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 				results <- result{err: fmt.Errorf("%s: HTTP %d", source, resp.StatusCode)}
 				return
 			}
 			body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-			if err != nil { results <- result{err: err}; return }
+			if err != nil {
+				results <- result{err: err}
+				return
+			}
 			nodes, err := parseVPNGateCSV(string(body))
 			if err != nil || len(nodes) < 5 {
-				if err == nil { err = errors.New("节点少于 5 台") }
+				if err == nil {
+					err = errors.New("节点少于 5 台")
+				}
 				results <- result{err: fmt.Errorf("%s: %w", source, err)}
 				return
 			}
 			results <- result{nodes: nodes, source: source, body: string(body)}
 		}(source)
 	}
+
 	var lastErr error
 	for range vpnGateSources {
 		select {
@@ -88,16 +127,18 @@ func (m *Manager) fetchNodes(ctx context.Context, force bool) ([]Node, string, e
 				m.mu.Lock()
 				m.nodes, m.nodesAt, m.nodesSource = append([]Node(nil), result.nodes...), time.Now(), result.source
 				m.mu.Unlock()
-				_ = os.MkdirAll(m.cfg.StateDir, 0700)
-				tmp := filepath.Join(m.cfg.StateDir, "nodes.csv.tmp")
-				if os.WriteFile(tmp, []byte(result.body), 0600) == nil {
-					_ = os.Rename(tmp, filepath.Join(m.cfg.StateDir, "nodes.csv"))
+				if err := os.MkdirAll(m.cfg.StateDir, 0700); err == nil {
+					tmp := filepath.Join(m.cfg.StateDir, "nodes.csv.tmp")
+					if os.WriteFile(tmp, []byte(result.body), 0600) == nil {
+						_ = os.Rename(tmp, filepath.Join(m.cfg.StateDir, "nodes.csv"))
+					}
 				}
 				return result.nodes, result.source, nil
 			}
 			lastErr = result.err
 		}
 	}
+
 	if b, err := os.ReadFile(filepath.Join(m.cfg.StateDir, "nodes.csv")); err == nil && len(b) > 10000 {
 		if cached, perr := parseVPNGateCSV(string(b)); perr == nil && len(cached) >= 5 {
 			fi, _ := os.Stat(filepath.Join(m.cfg.StateDir, "nodes.csv"))
@@ -111,7 +152,9 @@ func (m *Manager) fetchNodes(ctx context.Context, force bool) ([]Node, string, e
 			return cached, age, nil
 		}
 	}
-	if lastErr == nil { lastErr = errors.New("所有 VPNGate 来源均失败") }
+	if lastErr == nil {
+		lastErr = errors.New("所有 VPNGate 来源均失败")
+	}
 	return nil, "", lastErr
 }
 
