@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261227.20（2026-12-28，隧道上限限制 WARP endpoints 生成）
+
+- 真机 .19 仍是 130 个 endpoints（awg 64、warp 42、openvpn 24），核心 73–88% CPU、负载约 5：hp_tunnel_cap 只裁剪主节点 / 分流组成员表，WARP 载体（🚀节点选择全量 106）与落地（🏠落地选择全量 24）没有经过上限，且每个载体端点都常驻握手。
+- 生成逻辑 HP_EP_GEN_CAP_V1：载体先全量去重 / 排除 CN 得候选，再按载体上限 hp_warp_carrier_cap 与隧道上限 hp_tunnel_cap 取较小值只生成选中的载体端点，🚀节点选择只列已生成载体；住宅自动组目标数量取 min(24, hp_tunnel_cap)，受上限时只生成自动组选中的落地端点，未选中的住宅 / 机房不生成也不进 🏠落地选择。hp_tunnel_cap=0（不限）保持旧行为。
+- 面板已填 hp_tunnel_cap=6 时生效：载体端点 12→6、落地端点 24→6，endpoints 总数 130→12。改大 hp_tunnel_cap 可恢复更多候选。
+
 ## lee-20261227.19（2026-12-28，fallback 字段/四项常显真因/降载）
 
 - 真机 .18 体检：AI 门控组 Invalid，核心 6.2.1 报 unknown field blacklist_timeout。去掉全部 6 处生成点（住宅门/AI 门/OpenVPN 两组 + 上游主节点/分流 fallback 同病），fallback 按序试、恢复自动切回不变。
