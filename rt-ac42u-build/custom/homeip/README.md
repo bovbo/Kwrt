@@ -16,7 +16,10 @@
 - Windows 托盘、Windows 注册表系统代理、Wintun 和 Mihomo。
 - Windows 内嵌 seed.csv（约 1.3 MiB）；路由器只保存最后一次成功获取的节点 CSV 和 WARP 配置。
 
-## OpenVPN 配置安全\nVPNGate 提供的 OpenVPN 配置视为不可信输入。仅保留单个合法 CA PEM 证书块，以及经过校验的 `cipher`、`data-ciphers`、`auth`、`tls-version-min` 指令；`plugin`、`config`、脚本钩子、路由和代理指令等一律不透传。断线时关闭 SOCKS 监听器及所有已接受连接，再删除 HomeIP 策略路由。\n\n## 网络隔离
+## OpenVPN 配置安全
+VPNGate 提供的 OpenVPN 配置视为不可信输入。仅保留单个合法 CA PEM 证书块，以及经过校验的 `cipher`、`data-ciphers`、`auth`、`tls-version-min` 指令；`plugin`、`config`、脚本钩子、路由和代理指令等一律不透传。断线时关闭 SOCKS 监听器及所有已接受连接，并等待 TCP/UDP 转发处理退出，再删除 HomeIP 策略路由。
+
+## 网络隔离
 HomeIP 仅建立自己的 TUN hip0、路由表 4242 和 fwmark 4242。只有 HomeIP 本机 SOCKS 的出站连接被标记并送入该路由表；不添加系统默认路由，不修改 LAN/WAN 默认路由，不添加 IPv6 默认路由，不关闭 IPv6。HomeProxy 原有中国 IPv4/IPv6 直连规则保持不变。
 
 ## 构建与持久化

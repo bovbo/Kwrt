@@ -56,6 +56,7 @@ type Manager struct {
 	forwarderConns map[net.Conn]struct{}
 	socksListener net.Listener
 	socksConns map[net.Conn]struct{}
+	socksWG sync.WaitGroup
 	nodes []Node
 	nodesAt time.Time
 	nodesSource string

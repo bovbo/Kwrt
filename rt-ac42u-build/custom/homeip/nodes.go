@@ -42,8 +42,8 @@ type Node struct {
 
 
 
-// fetchNodesViaWarp mirrors the Windows client fallback: when direct VPNGate
-// sources are blocked, fetch the same CSV feeds through the verified WARP SOCKS.
+// fetchNodesViaWarp is the only supported node-source transport. Direct
+// fetching is intentionally unavailable so VPNGate traffic cannot bypass WARP.
 func (m *Manager) fetchNodesViaWarp(ctx context.Context, force bool) ([]Node, string, error) {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {

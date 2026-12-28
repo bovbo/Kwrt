@@ -320,8 +320,10 @@ func (m *Manager) startHomeProxySOCKS() error {
 				continue
 			}
 			m.socksConns[conn] = struct{}{}
+			m.socksWG.Add(1)
 			m.mu.Unlock()
 			go func(client net.Conn) {
+				defer m.socksWG.Done()
 				defer client.Close()
 				defer func() {
 					m.mu.Lock()
@@ -345,8 +347,10 @@ func (m *Manager) stopSOCKS() {
 	m.mu.Unlock()
 	if ln != nil { _ = ln.Close() }
 	// Close active streams and UDP ASSOCIATE control channels before
-	// removing the HomeIP policy route; no accepted flow may outlive it.
+	// removing the HomeIP policy route; wait until their upstream sockets
+	// and UDP relays have also been closed.
 	for _, conn := range conns { _ = conn.Close() }
+	m.socksWG.Wait()
 }
 
 func (m *Manager) probeHomeIP(ctx context.Context) (string, error) {
