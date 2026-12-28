@@ -128,7 +128,7 @@ return view.extend({
 			'本页只管理 VPNGate 免费家宽出口。连接成功后，HomeProxy 使用「HomeIP · VPNGate 家宽」本地 SOCKS5 出站；VPNGate 候选目前由本页点选，尚未分别注册为 HomeProxy 独立节点。'
 		]));
 		root.appendChild(E('p', { 'class': 'alert-message warning' }, [
-			'使用方式：先连接成功，再到 HomeProxy → 客户端设置选择「HomeIP · VPNGate 家宽」作为主节点或加入自动测速/故障转移组。中国大陆 IPv4/IPv6 直连仍由 HomeProxy 的现有防火墙分流保护。'
+			'使用方式：先在本页选择 VPNGate 候选并连接。HomeProxy 目前只看到一个「HomeIP · VPNGate 家宽」本地出站，它代表当前活动候选；不能用 HomeProxy URLTest 分别测速本页所有候选。中国大陆 IPv4/IPv6 直连仍由 HomeProxy 的现有防火墙分流保护。'
 		]));
 		root.appendChild(statusBox);
 		root.appendChild(nodeBox);
