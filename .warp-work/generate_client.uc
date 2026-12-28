@@ -3176,18 +3176,29 @@ if (api_console_enabled)
 						{ domain: [ 'www.gstatic.com', 'www.google.com', 'www.youtube.com', 'cp.cloudflare.com' ], action: 'route', server: hp_probe_srv },
 						...config.dns.rules ];
 			}
-			/* AI 服务（hp_ai_noncn）改用住宅门控组（住宅优先、全死回退节点选择）。 */
+			/* HP_AI_GATE_V1 AI 服务（hp_ai_noncn）住宅优先、全死回退 lee 指定的
+			 * AI 节点组 app-ai_noncn-out（不删组；WARP 载体直出 AI 未实测、风控
+			 * 大概率不通，不能当 AI 回退）。主流量门控不变。AI 组不存在或是
+			 * main/direct 时维持现状，不建悬空/直连门控。 */
 			if (hp_warp_on && length(auto_tags) && emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
+				let hp_ai_out = null;
+				for (let o in config.outbounds)
+					if (o && o.tag === 'app-ai_noncn-out') hp_ai_out = o;
 				let hp_ai_hits = 0;
 				for (let r in config.route.rules)
-					if (r && r.outbound === 'app-ai_noncn-out') { r.outbound = hp_warp_gate_tag; hp_ai_hits++; }
-				if (hp_ai_hits) {
-					let hp_outs = [];
-					for (let o in config.outbounds)
-						if (!(o && o.tag === 'app-ai_noncn-out')) push(hp_outs, o);
-					config.outbounds = hp_outs;
-					delete emitted_tags['app-ai_noncn-out'];
-					hp_ep_cap_log(sprintf('AI 服务组改用「%s」（%d 个住宅落地自动选择）。', hp_warp_land_auto_tag, length(auto_tags)));
+					if (r && r.outbound === 'app-ai_noncn-out') hp_ai_hits++;
+				if (hp_ai_hits && hp_ai_out && hp_ai_out.type !== 'direct' &&
+				    hp_ai_out.tag !== 'main-out' && hp_ai_out.tag !== 'direct-out') {
+					let hp_ai_gate_tag = hp_uniq_out_tag('🏠 AI 住宅优先出口');
+					push(config.outbounds, {
+						type: 'fallback', tag: hp_ai_gate_tag,
+						outbounds: [ hp_warp_land_auto_tag, 'app-ai_noncn-out' ],
+						blacklist_timeout: '45s'
+					});
+					emitted_tags[hp_ai_gate_tag] = true;
+					for (let r in config.route.rules)
+						if (r && r.outbound === 'app-ai_noncn-out') r.outbound = hp_ai_gate_tag;
+					hp_ep_cap_log(sprintf('AI 服务组改用「%s」（住宅 %d 个优先、全死回退指定 AI 节点组）。', hp_ai_gate_tag, length(auto_tags)));
 				}
 			}
 			hp_ep_cap_log(sprintf('WARP 落地选择：载体 %d 个（%s），落地 %d 个（住宅 %d），自动组 %s（%d 个）；「%s」首项 %s。',

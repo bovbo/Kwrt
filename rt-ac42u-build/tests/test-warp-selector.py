@@ -61,7 +61,7 @@ assert hc.count("type: 'tls_crypt_v2'") == 2, 'hp_chain both paths need tls-cryp
 assert "'tls-crypt-v2': 'tls_crypt_v2'" in hc and 'tls-crypt-v2|tls-crypt' in hc
 assert hc.count('ep.ping_interval') == 2 and hc.count('ep.ping_restart') == 2
 assert 'on_demand: false' not in hc, 'hp_chain landings stay on-demand; only auto group resident'
-assert layer.count('lee-20261227.15') >= 3 and 'lee-20261227.11' not in layer
+assert layer.count('lee-20261227.17') >= 3 and 'lee-20261227.11' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],
 # residential priority kept (not urltest-mixed), AI + landing default via gate
 assert "type: 'fallback', tag: hp_warp_gate_tag" in added
@@ -69,7 +69,10 @@ assert 'outbounds: [ hp_warp_land_auto_tag, hp_warp_carrier_tag ]' in added
 assert "blacklist_timeout: '45s'" in added
 assert 'HP_WARP_LANDING_UI' in layer and 'hp_residential_health.sh.disabled-by-layer' in layer
 assert "interval: '10m', tolerance: 50" in added
-assert 'r.outbound = hp_warp_gate_tag' in added
+assert 'HP_AI_GATE_V1' in added and "hp_uniq_out_tag('🏠 AI 住宅优先出口')" in added
+assert "outbounds: [ hp_warp_land_auto_tag, 'app-ai_noncn-out' ]" in added, 'AI gate must fall back to lee designated AI group, not carrier'
+assert 'r.outbound = hp_ai_gate_tag' in added
+assert "delete emitted_tags['app-ai_noncn-out']" not in added, 'AI group must not be deleted'
 assert 'default: length(auto_tags) ? hp_warp_gate_tag' in added
 # probe stagger + probe DNS direct to main-dns
 assert 'HP_PROBE_STAGGER_V1' in added and '45 + (hp_uti_h % 26)' in added
@@ -81,6 +84,7 @@ assert "hp_probe_srv = 'main-dns'" in added, 'no carrier selector must fall back
 assert "hp_warp_cc" in added and "'JP,KR'" in added
 assert 'index(hp_warp_cc, r.cc) >= 0' in added
 assert 'hp_warp_cc' in layer and '住宅自动出口优先国家' in layer
+assert layer.count("replace('display:none;','')") == 6  # 住宅开关/国家/载体上限/常驻数两份 payload 不得隐藏
 # lee 2026-12-28 arena.ai -> Muse AI dedicated group (residential exit CF-blocked)
 assert "hp_muse_domains = [ 'muse.ai', 'arena.ai' ]" in added
 assert 'HP_AI_DOMAINS_V5' in added

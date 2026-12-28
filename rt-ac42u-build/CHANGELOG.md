@@ -1,5 +1,13 @@
 # 更新说明
 
+## lee-20261227.17（2026-12-28，AI 住宅不通回退指定 AI 组）
+
+- AI 服务组 app-ai_noncn-out 不再被住宅改写删除；新建「🏠 AI 住宅优先出口」fallback[⚡自动住宅出口, app-ai_noncn-out] blacklist 45s，AI 规则指向它。住宅全死回退 lee 指定 AI 节点组，不再回退未实测的 WARP 载体组。主流量门控不变；AI 组不存在/main/direct 时维持现状。
+
+## lee-20261227.16（2026-12-28，修面板住宅输入框隐藏）
+
+- 住宅落地总开关/优先国家/载体自动组上限/住宅常驻数四项复制 capBox 样式带 display:none 且从不解除，面板永远看不到；改为复制时去掉 display:none（两份 payload 同步）。
+
 ## lee-20261227.15（2026-12-28，修 hp_warp_cc ucode 方法调用）
 
 - generate_client.uc hp_warp_cc 解析由 .split/.map/.filter 方法调用改为 ucode 全局函数 filter(map(split(...)))；真机 .13 曾因此 Reference error 配置生成失败。
