@@ -61,7 +61,7 @@ assert hc.count("type: 'tls_crypt_v2'") == 2, 'hp_chain both paths need tls-cryp
 assert "'tls-crypt-v2': 'tls_crypt_v2'" in hc and 'tls-crypt-v2|tls-crypt' in hc
 assert hc.count('ep.ping_interval') == 2 and hc.count('ep.ping_restart') == 2
 assert 'on_demand: false' not in hc, 'hp_chain landings stay on-demand; only auto group resident'
-assert layer.count('lee-20261227.21') >= 3
+assert layer.count('lee-20261227.22') >= 3
 assert layer.count('HP_WARP_SETTINGS_UI_V18') == 4 and layer.count('hp-warp-settings') >= 4 and 'lee-20261227.11' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],
 # residential priority kept (not urltest-mixed), AI + landing default via gate
@@ -121,3 +121,8 @@ assert "hp_ai_gate_tag = ''," in added or "hp_ai_gate_tag = ''" in added
 assert "['住宅常驻数（默认 24" in layer and "'hp_warp_resident','24'" in layer
 assert "['载体自动组上限（默认 12" in layer
 print('PASS .21 gate assertions')
+
+# lee 2026-12-28 .22: gate tags declared at top level (fix ucode undeclared variable)
+assert '\nlet hp_warp_gate_tag = \'\', hp_ai_gate_tag = \'\';' in added
+assert "let hp_warp_carrier_tag = '', hp_warp_auto_tag = '', hp_warp_landing_tag = '', hp_warp_land_auto_tag = '';" in added
+print('PASS .22 gate scope assertions')

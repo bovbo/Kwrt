@@ -1,5 +1,9 @@
 # 更新说明
 
+## lee-20261227.22（2026-12-28，修 .21 门控变量作用域）
+
+- 修复 `.21` 的 `HP_GATE_NO_SHARED_PROBE_V1` 在共享测速循环里读取 `hp_warp_gate_tag` / `hp_ai_gate_tag` 报 `Reference error: access to undeclared variable` 导致配置生成失败、核心停跑：两个 tag 改为顶层声明，CHAIN_DETOUR 块内只赋值。门控保持 fallback 2 成员，载体 12 / 自动组 24 / 落地 24 不变。
+
 ## lee-20261227.21（2026-12-28，健康门不被共享测速展开；载体12/自动组24/落地24）
 
 - 真机发现「🏠 AI 住宅优先出口」被 HP_SHARED_PROBE_V1 展开成 selector 12 成员、默认固定日本住宅-1：门成员含普通代理组 app-ai_noncn-out，非纯隧道，零额度共享测速把 fallback 展平，住宅全死不自动回退。修：主门与 AI 门按 tag 排除共享测速候选，保持 fallback[⚡自动住宅出口, 回退组] 2 成员；成员组各自测速不变。

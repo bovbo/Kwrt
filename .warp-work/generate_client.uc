@@ -2904,6 +2904,9 @@ if (api_console_enabled)
 	];
 /* API service end */
 
+/* HP_GATE_NO_SHARED_PROBE_V1 lee 2026-12-28：门控组 tag 必须在顶层声明，
+ * 下面的零额度共享测速循环要用；放在 CHAIN_DETOUR 块内会报 undeclared variable。 */
+let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
 /* HP_CHAIN_DETOUR_V1: wire front-proxy detour for stacked OpenVPN / Sing-box chained nodes */
 {
 	config.outbounds = config.outbounds || [];
@@ -2975,7 +2978,7 @@ if (api_console_enabled)
 
 	/* HP_WARP_SELECTOR_V1: WARP.yaml 订阅的「🚀 节点选择」（WARP 载体）和「🏠 落地选择」
 	 * 落地默认首项「🚀 节点选择」= 不套落地；其余落地按国家代码 → 住宅先于机房 → 序号数值排序。 */
-	let hp_warp_carrier_tag = '', hp_warp_auto_tag = '', hp_warp_landing_tag = '', hp_warp_land_auto_tag = '', hp_warp_gate_tag = '', hp_ai_gate_tag = '';
+	let hp_warp_carrier_tag = '', hp_warp_auto_tag = '', hp_warp_landing_tag = '', hp_warp_land_auto_tag = '';
 	let hp_warp_landings = [];
 	uci.foreach(uciconfig, ucinode, (ncfg) => {
 		if (!hp_node_is_endpoint(ncfg) || hp_ep_detour(ncfg) !== '🚀 节点选择') return;
