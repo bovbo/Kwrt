@@ -1,3 +1,14 @@
+## HomeIP 路由端移植（2026-12-28，初始实现，待 Actions 验证）
+
+- 从 laobing-homeip-windows 移植 VPNGate 免费节点拉取 / CSV 解析、节点排序、上次成功节点优先、WARP 优先与直连回退、OpenVPN 握手检查、真实出口 IPv4 验活和最近日志。
+- 不移植 VPS 配对、面板 API、VPS 出口切换、通用机场订阅解析、Windows 系统代理 / Wintun / 托盘，也不加入 Mihomo；通用订阅仍由 XiaoHaiSly HomeProxy 管理。
+- 新增 custom/homeip/：homeipd Go 服务、usque v5.0.0 固定源码构建、OpenVPN 配置 / SOCKS5 TCP+UDP 转发、procd 服务、rpcd ACL、HomeProxy 子页面和 homeip ARMv7 IPK 构建。
+- HomeIP 本地 API 为 127.0.0.1:18089，SOCKS5 节点为 127.0.0.1:10888。SOCKS 出站只使用 SO_MARK=4242 和独立路由表 4242，清理时仅删除自身的 default dev hip0 路由，不 flush 整张路由表，不修改系统默认路由。
+- OpenVPN 隧道固定 IPv4；HomeIP 不接管 IPv6。保留 Kwrt 原有 IPv6 中继、HomeProxy 国内 IPv4 / IPv6 直连规则。
+- 不把 Windows 版约 1.3 MB seed.csv 内置到固件；节点在线获取后缓存到 /etc/homeip，减少 flash 占用。
+- 新增 .github/workflows/homeip-armv7.yml：Go 测试 / vet、集成资源语法检查、ARMv7 ELF32 编译、QEMU Cortex-A7 冒烟和 IPK artifact。
+- **验证状态：** 初始源码集成完成，完整 Actions 结果尚待本次推送后的 CI 回报。未标记为真机验证。
+
 # 更新说明
 
 ## lee-20261221.2（2026-12-21，界面层 lee-20261221.2）

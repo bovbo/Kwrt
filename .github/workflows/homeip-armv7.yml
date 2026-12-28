@@ -1,0 +1,78 @@
+name: HomeIP ARMv7 cross-build and tests
+
+on:
+  push:
+    branches:
+      - ac42u-hiddify-6
+    paths:
+      - 'rt-ac42u-build/custom/homeip/**'
+      - 'rt-ac42u-build/build.sh'
+      - '.github/workflows/homeip-armv7.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homeip-armv7-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  armv7:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: rt-ac42u-build/custom/homeip/go.mod
+
+      - name: Install ARM emulator and tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user-static binutils file
+
+      - name: Validate firmware integration and LuCI assets
+        run: |
+          set -euo pipefail
+          bash -n rt-ac42u-build/build.sh
+          bash -n rt-ac42u-build/custom/homeip/build-homeip.sh
+          busybox ash -n rt-ac42u-build/custom/homeip/files/homeip.init
+          node --check rt-ac42u-build/custom/homeip/files/homeip.js
+          python3 -m json.tool rt-ac42u-build/custom/homeip/files/luci-app-homeip.json >/dev/null
+          python3 -m json.tool rt-ac42u-build/custom/homeip/files/homeip-menu.json >/dev/null
+          grep -Fq 'homeip openvpn-openssl' rt-ac42u-build/build.sh
+          grep -Fq 'homeip_*_' rt-ac42u-build/build.sh
+          grep -Fq 'S99homeip' rt-ac42u-build/custom/homeip/build-homeip.sh
+
+      - name: Unit tests and vet
+        working-directory: rt-ac42u-build/custom/homeip
+        run: |
+          go test ./...
+          go vet ./...
+
+      - name: Cross-compile and package ARMv7 IPK
+        run: |
+          chmod +x rt-ac42u-build/custom/homeip/build-homeip.sh
+          GO_BIN="$(command -v go)" \
+            rt-ac42u-build/custom/homeip/build-homeip.sh \
+            "$GITHUB_WORKSPACE/out/ipk" "$GITHUB_WORKSPACE/out/homeip-work"
+          file out/homeip-work/stage/usr/bin/homeipd out/homeip-work/stage/usr/bin/usque
+          readelf -h out/homeip-work/stage/usr/bin/homeipd | grep -E 'Class:.*ELF32|Machine:.*ARM'
+          readelf -h out/homeip-work/stage/usr/bin/usque | grep -E 'Class:.*ELF32|Machine:.*ARM'
+          qemu-arm-static -cpu cortex-a7 out/homeip-work/stage/usr/bin/homeipd -version
+          qemu-arm-static -cpu cortex-a7 out/homeip-work/stage/usr/bin/usque version
+          (cd out/ipk && sha256sum ./*.ipk > SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homeip-vpngate-armv7
+          path: |
+            out/ipk/*.ipk
+            out/ipk/SHA256SUMS
+            out/homeip-work/stage/usr/bin/homeipd
+            out/homeip-work/stage/usr/bin/usque
+          retention-days: 30

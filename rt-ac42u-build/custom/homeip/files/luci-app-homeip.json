@@ -1,0 +1,17 @@
+{
+	"luci-app-homeip": {
+		"description": "HomeIP VPNGate residential egress controls",
+		"read": {
+			"ubus": {
+				"luci.homeip": [ "status", "nodes", "refresh_nodes" ]
+			},
+			"uci": [ "homeproxy" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.homeip": [ "connect", "disconnect" ]
+			},
+			"uci": [ "homeproxy" ]
+		}
+	}
+}

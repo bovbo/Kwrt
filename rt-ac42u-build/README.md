@@ -11,6 +11,7 @@
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout + ucode-mod-uci |
 | HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 固定提交 `a1705ddf`（`build.sh` 的 `HP_REF`），构建时集成界面层 `lee-20261218.23` 和 Dashboard 中文显示层 1.0.4 |
 | Hiddify Core | v6.1.0 + `custom/hiddify-patches`；用 XiaoHaiSly 仓库的 `hiddify-core/Makefile` 和 Go 1.27.4 编译，输出 `_full` / `_slim` 两个 IPK；默认不内置，刷机后按需安装 |
+| HomeIP 家宽出口 | 新增独立 HomeIP ARMv7 IPK：VPNGate + WARP/usque 5.0.0 + OpenVPN；嵌入 HomeProxy 子页面；SOCKS5 127.0.0.1:10888；不含 VPS 配对，不带第二套代理核心 |
 | CF 优选 IP | v11.18.78 插件（LuCI：服务 → CF 优选 IP）+ mcis 0.2.4-cfip5（ARMv7），开机即用 |
 | 其他自定义 | IPv6 中继、无线、root 密码 root、永久在线 |
 
@@ -27,6 +28,7 @@ rt-ac42u-build/
 │   ├── homeproxy-default-app-rules  # 全新安装导入的 16 条分流规则（不含节点 ID）
 │   ├── homeproxy-default-lists/     # 五个规则列表 + 手工国内 CIDR（conffiles）
 │   ├── hiddify-patches/             # hiddify-core 源码补丁（只适配 6.1.0）
+│   ├── homeip/                       # VPNGate/WARP/OpenVPN 路由端服务、LuCI 子页、ARMv7 IPK 构建和测试
 │   ├── cfip-install-v11.18.78.sh    # CF 优选 IP 一键安装脚本（内嵌插件包已加网络档案预设，构建时从里面取插件包）
 │   ├── cfip-user-config             # CF 优选 IP 预置参数（API Token 留空）
 │   ├── cfip-seed-pool.json          # CF 优选 IP 预置优选池
@@ -46,6 +48,7 @@ GitHub Actions 工作流在仓库的 `.github/workflows/rt-ac42u-kwrt-homeproxy.
 阶段 1：OpenWrt 25.12.6 SDK
   XiaoHaiSly@a1705ddf ─┬─ hiddify-core/Makefile ── Go 1.27.4 ──▶ hiddify-core_6.1.0_arm_cortex-a7_neon-vfpv4_{full,slim}.ipk
                       └─ luci-app-homeproxy ──┐
+  custom/homeip/ ───────┴─ Go 1.27.5 + usque v5.0.0 ──▶ homeip_0.1.0-r1_arm_cortex-a7_neon-vfpv4.ipk
   custom/homeproxy-ui-layer.sh install ───────┬──▶ HomeProxy 界面层（sha256 校验后打进 IPK）
   custom/homeproxy-dashboard-zh.sh ────────────┴──▶ Dashboard 中文脚本 + START=99 开机服务
 
@@ -83,6 +86,22 @@ uci delete system.@system[0].ac42u_custom; uci commit system
 sh /rom/etc/uci-defaults/zzzz-ac42u-custom
 reboot
 ```
+
+## HomeIP · VPNGate 免费家宽出口
+
+HomeIP 以独立路由端守护进程接入 HomeProxy，不移植 Windows 托盘、注册表、Wintun 或 Mihomo。路由器端只保留以下功能：
+
+- VPNGate 免费节点清单：六个来源并行拉取，解析 TCP/OpenVPN 节点；缓存写入 /etc/homeip/nodes.csv，重启后可继续使用。
+- WARP 前置：首次连接时用 usque 注册设备并保存 /etc/homeip/warp.json；使用 MASQUE-H2 SOCKS 前置，通过 Cloudflare trace 确认 warp=on/plus 后才开始优先尝试 WARP 通道。
+- OpenVPN 自动连接：WARP 通道优先，失败后回退直连；优先选择上次成功节点，443 端口节点优先并按 /24 分散；每台必须完成握手和真实出口 IPv4 验活，不把进程启动误报为连接成功。
+- 连接成功后，HomeProxy UCI 自动注册 HomeIP · VPNGate 家宽 SOCKS5 节点（127.0.0.1:10888）。在本页连接成功后，到 HomeProxy → 节点设置 / 客户端设置将该节点选为主节点，或加入 URLTest / 故障转移组，再保存并应用。
+- 管理 API 只监听 127.0.0.1:18089；状态、节点、连接/断开和最近日志通过 HomeProxy 子页面展示。
+
+**路由隔离：** HomeIP 的 SOCKS 出站套接字使用专属 SO_MARK=4242，只通过独立策略路由表 4242 指向 hip0。不会替换路由器主默认路由，也不接管 HomeProxy 的 100/101/102 路由标记。HomeIP 的 VPNGate/OpenVPN 数据通道是 IPv4；IPv6 目标不会被偷偷送进家宽隧道，路由器现有 IPv6 中继及 HomeProxy 国内 IPv4/IPv6 直连保护不改动。
+
+**明确不移植：** VPS 配对、面板 API、VPS 切换出口、Windows 系统代理、Wintun、Mihomo，以及重复实现的通用机场订阅导入。订阅仍由 HomeProxy 原生管理。为节省 NAND / overlay，不把 Windows 版约 1.3 MB 的 seed.csv 快照塞进固件；第一次使用优先在线拉取，成功后缓存到 /etc/homeip。
+
+**CI：** .github/workflows/homeip-armv7.yml 单独验证 Go 单元测试、go vet、HomeProxy/LuCI 文件、ARMv7 ELF32 交叉编译和 QEMU Cortex-A7 冒烟，并上传 HomeIP IPK。它不改变原有主固件工作流的手动触发方式。
 
 ## 界面层（`custom/homeproxy-ui-layer.sh`）
 

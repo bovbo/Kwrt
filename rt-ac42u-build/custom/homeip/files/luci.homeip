@@ -1,0 +1,39 @@
+#!/usr/bin/ucode
+'use strict';
+
+import { popen } from 'fs';
+
+function shellquote(s) {
+	return "'" + replace(s, "'", "'\\''") + "'";
+}
+
+function api(path, payload) {
+	const base = 'http://127.0.0.1:18089/api/';
+	let cmd = 'curl -fsS --max-time 20 -H ' + shellquote('Content-Type: application/json');
+	if (payload != null)
+		cmd += ' --data ' + shellquote(sprintf('%.J', payload));
+	cmd += ' ' + shellquote(base + path) + ' 2>/dev/null';
+	const fd = popen(cmd);
+	if (!fd)
+		return { ok: false, error: 'HomeIP 服务未运行' };
+	const body = fd.read('all');
+	fd.close();
+	try {
+		return json(body);
+	} catch (e) {
+		return { ok: false, error: 'HomeIP 返回数据无法解析' };
+	}
+}
+
+const methods = {
+	status: { call: function() { return api('status', null); } },
+	nodes: { call: function() { return api('nodes', null); } },
+	refresh_nodes: { call: function() { return api('nodes?refresh=1', null); } },
+	connect: {
+		args: { ip: 'ip' },
+		call: function(req) { return api('connect', { ip: req.args?.ip || '' }); }
+	},
+	disconnect: { call: function() { return api('disconnect', {}); } }
+};
+
+return { 'luci.homeip': methods };
