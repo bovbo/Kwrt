@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261227.30（2026-12-29，homeip 验活防假通过）
+
+- connect/verify 验活改查家宽节点本身：Clash API 9097 里发出家宽 tag 的 urltest 延迟为正数才算活，出口 IP 再与活台对 /24 佐证。旧版只经 5330 查出口，家宽全死回退载体时出口照样通、会假报「已连上」（与直连谷歌假通过同性质），已根治；verify 明说出口是回退的、不算家宽连上。
+- last.txt 记真正活的那台（旧版记试连名单首台，窗口 offset>0 时记错台）；试连窗口到名单尾停、不取模绕回重复试前几台，名单比上限短时 connect 到尾即停。connect 每窗口最多轮询约 60 秒等 urltest 首测。
+- 国内直连与 nftables 不动，零新内核。本地模拟：家宽全死+出口通判死、第二台活选对台记 last；真机待终端验证。
+
 ## lee-20261227.29（2026-12-29，homeip ucode 语法修复）
 
 - 真机 .28 connect 报 Syntax error：homeip.uc pem_block 用了 JS 的 `new RegExp`，ucode 不支持。改字符串查找（index/substr）取 ca/cert/key/tls-crypt/tls-auth 块；全文件扫 JS 语法无其他处。ucode 语法门扩到 homeip.uc payload，防再犯。

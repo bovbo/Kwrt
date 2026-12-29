@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""homeip .29 还原上游断言：服务/注入/LuCI 文件齐全，生成器注入标记与上限纪律。"""
+"""homeip .30 验活防假通过断言：服务/注入/LuCI 文件齐全，生成器注入标记与上限纪律。"""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -24,5 +24,9 @@ view = hp_layer.payload('/www/luci-static/resources/view/homeip/homeip.js')
 assert '家宽节点' in view and '出口验活' in view and '节点浏览' in view and '一键连接' in view and '全部国家' in view and '按评分排序' in view
 assert 'new RegExp' not in uc and not __import__('re').search(r'\bnew\s+\w', uc)  # ucode 无 new（真机 .28 Syntax error）
 assert 'index(conf, open)' in uc  # pem_block 字符串查找
-assert hp_layer.text().count('lee-20261227.29') == 3
-print('PASS homeip v4 upstream-restore: service/inject/luci files, cap discipline, version x3')
+assert 'homeip_alive' in sh and '9097/proxies' in sh and 'jsonfilter' in sh  # .30 查家宽本身延迟
+assert 'exit_matches' in sh and 'echo "$_node_ip" > "$ETC/last.txt"' in sh  # last 记活台不是名单首台
+assert 'head -1' not in sh.split('connect)')[1].split('rotate)')[0]  # 旧假通过/记错台路径已除
+assert '(offset + i) % length(try_list)' not in uc and 'offset + i < length(try_list)' in uc  # 窗口不绕回
+assert hp_layer.text().count('lee-20261227.30') == 3
+print('PASS homeip .30: alive-check anti-false-pass, last=alive node, no window wrap, version x3')

@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.29'
+HP_LAYER_VERSION='lee-20261227.30'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -850,14 +850,14 @@ new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 0dfb5f33c38d3972cf06e3cb0e2e27423268c8979aeb1e1d75b69b7d44d759e9
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - caf54fec8a2943b9764c8f600e94e332c67d37e9c9cc9cee929fd8657b9f8bfa
 new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 new 644 /www/luci-static/resources/homeproxy-cards.js - 2beed72376e4b06b244899054cba747f0583078136b9087132fedff4ed230fe6
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - 0dfb5f33c38d3972cf06e3cb0e2e27423268c8979aeb1e1d75b69b7d44d759e9
+new 644 /www/luci-static/resources/homeproxy-theme.js - caf54fec8a2943b9764c8f600e94e332c67d37e9c9cc9cee929fd8657b9f8bfa
 new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
@@ -865,8 +865,8 @@ patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a3
 patch 644 /www/luci-static/resources/view/homeproxy/server.js dfff9f67b8eac6caeb605a2beaab00fa872bcc0627d3fd3ab4aaa2fb5956b0ab 2eeac9d7d043c7dc6d2bd9236bfb059510c00ca8dcf96a928433b7e99ce9735c
 patch 644 /www/luci-static/resources/view/homeproxy/status.js 3a1b6c29e74dbefe849a2e4ff4df50dcf1f6697088c4cad9289cb43a53879e97 bee4a094f2bd8ebce7f4435a9c4fe13031de9315f2cce98483529ad70c074405
 new 755 /etc/init.d/homeip - a2033174feebc4f8d530a53c95ff50a71f065892412627a8d4cd70887bd66520
-new 755 /usr/libexec/homeip/homeip.sh - b6cef8258f726da64b476bb50f71ddba25611067f98314e2e8a56a1848c204f1
-new 755 /usr/libexec/homeip/homeip.uc - 30069b8f4014e2de3a478ab42be6b9c9a5e55fda4348145f9dfc7045050573f2
+new 755 /usr/libexec/homeip/homeip.sh - e84916ac5c921b1df00769a4924138bb18769614573ff629357dbc543dbfd8ad
+new 755 /usr/libexec/homeip/homeip.uc - 787fbd455406921fadc1106c2cc42c3e41f228beef2ac569c31e68e47e1c822d
 new 644 /usr/share/luci/menu.d/luci-app-homeip.json - f525f3ce956a833c03fda78b17358a20b8c03e43af1275be3c7c64c11c84f380
 new 644 /usr/share/rpcd/acl.d/luci-app-homeip.json - 9da5d968d4ac3a234c4f012105b9437fa646c1eac5177cc28f3bc612ab463bf2
 new 644 /www/luci-static/resources/view/homeip/homeip.js - a2c5504c6467200f675065e19e5bff584b3e7f6d891eb8756dbfcf70affee0a2
@@ -1189,8 +1189,9 @@ for (let n in ordered) {
 if (offset >= length(try_list)) offset = 0;
 
 let out = [];
-for (let i = 0; i < cap && i < length(try_list); i++) {
-	const n = try_list[(offset + i) % length(try_list)];
+/* 窗口到试连名单尾就停，不取模绕回重复试前几台（.30） */
+for (let i = 0; i < cap && offset + i < length(try_list); i++) {
+	const n = try_list[offset + i];
 	const ep = parse_ovpn(n.conf);
 	if (!ep) continue;
 	ep.tag = '🏠 家宽-' + n.cc + '-' + (length(out) + 1);
@@ -1224,7 +1225,8 @@ hp_put /usr/libexec/homeip/homeip.sh <<'__HP_EOF__'
 # 443 优先、/24 打散、评分降序）→ HomeProxy 注入自动住宅组。
 # 一键连接两阶段：阶段1 WARP 前置拨号试 10 台，整阶段不通回退阶段2
 # 直连拨号试 8 台（无 WARP 前置也是家宽出口）；同时只发 3 台，
-# 换台轮转试连窗口，真出口验活以经核心出口 IP 为准不看进程。
+# 换台轮转试连窗口，验活查家宽节点本身延迟+出口对台，不看进程、
+# 不拿回退载体的出口冒充家宽连上（.30 防假通过）。
 # 用法: homeip.sh update|connect|rotate|status|list|verify|import|speedtest|blacklist <ip>|pin <ip>|unpin <ip>
 set -u
 DIR=/tmp/homeip
@@ -1288,7 +1290,9 @@ fetch() {
 parse() { ucode /usr/libexec/homeip/homeip.uc "$DIR/vpngate.csv" "$DIR/nodes.json"; }
 regen() { parse >/dev/null && /etc/init.d/homeproxy restart >/dev/null 2>&1; }
 
-# 真出口验活：经核心查出口 IP + generate_204，不看进程状态
+# 真出口验活：经核心查出口 IP + generate_204，不看进程状态。
+# 注意（.30 防假通过）：家宽全死时流量回退载体，5330 出口照样通，
+# 只看出口会假报已连上。连通判定必须再查家宽节点本身延迟（下）。
 verify_exit() {
   _ip=$(curl -fsS -m 15 -x http://127.0.0.1:5330 https://api.ipify.org 2>/dev/null)
   _code=$(curl -o /dev/null -s -m 15 -x http://127.0.0.1:5330 -w '%{http_code}' https://www.google.com/generate_204 2>/dev/null)
@@ -1296,6 +1300,42 @@ verify_exit() {
     echo "$_ip"; return 0
   fi
   return 1
+}
+
+# 家宽节点本身验活：Clash API（9097）里发出家宽 tag 的 urltest 延迟
+# 为正数才算活（65535=死/未就绪）。成功输出 "tag|延迟ms|节点IP"。
+homeip_alive() {
+  [ -f "$DIR/nodes.json" ] || return 1
+  curl -fsS -m 10 http://127.0.0.1:9097/proxies -o "$DIR/proxies.json" 2>/dev/null || return 1
+  _tags=$(jsonfilter -i "$DIR/nodes.json" -e '@.nodes[*].tag' 2>/dev/null)
+  _ips=$(jsonfilter -i "$DIR/nodes.json" -e '@.nodes[*].hp_homeip.ip' 2>/dev/null)
+  [ -n "$_tags" ] || return 1
+  _i=0
+  _oldifs=$IFS
+  IFS='
+'
+  for _tag in $_tags; do
+    IFS=$_oldifs
+    _i=$((_i+1))
+    _ip=$(echo "$_ips" | sed -n "${_i}p")
+    _d=$(jsonfilter -i "$DIR/proxies.json" -e "@.proxies['$_tag'].history[-1].delay" 2>/dev/null)
+    case "$_d" in ''|*[!0-9]*) IFS='
+'; continue ;; esac
+    if [ "$_d" -gt 0 ] && [ "$_d" -lt 65535 ]; then
+      echo "$_tag|$_d|$_ip"
+      return 0
+    fi
+    IFS='
+'
+  done
+  IFS=$_oldifs
+  return 1
+}
+
+# 出口 IP 与家宽节点是否同 /24（VPNGate NAT 出口与节点同簇，截图实证：
+# 节点 219.100.37.95 出口 219.100.37.238）。只作日志佐证，不作硬门。
+exit_matches() {
+  [ "${1%.*}" = "${2%.*}" ]
 }
 
 try_count() { grep -o '"try":' "$DIR/nodes.json" >/dev/null 2>&1 && grep -o '"ip":' "$DIR/nodes.json" | wc -l || echo 0; }
@@ -1324,15 +1364,33 @@ case "${1:-update}" in
       while [ $_off -lt $_max ]; do
         echo $_off > "$DIR/offset"
         parse || break
+        # 试连名单比上限短时窗口到名单尾就停，不绕回重复试前几台（.30）
+        _try_n=$(jsonfilter -i "$DIR/nodes.json" -e '@.try[*].ip' 2>/dev/null | wc -l)
+        [ "$_off" -ge "$_try_n" ] && break
         /etc/init.d/homeproxy restart >/dev/null 2>&1
-        sleep 20
-        if _exit=$(verify_exit); then
-          log "✅ 已连上：出口 $_exit（dial=$_phase，试连窗口 offset=$_off）"
-          # 记上次连通窗口首台，下次排第一试（上游 lastIP）
-          grep -o '"ip": "[0-9.]*"' "$DIR/nodes.json" | head -1 | sed 's/.*"\([0-9.]*\)"/\1/' > "$ETC/last.txt"
+        # 等核心重启 + urltest 首测：最多约 60 秒轮询家宽本身延迟
+        _alive=""; _exit=""; _w=0
+        while [ $_w -lt 6 ]; do
+          sleep 10; _w=$((_w+1))
+          _alive=$(homeip_alive) || _alive=""
+          [ -n "$_alive" ] || continue
+          _exit=$(verify_exit) || _exit=""
+          [ -n "$_exit" ] && break
+        done
+        if [ -n "$_alive" ] && [ -n "$_exit" ]; then
+          _tag=${_alive%%|*}; _rest=${_alive#*|}; _delay=${_rest%%|*}; _node_ip=${_rest#*|}
+          if exit_matches "$_exit" "$_node_ip"; then _match="出口与家宽节点同/24"
+          else _match="出口未对上家宽/24（可能自动组选了更快的住宅，家宽本身已活）"; fi
+          log "✅ 已连上：$_tag 延迟 ${_delay}ms，出口 $_exit，$_match（dial=$_phase，试连窗口 offset=$_off）"
+          # 记真正活的那台，下次排第一试（上游 lastIP；.30 修旧版记名单首台）
+          echo "$_node_ip" > "$ETC/last.txt"
           exit 0
         fi
-        log "✗ 本窗口没验通出口，换下一批台（offset=$_off）"
+        if [ -n "$_alive" ]; then
+          log "✗ 家宽节点活但经核心出口没验通，换下一批台（offset=$_off）"
+        else
+          log "✗ 本窗口家宽节点全死/未就绪（不看回退载体的出口），换下一批台（offset=$_off）"
+        fi
         _off=$((_off+3))
       done
     done
@@ -1387,8 +1445,19 @@ case "${1:-update}" in
     case "$_t" in 204*) echo "真连接测速通过：$_t 秒";; *) echo "真连接测速不通：${_t:-无响应}";; esac
     ;;
   verify)
-    if _exit=$(verify_exit); then echo "出口 IP: $_exit（经核心真请求验活）"
-    else echo "出口验活失败：经核心查不到出口 IP 或 generate_204 不通"; exit 1; fi
+    _alive=$(homeip_alive) || _alive=""
+    _exit=$(verify_exit) || _exit=""
+    if [ -n "$_alive" ]; then
+      _tag=${_alive%%|*}; _rest=${_alive#*|}; _delay=${_rest%%|*}; _node_ip=${_rest#*|}
+      echo "家宽节点活：$_tag 延迟 ${_delay}ms（节点 $_node_ip）"
+      if [ -n "$_exit" ]; then
+        if exit_matches "$_exit" "$_node_ip"; then echo "出口 IP: $_exit（与家宽节点同/24，真家宽出口）"
+        else echo "出口 IP: $_exit（未对上家宽/24，自动组可能选了更快的住宅）"; fi
+      else echo "出口验活失败：家宽活但经核心查不到出口 IP 或 generate_204 不通"; exit 1; fi
+    else
+      echo "家宽节点全死/未就绪${_exit:+（出口 $_exit 是回退载体/住宅的，不算家宽连上）}"
+      exit 1
+    fi
     ;;
   blacklist)
     [ -n "${2:-}" ] || { echo "用法: homeip.sh blacklist <ip或host>"; exit 1; }
@@ -8587,7 +8656,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.29';
+const HP_LAYER_VERSION='lee-20261227.30';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12868,7 +12937,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.29';
+const HP_LAYER_VERSION='lee-20261227.30';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
