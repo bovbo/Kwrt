@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.30'
+HP_LAYER_VERSION='lee-20261227.31'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -812,7 +812,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 7bb2d12ab3b4b3254c8e29281eeea286a797bd65b0e9fe0097549512fbcaa731
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 6d5469d2e2bd64af7f015fe4bd9b7df020d09b8fa02761453f7d6b548412a0e1
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -850,14 +850,14 @@ new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - caf54fec8a2943b9764c8f600e94e332c67d37e9c9cc9cee929fd8657b9f8bfa
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - ba472767e229c045500b7af493e4dcbe40af436f3ca6e0d84776112aa6ea9f06
 new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 new 644 /www/luci-static/resources/homeproxy-cards.js - 2beed72376e4b06b244899054cba747f0583078136b9087132fedff4ed230fe6
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - caf54fec8a2943b9764c8f600e94e332c67d37e9c9cc9cee929fd8657b9f8bfa
+new 644 /www/luci-static/resources/homeproxy-theme.js - ba472767e229c045500b7af493e4dcbe40af436f3ca6e0d84776112aa6ea9f06
 new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
@@ -865,7 +865,7 @@ patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a3
 patch 644 /www/luci-static/resources/view/homeproxy/server.js dfff9f67b8eac6caeb605a2beaab00fa872bcc0627d3fd3ab4aaa2fb5956b0ab 2eeac9d7d043c7dc6d2bd9236bfb059510c00ca8dcf96a928433b7e99ce9735c
 patch 644 /www/luci-static/resources/view/homeproxy/status.js 3a1b6c29e74dbefe849a2e4ff4df50dcf1f6697088c4cad9289cb43a53879e97 bee4a094f2bd8ebce7f4435a9c4fe13031de9315f2cce98483529ad70c074405
 new 755 /etc/init.d/homeip - a2033174feebc4f8d530a53c95ff50a71f065892412627a8d4cd70887bd66520
-new 755 /usr/libexec/homeip/homeip.sh - e84916ac5c921b1df00769a4924138bb18769614573ff629357dbc543dbfd8ad
+new 755 /usr/libexec/homeip/homeip.sh - ca13f6ca88aed9ea989f050acbced3c16731e4b4b0dd9a8b4eb2cd2339f236d5
 new 755 /usr/libexec/homeip/homeip.uc - 787fbd455406921fadc1106c2cc42c3e41f228beef2ac569c31e68e47e1c822d
 new 644 /usr/share/luci/menu.d/luci-app-homeip.json - f525f3ce956a833c03fda78b17358a20b8c03e43af1275be3c7c64c11c84f380
 new 644 /usr/share/rpcd/acl.d/luci-app-homeip.json - 9da5d968d4ac3a234c4f012105b9437fa646c1eac5177cc28f3bc612ab463bf2
@@ -1220,7 +1220,7 @@ print(sprintf('homeip: 清单 %d 台（其中 443 端口 %d 台），试连名�
 __HP_EOF__
 hp_put /usr/libexec/homeip/homeip.sh <<'__HP_EOF__'
 #!/bin/sh
-# homeip 服务（HP_HOMEIP_V4，还原 laobing 上游 v0.6.15 口径）：
+# homeip 服务（HP_HOMEIP_V5，还原 laobing 上游 v0.6.15 口径）：
 # 六源竞速拉清单（官方优先镜像兜底）→ 解析排序（点选/上次连通第一、
 # 443 优先、/24 打散、评分降序）→ HomeProxy 注入自动住宅组。
 # 一键连接两阶段：阶段1 WARP 前置拨号试 10 台，整阶段不通回退阶段2
@@ -1234,7 +1234,13 @@ ETC=/etc/homeip
 mkdir -p "$DIR" "$ETC"
 log() { logger -t homeip "$*"; echo "[homeip] $*"; }
 cfg() { uci -q get "homeip.config.$1" 2>/dev/null; }
-set_cfg() { uci -q set "homeip.config.$1=$2" && uci -q commit homeip; }
+# /etc/config/homeip 从未预置时 uci set 直接失败被 -q 吞掉（真机 .30
+# dial 存不上、阶段2假直连）；先确保文件与 config 段存在再存（.31）。
+ensure_cfg() {
+  [ -f /etc/config/homeip ] || touch /etc/config/homeip
+  uci -q get homeip.config >/dev/null 2>&1 || { uci -q set homeip.config=homeip && uci -q commit homeip; }
+}
+set_cfg() { ensure_cfg; uci -q set "homeip.config.$1=$2" && uci -q commit homeip; }
 
 # 上游六源（app/nodes.go vpngateSources 原样），uci homeip.sources 可覆盖
 sources() {
@@ -1340,6 +1346,9 @@ exit_matches() {
 
 try_count() { grep -o '"try":' "$DIR/nodes.json" >/dev/null 2>&1 && grep -o '"ip":' "$DIR/nodes.json" | wc -l || echo 0; }
 
+# 入口先确保 config 段存在，LuCI 页 uci.set（enabled/cap/cc）才存得上
+ensure_cfg
+
 case "${1:-update}" in
   update)
     [ "$(cfg enabled)" = "0" ] && { log "homeip 已关闭（homeip.config.enabled=0）"; exit 0; }
@@ -1355,6 +1364,7 @@ case "${1:-update}" in
     [ "$(cfg enabled)" = "0" ] && { log "homeip 已关闭"; exit 1; }
     fetch || exit 1
     cp "$DIR/vpngate.csv" "$ETC/vpngate.csv.cache" 2>/dev/null
+    date +%s > "$DIR/updated_at"  # connect 拉了清单就算更新（.31，旧版只 update 写、status 永远从未）
     for _phase in warp direct; do
       set_cfg dial "$_phase"
       _max=10; [ "$_phase" = direct ] && _max=8
@@ -8656,7 +8666,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.30';
+const HP_LAYER_VERSION='lee-20261227.31';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12937,7 +12947,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.30';
+const HP_LAYER_VERSION='lee-20261227.31';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -16431,7 +16441,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2907,782 @@
+@@ -1626,0 +2907,797 @@
 +/* HP_GATE_NO_SHARED_PROBE_V1 lee 2026-12-28：门控组 tag 必须在顶层声明，
 + * 下面的零额度共享测速循环要用；放在 CHAIN_DETOUR 块内会报 undeclared variable。 */
 +let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
@@ -16589,6 +16599,28 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		const hp_tot_cap = (hp_tot_raw != null && match('' + hp_tot_raw, /^[0-9]+$/)) ? +hp_tot_raw : 36;
 +		let hp_tot_used = length(config.endpoints || []);
 +		const hp_tot_room = () => hp_tot_cap === 0 || hp_tot_used < hp_tot_cap;
++		/* HP_HOMEIP_V5 lee 2026-12-29 .31：家宽预算预留。真机 .30 家宽排
++		 * 隧道预算最后，被载体+住宅常驻占满后静默跳过、生成配置里 0 台。
++		 * 先读 nodes.json 算预留台数，载体自动优选与住宅常驻发出时给家宽
++		 * 留位（手动选中不占预留、优先照发）；读取失败/无载体/跳过原因
++		 * 全打日志，注入日志报实际发出数不再假报打算发的台数。 */
++		let hp_homeip_eps = [], hp_homeip_dial = 'warp';
++		if (uci.get(uciconfig, 'config', 'hp_homeip') !== '0') {
++			try {
++				const hj = json(readfile('/tmp/homeip/nodes.json') || '{}');
++				if (hj && type(hj.nodes) === 'array') hp_homeip_eps = hj.nodes;
++				if (hj && hj.dial === 'direct') hp_homeip_dial = 'direct';
++			} catch (e) {
++				hp_homeip_eps = [];
++				hp_ep_cap_log('🏠 家宽 nodes.json 读取/解析失败，本次不注入家宽节点。');
++			}
++		}
++		const hp_homeip_cap_raw = uci.get(uciconfig, 'config', 'hp_homeip_cap');
++		let hp_homeip_cap = (hp_homeip_cap_raw != null && match('' + hp_homeip_cap_raw, /^[0-9]+$/)) ? +hp_homeip_cap_raw : 3;
++		if (hp_homeip_cap > 3) hp_homeip_cap = 3;
++		if (length(hp_homeip_eps) > hp_homeip_cap) hp_homeip_eps = slice(hp_homeip_eps, 0, hp_homeip_cap);
++		const hp_homeip_reserve = length(hp_homeip_eps);
++		const hp_tot_room_reserve = () => hp_tot_cap === 0 || hp_tot_used < hp_tot_cap - hp_homeip_reserve;
 +		/* HP_WARP_EMIT_SLIM_V1 lee 2026-12-28 无感流畅定版：endpoints 只发自动优选+当前手动选中
 +		 * （主节点/已被分流引用），其余载体不发不常驻；面板列表仍全量，选为主/分流节点后下次生成发出。
 +		 * 真机 130 个 endpoints 常驻核心 83% CPU，上限只截自动组名单减不了常驻。 */
@@ -16597,7 +16629,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				const hp_sel = m.id === main_node || emitted_tags[m.t];
 +				if ((pass === 0) !== !!hp_sel) continue;
 +				if (index(auto_car_tags, m.t) < 0 && !hp_sel) continue;
-+				if (!emitted_tags[m.t] && !hp_tot_room()) continue;
++				if (!emitted_tags[m.t] && !(hp_sel ? hp_tot_room() : hp_tot_room_reserve())) continue;
 +				const t = ensure_node_emitted(m.id);
 +				if (t && index(car_tags, t) < 0) { push(car_tags, t); hp_tot_used = length(config.endpoints || []); }
 +			}
@@ -16638,25 +16670,13 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				}
 +			}
 +		}
-+		/* HP_HOMEIP_V4 lee 2026-12-29 还原 laobing 上游：VPNGate 家宽注入。
-+		 * homeip 写 /tmp/homeip/nodes.json（试连名单排序后同时发 cap 台，
-+		 * 默认3最大3，隧道纪律），自动组总量仍 ≤24。dial=warp 时 detour
-+		 * 改写 🚀节点选择（WARP 前置拨号）；dial=direct 时不设 detour，
-+		 * 直连拨号（无 WARP 前置也是家宽出口，上游阶段2回退），无载体组
-+		 * 也能注入。零新内核。 */
-+		let hp_homeip_eps = [], hp_homeip_dial = 'warp';
-+		if (uci.get(uciconfig, 'config', 'hp_homeip') !== '0') {
-+			try {
-+				const hj = json(readfile('/tmp/homeip/nodes.json') || '{}');
-+				if (hj && type(hj.nodes) === 'array') hp_homeip_eps = hj.nodes;
-+				if (hj && hj.dial === 'direct') hp_homeip_dial = 'direct';
-+			} catch (e) { hp_homeip_eps = []; }
++		/* HP_HOMEIP_V5：家宽已在预算处先读并预留（见 HP_HOMEIP_V5 预留段）；
++		 * dial=warp 无载体组时不注入并明说，不再静默清空。自动组总量仍 ≤24，
++		 * dial=direct 不设 detour 直连拨号（无 WARP 前置也是家宽出口）。 */
++		if (hp_homeip_dial !== 'direct' && !length(hp_warp_carrier_tag) && length(hp_homeip_eps)) {
++			hp_ep_cap_log(sprintf('🏠 家宽 %d 台未注入：WARP 前置拨号但无 🚀节点选择 载体组。', length(hp_homeip_eps)));
++			hp_homeip_eps = [];
 +		}
-+		if (hp_homeip_dial !== 'direct' && !length(hp_warp_carrier_tag)) hp_homeip_eps = [];
-+		const hp_homeip_cap_raw = uci.get(uciconfig, 'config', 'hp_homeip_cap');
-+		let hp_homeip_cap = (hp_homeip_cap_raw != null && match('' + hp_homeip_cap_raw, /^[0-9]+$/)) ? +hp_homeip_cap_raw : 3;
-+		if (hp_homeip_cap > 3) hp_homeip_cap = 3;
-+		if (length(hp_homeip_eps) > hp_homeip_cap) hp_homeip_eps = slice(hp_homeip_eps, 0, hp_homeip_cap);
 +		const hp_auto_cap = 24 - length(hp_homeip_eps);
 +		for (let pass = 0; pass < 2 && length(auto_tags) < hp_auto_cap; pass++)
 +			for (let r in res_list) {
@@ -16667,6 +16687,8 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		if (length(auto_tags))
 +			hp_ep_cap_log(sprintf('⚡ 自动住宅出口：优先国家 %s，自动组 %d 个（指定国家优先、不足补满 24）。',
 +				length(hp_warp_cc) ? join(',', hp_warp_cc) : '全部', length(auto_tags)));
++		if (length(hp_homeip_eps) && !(length(hp_warp_carrier_tag) && length(land_all) && length(auto_tags)))
++			hp_ep_cap_log(sprintf('🏠 家宽 %d 台未注入：无载体组/落地/自动住宅组（载体组 %d、落地 %d、自动组 %d）。', length(hp_homeip_eps), length(hp_warp_carrier_tag), length(land_all), length(auto_tags)));
 +		if (length(hp_warp_carrier_tag) && length(land_all)) {
 +			/* 固定 24 个住宅落地的自动测速组：自动切到当前可用的最快住宅落地，AI 服务规则也走它；
 +			 * 无住宅落地时不建自动组，🏠落地选择 默认 🚀节点选择。 */
@@ -16695,7 +16717,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +					const hp_sel = y.id === main_node || emitted_tags[y.t];
 +					if ((pass === 0) !== !!hp_sel) continue;
 +					if (index(resident_tags, y.t) >= 0 || hp_sel) {
-+						if (!emitted_tags[y.t] && !hp_tot_room()) continue;
++						if (!emitted_tags[y.t] && !(hp_sel ? hp_tot_room() : hp_tot_room_reserve())) continue;
 +						const t = ensure_node_emitted(y.id);
 +						if (!t) continue;
 +						hp_tot_used = length(config.endpoints || []);
@@ -16706,10 +16728,12 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				 }
 +				auto_tags = filter(auto_tags, (t) => index(land_tags, t) >= 0);
 +				resident_tags = filter(resident_tags, (t) => index(land_tags, t) >= 0);
-+			/* HP_HOMEIP_V4：家宽 endpoint 发出并进自动组+落地选择 */
++			/* HP_HOMEIP_V5：家宽 endpoint 发出并进自动组+落地选择；
++			 * 实际注入数/跳过数及原因打日志，不再假报打算发的台数。 */
++			let hp_homeip_injected = 0, hp_homeip_skip_budget = 0, hp_homeip_skip_dup = 0;
 +			for (let ep in hp_homeip_eps) {
-+				if (!ep || type(ep) !== 'object' || !length(ep.tag || '') || emitted_tags[ep.tag]) continue;
-+				if (!hp_tot_room()) continue;
++				if (!ep || type(ep) !== 'object' || !length(ep.tag || '') || emitted_tags[ep.tag]) { hp_homeip_skip_dup++; continue; }
++				if (!hp_tot_room()) { hp_homeip_skip_budget++; continue; }
 +				delete ep.hp_homeip;
 +				if (hp_homeip_dial === 'direct') delete ep.detour;
 +				else ep.detour = hp_warp_carrier_tag;
@@ -16718,9 +16742,10 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				push(auto_tags, ep.tag);
 +				push(land_tags, ep.tag);
 +				hp_tot_used = length(config.endpoints || []);
++				hp_homeip_injected++;
 +			}
-+			if (length(hp_homeip_eps)) hp_ep_cap_log(sprintf('🏠 家宽节点注入 %d 个（VPNGate，%s），自动住宅组共 %d 个。', length(hp_homeip_eps), hp_homeip_dial === 'direct' ? '直连拨号，无 WARP 前置也是家宽出口' : '经 🚀节点选择 WARP 前置拨号', length(auto_tags)));
-+				hp_ep_cap_log(sprintf('隧道总数 %d/%s（硬上限 hp_tunnel_total_cap，手动>自动>常驻>家宽截断）。', length(config.endpoints || []), hp_tot_cap ? ('' + hp_tot_cap) : '不限'));
++			if (length(hp_homeip_eps)) hp_ep_cap_log(sprintf('🏠 家宽节点实际注入 %d/%d 个（VPNGate，%s），跳过：预算满 %d、重复或无效 %d，自动住宅组共 %d 个。', hp_homeip_injected, length(hp_homeip_eps), hp_homeip_dial === 'direct' ? '直连拨号，无 WARP 前置也是家宽出口' : '经 🚀节点选择 WARP 前置拨号', hp_homeip_skip_budget, hp_homeip_skip_dup, length(auto_tags)));
++				hp_ep_cap_log(sprintf('隧道总数 %d/%s（硬上限 hp_tunnel_total_cap，手动>家宽预留>自动>常驻截断）。', length(config.endpoints || []), hp_tot_cap ? ('' + hp_tot_cap) : '不限'));
 +				hp_ep_cap_log(sprintf('落地 endpoints 只发 %d/%d 个（住宅常驻+当前选中），其余不常驻。', length(land_tags), length(land_all)));
 +				for (let it in config.endpoints)
 +					if (it && index(resident_tags, it.tag) >= 0) it.on_demand = false;

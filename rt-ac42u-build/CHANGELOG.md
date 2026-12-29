@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261227.31（2026-12-29，homeip 注入预留与 dial 保存修复）
+
+- 真机 .30 connect 两阶段全死根因：家宽 endpoint 排隧道预算最后，被载体 12+住宅常驻占满 36 后逐台静默跳过，生成配置里家宽 0 台、9097 无家宽 tag，验活自然全死。生成器改先读 nodes.json 算家宽预留台数，载体自动优选与住宅常驻发出时给家宽留位（手动选中不占预留、优先照发）；注入日志报实际注入数与跳过原因（预算满/重复或无效），nodes.json 读取失败、无载体组、无自动住宅组未注入全部明说，不再静默、不再假报打算发的台数。
+- `/etc/config/homeip` 从未预置、没有 config 段时 `uci set` 直接失败被 `-q` 吞掉：dial 存不上，阶段2直连实际仍用 WARP 前置试，status 拨号模式永远 WARP 前置。homeip.sh 入口与 set_cfg 先 ensure_cfg 建文件与 config 段，dial/enabled/cap/cc 真能存；connect 拉清单后写 updated_at（旧版只 update 写，status 上次更新永远从未）。
+- 国内直连与 nftables 不动，零新内核。本地测试 PASS，真机待终端验证 connect 两阶段与家宽实际注入。
+
 ## lee-20261227.30（2026-12-29，homeip 验活防假通过）
 
 - connect/verify 验活改查家宽节点本身：Clash API 9097 里发出家宽 tag 的 urltest 延迟为正数才算活，出口 IP 再与活台对 /24 佐证。旧版只经 5330 查出口，家宽全死回退载体时出口照样通、会假报「已连上」（与直连谷歌假通过同性质），已根治；verify 明说出口是回退的、不算家宽连上。
