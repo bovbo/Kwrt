@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""homeip .31 注入预留/dial保存断言（承 .30 验活防假通过）：服务/注入/LuCI 文件齐全，生成器注入标记与上限纪律。"""
+"""homeip .32 独立注入断言（承 .31 预留/dial保存）：服务/注入/LuCI 文件齐全，生成器注入标记与上限纪律。"""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -17,8 +17,8 @@ uc = hp_layer.payload('/usr/libexec/homeip/homeip.uc')
 assert 'HP_HOMEIP_V4' in uc and 'pinned.txt' in uc and 'browse.json' in uc and "username: 'vpn'" in uc and 'block_ipv6: true' in uc
 assert 'diversify' in uc and 'authblacklist.txt' in uc and 'last.txt' in uc and 'try_max' in uc and 'score' in uc
 diff = hp_layer.diff('/etc/homeproxy/scripts/generate_client.uc')
-assert 'HP_HOMEIP_V5' in diff and 'hp_homeip_cap' in diff and '/tmp/homeip/nodes.json' in diff
-assert 'hp_homeip_dial' in diff and 'delete ep.detour' in diff and 'ep.detour = hp_warp_carrier_tag' in diff
+assert 'HP_HOMEIP_V6' in diff and 'hp_homeip_cap' in diff and '/tmp/homeip/nodes.json' in diff
+assert 'hp_homeip_dial' in diff and 'delete ep.detour' in diff and 'hp_homeip_inject(hp_homeip_dial' in diff
 assert '24 - length(hp_homeip_eps)' in diff  # 自动组总量 ≤24
 view = hp_layer.payload('/www/luci-static/resources/view/homeip/homeip.js')
 assert '家宽节点' in view and '出口验活' in view and '节点浏览' in view and '一键连接' in view and '全部国家' in view and '按评分排序' in view
@@ -32,7 +32,11 @@ assert 'ensure_cfg' in sh and 'uci -q set homeip.config=homeip' in sh  # .31 con
 assert sh.count('date +%s > "$DIR/updated_at"') == 2  # update+connect 都写，status 不再永远从未
 assert 'hp_homeip_reserve' in diff and 'hp_tot_room_reserve' in diff  # .31 家宽预算预留
 assert diff.count('hp_sel ? hp_tot_room() : hp_tot_room_reserve()') == 2  # 载体+常驻让位、手动优先
-assert 'hp_homeip_injected' in diff and '实际注入' in diff and 'hp_homeip_skip_budget' in diff  # 报实际数+跳过原因
-assert 'nodes.json 读取/解析失败' in diff and '未注入' in diff  # 读取失败/无载体不再静默
-assert hp_layer.text().count('lee-20261227.31') == 3
-print('PASS homeip .31: budget reserve, ensure_cfg dial save, actual injected log, version x3')
+assert 'hp_homeip_inject' in diff and '实际注入' in diff and 'skip_budget' in diff  # 报实际数+跳过原因
+assert 'nodes.json 读取/解析失败' in diff and '改直连拨号独立注入' in diff  # 读取失败明说、无载体直连不静默
+assert hp_layer.text().count('lee-20261227.32') == 3
+assert '家宽注入检查' in diff and "uci.get('homeip', 'config', 'enabled')" in diff  # .32 入口无条件日志+开关统一
+assert '家宽独立出口已接主流量' in diff and 'hp_homeip_inject(hp_hi_detour)' in diff  # WARP不在也注入自建统一组
+assert diff.index('家宽注入检查') < diff.index('if (length(hp_warp_landings))')  # 读取在WARP落地块外
+assert 'sleep 5; _w=$((_w+1))' in sh and 'sleep 10; _w' not in sh  # 验活轮询30s封顶
+print('PASS homeip .32: independent injection, entry log, unified switch, faster verify, version x3')
