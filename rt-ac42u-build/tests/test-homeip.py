@@ -19,9 +19,11 @@ assert 'https://*) echo "$_u"' in sh
 assert "const dial = 'warp'" in uc and 'const try_max = 10' in uc and 'dial_raw' not in uc
 assert 'HP_HOMEIP_V4' in uc and 'pinned.txt' in uc and 'browse.json' in uc and "username: 'vpn'" in uc and 'block_ipv6: true' in uc
 assert 'diversify' in uc and 'authblacklist.txt' in uc and 'last.txt' in uc and 'try_max' in uc and 'score' in uc
+assert 'if (cap > 3) cap = 3' in uc and "type: 'openvpn-client'" in uc
+assert "ep.tag = '🏠 家宽-'" in uc and 'server: remote, server_port: port' in uc  # 每台独立 OpenVPN outbound
 diff = hp_layer.diff('/etc/homeproxy/scripts/generate_client.uc')
 assert 'HP_HOMEIP_V6' in diff and 'hp_homeip_cap' in diff and '/tmp/homeip/nodes.json' in diff
-assert 'hp_homeip_dial' in diff and 'delete ep.detour' in diff and 'hp_homeip_inject(hp_warp_carrier_tag)' in diff
+assert 'hp_homeip_dial' in diff and 'hp_homeip_inject(hp_warp_carrier_tag)' in diff
 assert '拒绝直连注入家宽节点' in diff and 'if (!length(detour_tag))' in diff
 assert 'ep.detour = detour_tag' in diff and 'else delete ep.detour' not in diff
 assert 'hp_hi_detour = hp_warp_carrier_tag' in diff and "hj.dial === 'direct'" not in diff
