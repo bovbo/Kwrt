@@ -1,5 +1,5 @@
 --- .warp-work/generate_client.orig.uc	2026-12-28 07:37:07.900697258 +0000
-+++ .warp-work/generate_client.uc	2026-12-29 03:07:08.801283645 +0000
++++ .warp-work/generate_client.uc	2026-12-30 12:13:40.139121070 +0000
 @@ -8,0 +9 @@
 +import { md5 } from 'digest';
 @@ -76,3 +77,3 @@
@@ -1388,7 +1388,7 @@
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2907,856 @@
+@@ -1626,0 +2907,857 @@
 +/* HP_GATE_NO_SHARED_PROBE_V1 lee 2026-12-28：门控组 tag 必须在顶层声明，
 + * 下面的零额度共享测速循环要用；放在 CHAIN_DETOUR 块内会报 undeclared variable。 */
 +let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
@@ -1525,6 +1525,7 @@
 +			if (!ep || type(ep) !== 'object' || !length(ep.tag || '') || emitted_tags[ep.tag]) { skip_dup++; continue; }
 +			if (!hp_tot_room()) { skip_budget++; continue; }
 +			delete ep.hp_homeip;
++			ep.on_demand = false; /* .34 家宽常驻预连，旧 nodes.json 也强制 */
 +			if (length(detour_tag)) ep.detour = detour_tag;
 +			else delete ep.detour;
 +			if (!length(config.endpoints)) config.endpoints = [];

@@ -3040,6 +3040,7 @@ let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
 			if (!ep || type(ep) !== 'object' || !length(ep.tag || '') || emitted_tags[ep.tag]) { skip_dup++; continue; }
 			if (!hp_tot_room()) { skip_budget++; continue; }
 			delete ep.hp_homeip;
+			ep.on_demand = false; /* .34 家宽常驻预连，旧 nodes.json 也强制 */
 			if (length(detour_tag)) ep.detour = detour_tag;
 			else delete ep.detour;
 			if (!length(config.endpoints)) config.endpoints = [];

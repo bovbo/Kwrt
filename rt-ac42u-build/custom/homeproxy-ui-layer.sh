@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.33'
+HP_LAYER_VERSION='lee-20261227.34'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -812,7 +812,7 @@ hp_manifest() {
 seed 644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 042f0e35fe92dbfdb678abb27f4c2a8545fbf7857fb5f388428d917880867a7c
+patch 755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 497eba6110b412b4aaef4339ce35bce43a06b523337ad7369be3c90d058ecc27
 patch 644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
@@ -850,14 +850,14 @@ new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 590de654a07f73520b2fa94f145e9185a92106f8be36a41653add82e638927e6
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - c2ebb4eeae07986fff8c41696a1e9074e379264701daba2ddd6aa5d2a960d29d
 new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 new 644 /www/luci-static/resources/homeproxy-cards.js - 2beed72376e4b06b244899054cba747f0583078136b9087132fedff4ed230fe6
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - 590de654a07f73520b2fa94f145e9185a92106f8be36a41653add82e638927e6
+new 644 /www/luci-static/resources/homeproxy-theme.js - c2ebb4eeae07986fff8c41696a1e9074e379264701daba2ddd6aa5d2a960d29d
 new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
@@ -865,8 +865,8 @@ patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a3
 patch 644 /www/luci-static/resources/view/homeproxy/server.js dfff9f67b8eac6caeb605a2beaab00fa872bcc0627d3fd3ab4aaa2fb5956b0ab 2eeac9d7d043c7dc6d2bd9236bfb059510c00ca8dcf96a928433b7e99ce9735c
 patch 644 /www/luci-static/resources/view/homeproxy/status.js 3a1b6c29e74dbefe849a2e4ff4df50dcf1f6697088c4cad9289cb43a53879e97 bee4a094f2bd8ebce7f4435a9c4fe13031de9315f2cce98483529ad70c074405
 new 755 /etc/init.d/homeip - a2033174feebc4f8d530a53c95ff50a71f065892412627a8d4cd70887bd66520
-new 755 /usr/libexec/homeip/homeip.sh - fd3fe12b3a1cb6b3f19ef3643d92a8cfbf598eaa5258d69555445c484ca1fc71
-new 755 /usr/libexec/homeip/homeip.uc - 787fbd455406921fadc1106c2cc42c3e41f228beef2ac569c31e68e47e1c822d
+new 755 /usr/libexec/homeip/homeip.sh - 01aaa51be379d02a5d15e97fee2cfb2bb6a0ef852f699f7ba74bf60b69c052f7
+new 755 /usr/libexec/homeip/homeip.uc - 45233b0f76f0709141a9893ef0d4b7c870da7b1e4a26d897ea71a3e57d4128da
 new 644 /usr/share/luci/menu.d/luci-app-homeip.json - f525f3ce956a833c03fda78b17358a20b8c03e43af1275be3c7c64c11c84f380
 new 644 /usr/share/rpcd/acl.d/luci-app-homeip.json - 9da5d968d4ac3a234c4f012105b9437fa646c1eac5177cc28f3bc612ab463bf2
 new 644 /www/luci-static/resources/view/homeip/homeip.js - a2c5504c6467200f675065e19e5bff584b3e7f6d891eb8756dbfcf70affee0a2
@@ -1084,38 +1084,74 @@ function pem_block(conf, name) {
 	return trim(substr(conf, a + length(open), b)) + '\n';
 }
 
+function pem_lines(v) {
+	/* 住宅口径：证书行数组，不是整串（.34 与住宅 endpoint 对齐） */
+	if (!length(v)) return [];
+	return filter(map(split(v, /\r\n|\r|\n/), (l) => trim(l)), (l) => length(l));
+}
+
 function parse_ovpn(conf) {
 	let remote = '', port = 0, proto = 'udp', cipher = '', auth = '';
+	let comp_lzo = '', dc_list = '', rct = '', kd = '', hs = 0, mtu = 0, ping = 0, ping_restart = 0;
 	for (let l in split(conf, '\n')) {
 		l = trim(l);
 		let m;
 		if ((m = match(l, /^remote\s+(\S+)\s+([0-9]+)/))) { remote = m[1]; port = +m[2]; }
 		else if ((m = match(l, /^proto\s+(\S+)/))) proto = lc(m[1]);
 		else if ((m = match(l, /^cipher\s+(\S+)/))) cipher = m[1];
+		else if ((m = match(l, /^data-ciphers\s+(\S+)/))) dc_list = m[1];
 		else if ((m = match(l, /^auth\s+(\S+)/))) auth = m[1];
+		else if ((m = match(l, /^comp-lzo\s*(\S*)/))) comp_lzo = length(m[1]) ? lc(m[1]) : 'yes';
+		else if ((m = match(l, /^remote-cert-tls\s+(\S+)/))) rct = lc(m[1]);
+		else if ((m = match(l, /^key-direction\s+(\S+)/))) kd = lc(m[1]);
+		else if ((m = match(l, /^handshake-window\s+([0-9]+)/))) hs = +m[1];
+		else if ((m = match(l, /^tun-mtu\s+([0-9]+)/))) mtu = +m[1];
+		else if ((m = match(l, /^ping-restart\s+([0-9]+)/))) ping_restart = +m[1];
+		else if ((m = match(l, /^ping\s+([0-9]+)/))) ping = +m[1];
 	}
-	const ca = pem_block(conf, 'ca');
+	const ca = pem_lines(pem_block(conf, 'ca'));
 	if (!length(remote) || !port || !length(ca)) return null;
-	let tls = { certificate: ca, certificate_profile: 'legacy', remote_certificate_tls: 'none' };
-	const cert = pem_block(conf, 'cert'), key = pem_block(conf, 'key');
-	const tc = pem_block(conf, 'tls-crypt'), ta = pem_block(conf, 'tls-auth');
+	let tls = { certificate: ca, certificate_profile: 'legacy',
+		remote_certificate_tls: (rct === 'server') ? 'server' : 'none' };
+	const cert = pem_lines(pem_block(conf, 'cert')), key = pem_lines(pem_block(conf, 'key'));
+	const tc = pem_lines(pem_block(conf, 'tls-crypt')), ta = pem_lines(pem_block(conf, 'tls-auth'));
+	const tc2 = pem_lines(pem_block(conf, 'tls-crypt-v2'));
 	if (length(cert)) tls.client_certificate = cert;
 	if (length(key)) tls.client_key = key;
-	if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
-	else if (length(ta)) tls.control_wrap = { type: 'tls_auth', key: ta, direction: 'client' };
+	if (length(tc2)) tls.control_wrap = { type: 'tls_crypt_v2', key: tc2 };
+	else if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
+	else if (length(ta)) {
+		tls.control_wrap = { type: 'tls_auth', key: ta };
+		if (kd === '0' || kd === 'server') tls.control_wrap.direction = 'server';
+		else if (kd === '1' || kd === 'client') tls.control_wrap.direction = 'client';
+	}
 	const fb = cipher || 'AES-128-CBC';
-	return {
+	let ciphers = [], seen_c = {};
+	for (let c in [ ...split(dc_list, ':'), fb, 'AES-256-GCM', 'AES-128-GCM', 'CHACHA20-POLY1305', 'AES-128-CBC' ]) {
+		c = trim(c);
+		if (length(c) && !seen_c[c]) { seen_c[c] = true; push(ciphers, c); }
+	}
+	/* .34 常驻预连：on_demand=false，核心重启即握手。旧版按需临时握手，
+	 * OpenVPN TCP 经载体/直连握手慢（上游实测约 25 秒起隧道），urltest
+	 * 探活 deadline 先到判死，真机 18 台全 context deadline exceeded。 */
+	let ep = {
 		type: 'openvpn-client', mode: 'tls',
 		network: (index(proto, 'tcp') >= 0) ? 'tcp' : 'udp',
 		server: remote, server_port: port,
-		on_demand: true, block_ipv6: true, auth_retry: 'nointeract',
+		on_demand: false, block_ipv6: true, auth_retry: 'nointeract',
 		username: 'vpn', password: 'vpn',
-		data_ciphers: [ fb, 'AES-256-GCM', 'AES-128-GCM', 'CHACHA20-POLY1305', 'AES-128-CBC' ],
+		data_ciphers: ciphers,
 		data_ciphers_fallback: fb,
 		auth: auth || 'SHA1',
-		ping_interval: '10s', ping_restart: '60s',
+		ping_interval: (ping > 0 && ping <= 3600 ? ping : 10) + 's',
+		ping_restart: (ping_restart > 0 && ping_restart <= 86400 ? ping_restart : 60) + 's',
+		handshake_window: (hs >= 5 && hs <= 300 ? hs : 60) + 's',
 		tls: tls
 	};
+	if (length(comp_lzo))
+		ep.compression_lzo = (comp_lzo in [ 'none', 'no', 'yes', 'adaptive', 'asym', 'disabled', 'off' ]) ? comp_lzo : 'yes';
+	if (mtu >= 576 && mtu <= 9000) ep.mtu = mtu;
+	return ep;
 }
 
 let nodes = [];
@@ -1385,15 +1421,16 @@ case "${1:-update}" in
         _try_n=$(jsonfilter -i "$DIR/nodes.json" -e '@.try[*].ip' 2>/dev/null | wc -l)
         [ "$_off" -ge "$_try_n" ] && break
         /etc/init.d/homeproxy restart >/dev/null 2>&1
-        # 等核心重启 + urltest 首测：最多约 30 秒轮询家宽本身延迟（.32 缩短，死台不拖时间）
+        # 等核心重启 + 常驻预连握手 + urltest 首测：最多约 60 秒轮询家宽本身延迟
+        # （.34：握手约 25 秒起步，30 秒判死误杀活台；活了立即 break 不拖）
         _alive=""; _exit=""; _w=0; _verified=0
-        while [ $_w -lt 6 ]; do
+        while [ $_w -lt 12 ]; do
           sleep 5; _w=$((_w+1))
           _alive=$(homeip_alive) || _alive=""
           [ -n "$_alive" ] || continue
           # 出口验证每窗口最多两次（首次见活 + 窗口末尾），不再每轮套跑（.33 修慢）：
           # 活了但出口没通时旧版每轮多等两次 curl，一批最坏拖约 2 分钟。
-          if [ $_verified -eq 0 ] || [ $_w -eq 6 ]; then
+          if [ $_verified -eq 0 ] || [ $_w -eq 12 ]; then
             _verified=1
             _exit=$(verify_exit) || _exit=""
             [ -n "$_exit" ] && break
@@ -8678,7 +8715,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.33';
+const HP_LAYER_VERSION='lee-20261227.34';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12959,7 +12996,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.33';
+const HP_LAYER_VERSION='lee-20261227.34';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -16453,7 +16490,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2907,856 @@
+@@ -1626,0 +2907,857 @@
 +/* HP_GATE_NO_SHARED_PROBE_V1 lee 2026-12-28：门控组 tag 必须在顶层声明，
 + * 下面的零额度共享测速循环要用；放在 CHAIN_DETOUR 块内会报 undeclared variable。 */
 +let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
@@ -16590,6 +16627,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +			if (!ep || type(ep) !== 'object' || !length(ep.tag || '') || emitted_tags[ep.tag]) { skip_dup++; continue; }
 +			if (!hp_tot_room()) { skip_budget++; continue; }
 +			delete ep.hp_homeip;
++			ep.on_demand = false; /* .34 家宽常驻预连，旧 nodes.json 也强制 */
 +			if (length(detour_tag)) ep.detour = detour_tag;
 +			else delete ep.detour;
 +			if (!length(config.endpoints)) config.endpoints = [];

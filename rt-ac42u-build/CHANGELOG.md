@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261227.34（2026-12-30，homeip 家宽常驻预连）
+
+- 真机 .33 家宽已注入（配置 6 处）但 connect 两阶段 18 台全死，核心日志全是 `context deadline exceeded`：家宽 endpoint `on_demand=true` 按需临时握手，OpenVPN TCP 经载体/直连握手慢（上游 Windows 实测约 25 秒起隧道），urltest 探活 deadline 先到判死。住宅自动组常驻预连能活，家宽改同口径：homeip.uc 发出 `on_demand=false`，生成器注入时再强制一次（旧 nodes.json 也常驻）；同时只发 3 台、隧道上限 36 不变。
+- homeip.uc 解析对齐住宅口径：证书改行数组（pem_lines），补 `comp-lzo→compression_lzo`、`data-ciphers` 去重、`remote-cert-tls`、`key-direction`、`tls-crypt-v2`、`tun-mtu`、ping/ping-restart，`handshake_window` 默认 60s。旧版这些全丢弃，VPNGate 配置带 comp-lzo 时数据面不匹配也会挂死超时。
+- connect 验活轮询 30 秒放宽到 60 秒等常驻握手完成再判死（活了立即 break，死台一批最多 60 秒）；.33 六源竞速按 PID 杀、出口验证最多两次不动。国内直连与 nftables 不动，零新内核。本地测试 PASS，真机待终端验证。
+
 ## lee-20261227.33（2026-12-30，homeip 修慢）
 
 - 拉清单六源竞速改记 PID 按 PID 杀：旧版 `kill %1…%6` 在非交互 sh 里杀不掉，wait 硬等最慢源跑满（上限 15 秒，直连拦了再经代理一轮约 30 秒）。子 shell 收 TERM 连带杀正在跑的 curl，不留孤儿。本地行为模拟：一源 1 秒出、五源睡 20 秒，.32 等满 20 秒、.33 候选 2 秒返回且慢源杀净。
