@@ -1,5 +1,12 @@
 # 更新说明
 
+## lee-20261227.35（2026-12-30，HomeIP 多隧道 WARP 强制前置）
+
+- 保留最多 3 个独立 OpenVPN outbound（每台独立 tag、独立连接状态），每个 outbound 必须设置 WARP carrier detour；WARP carrier 缺失时拒绝注入，不再清除 detour 直连。
+- 删除 connect 的直连回退阶段；旧 nodes.json 的 direct 标记不再生效。无 WARP 前置时不会把 VPNGate 节点直连到 WAN。
+- 默认及自定义 VPNGate 清单源仅允许 HTTPS，去掉官方 HTTP 镜像；增加 HomeIP 回归测试并纳入 Actions fast precheck。
+- 静态检查通过后由 Actions 继续执行 SDK/ImageBuilder 完整构建；真机握手与多隧道稳定性仍需路由器验证。
+
 ## lee-20261227.34（2026-12-30，homeip 家宽常驻预连）
 
 - 真机 .33 家宽已注入（配置 6 处）但 connect 两阶段 18 台全死，核心日志全是 `context deadline exceeded`：家宽 endpoint `on_demand=true` 按需临时握手，OpenVPN TCP 经载体/直连握手慢（上游 Windows 实测约 25 秒起隧道），urltest 探活 deadline 先到判死。住宅自动组常驻预连能活，家宽改同口径：homeip.uc 发出 `on_demand=false`，生成器注入时再强制一次（旧 nodes.json 也常驻）；同时只发 3 台、隧道上限 36 不变。

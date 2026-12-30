@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.34'
+HP_LAYER_VERSION='lee-20261227.35'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -865,11 +865,11 @@ patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a3
 patch 644 /www/luci-static/resources/view/homeproxy/server.js dfff9f67b8eac6caeb605a2beaab00fa872bcc0627d3fd3ab4aaa2fb5956b0ab 2eeac9d7d043c7dc6d2bd9236bfb059510c00ca8dcf96a928433b7e99ce9735c
 patch 644 /www/luci-static/resources/view/homeproxy/status.js 3a1b6c29e74dbefe849a2e4ff4df50dcf1f6697088c4cad9289cb43a53879e97 bee4a094f2bd8ebce7f4435a9c4fe13031de9315f2cce98483529ad70c074405
 new 755 /etc/init.d/homeip - a2033174feebc4f8d530a53c95ff50a71f065892412627a8d4cd70887bd66520
-new 755 /usr/libexec/homeip/homeip.sh - 01aaa51be379d02a5d15e97fee2cfb2bb6a0ef852f699f7ba74bf60b69c052f7
-new 755 /usr/libexec/homeip/homeip.uc - 45233b0f76f0709141a9893ef0d4b7c870da7b1e4a26d897ea71a3e57d4128da
+new 755 /usr/libexec/homeip/homeip.sh - 98668ac34adce4763ff837514cb52e5d7b1fd88c3100772eb6fcc6659aa04f6c
+new 755 /usr/libexec/homeip/homeip.uc - 7daf0c7780fe6f4a9dcbe967b1e0bbf363b7f1db51f0098af5c7f323cd64f95b
 new 644 /usr/share/luci/menu.d/luci-app-homeip.json - f525f3ce956a833c03fda78b17358a20b8c03e43af1275be3c7c64c11c84f380
 new 644 /usr/share/rpcd/acl.d/luci-app-homeip.json - 9da5d968d4ac3a234c4f012105b9437fa646c1eac5177cc28f3bc612ab463bf2
-new 644 /www/luci-static/resources/view/homeip/homeip.js - a2c5504c6467200f675065e19e5bff584b3e7f6d891eb8756dbfcf70affee0a2
+new 644 /www/luci-static/resources/view/homeip/homeip.js - a1ccc421cb182bee71b0841047549d063a2493175e3cd4c906725e53aadfd71f
 __HP_MANIFEST__
 }
 
@@ -965,7 +965,7 @@ return view.extend({
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, '家宽节点'),
 			E('div', { 'class': 'cbi-section' }, [
-				E('p', {}, 'VPNGate 免费家宽出口：评分排序、443 优先、点选排第一试；一键连接先经 WARP 前置试 10 台，不通回退直连试 8 台（无 WARP 前置也是家宽出口）。进 HomeProxy「⚡ 自动住宅出口」；国内 IPv4/IPv6 直连不受影响。'),
+				E('p', {}, 'VPNGate 免费家宽出口：评分排序、443 优先、点选排第一试；一键连接仅经 WARP 前置试连最多 10 台；WARP 载体不可用时停止，不会直连泄漏。进 HomeProxy「⚡ 自动住宅出口」；国内 IPv4/IPv6 直连不受影响。'),
 				E('pre', {}, status),
 				E('label', {}, ['启用 ', E('input', { 'type': 'checkbox', 'checked': enabled ? '' : null,
 					'change': function(ev) { uci.set('homeip', 'config', 'enabled', ev.target.checked ? '1' : '0'); uci.save(); } })]),
@@ -1024,8 +1024,7 @@ hp_put /usr/libexec/homeip/homeip.uc <<'__HP_EOF__'
  * 不删除；只试 proto tcp 节点。试连名单 WARP 阶段 10 台、直连 8 台，
  * 路由端同时只发 cap 台（默认 3，隧道纪律），connect 换台轮转窗口。
  * 输出 /tmp/homeip/nodes.json（endpoint 数组 + try 名单 + dial 模式），
- * detour 由生成器按 dial 改写：warp=🚀节点选择前置，direct=直连拨号
- * （无 WARP 前置也是家宽出口，上游直连阶段同口径）。
+ * 每台作为独立 OpenVPN outbound 注入，detour 固定为 WARP 前置；无载体则不注入，绝不直连。
  * 只借思路自写（GPL-3.0 上游不复制代码）。 */
 'use strict';
 import { readfile, writefile } from 'fs';
@@ -1039,8 +1038,7 @@ if (cap > 3) cap = 3; // 混合方案：最多3条家宽隧道同时运行
 if (cap < 1) cap = 1;
 const cc_raw = uci.get('homeip', 'config', 'cc');
 const pref_cc = filter(map(split(cc_raw == null ? '' : cc_raw, ','), (c) => trim(uc(c))), (c) => length(c));
-const dial_raw = uci.get('homeip', 'config', 'dial');
-const dial = (dial_raw === 'direct') ? 'direct' : 'warp';
+const dial = 'warp'; // HomeIP 永远经 WARP 前置；禁止直连拨号回退。
 const offset_raw = trim(readfile('/tmp/homeip/offset') || '0');
 let offset = match(offset_raw, /^[0-9]+$/) ? +offset_raw : 0;
 
@@ -1214,7 +1212,7 @@ if (!pri) for (let n in ordered) if (n.ip === last_ip) { pri = n; break; }
 if (pri) ordered = [ pri, ...filter(ordered, (n) => n.ip !== pri.ip) ];
 
 /* 试连名单：WARP 阶段 10 台 / 直连阶段 8 台（上游 maxTry） */
-const try_max = (dial === 'direct') ? 8 : 10;
+const try_max = 10;
 let try_list = [], seen_ip = {};
 for (let n in ordered) {
 	if (length(try_list) >= try_max) break;
@@ -1281,8 +1279,11 @@ set_cfg() { ensure_cfg; uci -q set "homeip.config.$1=$2" && uci -q commit homeip
 # 上游六源（app/nodes.go vpngateSources 原样），uci homeip.sources 可覆盖
 sources() {
   _s=$(cfg sources)
-  if [ -n "$_s" ]; then echo "$_s"; return; fi
-  echo "https://www.vpngate.net/api/iphone/ https://zjh012600.github.io/laobing-homeip/vpngate.csv https://cdn.jsdelivr.net/gh/zjh012600/laobing-homeip@main/mirror/vpngate.csv https://ghfast.top/https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv http://www.vpngate.net/api/iphone/"
+  if [ -n "$_s" ]; then
+    for _u in $_s; do case "$_u" in https://*) echo "$_u" ;; esac; done
+    return
+  fi
+  echo "https://www.vpngate.net/api/iphone/ https://zjh012600.github.io/laobing-homeip/vpngate.csv https://cdn.jsdelivr.net/gh/zjh012600/laobing-homeip@main/mirror/vpngate.csv https://ghfast.top/https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv"
 }
 
 valid_csv() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 10000 ] && head -c 400 "$1" | grep -q "HostName"; }
@@ -1408,11 +1409,10 @@ case "${1:-update}" in
     fetch || exit 1
     cp "$DIR/vpngate.csv" "$ETC/vpngate.csv.cache" 2>/dev/null
     date +%s > "$DIR/updated_at"  # connect 拉了清单就算更新（.31，旧版只 update 写、status 永远从未）
-    for _phase in warp direct; do
-      set_cfg dial "$_phase"
-      _max=10; [ "$_phase" = direct ] && _max=8
-      if [ "$_phase" = warp ]; then log "【阶段1/2·WARP前置】经 🚀节点选择 拨号连家宽节点，443 优先（共试 $_max 台）"
-      else log "【阶段2/2·直连回退】WARP 阶段没通，改直连家宽节点（无 WARP 前置也是家宽出口），443 优先（共试 $_max 台）"; fi
+    for _phase in warp; do
+      set_cfg dial warp
+      _max=10
+      log "【WARP 前置】经 🚀节点选择拨号连家宽节点，443 优先（共试 $_max 台）；不允许直连回退"
       _off=0
       while [ $_off -lt $_max ]; do
         echo $_off > "$DIR/offset"
@@ -1453,7 +1453,7 @@ case "${1:-update}" in
         _off=$((_off+3))
       done
     done
-    log "❌ 两阶段都没连上：WARP 前置 10 台 + 直连 8 台全试完，出口验活不通"
+    log "❌ WARP 前置试连窗口已用完，出口验活不通；未尝试直连回退"
     exit 1
     ;;
   rotate)
@@ -1466,7 +1466,7 @@ case "${1:-update}" in
     _n=0; [ -f "$DIR/nodes.json" ] && _n=$(grep -o '"tag"' "$DIR/nodes.json" | wc -l)
     _t=从未; [ -f "$DIR/updated_at" ] && _t=$(date -d "@$(cat "$DIR/updated_at")" '+%F %T' 2>/dev/null || cat "$DIR/updated_at")
     echo "启用: $([ "$(cfg enabled)" = 0 ] && echo 否 || echo 是)"
-    echo "拨号模式: $([ "$(cfg dial)" = direct ] && echo '直连（无 WARP 前置）' || echo 'WARP 前置（经 🚀节点选择）')"
+    echo "拨号模式: WARP 前置（经 🚀节点选择；禁止直连回退）"
     echo "发出节点: $_n（上限 $(cfg cap || echo 3)，同时运行隧道纪律）"
     echo "优先国家: $(cfg cc || echo '空=按评分')"
     echo "上次连通: $(cat "$ETC/last.txt" 2>/dev/null || echo 无)"
@@ -8715,7 +8715,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.34';
+const HP_LAYER_VERSION='lee-20261227.35';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12996,7 +12996,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.34';
+const HP_LAYER_VERSION='lee-20261227.35';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -16603,7 +16603,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		try {
 +			const hj = json(readfile('/tmp/homeip/nodes.json') || '{}');
 +			if (hj && type(hj.nodes) === 'array') hp_homeip_eps = hj.nodes;
-+			if (hj && hj.dial === 'direct') hp_homeip_dial = 'direct';
++			/* HomeIP 固定 WARP 前置；忽略旧 nodes.json 中残留的 direct 标记。 */
 +		} catch (e) {
 +			hp_homeip_eps = [];
 +			hp_ep_cap_log('🏠 家宽 nodes.json 读取/解析失败，本次不注入家宽节点。');
@@ -16623,13 +16623,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	const hp_tot_room_reserve = () => hp_tot_cap === 0 || hp_tot_used < hp_tot_cap - hp_homeip_reserve;
 +	const hp_homeip_inject = function(detour_tag) {
 +		let injected = 0, skip_budget = 0, skip_dup = 0;
++		if (!length(detour_tag)) {
++			hp_ep_cap_log('🏠 WARP 前置载体不存在，拒绝直连注入家宽节点；请先恢复 🚀节点选择。');
++			return 0;
++		}
 +		for (let ep in hp_homeip_eps) {
 +			if (!ep || type(ep) !== 'object' || !length(ep.tag || '') || emitted_tags[ep.tag]) { skip_dup++; continue; }
 +			if (!hp_tot_room()) { skip_budget++; continue; }
 +			delete ep.hp_homeip;
 +			ep.on_demand = false; /* .34 家宽常驻预连，旧 nodes.json 也强制 */
-+			if (length(detour_tag)) ep.detour = detour_tag;
-+			else delete ep.detour;
++			ep.detour = detour_tag;
 +			if (!length(config.endpoints)) config.endpoints = [];
 +			push(config.endpoints, ep);
 +			emitted_tags[ep.tag] = true;
@@ -16743,8 +16746,8 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		/* HP_HOMEIP_V6：家宽已独立先读并预留（见 HP_HOMEIP_V6 独立段）；
 +		 * dial=warp 无载体组时不注入并明说，不再静默清空。自动组总量仍 ≤24，
 +		 * dial=direct 不设 detour 直连拨号（无 WARP 前置也是家宽出口）。 */
-+		if (hp_homeip_dial !== 'direct' && !length(hp_warp_carrier_tag) && length(hp_homeip_eps))
-+			hp_ep_cap_log(sprintf('🏠 家宽 %d 台：WARP 前置无载体组，改直连拨号独立注入（也是家宽出口）。', length(hp_homeip_eps)));
++		if (!length(hp_warp_carrier_tag) && length(hp_homeip_eps))
++			hp_ep_cap_log(sprintf('🏠 家宽 %d 台：WARP 前置无载体组，拒绝直连注入；节点保持未启用。', length(hp_homeip_eps)));
 +		const hp_auto_cap = 24 - length(hp_homeip_eps);
 +		for (let pass = 0; pass < 2 && length(auto_tags) < hp_auto_cap; pass++)
 +			for (let r in res_list) {
@@ -16795,7 +16798,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				auto_tags = filter(auto_tags, (t) => index(land_tags, t) >= 0);
 +				resident_tags = filter(resident_tags, (t) => index(land_tags, t) >= 0);
 +			/* HP_HOMEIP_V6：家宽进统一自动组+落地选择（WARP 在时）。 */
-+			hp_homeip_inject(hp_homeip_dial === 'direct' ? '' : hp_warp_carrier_tag);
++			hp_homeip_inject(hp_warp_carrier_tag);
 +			for (let t in hp_homeip_tags) { push(auto_tags, t); push(land_tags, t); }
 +				hp_ep_cap_log(sprintf('隧道总数 %d/%s（硬上限 hp_tunnel_total_cap，手动>家宽预留>自动>常驻截断）。', length(config.endpoints || []), hp_tot_cap ? ('' + hp_tot_cap) : '不限'));
 +				hp_ep_cap_log(sprintf('落地 endpoints 只发 %d/%d 个（住宅常驻+当前选中），其余不常驻。', length(land_tags), length(land_all)));
@@ -16901,11 +16904,11 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +	}
 +
 +	/* HP_HOMEIP_V6 独立段：WARP 落地/载体不在（或自动组没建成）时家宽照样
-+	 * 注入——有载体组经载体拨号、无载体直连；自建 ⚡自动住宅出口/
++	 * 注入——仅允许经 WARP 载体拨号；无载体时拒绝注入，绝不直连。自建 ⚡自动住宅出口/
 +	 * 🏠住宅优先出口/🏠落地选择统一出口并接主流量（主节点自动模式时），
 +	 * AI 组存在时同样住宅优先回退指定 AI 组。不依赖住宅落地存亡。 */
 +	if (length(hp_homeip_eps) && !length(hp_homeip_tags)) {
-+		const hp_hi_detour = (hp_homeip_dial !== 'direct' && length(hp_warp_carrier_tag)) ? hp_warp_carrier_tag : '';
++		const hp_hi_detour = hp_warp_carrier_tag;
 +		hp_homeip_inject(hp_hi_detour);
 +		if (length(hp_homeip_tags)) {
 +			if (!length(hp_warp_land_auto_tag)) {

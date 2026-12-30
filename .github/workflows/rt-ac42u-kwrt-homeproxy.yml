@@ -108,6 +108,7 @@ jobs:
           python3 rt-ac42u-build/tests/test-resource-fetch.py
           python3 rt-ac42u-build/tests/test-cn-schedule.py
           python3 rt-ac42u-build/tests/test-ui-layer.py
+          python3 rt-ac42u-build/tests/test-homeip.py
           python3 rt-ac42u-build/tests/test-muse-rule.py
           python3 rt-ac42u-build/tests/test-cn-direct-order.py
           sh rt-ac42u-build/tests/test-cfip-overlay.sh
