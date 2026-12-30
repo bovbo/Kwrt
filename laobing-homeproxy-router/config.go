@@ -1,0 +1,182 @@
+package main
+
+import (
+	"bufio"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// Config 对应路由端 UCI 配置 /etc/config/homeip。
+// 临时数据（节点缓存、生成的片段、状态）全部放 tmpfs，不写 SquashFS。
+type Config struct {
+	Enabled           bool
+	IncludeFree       bool   // 免费 VPNGate 家宽 + WARP
+	WarpFront         bool   // WARP 前置（hiddify-core 原生 warp 端点 MASQUE/H2）
+	MaxFreeNodes      int    // 一个片段里最多放多少台免费节点（默认 10，省内存）
+	MaxTunnels        int    // 同时运行的隧道上限（0 = 不限制；WARP 算 1 条，每台 VPNGate 算 1 条）
+	RankURL           string // 节点浏览器排行源 URL（留空关闭，失败回退 VPNGate 六源）
+	RefreshHours      int    // 免费清单刷新间隔（小时）
+	VerifyInterval    int    // 真实出口校验间隔（秒，0 关闭）
+	ProxyHost         string // HomeProxy mixed 入站地址
+	ProxyMixedPort    int    // HomeProxy mixed 入站端口（默认 5330）
+	PairingURL        string // 自家面板配对订阅链接（可选，没有 VPS 留空）
+	SubscriptionURLs  []string
+	HomeproxyReload   bool   // 片段更新后重载正在运行的 HomeProxy
+	PanelCountry      string // 启动时让面板把出口切到该国（可选）
+	TmpDir            string // /var/run/homeip（tmpfs）
+	HomeproxyUCI      bool   // 把 homeip 节点同步进 /etc/config/homeproxy（HomeProxy 节点管理）
+	AutoSwitch        bool   // 真实延迟测速后，自动把 HomeProxy 主节点切到最快的 homeip 节点
+	SpeedtestInterval int    // 真实延迟测速调度间隔（秒，0 关闭）
+	SpeedtestURL      string // 测速 URL（经 homeip 真实节点请求，返回 2xx/3xx 即通）
+	VerifyNode        string // 出口校验/测速指定的节点标签（空则用最近测速最快或第一个节点）
+	VerifyPort        int    // 校验用本地 mixed 入站端口（0 = HomeProxy mixed_port + 9）
+}
+
+func defaultConfig() Config {
+	return Config{
+		Enabled:           true,
+		IncludeFree:       true,
+		WarpFront:         true,
+		MaxFreeNodes:      10,
+		MaxTunnels:        3,
+		RankURL:           "https://boat.gigi-3e5.workers.dev/api/servers",
+		RefreshHours:      6,
+		VerifyInterval:    300,
+		ProxyHost:         "127.0.0.1",
+		ProxyMixedPort:    5330,
+		HomeproxyReload:   true,
+		TmpDir:            "/var/run/homeip",
+		HomeproxyUCI:      true,
+		AutoSwitch:        true,
+		SpeedtestInterval: 600,
+		SpeedtestURL:      "https://cp.cloudflare.com/generate_204",
+	}
+}
+
+func (c Config) FragmentPath() string { return c.TmpDir + "/profile.json" }
+func (c Config) StatusPath() string   { return c.TmpDir + "/status.json" }
+func (c Config) CachePath() string    { return c.TmpDir + "/nodes.csv" }
+func (c Config) SpeedPath() string    { return c.TmpDir + "/speed.json" }
+
+// CheckPort 是 generate_client.uc 里 homeip-check-in 的监听端口（mixed_port + 9）。
+func (c Config) CheckPort() int {
+	if c.VerifyPort > 0 {
+		return c.VerifyPort
+	}
+	return c.ProxyMixedPort + 9
+}
+
+func unquoteUCI(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && (s[0] == '\'' || s[0] == '"') && s[len(s)-1] == s[0] {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
+// loadConfig 解析 OpenWrt UCI 文件。只认 option / list，够用且无依赖。
+func loadConfig(path string) (Config, error) {
+	cfg := defaultConfig()
+	f, err := os.Open(path)
+	if err != nil {
+		return cfg, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		kind, key := fields[0], fields[1]
+		if kind != "option" && kind != "list" {
+			continue
+		}
+		// 值从 key 之后开始，去引号
+		idx := strings.Index(line, key)
+		val := unquoteUCI(strings.TrimSpace(line[idx+len(key):]))
+		switch key {
+		case "enabled":
+			cfg.Enabled = uciBool(val, cfg.Enabled)
+		case "include_free":
+			cfg.IncludeFree = uciBool(val, cfg.IncludeFree)
+		case "warp_front":
+			cfg.WarpFront = uciBool(val, cfg.WarpFront)
+		case "max_free_nodes":
+			if n, err := strconv.Atoi(val); err == nil && n > 0 {
+				cfg.MaxFreeNodes = n
+			}
+		case "max_tunnels":
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
+				cfg.MaxTunnels = n
+			}
+		case "rank_url":
+			cfg.RankURL = val
+		case "refresh_hours":
+			if n, err := strconv.Atoi(val); err == nil && n > 0 {
+				cfg.RefreshHours = n
+			}
+		case "verify_interval":
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
+				cfg.VerifyInterval = n
+			}
+		case "proxy_host":
+			if val != "" {
+				cfg.ProxyHost = val
+			}
+		case "proxy_mixed_port":
+			if n, err := strconv.Atoi(val); err == nil && n > 0 {
+				cfg.ProxyMixedPort = n
+			}
+		case "pairing_url":
+			cfg.PairingURL = val
+		case "subscription_urls":
+			if val != "" {
+				cfg.SubscriptionURLs = append(cfg.SubscriptionURLs, val)
+			}
+		case "homeproxy_reload":
+			cfg.HomeproxyReload = uciBool(val, cfg.HomeproxyReload)
+		case "panel_country":
+			cfg.PanelCountry = val
+		case "tmp_dir":
+			if val != "" {
+				cfg.TmpDir = strings.TrimRight(val, "/")
+			}
+		case "homeproxy_uci":
+			cfg.HomeproxyUCI = uciBool(val, cfg.HomeproxyUCI)
+		case "auto_switch":
+			cfg.AutoSwitch = uciBool(val, cfg.AutoSwitch)
+		case "speedtest_interval":
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
+				cfg.SpeedtestInterval = n
+			}
+		case "speedtest_url":
+			if val != "" {
+				cfg.SpeedtestURL = val
+			}
+		case "verify_node":
+			cfg.VerifyNode = val
+		case "check_port":
+			if n, err := strconv.Atoi(val); err == nil && n > 0 {
+				cfg.VerifyPort = n
+			}
+		}
+	}
+	return cfg, sc.Err()
+}
+
+func uciBool(s string, def bool) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	}
+	return def
+}

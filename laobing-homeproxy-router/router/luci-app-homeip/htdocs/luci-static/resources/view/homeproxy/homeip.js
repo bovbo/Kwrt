@@ -1,0 +1,208 @@
+'use strict';
+'require view';
+'require rpc';
+'require ui';
+'require poll';
+
+const callStatus = rpc.declare({
+	object: 'luci.homeip', method: 'status', expect: { '': {} }
+});
+const callRefresh = rpc.declare({
+	object: 'luci.homeip', method: 'refresh', expect: { '': {} }
+});
+const callVerify = rpc.declare({
+	object: 'luci.homeip', method: 'verify', expect: { '': {} }
+});
+const callSpeedtest = rpc.declare({
+	object: 'luci.homeip', method: 'speedtest', expect: { '': {} }
+});
+const callSwitch = rpc.declare({
+	object: 'luci.homeip', method: 'switch_node', params: [ 'node' ], expect: { '': {} }
+});
+
+function val(v, dash) {
+	return (v === undefined || v === null || v === '') ? (dash || '—') : String(v);
+}
+
+function kindText(k) {
+	switch (k) {
+	case 'free': return 'VPNGate 免费家宽';
+	case 'panel': return '配对订阅';
+	case 'import': return '导入订阅';
+	default: return val(k);
+	}
+}
+
+function notify(msg, kind) {
+	ui.addNotification(null, E('p', {}, [ msg ]), kind || 'info');
+}
+
+return view.extend({
+	load: function() {
+		return L.resolveDefault(callStatus(), { ok: false, error: '无法连接 homeipd' });
+	},
+
+	busy: function(btn, promise) {
+		btn.disabled = true;
+		return promise.finally(() => { btn.disabled = false; });
+	},
+
+	render: function(data) {
+		const self = this;
+		const statusBox = E('div', { 'class': 'cbi-section' });
+		const nodeBox = E('div', { 'class': 'cbi-section' });
+		const sourcesBox = E('div', { 'class': 'cbi-section' });
+		let last = data || {};
+
+		function renderStatus(d) {
+			last = d || {};
+			if (!d || d.ok === false) {
+				statusBox.replaceChildren(
+					E('h3', {}, [ 'HomeIP 状态' ]),
+					E('p', { 'style': 'color:#c0392b' }, [ val(d && d.error, 'homeipd 未运行') ])
+				);
+				return;
+			}
+			const st = d.status || null;
+			const sp = d.speed || null;
+			const cfg = d.config || {};
+			let summary;
+			if (!st)
+				summary = E('p', {}, [ '尚未做真实出口校验，点「立刻校验」检查经家宽节点的真实出口。' ]);
+			else {
+				summary = E('div', {}, [
+					E('p', {}, [
+						'真实出口：' + E('strong', {}, [ val(st.exit_ip) ]) + '（' + val(st.exit_loc) + '，WARP=' + val(st.warp) + '）',
+						st.node ? E('span', {}, [ ' · 校验节点：' + st.node ]) : ''
+					]),
+					E('p', {}, [ '校验结果：' + (st.ok ? '通过' : '失败') + (st.error ? '（' + st.error + '）' : '') +
+						' · 时间：' + val(st.checked_at) + ' · 延迟：' + val(st.latency_ms, '—') + ' ms' ]),
+					(st.checks && st.checks.length) ? E('ul', {}, st.checks.map((c) =>
+						E('li', {}, [ c.name + '：' + (c.skipped ? '跳过' : (c.ok ? '通过' : '失败')) + ' — ' + val(c.detail) ])
+					)) : ''
+				]);
+			}
+			statusBox.replaceChildren(
+				E('h3', {}, [ 'HomeIP 状态' ]),
+				E('p', {}, [ '节点数：' + val(d.nodes, '0') +
+					' · 同时运行隧道：' + val(d.active_tunnels, '0') + '/' + (cfg.max_tunnels ? cfg.max_tunnels : '不限') +
+					' · 当前 HomeProxy 主节点：' + val(d.main_node, '未设置') +
+					' · HomeProxy 节点同步：' + (cfg.homeproxy_uci ? '已开启' : '已关闭') ]),
+				sp ? E('p', {}, [ '最近测速：' + val(sp.at) + ' · 最快：' + val(sp.best) + (sp.switched_to ? ' · 已自动切换' : '') ]) : '',
+				summary
+			);
+		}
+
+		function renderSources(d) {
+			const src = (d && d.sources) || [];
+			sourcesBox.replaceChildren(
+				E('h3', {}, [ '节点来源' ]),
+				src.length ? E('ul', {}, src.map((s) => E('li', {}, [ String(s) ])))
+					: E('p', {}, [ '暂无来源，点「刷新节点」拉取 VPNGate 免费家宽/订阅。' ])
+			);
+		}
+
+		function renderNodes(d) {
+			const rows = [
+				E('tr', {}, [
+					E('th', {}, [ '节点' ]), E('th', {}, [ '来源' ]), E('th', {}, [ '国家' ]),
+					E('th', {}, [ '服务器' ]), E('th', {}, [ '真实延迟' ]), E('th', {}, [ '操作' ])
+				])
+			];
+			const list = (d && d.node_list) || [];
+			list.forEach((n) => {
+				let delay;
+				if (n.delay_ok)
+					delay = E('span', { 'style': 'color:' + (n.delay_ms < 800 ? '#16a34a' : (n.delay_ms < 1500 ? '#d97706' : '#dc2626')) + ';font-weight:bold' }, [ n.delay_ms + ' ms' ]);
+				else if (n.delay_error)
+					delay = E('span', { 'style': 'color:#c0392b' }, [ '失败' ]);
+				else
+					delay = '—';
+				const btn = E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'click': ui.createHandlerFn(self, function() {
+						return self.busy(btn, L.resolveDefault(callSwitch(n.section), {}).then((r) => {
+							if (!r.ok) notify(r.output || '切换失败', 'error');
+							else notify('已把 HomeProxy 主节点切到 ' + n.label, 'info');
+							return refresh();
+						}));
+					})
+				}, [ n.selected ? '当前主节点' : '切换为主节点' ]);
+				if (n.selected)
+					btn.disabled = true;
+				rows.push(E('tr', {}, [
+					E('td', {}, [ val(n.label), n.best ? E('span', { 'style': 'color:#16a34a' }, [ ' ★最快' ]) : '' ]),
+					E('td', {}, [ kindText(n.kind) ]),
+					E('td', {}, [ val(n.country) ]),
+					E('td', {}, [ val(n.server) + (n.port ? ':' + n.port : '') ]),
+					E('td', {}, [ delay ]),
+					E('td', {}, [ btn ])
+				]));
+			});
+			nodeBox.replaceChildren(
+				E('h3', {}, [ 'HomeIP 节点（' + list.length + ' 台，已同步到 /etc/config/homeproxy）' ]),
+				list.length ? E('table', { 'class': 'table cbi-section-table' }, rows)
+					: E('p', {}, [ '还没有节点。' ])
+			);
+		}
+
+		function apply(d) {
+			renderStatus(d);
+			renderSources(d);
+			renderNodes(d);
+		}
+
+		function refresh() {
+			return L.resolveDefault(callStatus(), { ok: false, error: '无法连接 homeipd' }).then(apply);
+		}
+
+		const btnRefresh = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': ui.createHandlerFn(self, function() {
+				notify('正在刷新节点…', 'info');
+				return self.busy(btnRefresh, L.resolveDefault(callRefresh(), {}).then((r) => {
+					notify(r.ok ? '节点已刷新并同步到 HomeProxy' : ('刷新失败：' + val(r.output, '未知错误')), r.ok ? 'info' : 'error');
+					return refresh();
+				}));
+			})
+		}, [ '刷新节点' ]);
+
+		const btnVerify = E('button', {
+			'class': 'btn cbi-button cbi-button-positive',
+			'click': ui.createHandlerFn(self, function() {
+				notify('正在经家宽节点做真实出口校验…', 'info');
+				return self.busy(btnVerify, L.resolveDefault(callVerify(), {}).then((r) => {
+					if (!r.ok) notify('校验失败：' + val(r.error), 'error');
+					else notify(r.status && r.status.ok ? '出口校验通过' : '出口校验未通过：' + val(r.status && r.status.error), r.status && r.status.ok ? 'info' : 'error');
+					return refresh();
+				}));
+			})
+		}, [ '立刻校验' ]);
+
+		const btnSpeed = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': ui.createHandlerFn(self, function() {
+				notify('正在经真实节点逐台测速，约需数十秒…', 'info');
+				return self.busy(btnSpeed, L.resolveDefault(callSpeedtest(), {}).then((r) => {
+					if (!r.ok) notify('测速失败：' + val(r.error), 'error');
+					else notify('测速完成，最快节点：' + val(r.speed && r.speed.best), 'info');
+					return refresh();
+				}));
+			})
+		}, [ '真实延迟测速' ]);
+
+		apply(last);
+		poll.add(L.bind(function() { return refresh(); }, this), 5);
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, [ 'HomeIP 家宽' ]),
+			E('p', {}, [ '本页管理 VPNGate 免费家宽与订阅节点：查看来源和真实出口，刷新节点，经真实节点测速，并把 HomeProxy 主节点切到某台节点。不改动 HomeProxy 主界面、DNS 与分流规则。' ]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('div', {}, [ btnRefresh, ' ', btnVerify, ' ', btnSpeed ])
+			]),
+			statusBox,
+			sourcesBox,
+			nodeBox
+		]);
+	}
+});

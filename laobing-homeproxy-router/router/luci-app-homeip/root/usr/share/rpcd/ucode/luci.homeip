@@ -1,0 +1,92 @@
+#!/usr/bin/ucode
+/*
+ * HomeIP 精简 LuCI 后端：只调用 homeipd 命令行，不直接改 HomeProxy 配置。
+ */
+'use strict';
+
+import { popen } from 'fs';
+
+function shellquote(s) {
+	return "'" + replace(s, "'", "'\\''") + "'";
+}
+
+function run(cmd, timeout) {
+	const fd = popen(sprintf('timeout %d sh -c %s 2>&1', timeout || 20, shellquote(cmd)));
+	if (!fd)
+		return { code: 127, out: '无法执行命令' };
+	const out = fd.read('all') || '';
+	const code = fd.close();
+	return { code: (type(code) === 'int') ? code : 0, out: out };
+}
+
+const CONF = "/etc/config/homeip";
+
+function homeipd(args, timeout) {
+	return run(sprintf('/usr/bin/homeipd %s -c %s', args, shellquote(CONF)), timeout || 20);
+}
+
+function parseJSON(text) {
+	try {
+		return json(text);
+	} catch (e) {
+		return null;
+	}
+}
+
+const methods = {
+	/* 状态 + 节点列表 + 来源 + 测速 + 真实出口校验 + HomeProxy 当前主节点 */
+	status: {
+		call: function() {
+			const r = homeipd('status', 15);
+			const data = parseJSON(r.out);
+			if (!data)
+				return { ok: false, error: 'homeipd 没有返回数据（服务可能未启动）' };
+			data.ok = true;
+			return data;
+		}
+	},
+
+	/* 立即刷新节点（VPNGate/配对/导入），写片段与 HomeProxy 节点并重载 */
+	refresh: {
+		call: function() {
+			const r = homeipd('refresh', 70);
+			return { ok: match(r.out, /^ok:/m) != null, output: trim(r.out), code: r.code };
+		}
+	},
+
+	/* 立刻做一次真实出口校验（TCP/UDP/IPv6/大陆直连） */
+	verify: {
+		call: function() {
+			const r = homeipd('verify', 60);
+			const data = parseJSON(r.out);
+			if (!data)
+				return { ok: false, error: trim(r.out) || '校验没有返回数据' };
+			return { ok: true, status: data };
+		}
+	},
+
+	/* 经真实节点逐台测速，自动选最快并调度 */
+	speedtest: {
+		call: function() {
+			const r = homeipd('speedtest', 100);
+			const data = parseJSON(r.out);
+			if (!data)
+				return { ok: false, error: trim(r.out) || '测速没有返回数据' };
+			return { ok: true, speed: data };
+		}
+	},
+
+	/* 切换 HomeProxy 主节点到指定 homeip 节点（段名或标签） */
+	switch_node: {
+		args: { node: 'node' },
+		call: function(req) {
+			const node = trim(req.args?.node || '');
+			if (!match(node, /^[A-Za-z0-9._-]+$/))
+				return { ok: false, error: '节点名不合法' };
+			const r = homeipd(sprintf('switch -node %s', shellquote(node)), 20);
+			return { ok: r.code === 0, output: trim(r.out), code: r.code };
+		}
+	}
+};
+
+return { 'luci.homeip': methods };

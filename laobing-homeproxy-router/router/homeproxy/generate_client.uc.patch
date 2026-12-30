@@ -1,0 +1,207 @@
+--- /tmp/up-generate_client.uc	2026-12-29 00:19:05.728337200 +0800
++++ router/homeproxy/generate_client.uc	2026-12-29 00:17:59.277708500 +0800
+@@ -240,6 +240,13 @@
+ const node_out_tags = {};
+ 
+ uci.foreach(uciconfig, ucinode, (cfg) => {
++	/* HomeIP nodes are written by homeipd with their fragment tag; the
++	   real outbound/endpoint is merged in by homeip_merge() below. */
++	if (!isEmpty(cfg.homeip_tag)) {
++		node_out_tags[cfg['.name']] = cfg.homeip_tag;
++		return;
++	}
++
+ 	const base = trim(cfg.label || '') || cfg['.name'];
+ 	let tag = base, suffix = 2;
+ 
+@@ -1050,7 +1057,9 @@
+ 		group_nodes = main_balancer_nodes;
+ 	} else {
+ 		const main_node_cfg = uci.get_all(uciconfig, main_node) || {};
+-		if (main_node_cfg.type === 'wireguard') {
++		if (!isEmpty(main_node_cfg.homeip_tag)) {
++			/* emitted by homeip_merge() */
++		} else if (main_node_cfg.type === 'wireguard') {
+ 			push(config.endpoints, generate_endpoint(main_node_cfg));
+ 			config.endpoints[length(config.endpoints)-1].tag = main_out_tag;
+ 		} else {
+@@ -1063,7 +1072,7 @@
+ 		const group_node = uci.get_all(uciconfig, i) || {};
+ 
+ 		/* a node may already be emitted (main node, app rules) */
+-		if (isEmpty(group_node.type) || outbound_tag_defined(node_out_tag(i)))
++		if (!isEmpty(group_node.homeip_tag) || isEmpty(group_node.type) || outbound_tag_defined(node_out_tag(i)))
+ 			continue;
+ 
+ 		if (group_node.type === 'wireguard') {
+@@ -1076,6 +1085,123 @@
+ 	}
+ }
+ 
++/* HomeIP integration start */
++/*
++ * 合并 homeipd 写在 tmpfs 的节点片段（/var/run/homeip/profile.json）：
++ * - endpoints：WARP 端点 + VPNGate openvpn-client 端点（免费家宽，WARP 前置在片段里用 detour 串好）
++ * - outbounds：服务器配对订阅 / 导入订阅的节点
++ * 每个节点都打上 HomeProxy 的 routing_mark，保证核心自身出站不被防火墙再次拦截，
++ * 不改动 HomeProxy 任何 DNS / 分流 / 防火墙规则（大陆 IPv4/IPv6 直连保持原样）。
++ * 节点并入 main-out（URLTest / 故障转移 / 负载均衡）参与测速与自动切换，
++ * 同时提供 homeip-out 选择组（默认 homeip-auto-out 自动测速）。
++ */
++function homeip_add_obj(list, obj) {
++	if (type(obj) !== 'object' || isEmpty(obj.tag))
++		return;
++
++	for (let existing in list)
++		if (existing && existing.tag === obj.tag)
++			return;
++
++	push(list, obj);
++}
++
++function homeip_merge() {
++	const raw = readfile('/var/run/homeip/profile.json');
++
++	if (!raw)
++		return;
++
++	let fragment = null;
++
++	try {
++		fragment = json(raw);
++	} catch (e) {
++		warn('homeproxy: ignoring the invalid HomeIP profile.\n');
++		return;
++	}
++
++	if (type(fragment) !== 'object')
++		return;
++
++	let tags = [];
++
++	for (let ep in (type(fragment.endpoints) === 'array' ? fragment.endpoints : [])) {
++		if (type(ep) !== 'object' || isEmpty(ep.tag))
++			continue;
++
++		ep.routing_mark = strToInt(self_mark);
++		homeip_add_obj(config.endpoints, ep);
++		push(tags, ep.tag);
++	}
++
++	for (let ob in (type(fragment.outbounds) === 'array' ? fragment.outbounds : [])) {
++		if (type(ob) !== 'object' || isEmpty(ob.tag))
++			continue;
++
++		ob.routing_mark = strToInt(self_mark);
++		homeip_add_obj(config.outbounds, ob);
++		push(tags, ob.tag);
++	}
++
++	let available = [], seen = {};
++
++	for (let t in tags) {
++		if (!seen[t] && outbound_tag_defined(t)) {
++			seen[t] = true;
++			push(available, t);
++		}
++	}
++
++	if (!length(available))
++		return;
++
++	push(config.outbounds, {
++		type: 'urltest',
++		tag: 'homeip-auto-out',
++		outbounds: available,
++		interval: '5m',
++		tolerance: 50,
++		interrupt_exist_connections: true
++	});
++
++	let chooser = [ 'homeip-auto-out' ];
++	for (let t in available)
++		push(chooser, t);
++
++	push(config.outbounds, {
++		type: 'select',
++		tag: 'homeip-out',
++		outbounds: chooser,
++		default: 'homeip-auto-out'
++	});
++
++	for (let o in config.outbounds) {
++		if (type(o) !== 'object' || o.tag !== 'main-out')
++			continue;
++
++		if (o.type !== 'urltest' && o.type !== 'fallback' && o.type !== 'balancer')
++			continue;
++
++		let has = false;
++		for (let m in (type(o.outbounds) === 'array' ? o.outbounds : []))
++			if (m === 'homeip-out' || match(m, /^homeip-/))
++				has = true;
++
++		if (!has)
++			push(o.outbounds, 'homeip-out');
++	}
++}
++
++if (type(config.endpoints) !== 'array')
++	config.endpoints = [];
++
++if (type(config.outbounds) !== 'array')
++	config.outbounds = [];
++
++homeip_merge();
++/* HomeIP integration end */
++
+ /* Outbound end */
+ 
+ /* Application routing helper start */
+@@ -1124,6 +1250,10 @@
+ 	if (isEmpty(cfg.type))
+ 		return;
+ 
++	/* HomeIP nodes come from the homeipd fragment, not from UCI options */
++	if (!isEmpty(cfg.homeip_tag))
++		return;
++
+ 	if (cfg.type === 'wireguard')
+ 		push(config.endpoints, generate_endpoint(cfg));
+ 	else
+@@ -1541,6 +1671,35 @@
+ 
+ /* Routing rules end */
+ 
++/* HomeIP verify inbound start */
++/*
++ * Dedicated loopback mixed inbound used by `homeipd verify`: its traffic is
++ * routed straight to homeip-out (a select group filled by homeip_merge()), so
++ * the exit check always goes through a real HomeIP node regardless of what
++ * the HomeProxy main node is. It never receives LAN traffic.
++ */
++if (outbound_tag_defined('homeip-out')) {
++	push(config.inbounds, {
++		type: 'mixed',
++		tag: 'homeip-check-in',
++		listen: '127.0.0.1',
++		listen_port: int(mixed_port) + 9,
++		set_system_proxy: false
++	});
++
++	let homeip_rules = [{
++		inbound: 'homeip-check-in',
++		action: 'route',
++		outbound: 'homeip-out'
++	}];
++
++	for (let r in (type(config.route.rules) === 'array' ? config.route.rules : []))
++		push(homeip_rules, r);
++
++	config.route.rules = homeip_rules;
++}
++/* HomeIP verify inbound end */
++
+ /* Normalize empty collections */
+ if (config.endpoints && isEmpty(config.endpoints))
+ 	config.endpoints = null;

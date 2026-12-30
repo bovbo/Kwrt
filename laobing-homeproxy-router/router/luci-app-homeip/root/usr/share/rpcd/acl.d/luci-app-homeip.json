@@ -1,0 +1,15 @@
+{
+	"luci-app-homeip": {
+		"description": "HomeIP 家宽节点、测速与真实出口校验",
+		"read": {
+			"ubus": {
+				"luci.homeip": [ "status" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.homeip": [ "refresh", "verify", "speedtest", "switch_node" ]
+			}
+		}
+	}
+}

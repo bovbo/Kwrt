@@ -1,0 +1,446 @@
+package main
+
+import (
+	"bufio"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// Check 是一项子校验结果。整体 OK 要求所有未跳过的子项都通过。
+type Check struct {
+	Name    string `json:"name"`
+	OK      bool   `json:"ok"`
+	Skipped bool   `json:"skipped,omitempty"`
+	Detail  string `json:"detail"`
+}
+
+// VerifyStatus 是端到端出口校验结果：不看进程是否启动，只看经 homeip 真实节点
+// （WARP + OpenVPN/订阅节点）拿到的真实出口，并检查 TCP/UDP/IPv6 与大陆直连路径。
+type VerifyStatus struct {
+	CheckedAt string  `json:"checked_at"`
+	OK        bool    `json:"ok"`
+	Node      string  `json:"node,omitempty"`
+	Via       string  `json:"via"`
+	LocalIP   string  `json:"local_ip,omitempty"`
+	ExitIP    string  `json:"exit_ip,omitempty"`
+	ExitLoc   string  `json:"exit_loc,omitempty"`
+	Warp      string  `json:"warp,omitempty"`
+	Colo      string  `json:"colo,omitempty"`
+	LatencyMs int     `json:"latency_ms,omitempty"`
+	Checks    []Check `json:"checks,omitempty"`
+	Error     string  `json:"error,omitempty"`
+}
+
+var traceURLs = []string{
+	"https://1.1.1.1/cdn-cgi/trace",
+	"https://www.cloudflare.com/cdn-cgi/trace",
+}
+
+const traceURLv6 = "https://[2606:4700:4700::1111]/cdn-cgi/trace"
+
+func fetchTraceURL(client *http.Client, u string) (map[string]string, error) {
+	resp, err := client.Get(u)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	out := map[string]string{}
+	sc := bufio.NewScanner(strings.NewReader(string(body)))
+	for sc.Scan() {
+		line := sc.Text()
+		if i := strings.Index(line, "="); i > 0 {
+			out[line[:i]] = line[i+1:]
+		}
+	}
+	if out["ip"] == "" {
+		return nil, fmt.Errorf("trace 没有 ip 字段")
+	}
+	return out, nil
+}
+
+func fetchTrace(client *http.Client) (map[string]string, error) {
+	var lastErr error
+	for _, u := range traceURLs {
+		tr, err := fetchTraceURL(client, u)
+		if err == nil {
+			return tr, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("trace 失败")
+	}
+	return nil, lastErr
+}
+
+func directClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: nil}}
+}
+
+func proxyClient(port int, timeout time.Duration) *http.Client {
+	pu := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
+}
+
+// pickVerifyNode 选择校验节点：verify_node 配置 > 最近测速最快 > 片段第一个节点。
+func pickVerifyNode(cfg Config, frag *Fragment) (NodeMeta, bool) {
+	if len(frag.Nodes) == 0 {
+		return NodeMeta{}, false
+	}
+	if cfg.VerifyNode != "" {
+		for _, n := range frag.Nodes {
+			if n.Tag == cfg.VerifyNode || NodeSection(n.Tag) == cfg.VerifyNode {
+				return n, true
+			}
+		}
+	}
+	if b, err := os.ReadFile(cfg.SpeedPath()); err == nil {
+		var sp SpeedStatus
+		if json.Unmarshal(b, &sp) == nil && sp.Best != "" {
+			for _, n := range frag.Nodes {
+				if n.Tag == sp.Best {
+					return n, true
+				}
+			}
+		}
+	}
+	return frag.Nodes[0], true
+}
+
+// verifyExit 经 homeip 真实节点做端到端出口校验：
+//  1. 用 Clash API 把 homeip-out 选到指定 homeip 节点；
+//  2. 经 homeip-check-in（127.0.0.1:mixed_port+9，规则固定路由到 homeip-out）:
+//     TCP HTTPS trace 出口必须与直连不同；SOCKS5 UDP DNS 必须可用；IPv6 可用时
+//     必须走 IPv6 出口且与直连 IPv6 不同；
+//  3. 大陆直连不泄漏：CN IPv4/IPv6 路由不得进 HomeProxy tun；规则里存在 HomeProxy
+//     防火墙表（真实 LAN 侧直连需在客户端实测，见 README）。
+func verifyExit(cfg Config) VerifyStatus {
+	info, _ := loadHomeproxyInfo() // uci 不可用时仍用默认端口
+	checkPort := info.checkPort()
+	if cfg.VerifyPort > 0 {
+		checkPort = cfg.VerifyPort
+	}
+	via := fmt.Sprintf("127.0.0.1:%d", checkPort)
+	st := VerifyStatus{CheckedAt: time.Now().Format(time.RFC3339), Via: via}
+
+	frag := &Fragment{}
+	if b, err := os.ReadFile(cfg.FragmentPath()); err == nil {
+		_ = json.Unmarshal(b, frag)
+	}
+	node, ok := pickVerifyNode(cfg, frag)
+	fail := func(err string) VerifyStatus {
+		st.OK = false
+		st.Error = err
+		return st
+	}
+	if !ok {
+		return fail("没有可用的 homeip 节点（片段为空，先刷新节点）")
+	}
+	st.Node = node.Tag
+
+	// 1. 把 homeip-out 切到这台真实节点
+	if err := clashSelect(info, "homeip-out", node.Tag); err != nil {
+		st.Checks = append(st.Checks, Check{Name: "node_select", OK: false,
+			Detail: "无法经 Clash API 选中节点: " + err.Error()})
+		return fail("无法经 Clash API 选中节点: " + err.Error())
+	}
+	st.Checks = append(st.Checks, Check{Name: "node_select", OK: true, Detail: node.Tag})
+
+	// 2. 直连出口（基线）
+	if tr, err := fetchTrace(directClient(8 * time.Second)); err == nil {
+		st.LocalIP = tr["ip"]
+	}
+
+	// 3. TCP：经真实节点 HTTPS trace
+	pc := proxyClient(checkPort, 15*time.Second)
+	start := time.Now()
+	tr, err := fetchTrace(pc)
+	tcpOK := false
+	if err != nil {
+		st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false, Detail: "经节点取出口失败: " + err.Error()})
+	} else {
+		st.LatencyMs = int(time.Since(start).Milliseconds())
+		st.ExitIP, st.ExitLoc, st.Warp, st.Colo = tr["ip"], tr["loc"], tr["warp"], tr["colo"]
+		switch {
+		case st.LocalIP != "" && st.ExitIP == st.LocalIP:
+			st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false,
+				Detail: "出口 IP 与直连相同（" + st.ExitIP + "），节点未生效"})
+		case strings.EqualFold(st.ExitLoc, "CN"):
+			st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false,
+				Detail: "出口定位为 CN（" + st.ExitIP + "），不像家宽出口"})
+		default:
+			tcpOK = true
+			st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: true,
+				Detail: fmt.Sprintf("出口 %s (%s, warp=%s, colo=%s) 延迟 %dms", st.ExitIP, st.ExitLoc, st.Warp, st.Colo, st.LatencyMs)})
+		}
+	}
+
+	// 4. UDP：经节点 SOCKS5 UDP 转发 DNS 查询
+	if _, err := socks5UDPDNS(fmt.Sprintf("127.0.0.1:%d", checkPort), "1.1.1.1:53", "example.com", 6*time.Second); err != nil {
+		st.Checks = append(st.Checks, Check{Name: "udp_exit", OK: false, Detail: "经节点 UDP 失败: " + err.Error()})
+	} else {
+		st.Checks = append(st.Checks, Check{Name: "udp_exit", OK: true, Detail: "经节点 SOCKS5 UDP DNS 查询成功（1.1.1.1:53）"})
+	}
+
+	// 5. IPv6：本机有 IPv6 时，经节点必须拿到 IPv6 出口且与直连 IPv6 不同
+	localV6 := ""
+	if tr6, err := fetchTraceURL(directClient(6*time.Second), traceURLv6); err == nil && strings.Contains(tr6["ip"], ":") {
+		localV6 = tr6["ip"]
+	}
+	if localV6 == "" {
+		st.Checks = append(st.Checks, Check{Name: "ipv6_exit", Skipped: true, OK: true,
+			Detail: "本机没有可用 IPv6 出口，跳过 IPv6 出口对比（IPv6 直连路径另由路由检查覆盖）"})
+	} else {
+		tr6, err := fetchTraceURL(pc, traceURLv6)
+		switch {
+		case err != nil:
+			st.Checks = append(st.Checks, Check{Name: "ipv6_exit", OK: false, Detail: "本机有 IPv6（" + localV6 + "），但经节点 IPv6 失败: " + err.Error()})
+		case !strings.Contains(tr6["ip"], ":"):
+			st.Checks = append(st.Checks, Check{Name: "ipv6_exit", OK: false,
+				Detail: "本机有 IPv6，但经节点被回退成 IPv4 出口 " + tr6["ip"]})
+		case tr6["ip"] == localV6:
+			st.Checks = append(st.Checks, Check{Name: "ipv6_exit", OK: false,
+				Detail: "IPv6 出口与直连 IPv6 相同（" + localV6 + "），IPv6 未走节点"})
+		default:
+			st.Checks = append(st.Checks, Check{Name: "ipv6_exit", OK: true,
+				Detail: fmt.Sprintf("IPv6 出口 %s（直连 %s）", tr6["ip"], localV6)})
+		}
+	}
+
+	// 6. 大陆直连：CN IPv4/IPv6 路由不能进 HomeProxy tun
+	st.Checks = append(st.Checks, checkCNDirect(info, cfg))
+
+	// 7. 防火墙：确认 HomeProxy 的 nft 表存在（信息性）
+	st.Checks = append(st.Checks, checkNftTable())
+
+	allOK := tcpOK
+	for _, c := range st.Checks {
+		if !c.Skipped && !c.OK {
+			allOK = false
+		}
+	}
+	if !allOK {
+		for _, c := range st.Checks {
+			if !c.Skipped && !c.OK {
+				return fail(c.Name + ": " + c.Detail)
+			}
+		}
+		return fail("出口校验未通过")
+	}
+	st.OK = true
+	return st
+}
+
+// checkCNDirect 检查大陆目标不走 HomeProxy tun（IPv4 223.5.5.5 / IPv6 2400:3200::1）。
+func checkCNDirect(info homeproxyInfo, cfg Config) Check {
+	tun := info.TunName
+	if tun == "" {
+		tun = "singtun0"
+	}
+	var details []string
+	ok := true
+
+	out, err := exec.Command("ip", "route", "get", "223.5.5.5").CombinedOutput()
+	if err != nil {
+		ok = false
+		details = append(details, "CN IPv4 路由查询失败: "+strings.TrimSpace(string(out)))
+	} else if strings.Contains(string(out), "dev "+tun) {
+		ok = false
+		details = append(details, "CN IPv4 223.5.5.5 被路由进 "+tun+"（泄漏）: "+strings.TrimSpace(string(out)))
+	} else {
+		details = append(details, "CN IPv4 223.5.5.5 → 直连出口")
+	}
+
+	out6, err6 := exec.Command("ip", "-6", "route", "get", "2400:3200::1").CombinedOutput()
+	if err6 != nil {
+		details = append(details, "无 CN IPv6 路由/未启用 IPv6（跳过）")
+	} else if strings.Contains(string(out6), "dev "+tun) {
+		ok = false
+		details = append(details, "CN IPv6 2400:3200::1 被路由进 "+tun+"（泄漏）: "+strings.TrimSpace(string(out6)))
+	} else {
+		details = append(details, "CN IPv6 2400:3200::1 → 直连出口")
+	}
+	return Check{Name: "cn_direct_route", OK: ok, Detail: strings.Join(details, "；")}
+}
+
+func checkNftTable() Check {
+	out, err := exec.Command("nft", "list", "ruleset").CombinedOutput()
+	if err != nil {
+		return Check{Name: "firewall_homeproxy", Skipped: true, OK: true, Detail: "没有 nft 命令，跳过"}
+	}
+	if strings.Contains(string(out), "homeproxy") {
+		return Check{Name: "firewall_homeproxy", OK: true,
+			Detail: "nft 规则集里有 HomeProxy 表；真实 LAN 侧大陆直连需在客户端实测"}
+	}
+	return Check{Name: "firewall_homeproxy", OK: false, Detail: "nft 规则集里没找到 HomeProxy 表，大陆直连分流可能未生效"}
+}
+
+// socks5UDPDNS 经 SOCKS5 代理（hiddify-core mixed 入站）做一次 UDP DNS 查询，
+// 验证 UDP 流量真的能穿过 homeip 节点。返回应答字节。
+func socks5UDPDNS(proxyAddr, dnsServer, domain string, timeout time.Duration) ([]byte, error) {
+	deadline := time.Now().Add(timeout)
+	host, portStr, err := net.SplitHostPort(dnsServer)
+	if err != nil {
+		return nil, err
+	}
+	dnsIP := net.ParseIP(host).To4()
+	if dnsIP == nil {
+		return nil, fmt.Errorf("DNS 服务器不是 IPv4: %s", host)
+	}
+	dnsPort, _ := net.LookupPort("udp", portStr)
+
+	conn, err := net.DialTimeout("tcp", proxyAddr, timeout)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(deadline)
+
+	// 认证协商：无认证
+	if _, err := conn.Write([]byte{5, 1, 0}); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 262)
+	if _, err := io.ReadFull(conn, buf[:2]); err != nil {
+		return nil, err
+	}
+	if buf[0] != 5 || buf[1] != 0 {
+		return nil, fmt.Errorf("SOCKS5 无认证协商失败: %v", buf[:2])
+	}
+	// UDP ASSOCIATE
+	if _, err := conn.Write([]byte{5, 3, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
+		return nil, err
+	}
+	hdr := make([]byte, 4)
+	if _, err := io.ReadFull(conn, hdr); err != nil {
+		return nil, err
+	}
+	if hdr[0] != 5 || hdr[1] != 0 {
+		return nil, fmt.Errorf("SOCKS5 UDP ASSOCIATE 失败: rep=%d", hdr[1])
+	}
+	relayHost := ""
+	switch hdr[3] {
+	case 1:
+		ip := make([]byte, 4)
+		if _, err := io.ReadFull(conn, ip); err != nil {
+			return nil, err
+		}
+		relayHost = net.IP(ip).String()
+	case 4:
+		ip := make([]byte, 16)
+		if _, err := io.ReadFull(conn, ip); err != nil {
+			return nil, err
+		}
+		relayHost = net.IP(ip).String()
+	case 3:
+		l := make([]byte, 1)
+		if _, err := io.ReadFull(conn, l); err != nil {
+			return nil, err
+		}
+		name := make([]byte, int(l[0]))
+		if _, err := io.ReadFull(conn, name); err != nil {
+			return nil, err
+		}
+		relayHost = string(name)
+	default:
+		return nil, fmt.Errorf("SOCKS5 UDP 应答地址类型未知: %d", hdr[3])
+	}
+	relayPort := make([]byte, 2)
+	if _, err := io.ReadFull(conn, relayPort); err != nil {
+		return nil, err
+	}
+	rp := int(binary.BigEndian.Uint16(relayPort))
+	// relay 地址是 0.0.0.0 时用代理主机地址
+	if relayHost == "0.0.0.0" || relayHost == "::" || relayHost == "" {
+		relayHost, _, _ = net.SplitHostPort(proxyAddr)
+	}
+	udp, err := net.DialTimeout("udp", net.JoinHostPort(relayHost, fmt.Sprint(rp)), timeout)
+	if err != nil {
+		return nil, err
+	}
+	defer udp.Close()
+	_ = udp.SetDeadline(deadline)
+
+	query, txid, err := buildDNSQueryA(domain)
+	if err != nil {
+		return nil, err
+	}
+	pkt := append([]byte{0, 0, 0, 1}, dnsIP...)
+	pkt = append(pkt, byte(dnsPort>>8), byte(dnsPort))
+	pkt = append(pkt, query...)
+	if _, err := udp.Write(pkt); err != nil {
+		return nil, err
+	}
+	resp := make([]byte, 1500)
+	n, err := udp.Read(resp)
+	if err != nil {
+		return nil, err
+	}
+	if n < 10 {
+		return nil, fmt.Errorf("UDP 应答太短: %d", n)
+	}
+	// 跳过 SOCKS5 UDP 头
+	off := 3 + 1
+	switch resp[3] {
+	case 1:
+		off += 4
+	case 4:
+		off += 16
+	case 3:
+		off += 1 + int(resp[4])
+	default:
+		return nil, fmt.Errorf("UDP 应答地址类型未知: %d", resp[3])
+	}
+	off += 2
+	if off >= n {
+		return nil, fmt.Errorf("UDP 应答头不完整")
+	}
+	dnsResp := resp[off:n]
+	if len(dnsResp) < 12 || binary.BigEndian.Uint16(dnsResp[:2]) != txid {
+		return nil, fmt.Errorf("DNS 事务 ID 不匹配")
+	}
+	if rcode := dnsResp[3] & 0x0f; rcode != 0 {
+		return nil, fmt.Errorf("DNS rcode=%d", rcode)
+	}
+	if binary.BigEndian.Uint16(dnsResp[6:8]) == 0 {
+		return nil, fmt.Errorf("DNS 无应答记录")
+	}
+	return dnsResp, nil
+}
+
+func buildDNSQueryA(domain string) ([]byte, uint16, error) {
+	if len(domain) == 0 || len(domain) > 200 {
+		return nil, 0, fmt.Errorf("域名不合法")
+	}
+	txid := uint16(time.Now().UnixNano() & 0xffff)
+	q := make([]byte, 12, 64)
+	binary.BigEndian.PutUint16(q[0:2], txid)
+	binary.BigEndian.PutUint16(q[2:4], 0x0100) // RD
+	binary.BigEndian.PutUint16(q[4:6], 1)      // QDCOUNT
+	for _, label := range strings.Split(strings.TrimSuffix(domain, "."), ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return nil, 0, fmt.Errorf("域名标签不合法")
+		}
+		q = append(q, byte(len(label)))
+		q = append(q, label...)
+	}
+	q = append(q, 0, 0, 1, 0, 1) // 结束 + QTYPE A + QCLASS IN
+	return q, txid, nil
+}
+
+func saveStatus(cfg Config, st VerifyStatus) error {
+	return writeJSONAtomic(cfg.StatusPath(), st)
+}
