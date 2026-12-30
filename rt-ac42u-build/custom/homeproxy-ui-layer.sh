@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.32'
+HP_LAYER_VERSION='lee-20261227.33'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -850,14 +850,14 @@ new 644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a
 new 644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 075c1b2b4b19cd967d729852c4cb6b084554642b556fed630975051f12407e28
+new 644 /www/luci-static/custom-layer/homeproxy-theme.js - 590de654a07f73520b2fa94f145e9185a92106f8be36a41653add82e638927e6
 new 644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 new 644 /www/luci-static/resources/homeproxy-cards.js - 2beed72376e4b06b244899054cba747f0583078136b9087132fedff4ed230fe6
 new 644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 644 /www/luci-static/resources/homeproxy-theme.js - 075c1b2b4b19cd967d729852c4cb6b084554642b556fed630975051f12407e28
+new 644 /www/luci-static/resources/homeproxy-theme.js - 590de654a07f73520b2fa94f145e9185a92106f8be36a41653add82e638927e6
 new 644 /www/luci-static/resources/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 patch 644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
@@ -865,7 +865,7 @@ patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a3
 patch 644 /www/luci-static/resources/view/homeproxy/server.js dfff9f67b8eac6caeb605a2beaab00fa872bcc0627d3fd3ab4aaa2fb5956b0ab 2eeac9d7d043c7dc6d2bd9236bfb059510c00ca8dcf96a928433b7e99ce9735c
 patch 644 /www/luci-static/resources/view/homeproxy/status.js 3a1b6c29e74dbefe849a2e4ff4df50dcf1f6697088c4cad9289cb43a53879e97 bee4a094f2bd8ebce7f4435a9c4fe13031de9315f2cce98483529ad70c074405
 new 755 /etc/init.d/homeip - a2033174feebc4f8d530a53c95ff50a71f065892412627a8d4cd70887bd66520
-new 755 /usr/libexec/homeip/homeip.sh - ba59764c01282e16cbc4aa390ba18b445fb7e0a05ec5a82d70828f420343e933
+new 755 /usr/libexec/homeip/homeip.sh - fd3fe12b3a1cb6b3f19ef3643d92a8cfbf598eaa5258d69555445c484ca1fc71
 new 755 /usr/libexec/homeip/homeip.uc - 787fbd455406921fadc1106c2cc42c3e41f228beef2ac569c31e68e47e1c822d
 new 644 /usr/share/luci/menu.d/luci-app-homeip.json - f525f3ce956a833c03fda78b17358a20b8c03e43af1275be3c7c64c11c84f380
 new 644 /usr/share/rpcd/acl.d/luci-app-homeip.json - 9da5d968d4ac3a234c4f012105b9437fa646c1eac5177cc28f3bc612ab463bf2
@@ -1254,19 +1254,26 @@ valid_csv() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 10000 ] && head -c 400 "$1"
 # 六源并行竞速，先解析成功者胜（上游 fetchNodesRace）；$1=代理参数（可空）
 race() {
   rm -f "$DIR"/race.*.csv "$DIR/race.win"
-  _i=0
+  _i=0; _pids=""
   for _u in $(sources); do
     _i=$((_i+1))
-    ( if curl -fsSL -m 15 $1 -o "$DIR/race.$_i.csv" "$_u" 2>/dev/null && valid_csv "$DIR/race.$_i.csv"; then
+    # 记 PID 按 PID 杀：非交互 sh 无作业控制，kill %1 杀不掉（.33 修慢）；
+    # 子 shell 收 TERM 时连带杀掉正在跑的 curl，不留孤儿继续下载。
+    ( _cp=""
+      trap '[ -n "$_cp" ] && kill $_cp 2>/dev/null; exit 0' TERM
+      curl -fsSL -m 15 $1 -o "$DIR/race.$_i.csv" "$_u" 2>/dev/null &
+      _cp=$!
+      if wait $_cp && valid_csv "$DIR/race.$_i.csv"; then
         echo "$_i $_u" > "$DIR/race.win"
       fi ) &
+    _pids="$_pids $!"
   done
   _w=0
   while [ $_w -lt 16 ]; do
     [ -f "$DIR/race.win" ] && break
     sleep 1; _w=$((_w+1))
   done
-  kill %1 %2 %3 %4 %5 %6 2>/dev/null
+  kill $_pids 2>/dev/null
   wait 2>/dev/null
   if [ -f "$DIR/race.win" ]; then
     set -- $(cat "$DIR/race.win")
@@ -1300,8 +1307,8 @@ regen() { parse >/dev/null && /etc/init.d/homeproxy restart >/dev/null 2>&1; }
 # 注意（.30 防假通过）：家宽全死时流量回退载体，5330 出口照样通，
 # 只看出口会假报已连上。连通判定必须再查家宽节点本身延迟（下）。
 verify_exit() {
-  _ip=$(curl -fsS -m 8 -x http://127.0.0.1:5330 https://api.ipify.org 2>/dev/null)
-  _code=$(curl -o /dev/null -s -m 8 -x http://127.0.0.1:5330 -w '%{http_code}' https://www.google.com/generate_204 2>/dev/null)
+  _ip=$(curl -fsS -m 3 -x http://127.0.0.1:5330 https://api.ipify.org 2>/dev/null)
+  _code=$(curl -o /dev/null -s -m 3 -x http://127.0.0.1:5330 -w '%{http_code}' https://www.google.com/generate_204 2>/dev/null)
   if [ -n "$_ip" ] && [ "$_code" = 204 ]; then
     echo "$_ip"; return 0
   fi
@@ -1379,13 +1386,18 @@ case "${1:-update}" in
         [ "$_off" -ge "$_try_n" ] && break
         /etc/init.d/homeproxy restart >/dev/null 2>&1
         # 等核心重启 + urltest 首测：最多约 30 秒轮询家宽本身延迟（.32 缩短，死台不拖时间）
-        _alive=""; _exit=""; _w=0
+        _alive=""; _exit=""; _w=0; _verified=0
         while [ $_w -lt 6 ]; do
           sleep 5; _w=$((_w+1))
           _alive=$(homeip_alive) || _alive=""
           [ -n "$_alive" ] || continue
-          _exit=$(verify_exit) || _exit=""
-          [ -n "$_exit" ] && break
+          # 出口验证每窗口最多两次（首次见活 + 窗口末尾），不再每轮套跑（.33 修慢）：
+          # 活了但出口没通时旧版每轮多等两次 curl，一批最坏拖约 2 分钟。
+          if [ $_verified -eq 0 ] || [ $_w -eq 6 ]; then
+            _verified=1
+            _exit=$(verify_exit) || _exit=""
+            [ -n "$_exit" ] && break
+          fi
         done
         if [ -n "$_alive" ] && [ -n "$_exit" ]; then
           _tag=${_alive%%|*}; _rest=${_alive#*|}; _delay=${_rest%%|*}; _node_ip=${_rest#*|}
@@ -8666,7 +8678,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.32';
+const HP_LAYER_VERSION='lee-20261227.33';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12947,7 +12959,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.32';
+const HP_LAYER_VERSION='lee-20261227.33';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
