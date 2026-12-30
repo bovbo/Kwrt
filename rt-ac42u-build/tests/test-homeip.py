@@ -57,7 +57,7 @@ assert "SO_MARK" in openvpn and "route-nopull" in openvpn
 assert "remote %s %d tcp-client" in openvpn and "proto tcp-client" in openvpn
 assert "Every VPNGate endpoint is reached through the shared verified WARP SOCKS" in openvpn
 assert "vpnGateSources" in nodes and 'https://' in nodes and 'http://' not in nodes
-assert "main_urltest_nodes" in homeproxy and "routing_node" not in homeproxy
+assert "main_urltest_nodes" in homeproxy and "routing_node" in homeproxy and "homeip_vpngate_group" in homeproxy
 assert "TestFetchNodesRejectsDirectTransport" in tests
 assert "TestBuildOpenVPNConfigUsesAllowlist" in tests
 assert "TestStopSOCKSClosesAcceptedConnections" in tests

@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const homeProxyGroupID = "homeip_vpngate_group"
+
 type homeProxyNode struct { id, ip, label string; port int }
 
 func homeProxyNodeID(ip string) string {
@@ -62,7 +64,9 @@ func (m *Manager) syncHomeProxyNodes() error {
 	for id := range staleIDs {
 		uciDelete("homeproxy."+id)
 		uciDelList("homeproxy.config.main_urltest_nodes", id)
+		uciDelList("homeproxy."+homeProxyGroupID+".urltest_nodes", id)
 	}
+	uciDelete("homeproxy."+homeProxyGroupID)
 
 	for _, node := range active {
 		if err := uciSet("homeproxy."+node.id, "node"); err != nil { return err }
@@ -74,14 +78,27 @@ func (m *Manager) syncHomeProxyNodes() error {
 		}
 	}
 
-	// Always register active tunnels as ordinary HomeProxy SOCKS nodes.
-	// The default main URLTest can include them; custom mode can select each
-	// node individually in application/domain routing rules.
-	for _, node := range active {
-		uciDelList("homeproxy.config.main_urltest_nodes", node.id)
-		if err := uciAddList("homeproxy.config.main_urltest_nodes", node.id); err != nil { return err }
+	routingMode, _ := uciRun("get", "homeproxy.config.routing_mode")
+	if len(active) > 0 && routingMode == "custom" {
+		if err := uciSet("homeproxy."+homeProxyGroupID, "routing_node"); err != nil { return err }
+		for key, value := range map[string]string{
+			"label":"HomeIP · VPNGate 自动测速", "enabled":"1", "node":"urltest",
+			"urltest_url":"https://www.gstatic.com/generate_204",
+			"urltest_interval":"180", "urltest_tolerance":"50",
+		} {
+			if err := uciSet("homeproxy."+homeProxyGroupID+"."+key, value); err != nil { return err }
+		}
+		for _, node := range active {
+			if err := uciAddList("homeproxy."+homeProxyGroupID+".urltest_nodes", node.id); err != nil { return err }
+		}
+	} else {
+		// In normal routing modes HomeProxy exposes its main URLTest member
+		// list. Preserve existing user nodes and append HomeIP members.
+		for _, node := range active {
+			uciDelList("homeproxy.config.main_urltest_nodes", node.id)
+			if err := uciAddList("homeproxy.config.main_urltest_nodes", node.id); err != nil { return err }
+		}
 	}
-
 	if _, err := uciRun("commit", "homeproxy"); err != nil { return fmt.Errorf("提交 HomeProxy 节点配置失败：%w", err) }
 	return nil
 }

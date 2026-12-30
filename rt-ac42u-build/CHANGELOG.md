@@ -4,7 +4,7 @@
 
 - 将 HomeIP 后端移植到当前分支：共享且必须验证的 WARP/usque 前置 + 最多 3 条独立 OpenVPN 进程/TUN（hip0–hip2）+ 独立策略路由表/fwmark/优先级 + 独立 SOCKS5 端口（10888–10890），再由 HomeProxy 注册为独立 SOCKS 节点。
 - 清理旧版 Hiddify 原生 OpenVPN endpoint 注入入口；旧 shell/ucode 命令改为禁用桩，LuCI 页面改用 homeipd API 并挂到 HomeProxy 菜单。VPNGate 源只允许 HTTPS，所有节点和清单抓取必须经 WARP；无 WARP 不直连。
-- HomeProxy 节点始终以普通 SOCKS 节点注册；普通模式加入主 URLTest 成员列表，自定义模式下供应用/域名规则单独选择。不再创建上游不支持的 routing_node UCI 段。
+- HomeProxy 节点始终以普通 SOCKS 节点注册；普通模式加入主 URLTest 成员列表，自定义模式下供应用/域名规则单独选择。自定义模式创建 HomeProxy 支持的 routing_node URLTest 组，普通模式加入主 URLTest 成员列表。
 - 修复状态 API 将 connecting 误报 connected 的问题；OpenVPN/usque Wait channel 关闭，避免停止时等待已被 watcher 消费的进程结果。
 - 构建 Go 工具链升级至 1.27.5；ARMv7 homeipd/usque 编译并打入 HomeProxy IPK，依赖 openvpn-openssl/kmod-tun/ip-full。CI 增加 Go 测试、vet 与 ARMv7 ELF 检查。真机 WARP 握手、三隧道并发、内存峰值和 HomeProxy Save & Apply 仍需路由器验证。
 

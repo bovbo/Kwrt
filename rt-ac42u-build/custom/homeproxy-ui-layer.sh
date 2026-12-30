@@ -869,7 +869,7 @@ new 755 /usr/libexec/homeip/homeip.sh - 92405327c4c959efd6d60d81ea1bd832cc815b5e
 new 755 /usr/libexec/homeip/homeip.uc - 250b69445dde0197d835e40d74a35f8efe37e33685f8e3058ca9f62e7bab08b9
 new 644 /usr/share/luci/menu.d/luci-app-homeip.json - b8ad0c4e1672f6ba807e40882862197c5489f4b5ec4c92d2fdfb1d159007c283
 new 644 /usr/share/rpcd/acl.d/luci-app-homeip.json - 96d1f8612098b91aea68a14c0df40d7ce644df0abd8c8f41ad2a0ae91cc7511b
-new 644 /www/luci-static/resources/view/homeip/homeip.js - 8c5c4d5c1952390b4180d27db02b05c4814c84f322a43d4e4c620bbf298b975c
+new 644 /www/luci-static/resources/view/homeip/homeip.js - 8631243b647107a9e3f684eec4076cf41dfcddfa459bed6e1ca65e5794eaef6d
 new 755 /usr/share/rpcd/ucode/luci.homeip - 1728ebd64767c7c3edcfecb07868d42a801e7917bf9ac45ddf3e7a519c1bcdb3
 __HP_MANIFEST__
 }
@@ -1012,10 +1012,10 @@ return view.extend({
 
 		root.appendChild(E('h2', {}, [ 'HomeIP · VPNGate 家宽出口' ]));
 		root.appendChild(E('p', {}, [
-			'每台 VPNGate 候选独立建立 OpenVPN/TUN、策略路由和 SOCKS5 端口，并注册为 HomeProxy 独立节点。普通模式可加入主 URLTest；自定义模式可在规则中选择。'
+			'每台 VPNGate 候选在 HomeProxy 中注册为独立 SOCKS5 节点。连接成功后可分别 URLTest，并进入 HomeProxy 节点组。'
 		]));
 		root.appendChild(E('p', { 'class': 'alert-message warning' }, [
-			'节点映射：每台使用独立 SOCKS 端口（10888–10890）、TUN（hip0–hip2）、路由表、fwmark。普通模式会把 HomeIP 节点加入 HomeProxy 主 URLTest 成员列表；自定义路由模式下节点作为独立 SOCKS 节点，可在应用/域名规则中单独选择。需要在 HomeProxy 保存并应用后生效。中国大陆 IPv4/IPv6 直连规则不变。'
+			'节点映射：每台使用独立 SOCKS 端口（10888–10890）、TUN（hip0–hip2）、路由表、fwmark。自定义路由模式会创建命名 URLTest 路由节点；普通模式会把 HomeIP 节点加入 HomeProxy 主 URLTest 成员列表。需要在 HomeProxy 保存并应用后启用。中国大陆 IPv4/IPv6 直连规则不变。'
 		]));
 		root.appendChild(statusBox);
 		root.appendChild(nodeBox);
