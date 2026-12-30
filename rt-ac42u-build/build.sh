@@ -61,7 +61,7 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
 : "${HP_REF:=}"        # HomeProxy 上游引用；默认自动取最新发布标签，可显式覆盖
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
-: "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
+: "${PACKAGES_GOLANG_REF:=2d68f449d38b52d661cf94b31c687e8aacbae1b0}" # lang/golang -> Go 1.27.5 (HomeIP/usque)
 # hiddify-core 不固定版本：默认取 hiddify/hiddify-core 最新稳定标签；
 # 需要复现旧版本时用 HIDDIFY_VERSION（如 6.2.1）或 HIDDIFY_SOURCE_VERSION（标签/提交号）覆盖。
 : "${HIDDIFY_VERSION:=}"
@@ -97,7 +97,7 @@ PKGS_EXTRA=(
   # 默认主题 Vantage
   luci-theme-vantage luci-app-vantage luci-app-vantage-traffic
   # XiaoHaiSly HomeProxy 及运行依赖（hiddify-core 的运行依赖也都在这里，刷机后离线 opkg install 核心 IPK 不用联网）
-  luci-app-homeproxy luci-i18n-homeproxy-zh-cn
+  luci-app-homeproxy luci-i18n-homeproxy-zh-cn openvpn-openssl
   firewall4 kmod-nft-nat kmod-nft-nat6 kmod-nft-tproxy kmod-nft-queue kmod-inet-diag ca-bundle flock ucode-mod-digest unzip
   # 自定义界面层要用：Kwrt 的 busybox 没有 base64（解内嵌主题）和 timeout（Clash API 3 秒超时）
   coreutils-base64 coreutils-timeout
@@ -722,11 +722,28 @@ stage_sdk() {
     verify_hiddify_patches "$LOG_DIR/hiddify-core-$prof.log"
     pack_hiddify_built "$prof"
   done
+  # HomeIP 使用独立 OpenVPN/TUN + SOCKS5 隧道；usque 与 homeipd 均为 ARMv7 静态二进制。
+  # Go 1.27.5 host toolchain 由上面的 hiddify-core 构建依赖安装。
+  local homeip_go="$SDK_DIR/staging_dir/host/bin/go"
+  [ -x "$homeip_go" ] || die "找不到 Go 1.27.5 host 工具链：$homeip_go"
+  GO_BIN="$homeip_go" ARCH_PKG="$ARCH_PKG" "$CUSTOM_DIR/homeip/build-homeip.sh" "$IPK_DIR" "$WORKDIR/homeip-build"
+  [ -x "$WORKDIR/homeip-build/stage/usr/bin/homeipd" ] && [ -x "$WORKDIR/homeip-build/stage/usr/bin/usque" ] || die "HomeIP ARMv7 二进制缺失"
+  rm -f "$IPK_DIR"/homeip_*.ipk  # HomeIP 后端与 LuCI 一起打入 HomeProxy IPK，避免重复文件所有权。
+
   compile_pkg luci-app-homeproxy
 
   local root hp_ver hp_rel
   hp_ver="$(sed -n 's/^PKG_VERSION:=//p' package/luci-app-homeproxy/Makefile)"
   hp_rel="$(sed -n 's/^PKG_RELEASE:=//p' package/luci-app-homeproxy/Makefile)"
+  python3 - "$IPK_DIR/luci-app-homeproxy.depends" <<'PY_HOMEIP_DEPS'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+deps = [x.strip() for x in p.read_text().strip().split(',') if x.strip()]
+for dep in ('openvpn-openssl', 'kmod-tun', 'ip-full', 'ca-bundle', 'curl', 'ucode'):
+    if dep not in deps:
+        deps.append(dep)
+p.write_text(', '.join(deps) + '\\n')
+PY_HOMEIP_DEPS
   root="$(find_pkg_root luci-app-homeproxy)"; [ -n "$root" ] || die "找不到 luci-app-homeproxy 安装目录"
   local hp_stage="$WORKDIR/hp-stage" hp_baseline="$WORKDIR/hp-baseline-stage"
   rm -rf "$hp_stage" "$hp_baseline"; cp -a "$root" "$hp_stage"
@@ -739,6 +756,13 @@ stage_sdk() {
     full) ;;
   esac
   apply_ui_layer "$hp_stage"
+  # Embed HomeIP binaries and sysupgrade keep rules in the HomeProxy package.
+  install -D -m 0755 "$WORKDIR/homeip-build/stage/usr/bin/homeipd" "$hp_stage/usr/bin/homeipd"
+  install -D -m 0755 "$WORKDIR/homeip-build/stage/usr/bin/usque" "$hp_stage/usr/bin/usque"
+  install -D -m 0644 "$CUSTOM_DIR/homeip/keep.d/homeip" "$hp_stage/lib/upgrade/keep.d/homeip"
+  mkdir -p "$hp_stage/etc/rc.d"
+  ln -sf ../init.d/homeip "$hp_stage/etc/rc.d/S99homeip"
+  [ -x "$hp_stage/etc/init.d/homeip" ] && [ -s "$hp_stage/usr/share/rpcd/ucode/luci.homeip" ] || die "HomeIP LuCI/API 层缺失"
   install_cn_schedule "$hp_stage"
   [ -s "$CUSTOM_DIR/homeproxy-cn-ip-merge.awk" ] || die "缺少国内 IP CIDR 合并器"
   [ -s "$CUSTOM_DIR/homeproxy-cn-ip-update.sh" ] || die "缺少国内 IP 双源更新器"

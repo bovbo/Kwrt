@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.35'
+HP_LAYER_VERSION='lee-20261230.36'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -864,681 +864,237 @@ patch 644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb0717651994
 patch 644 /www/luci-static/resources/view/homeproxy/node.js d933ac3f95cdcaad19a39012ff7e9f8120e1a431c912ba6785753e3b69938815 30102b6bdbcb22b2390075832151aaf5f2878f08b10ea052a0c2d5aff1b89906
 patch 644 /www/luci-static/resources/view/homeproxy/server.js dfff9f67b8eac6caeb605a2beaab00fa872bcc0627d3fd3ab4aaa2fb5956b0ab 2eeac9d7d043c7dc6d2bd9236bfb059510c00ca8dcf96a928433b7e99ce9735c
 patch 644 /www/luci-static/resources/view/homeproxy/status.js 3a1b6c29e74dbefe849a2e4ff4df50dcf1f6697088c4cad9289cb43a53879e97 bee4a094f2bd8ebce7f4435a9c4fe13031de9315f2cce98483529ad70c074405
-new 755 /etc/init.d/homeip - a2033174feebc4f8d530a53c95ff50a71f065892412627a8d4cd70887bd66520
-new 755 /usr/libexec/homeip/homeip.sh - 98668ac34adce4763ff837514cb52e5d7b1fd88c3100772eb6fcc6659aa04f6c
-new 755 /usr/libexec/homeip/homeip.uc - 7daf0c7780fe6f4a9dcbe967b1e0bbf363b7f1db51f0098af5c7f323cd64f95b
-new 644 /usr/share/luci/menu.d/luci-app-homeip.json - f525f3ce956a833c03fda78b17358a20b8c03e43af1275be3c7c64c11c84f380
-new 644 /usr/share/rpcd/acl.d/luci-app-homeip.json - 9da5d968d4ac3a234c4f012105b9437fa646c1eac5177cc28f3bc612ab463bf2
-new 644 /www/luci-static/resources/view/homeip/homeip.js - a1ccc421cb182bee71b0841047549d063a2493175e3cd4c906725e53aadfd71f
+new 755 /etc/init.d/homeip - 83b013abaa2ecf6bb31f0b5a2ab1832b0ff7b695b762b0b8de62b06bd6dfec07
+new 755 /usr/libexec/homeip/homeip.sh - 92405327c4c959efd6d60d81ea1bd832cc815b5e0493c06a130fff22ed797901
+new 755 /usr/libexec/homeip/homeip.uc - 250b69445dde0197d835e40d74a35f8efe37e33685f8e3058ca9f62e7bab08b9
+new 644 /usr/share/luci/menu.d/luci-app-homeip.json - b8ad0c4e1672f6ba807e40882862197c5489f4b5ec4c92d2fdfb1d159007c283
+new 644 /usr/share/rpcd/acl.d/luci-app-homeip.json - 96d1f8612098b91aea68a14c0df40d7ce644df0abd8c8f41ad2a0ae91cc7511b
+new 644 /www/luci-static/resources/view/homeip/homeip.js - 8c5c4d5c1952390b4180d27db02b05c4814c84f322a43d4e4c620bbf298b975c
+new 755 /usr/share/rpcd/ucode/luci.homeip - 1728ebd64767c7c3edcfecb07868d42a801e7917bf9ac45ddf3e7a519c1bcdb3
 __HP_MANIFEST__
 }
 
 hp_payloads() {
 hp_put /www/luci-static/resources/view/homeip/homeip.js <<'__HP_EOF__'
+/*
+ * HomeIP VPNGate residential egress control, embedded in HomeProxy.
+ */
 'use strict';
 'require view';
-'require fs';
-'require uci';
+'require rpc';
 'require ui';
-/* 家宽节点（HP_HOMEIP_V4）：还原 laobing 上游 + boat 节点浏览器浏览筛选。
- * 数据源路由器本地清单 browse.json，不依赖在线 Worker。
- * 节点浏览/国家筛选/排序/一键加入自动组（pin）/黑名单；测速切换复用 urltest/selector。 */
+'require poll';
+
+const callStatus = rpc.declare({
+	object: 'luci.homeip', method: 'status', expect: { '': {} }
+});
+const callNodes = rpc.declare({
+	object: 'luci.homeip', method: 'nodes', expect: { '': {} }
+});
+const refreshNodes = rpc.declare({
+	object: 'luci.homeip', method: 'refresh_nodes', expect: { '': {} }
+});
+const connectNode = rpc.declare({
+	object: 'luci.homeip', method: 'connect', params: [ 'ips' ], expect: { '': {} }
+});
+const disconnectNode = rpc.declare({
+	object: 'luci.homeip', method: 'disconnect', expect: { '': {} }
+});
+
+function value(v) {
+	return (v === undefined || v === null || v === '') ? '—' : String(v);
+}
+
 return view.extend({
 	load: function() {
 		return Promise.all([
-			uci.load('homeip').catch(function() { return null; }),
-			fs.exec('/usr/libexec/homeip/homeip.sh', ['status']).then(function(r) { return r.stdout || ''; }).catch(function() { return ''; }),
-			fs.exec('/usr/libexec/homeip/homeip.sh', ['list']).then(function(r) { return r.stdout || ''; }).catch(function() { return ''; })
+			L.resolveDefault(callStatus(), {}),
+			L.resolveDefault(callNodes(), { nodes: [] })
 		]);
 	},
+
 	render: function(data) {
-		var status = data[1];
-		var enabled = uci.get('homeip', 'config', 'enabled') !== '0';
-		var cap = uci.get('homeip', 'config', 'cap') || '3';
-		var cc = uci.get('homeip', 'config', 'cc') || '';
-		var nodes = [], total = 0;
-		try { var j = JSON.parse(data[2]); nodes = j.nodes || []; total = j.total || nodes.length; } catch (e) { nodes = []; }
-		var countries = {};
-		nodes.forEach(function(n) { countries[n.cc] = (countries[n.cc] || 0) + 1; });
-		var ccSel = E('select', { 'style': 'margin:6px 6px 6px 0' },
-			[E('option', { 'value': '' }, '全部国家（' + nodes.length + '/' + total + '）')].concat(
-				Object.keys(countries).sort().map(function(c) {
-					return E('option', { 'value': c }, c + '（' + countries[c] + '）');
-				})));
-		var sortSel = E('select', { 'style': 'margin:6px 6px 6px 0' }, [
-			E('option', { 'value': 'score' }, '按评分排序（上游）'),
-			E('option', { 'value': 'ping' }, '按延迟排序'),
-			E('option', { 'value': 'speed' }, '按速度排序'),
-			E('option', { 'value': 'cc' }, '按国家排序')
-		]);
-		var search = E('input', { 'type': 'text', 'placeholder': '搜索 host / IP', 'style': 'margin:6px 0' });
-		var listBox = E('div', {});
-		function act(cmd, ip, label) {
-			ui.showModal(label, [E('p', {}, '处理中…')]);
-			fs.exec('/usr/libexec/homeip/homeip.sh', [cmd, ip]).then(function() {
-				ui.hideModal(); location.reload();
-			}).catch(function(e) { ui.hideModal(); ui.addNotification(null, E('p', {}, label + '失败：' + e)); });
+		const root = E('div', { 'class': 'cbi-map' });
+		const statusBox = E('div', { 'class': 'cbi-section' });
+		const nodeBox = E('div', { 'class': 'cbi-section' });
+		const logBox = E('pre', {
+			'style': 'max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word'
+		});
+		let selectedIPs = [];
+
+		function renderStatus(s) {
+			const state = s.state || (s.connected ? 'connected' : 'disconnected');
+						const sessions = s.sessions || [];
+			const sessionRows = sessions.map((item) => E('li', {}, [
+				value(item.node?.country) + ' · ' + value(item.ip) +
+				' → 出口 ' + value(item.exit_ip) + ' · ' + value(item.socks) +
+				' · ' + (item.state === 'connected' ? '已连接' : (item.state === 'connecting' ? '连接中' : '异常'))
+			]));
+			statusBox.replaceChildren(
+				E('h3', {}, [ '独立隧道：' + sessions.length + '/' + value(s.max_tunnels || 3) ]),
+				sessions.length ? E('ul', {}, sessionRows) : E('p', {}, [ '当前没有活动隧道' ]),
+				E('p', {}, [ 'WARP 共享前置：' + (s.warp ? '已启用' : '未启用（拒绝直连）') ]),
+				s.last_error ? E('p', { 'style': 'color:#c0392b' }, [ '最近错误：' + s.last_error ]) : ''
+			);
+			logBox.textContent = (s.logs || []).join('\n');
 		}
-		function draw() {
-			var q = search.value.trim().toLowerCase(), c = ccSel.value, by = sortSel.value;
-			var rows = nodes.filter(function(n) {
-				return (!c || n.cc === c) && (!q || (n.host + ' ' + n.ip).toLowerCase().indexOf(q) >= 0);
-			}).slice().sort(function(a, b) {
-				if (by === 'speed') return b.speed - a.speed;
-				if (by === 'score') return (b.score || 0) - (a.score || 0);
-				if (by === 'cc') return a.cc < b.cc ? -1 : a.cc > b.cc ? 1 : a.ping - b.ping;
-				return (a.try_rank || 999) - (b.try_rank || 999);
-			});
-			listBox.innerHTML = '';
-			if (!rows.length) { listBox.appendChild(E('div', {}, '无节点，点「更新清单」')); return; }
-			var tbl = E('table', { 'class': 'table' }, [
-				E('tr', { 'class': 'tr table-titles' }, ['国家', '节点', '评分', '端口', '延迟', '速度', '状态', '操作'].map(function(t) {
-					return E('th', { 'class': 'th' }, t);
-				}))
-			]);
-			rows.slice(0, 100).forEach(function(n) {
-				tbl.appendChild(E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td' }, n.cc),
-					E('td', { 'class': 'td' }, n.host + ' ' + n.ip),
-					E('td', { 'class': 'td' }, '' + (n.score || 0)),
-					E('td', { 'class': 'td' }, '' + (n.port || '-') + (n.tcp ? ' tcp' : ' udp')),
-					E('td', { 'class': 'td' }, n.ping >= 9999 ? '—' : n.ping + ' ms'),
-					E('td', { 'class': 'td' }, n.speed ? Math.round(n.speed / 100000) / 10 + ' Mbps' : '—'),
-					E('td', { 'class': 'td' }, n.pinned ? '点选第一试' : (n.selected ? '自动组中' : (n.try_rank ? '试连第' + n.try_rank + '台' : ''))),
-					E('td', { 'class': 'td' }, [
-						E('button', { 'class': 'btn cbi-button-action', 'click': function() {
-							act(n.pinned ? 'unpin' : 'pin', n.ip, n.pinned ? '取消加入' : '一键加入自动组');
-						} }, n.pinned ? '取消加入' : '一键加入自动组'),
-						' ',
-						E('button', { 'class': 'btn', 'click': function() { act('blacklist', n.ip, '加入黑名单'); } }, '黑名单')
-					])
+
+		function renderNodes(nodes, source) {
+			const rows = [
+				E('tr', {}, [
+					E('th', {}, [ '选择' ]), E('th', {}, [ '国家/地区' ]),
+					E('th', {}, [ '出口 IP' ]), E('th', {}, [ '评分' ]),
+					E('th', {}, [ 'Ping' ]), E('th', {}, [ '端口' ])
+				])
+			];
+			(nodes || []).forEach((n) => {
+				const ip = String(n.ip || '');
+				rows.push(E('tr', {}, [
+					E('td', {}, [ E('input', {
+						'type': 'checkbox', 'name': 'homeip-node',
+						'checked': selectedIPs.includes(ip) ? 'checked' : null,
+						'change': function(ev) {
+							if (ev.target.checked) {
+								if (!selectedIPs.includes(ip) && selectedIPs.length < 3)
+									selectedIPs.push(ip);
+								else if (selectedIPs.length >= 3 && !selectedIPs.includes(ip))
+									ui.addNotification(null, E('p', {}, [ '最多同时选择 3 台独立隧道。' ]), 'warning');
+							}
+							else selectedIPs = selectedIPs.filter((item) => item !== ip);
+						}
+					}) ]),
+					E('td', {}, [ value(n.country) + ' (' + value(n.country_short) + ')' ]),
+					E('td', {}, [ ip ]), E('td', {}, [ value(n.score) ]),
+					E('td', {}, [ value(n.ping) + ' ms' ]), E('td', {}, [ value(n.port) ])
 				]));
 			});
-			listBox.appendChild(tbl);
-			if (rows.length > 100) listBox.appendChild(E('div', {}, '只显示前 100 个，用国家筛选缩小范围'));
+			nodeBox.replaceChildren(
+				E('h3', {}, [ 'VPNGate 免费节点（' + (nodes || []).length + ' 台显示）' ]),
+				E('p', {}, [ '来源：' + value(source) + '。可同时选择最多 3 台；每台独立建立 OpenVPN/TUN、策略路由和 SOCKS5 节点。所有节点数据与连接强制经 WARP；WARP 不可用即拒绝连接。' ]),
+				E('div', { 'class': 'right' }, [
+					E('button', {
+						'class': 'btn cbi-button cbi-button-action',
+						'click': ui.createHandlerFn(this, function() {
+							return L.resolveDefault(refreshNodes(), { nodes: [] }).then((r) => {
+								renderNodes(r.nodes || [], r.source);
+							});
+						})
+					}, [ '刷新 VPNGate 清单' ]),
+					' ',
+					E('button', {
+						'class': 'btn cbi-button cbi-button-positive',
+						'click': ui.createHandlerFn(this, function() {
+							return L.resolveDefault(connectNode(selectedIPs), {}).then((r) => {
+								if (!r.ok) ui.addNotification(null, E('p', {}, [ r.error || '连接启动失败' ]), 'error');
+								else ui.addNotification(null, E('p', {}, [ '已启动连接任务；状态和日志会自动刷新。' ]), 'info');
+							});
+						})
+					}, [ selectedIPs.length ? '连接选中 ' + selectedIPs.length + ' 台独立节点' : '自动建立最多 3 台独立节点' ]),
+					' ',
+					E('button', {
+						'class': 'btn cbi-button cbi-button-negative',
+						'click': ui.createHandlerFn(this, function() {
+							return L.resolveDefault(disconnectNode(), {}).then(() => {
+								ui.addNotification(null, E('p', {}, [ '已发送断开命令。' ]), 'info');
+							});
+						})
+					}, [ '断开' ])
+				]),
+				E('table', { 'class': 'table cbi-section-table' }, rows)
+			);
 		}
-		ccSel.addEventListener('change', draw);
-		sortSel.addEventListener('change', draw);
-		search.addEventListener('input', draw);
-		draw();
-		var verifyOut = E('pre', {}, '');
-		return E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, '家宽节点'),
-			E('div', { 'class': 'cbi-section' }, [
-				E('p', {}, 'VPNGate 免费家宽出口：评分排序、443 优先、点选排第一试；一键连接仅经 WARP 前置试连最多 10 台；WARP 载体不可用时停止，不会直连泄漏。进 HomeProxy「⚡ 自动住宅出口」；国内 IPv4/IPv6 直连不受影响。'),
-				E('pre', {}, status),
-				E('label', {}, ['启用 ', E('input', { 'type': 'checkbox', 'checked': enabled ? '' : null,
-					'change': function(ev) { uci.set('homeip', 'config', 'enabled', ev.target.checked ? '1' : '0'); uci.save(); } })]),
-				E('div', {}, ['同时发出上限（1–3） ', E('input', { 'type': 'number', 'value': cap, 'min': '1', 'max': '3',
-					'change': function(ev) { uci.set('homeip', 'config', 'cap', ev.target.value); uci.save(); } })]),
-				E('div', {}, ['优先国家（空=按评分） ', E('input', { 'type': 'text', 'value': cc,
-					'change': function(ev) { uci.set('homeip', 'config', 'cc', ev.target.value); uci.save(); } })]),
-				E('button', { 'class': 'btn cbi-button-action', 'click': function() {
-					ui.showModal('更新清单', [E('p', {}, '正在拉取 VPNGate 清单…')]);
-					fs.exec('/usr/libexec/homeip/homeip.sh', ['update']).then(function() {
-						ui.hideModal(); location.reload();
-					}).catch(function(e) { ui.hideModal(); ui.addNotification(null, E('p', {}, '更新失败：' + e)); });
-				} }, '更新清单'),
-				' ',
-				E('button', { 'class': 'btn cbi-button-action', 'click': function() {
-					verifyOut.textContent = '一键连接中：阶段1 WARP 前置试 10 台，不通回退直连试 8 台，每批等核心重启验活，耐心等…';
-					fs.exec('/usr/libexec/homeip/homeip.sh', ['connect']).then(function(r) {
-						verifyOut.textContent = r.stdout || '连接完成';
-					}).catch(function(e) { verifyOut.textContent = '连接失败：' + e; });
-				} }, '一键连接'),
-				' ',
-				E('button', { 'class': 'btn', 'click': function() {
-					fs.exec('/usr/libexec/homeip/homeip.sh', ['rotate']).then(function(r) {
-						verifyOut.textContent = r.stdout || '已换台';
-					}).catch(function(e) { verifyOut.textContent = '换台失败：' + e; });
-				} }, '换下一批台'),
-				' ',
-				E('button', { 'class': 'btn', 'click': function() {
-					verifyOut.textContent = '验活中…';
-					fs.exec('/usr/libexec/homeip/homeip.sh', ['verify']).then(function(r) {
-						verifyOut.textContent = r.stdout || '出口验活失败';
-					}).catch(function() { verifyOut.textContent = '出口验活失败：经核心查不到出口 IP'; });
-				} }, '出口验活'),
-				verifyOut,
-				E('h3', {}, '节点浏览'),
-				E('div', {}, [ccSel, sortSel, search]),
-				listBox
-			])
-		]);
-	},
-	handleSaveApply: null, handleSave: null, handleReset: null
+
+		renderStatus(data[0] || {});
+		renderNodes((data[1] || {}).nodes || [], (data[1] || {}).source);
+		poll.add(L.bind(function() {
+			return L.resolveDefault(callStatus(), {}).then(renderStatus);
+		}, this));
+
+		root.appendChild(E('h2', {}, [ 'HomeIP · VPNGate 家宽出口' ]));
+		root.appendChild(E('p', {}, [
+			'每台 VPNGate 候选独立建立 OpenVPN/TUN、策略路由和 SOCKS5 端口，并注册为 HomeProxy 独立节点。普通模式可加入主 URLTest；自定义模式可在规则中选择。'
+		]));
+		root.appendChild(E('p', { 'class': 'alert-message warning' }, [
+			'节点映射：每台使用独立 SOCKS 端口（10888–10890）、TUN（hip0–hip2）、路由表、fwmark。普通模式会把 HomeIP 节点加入 HomeProxy 主 URLTest 成员列表；自定义路由模式下节点作为独立 SOCKS 节点，可在应用/域名规则中单独选择。需要在 HomeProxy 保存并应用后生效。中国大陆 IPv4/IPv6 直连规则不变。'
+		]));
+		root.appendChild(statusBox);
+		root.appendChild(nodeBox);
+		root.appendChild(E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, [ '运行日志' ]), logBox
+		]));
+		return root;
+	}
 });
 __HP_EOF__
 hp_put /usr/share/rpcd/acl.d/luci-app-homeip.json <<'__HP_EOF__'
-{"luci-app-homeip":{"description":"HomeIP VPNGate residential nodes","read":{"file":{"/usr/libexec/homeip/homeip.sh list":["exec"],"/usr/libexec/homeip/homeip.sh status":["exec"],"/usr/libexec/homeip/homeip.sh verify":["exec"]},"uci":["homeip"]},"write":{"file":{"/usr/libexec/homeip/homeip.sh blacklist *":["exec"],"/usr/libexec/homeip/homeip.sh pin *":["exec"],"/usr/libexec/homeip/homeip.sh unpin *":["exec"],"/usr/libexec/homeip/homeip.sh update":["exec"],"/usr/libexec/homeip/homeip.sh import *":["exec"],"/usr/libexec/homeip/homeip.sh speedtest":["exec"],"/usr/libexec/homeip/homeip.sh connect":["exec"],"/usr/libexec/homeip/homeip.sh rotate":["exec"]},"uci":["homeip"]}}}
+{
+	"luci-app-homeip": {
+		"description": "HomeIP VPNGate residential egress controls",
+		"read": {
+			"ubus": {
+				"luci.homeip": [ "status", "nodes", "refresh_nodes" ]
+			},
+			"uci": [ "homeproxy" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.homeip": [ "connect", "disconnect" ]
+			},
+			"uci": [ "homeproxy" ]
+		}
+	}
+}
 __HP_EOF__
 hp_put /usr/share/luci/menu.d/luci-app-homeip.json <<'__HP_EOF__'
-{"admin/services/homeip":{"action":{"path":"homeip/homeip","type":"view"},"depends":{"acl":["luci-app-homeip"]},"order":61,"title":"家宽节点"}}
+{
+	"admin/services/homeproxy/homeip": {
+		"title": "HomeIP 家宽出口",
+		"order": 12,
+		"action": {
+			"type": "view",
+			"path": "homeip/homeip"
+		},
+		"depends": {
+			"acl": [ "luci-app-homeip" ],
+			"uci": { "homeproxy": true }
+		}
+	}
+}
 __HP_EOF__
 hp_put /usr/libexec/homeip/homeip.uc <<'__HP_EOF__'
 #!/usr/bin/ucode
-/* homeip: VPNGate 清单解析（HP_HOMEIP_V4，lee 2026-12-29 还原 laobing 上游）
- * 上游口径（zjh012600/laobing-homeip-windows app/nodes.go v0.6.15）：
- * 评分降序为底序；点选/上次连通排第一；443 端口优先（WARP 连非 443
- * 全超时，真机实锤）；同 /24 打散防同簇霸榜；AUTH_FAILED 黑名单沉底
- * 不删除；只试 proto tcp 节点。试连名单 WARP 阶段 10 台、直连 8 台，
- * 路由端同时只发 cap 台（默认 3，隧道纪律），connect 换台轮转窗口。
- * 输出 /tmp/homeip/nodes.json（endpoint 数组 + try 名单 + dial 模式），
- * 每台作为独立 OpenVPN outbound 注入，detour 固定为 WARP 前置；无载体则不注入，绝不直连。
- * 只借思路自写（GPL-3.0 上游不复制代码）。 */
 'use strict';
-import { readfile, writefile } from 'fs';
-import { cursor } from 'uci';
-
-const uci = cursor();
-uci.load('homeip');
-const cap_raw = uci.get('homeip', 'config', 'cap');
-let cap = (cap_raw != null && match('' + cap_raw, /^[0-9]+$/)) ? +cap_raw : 3;
-if (cap > 3) cap = 3; // 混合方案：最多3条家宽隧道同时运行
-if (cap < 1) cap = 1;
-const cc_raw = uci.get('homeip', 'config', 'cc');
-const pref_cc = filter(map(split(cc_raw == null ? '' : cc_raw, ','), (c) => trim(uc(c))), (c) => length(c));
-const dial = 'warp'; // HomeIP 永远经 WARP 前置；禁止直连拨号回退。
-const offset_raw = trim(readfile('/tmp/homeip/offset') || '0');
-let offset = match(offset_raw, /^[0-9]+$/) ? +offset_raw : 0;
-
-const csv_path = ARGV[0] || '/tmp/homeip/vpngate.csv';
-const out_path = ARGV[1] || '/tmp/homeip/nodes.json';
-const csv = readfile(csv_path) || '';
-function read_set(path) {
-	const s = {};
-	for (let l in split(readfile(path) || '', '\n')) {
-		l = trim(l);
-		if (length(l) && substr(l, 0, 1) !== '#') s[split(l, ' ')[0]] = true;
-	}
-	return s;
-}
-const pinned = read_set('/etc/homeip/pinned.txt');       // 点选
-const blacklist = read_set('/etc/homeip/blacklist.txt'); // 手动黑名单：跳过
-const authbl = read_set('/etc/homeip/authblacklist.txt'); // AUTH 失败：沉底不删
-const last_ip = trim(readfile('/etc/homeip/last.txt') || '');
-
-function b64dec(s) {
-	const tbl = {};
-	const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-	for (let i = 0; i < 64; i++) tbl[substr(alpha, i, 1)] = i;
-	let out = '', buf = 0, bits = 0;
-	for (let i = 0; i < length(s); i++) {
-		const c = substr(s, i, 1);
-		if (c === '=' || !(c in tbl)) continue;
-		buf = (buf << 6) | tbl[c]; bits += 6;
-		if (bits >= 8) { bits -= 8; out += chr((buf >> bits) & 0xff); }
-	}
-	return out;
-}
-
-function pem_block(conf, name) {
-	/* ucode 无 JS 正则构造（真机 .28 Syntax error）：字符串查找取块 */
-	const open = '<' + name + '>', close = '</' + name + '>';
-	const a = index(conf, open);
-	if (a < 0) return '';
-	const b = index(substr(conf, a + length(open)), close);
-	if (b < 0) return '';
-	return trim(substr(conf, a + length(open), b)) + '\n';
-}
-
-function pem_lines(v) {
-	/* 住宅口径：证书行数组，不是整串（.34 与住宅 endpoint 对齐） */
-	if (!length(v)) return [];
-	return filter(map(split(v, /\r\n|\r|\n/), (l) => trim(l)), (l) => length(l));
-}
-
-function parse_ovpn(conf) {
-	let remote = '', port = 0, proto = 'udp', cipher = '', auth = '';
-	let comp_lzo = '', dc_list = '', rct = '', kd = '', hs = 0, mtu = 0, ping = 0, ping_restart = 0;
-	for (let l in split(conf, '\n')) {
-		l = trim(l);
-		let m;
-		if ((m = match(l, /^remote\s+(\S+)\s+([0-9]+)/))) { remote = m[1]; port = +m[2]; }
-		else if ((m = match(l, /^proto\s+(\S+)/))) proto = lc(m[1]);
-		else if ((m = match(l, /^cipher\s+(\S+)/))) cipher = m[1];
-		else if ((m = match(l, /^data-ciphers\s+(\S+)/))) dc_list = m[1];
-		else if ((m = match(l, /^auth\s+(\S+)/))) auth = m[1];
-		else if ((m = match(l, /^comp-lzo\s*(\S*)/))) comp_lzo = length(m[1]) ? lc(m[1]) : 'yes';
-		else if ((m = match(l, /^remote-cert-tls\s+(\S+)/))) rct = lc(m[1]);
-		else if ((m = match(l, /^key-direction\s+(\S+)/))) kd = lc(m[1]);
-		else if ((m = match(l, /^handshake-window\s+([0-9]+)/))) hs = +m[1];
-		else if ((m = match(l, /^tun-mtu\s+([0-9]+)/))) mtu = +m[1];
-		else if ((m = match(l, /^ping-restart\s+([0-9]+)/))) ping_restart = +m[1];
-		else if ((m = match(l, /^ping\s+([0-9]+)/))) ping = +m[1];
-	}
-	const ca = pem_lines(pem_block(conf, 'ca'));
-	if (!length(remote) || !port || !length(ca)) return null;
-	let tls = { certificate: ca, certificate_profile: 'legacy',
-		remote_certificate_tls: (rct === 'server') ? 'server' : 'none' };
-	const cert = pem_lines(pem_block(conf, 'cert')), key = pem_lines(pem_block(conf, 'key'));
-	const tc = pem_lines(pem_block(conf, 'tls-crypt')), ta = pem_lines(pem_block(conf, 'tls-auth'));
-	const tc2 = pem_lines(pem_block(conf, 'tls-crypt-v2'));
-	if (length(cert)) tls.client_certificate = cert;
-	if (length(key)) tls.client_key = key;
-	if (length(tc2)) tls.control_wrap = { type: 'tls_crypt_v2', key: tc2 };
-	else if (length(tc)) tls.control_wrap = { type: 'tls_crypt', key: tc };
-	else if (length(ta)) {
-		tls.control_wrap = { type: 'tls_auth', key: ta };
-		if (kd === '0' || kd === 'server') tls.control_wrap.direction = 'server';
-		else if (kd === '1' || kd === 'client') tls.control_wrap.direction = 'client';
-	}
-	const fb = cipher || 'AES-128-CBC';
-	let ciphers = [], seen_c = {};
-	for (let c in [ ...split(dc_list, ':'), fb, 'AES-256-GCM', 'AES-128-GCM', 'CHACHA20-POLY1305', 'AES-128-CBC' ]) {
-		c = trim(c);
-		if (length(c) && !seen_c[c]) { seen_c[c] = true; push(ciphers, c); }
-	}
-	/* .34 常驻预连：on_demand=false，核心重启即握手。旧版按需临时握手，
-	 * OpenVPN TCP 经载体/直连握手慢（上游实测约 25 秒起隧道），urltest
-	 * 探活 deadline 先到判死，真机 18 台全 context deadline exceeded。 */
-	let ep = {
-		type: 'openvpn-client', mode: 'tls',
-		network: (index(proto, 'tcp') >= 0) ? 'tcp' : 'udp',
-		server: remote, server_port: port,
-		on_demand: false, block_ipv6: true, auth_retry: 'nointeract',
-		username: 'vpn', password: 'vpn',
-		data_ciphers: ciphers,
-		data_ciphers_fallback: fb,
-		auth: auth || 'SHA1',
-		ping_interval: (ping > 0 && ping <= 3600 ? ping : 10) + 's',
-		ping_restart: (ping_restart > 0 && ping_restart <= 86400 ? ping_restart : 60) + 's',
-		handshake_window: (hs >= 5 && hs <= 300 ? hs : 60) + 's',
-		tls: tls
-	};
-	if (length(comp_lzo))
-		ep.compression_lzo = (comp_lzo in [ 'none', 'no', 'yes', 'adaptive', 'asym', 'disabled', 'off' ]) ? comp_lzo : 'yes';
-	if (mtu >= 576 && mtu <= 9000) ep.mtu = mtu;
-	return ep;
-}
-
-let nodes = [];
-for (let line in split(csv, '\n')) {
-	line = trim(line);
-	if (!length(line) || substr(line, 0, 1) === '*' || substr(line, 0, 1) === '#') continue;
-	const f = split(line, ',');
-	/* VPNGate 列: HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,
-	 * NumVpnSessions,Uptime,TotalUsers,TotalTraffic,LogType,Operator,Message,OpenVPN_ConfigData_Base64 */
-	if (length(f) < 15 || f[0] === 'HostName') continue;
-	const host = f[0], ip = f[1], score = int(f[2]), ping = int(f[3]), speed = int(f[4]);
-	const cc = uc(trim(f[6])), sessions = int(f[7]);
-	if (blacklist[ip] || blacklist[host]) continue;
-	if (!length(f[14])) continue;
-	const conf = b64dec(f[14]);
-	let port = 0, tcp = false;
-	for (let l in split(conf, '\n')) {
-		let m;
-		if ((m = match(trim(l), /^remote\s+\S+\s+([0-9]+)/))) port = +m[1];
-		if (match(trim(l), /^proto\s+tcp/)) tcp = true;
-	}
-	push(nodes, { host: host, ip: ip, score: score, ping: ping > 0 ? ping : 9999,
-		speed: speed, cc: cc, sessions: sessions, port: port, tcp: tcp, conf: conf });
-}
-/* 底序：评分降序（上游 parseVPNGateCSV 同口径）；设了优先国家则该国靠前 */
-sort(nodes, (a, b) => {
-	const pa = (!length(pref_cc) || index(pref_cc, a.cc) >= 0) ? 0 : 1;
-	const pb = (!length(pref_cc) || index(pref_cc, b.cc) >= 0) ? 0 : 1;
-	return (pa - pb) || (b.score - a.score);
-});
-
-/* /24 打散：第一轮每 /24 只取一台，余下按原序排后（上游 diversifyNodes） */
-function diversify(list) {
-	const seen = {};
-	let first = [], rest = [];
-	for (let n in list) {
-		const p = split(n.ip, '.');
-		const k = (length(p) === 4) ? p[0] + '.' + p[1] + '.' + p[2] : n.ip;
-		if (seen[k]) push(rest, n); else { seen[k] = true; push(first, n); }
-	}
-	return [ ...first, ...rest ];
-}
-
-/* 试连顺序（上游 orderFreeNodesBL）：点选/上次连通第一，其次 443
- * （打散），再非 443（打散），AUTH 黑名单沉底；只试 proto tcp。 */
-let p443 = [], other = [];
-for (let n in nodes) {
-	if (!n.tcp) continue;
-	if (n.port === 443 || n.port === 0) push(p443, n); else push(other, n);
-}
-let ordered = [ ...diversify(p443), ...diversify(other) ];
-let ok = [], bad = [];
-for (let n in ordered) {
-	if (authbl[n.ip] && !pinned[n.ip] && n.ip !== last_ip) push(bad, n); else push(ok, n);
-}
-ordered = [ ...ok, ...bad ];
-let pri = null;
-for (let n in ordered) if (pinned[n.ip] || pinned[n.host]) { pri = n; break; }
-if (!pri) for (let n in ordered) if (n.ip === last_ip) { pri = n; break; }
-if (pri) ordered = [ pri, ...filter(ordered, (n) => n.ip !== pri.ip) ];
-
-/* 试连名单：WARP 阶段 10 台 / 直连阶段 8 台（上游 maxTry） */
-const try_max = 10;
-let try_list = [], seen_ip = {};
-for (let n in ordered) {
-	if (length(try_list) >= try_max) break;
-	if (seen_ip[n.ip]) continue;
-	seen_ip[n.ip] = true;
-	push(try_list, n);
-}
-if (offset >= length(try_list)) offset = 0;
-
-let out = [];
-/* 窗口到试连名单尾就停，不取模绕回重复试前几台（.30） */
-for (let i = 0; i < cap && offset + i < length(try_list); i++) {
-	const n = try_list[offset + i];
-	const ep = parse_ovpn(n.conf);
-	if (!ep) continue;
-	ep.tag = '🏠 家宽-' + n.cc + '-' + (length(out) + 1);
-	ep.hp_homeip = { cc: n.cc, host: n.host, ip: n.ip, score: n.score, ping: n.ping, speed: n.speed, port: n.port };
-	push(out, ep);
-}
-const selected = {};
-for (let ep in out) selected[ep.hp_homeip.ip] = true;
-const try_rank = {};
-for (let i = 0; i < length(try_list); i++) try_rank[try_list[i].ip] = i + 1;
-let browse = [];
-for (let n in nodes) {
-	if (length(browse) >= 200) break;
-	push(browse, { host: n.host, ip: n.ip, cc: n.cc, score: n.score, ping: n.ping, speed: n.speed,
-		port: n.port, tcp: n.tcp, sessions: n.sessions, try_rank: try_rank[n.ip] || 0,
-		pinned: !!(pinned[n.ip] || pinned[n.host]), selected: !!selected[n.ip] });
-}
-let n443 = 0;
-for (let n in nodes) if (n.port === 443) n443++;
-writefile('/tmp/homeip/browse.json', sprintf('%J\n', { version: 4, total: length(nodes), nodes: browse }));
-writefile(out_path, sprintf('%J\n', { version: 4, dial: dial, offset: offset, count: length(out),
-	try: map(try_list, (n) => ({ ip: n.ip, host: n.host, cc: n.cc, score: n.score, port: n.port })),
-	nodes: out }));
-print(sprintf('homeip: 清单 %d 台（其中 443 端口 %d 台），试连名单 %d 台，发出 %d 台（dial=%s offset=%d）写入 %s\n',
-	length(nodes), n443, length(try_list), length(out), dial, offset, out_path));
+print('HomeIP legacy parser disabled; use the homeipd API.\\n');
 __HP_EOF__
 hp_put /usr/libexec/homeip/homeip.sh <<'__HP_EOF__'
 #!/bin/sh
-# homeip 服务（HP_HOMEIP_V5，还原 laobing 上游 v0.6.15 口径）：
-# 六源竞速拉清单（官方优先镜像兜底）→ 解析排序（点选/上次连通第一、
-# 443 优先、/24 打散、评分降序）→ HomeProxy 注入自动住宅组。
-# 一键连接两阶段：阶段1 WARP 前置拨号试 10 台，整阶段不通回退阶段2
-# 直连拨号试 8 台（无 WARP 前置也是家宽出口）；同时只发 3 台，
-# 换台轮转试连窗口，验活查家宽节点本身延迟+出口对台，不看进程、
-# 不拿回退载体的出口冒充家宽连上（.30 防假通过）。
-# 用法: homeip.sh update|connect|rotate|status|list|verify|import|speedtest|blacklist <ip>|pin <ip>|unpin <ip>
-set -u
-DIR=/tmp/homeip
-ETC=/etc/homeip
-mkdir -p "$DIR" "$ETC"
-log() { logger -t homeip "$*"; echo "[homeip] $*"; }
-cfg() { uci -q get "homeip.config.$1" 2>/dev/null; }
-# /etc/config/homeip 从未预置时 uci set 直接失败被 -q 吞掉（真机 .30
-# dial 存不上、阶段2假直连）；先确保文件与 config 段存在再存（.31）。
-ensure_cfg() {
-  [ -f /etc/config/homeip ] || touch /etc/config/homeip
-  uci -q get homeip.config >/dev/null 2>&1 || { uci -q set homeip.config=homeip && uci -q commit homeip; }
-}
-set_cfg() { ensure_cfg; uci -q set "homeip.config.$1=$2" && uci -q commit homeip; }
-
-# 上游六源（app/nodes.go vpngateSources 原样），uci homeip.sources 可覆盖
-sources() {
-  _s=$(cfg sources)
-  if [ -n "$_s" ]; then
-    for _u in $_s; do case "$_u" in https://*) echo "$_u" ;; esac; done
-    return
-  fi
-  echo "https://www.vpngate.net/api/iphone/ https://zjh012600.github.io/laobing-homeip/vpngate.csv https://cdn.jsdelivr.net/gh/zjh012600/laobing-homeip@main/mirror/vpngate.csv https://ghfast.top/https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv"
-}
-
-valid_csv() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 10000 ] && head -c 400 "$1" | grep -q "HostName"; }
-
-# 六源并行竞速，先解析成功者胜（上游 fetchNodesRace）；$1=代理参数（可空）
-race() {
-  rm -f "$DIR"/race.*.csv "$DIR/race.win"
-  _i=0; _pids=""
-  for _u in $(sources); do
-    _i=$((_i+1))
-    # 记 PID 按 PID 杀：非交互 sh 无作业控制，kill %1 杀不掉（.33 修慢）；
-    # 子 shell 收 TERM 时连带杀掉正在跑的 curl，不留孤儿继续下载。
-    ( _cp=""
-      trap '[ -n "$_cp" ] && kill $_cp 2>/dev/null; exit 0' TERM
-      curl -fsSL -m 15 $1 -o "$DIR/race.$_i.csv" "$_u" 2>/dev/null &
-      _cp=$!
-      if wait $_cp && valid_csv "$DIR/race.$_i.csv"; then
-        echo "$_i $_u" > "$DIR/race.win"
-      fi ) &
-    _pids="$_pids $!"
-  done
-  _w=0
-  while [ $_w -lt 16 ]; do
-    [ -f "$DIR/race.win" ] && break
-    sleep 1; _w=$((_w+1))
-  done
-  kill $_pids 2>/dev/null
-  wait 2>/dev/null
-  if [ -f "$DIR/race.win" ]; then
-    set -- $(cat "$DIR/race.win")
-    mv "$DIR/race.$1.csv" "$DIR/vpngate.csv"
-    log "清单拉到（来源 $2）"
-    rm -f "$DIR"/race.*.csv "$DIR/race.win"
-    return 0
-  fi
-  rm -f "$DIR"/race.*.csv
-  return 1
-}
-
-fetch() {
-  # 先直连竞速；全被拦再经主代理组（WARP 前置等价）竞速；再不行用缓存
-  race "" && return 0
-  log "直连六源没拉到，改经主代理组拉清单…"
-  race "-x http://127.0.0.1:5330" && return 0
-  if [ -f "$ETC/vpngate.csv.cache" ]; then
-    cp "$ETC/vpngate.csv.cache" "$DIR/vpngate.csv"
-    log "六源全失败，用上次缓存清单照样试连"
-    return 0
-  fi
-  log "清单拉取失败且无缓存，保留旧 nodes.json"
-  return 1
-}
-
-parse() { ucode /usr/libexec/homeip/homeip.uc "$DIR/vpngate.csv" "$DIR/nodes.json"; }
-regen() { parse >/dev/null && /etc/init.d/homeproxy restart >/dev/null 2>&1; }
-
-# 真出口验活：经核心查出口 IP + generate_204，不看进程状态。
-# 注意（.30 防假通过）：家宽全死时流量回退载体，5330 出口照样通，
-# 只看出口会假报已连上。连通判定必须再查家宽节点本身延迟（下）。
-verify_exit() {
-  _ip=$(curl -fsS -m 3 -x http://127.0.0.1:5330 https://api.ipify.org 2>/dev/null)
-  _code=$(curl -o /dev/null -s -m 3 -x http://127.0.0.1:5330 -w '%{http_code}' https://www.google.com/generate_204 2>/dev/null)
-  if [ -n "$_ip" ] && [ "$_code" = 204 ]; then
-    echo "$_ip"; return 0
-  fi
-  return 1
-}
-
-# 家宽节点本身验活：Clash API（9097）里发出家宽 tag 的 urltest 延迟
-# 为正数才算活（65535=死/未就绪）。成功输出 "tag|延迟ms|节点IP"。
-homeip_alive() {
-  [ -f "$DIR/nodes.json" ] || return 1
-  curl -fsS -m 10 http://127.0.0.1:9097/proxies -o "$DIR/proxies.json" 2>/dev/null || return 1
-  _tags=$(jsonfilter -i "$DIR/nodes.json" -e '@.nodes[*].tag' 2>/dev/null)
-  _ips=$(jsonfilter -i "$DIR/nodes.json" -e '@.nodes[*].hp_homeip.ip' 2>/dev/null)
-  [ -n "$_tags" ] || return 1
-  _i=0
-  _oldifs=$IFS
-  IFS='
-'
-  for _tag in $_tags; do
-    IFS=$_oldifs
-    _i=$((_i+1))
-    _ip=$(echo "$_ips" | sed -n "${_i}p")
-    _d=$(jsonfilter -i "$DIR/proxies.json" -e "@.proxies['$_tag'].history[-1].delay" 2>/dev/null)
-    case "$_d" in ''|*[!0-9]*) IFS='
-'; continue ;; esac
-    if [ "$_d" -gt 0 ] && [ "$_d" -lt 65535 ]; then
-      echo "$_tag|$_d|$_ip"
-      return 0
-    fi
-    IFS='
-'
-  done
-  IFS=$_oldifs
-  return 1
-}
-
-# 出口 IP 与家宽节点是否同 /24（VPNGate NAT 出口与节点同簇，截图实证：
-# 节点 219.100.37.95 出口 219.100.37.238）。只作日志佐证，不作硬门。
-exit_matches() {
-  [ "${1%.*}" = "${2%.*}" ]
-}
-
-try_count() { grep -o '"try":' "$DIR/nodes.json" >/dev/null 2>&1 && grep -o '"ip":' "$DIR/nodes.json" | wc -l || echo 0; }
-
-# 入口先确保 config 段存在，LuCI 页 uci.set（enabled/cap/cc）才存得上
-ensure_cfg
-
-case "${1:-update}" in
-  update)
-    [ "$(cfg enabled)" = "0" ] && { log "homeip 已关闭（homeip.config.enabled=0）"; exit 0; }
-    fetch || exit 1
-    cp "$DIR/vpngate.csv" "$ETC/vpngate.csv.cache" 2>/dev/null
-    echo 0 > "$DIR/offset"
-    parse || exit 1
-    date +%s > "$DIR/updated_at"
-    /etc/init.d/homeproxy restart >/dev/null 2>&1 &
-    ;;
-  connect)
-    # 一键连接：阶段1 WARP 前置试 10 台 → 阶段2 直连回退试 8 台
-    [ "$(cfg enabled)" = "0" ] && { log "homeip 已关闭"; exit 1; }
-    fetch || exit 1
-    cp "$DIR/vpngate.csv" "$ETC/vpngate.csv.cache" 2>/dev/null
-    date +%s > "$DIR/updated_at"  # connect 拉了清单就算更新（.31，旧版只 update 写、status 永远从未）
-    for _phase in warp; do
-      set_cfg dial warp
-      _max=10
-      log "【WARP 前置】经 🚀节点选择拨号连家宽节点，443 优先（共试 $_max 台）；不允许直连回退"
-      _off=0
-      while [ $_off -lt $_max ]; do
-        echo $_off > "$DIR/offset"
-        parse || break
-        # 试连名单比上限短时窗口到名单尾就停，不绕回重复试前几台（.30）
-        _try_n=$(jsonfilter -i "$DIR/nodes.json" -e '@.try[*].ip' 2>/dev/null | wc -l)
-        [ "$_off" -ge "$_try_n" ] && break
-        /etc/init.d/homeproxy restart >/dev/null 2>&1
-        # 等核心重启 + 常驻预连握手 + urltest 首测：最多约 60 秒轮询家宽本身延迟
-        # （.34：握手约 25 秒起步，30 秒判死误杀活台；活了立即 break 不拖）
-        _alive=""; _exit=""; _w=0; _verified=0
-        while [ $_w -lt 12 ]; do
-          sleep 5; _w=$((_w+1))
-          _alive=$(homeip_alive) || _alive=""
-          [ -n "$_alive" ] || continue
-          # 出口验证每窗口最多两次（首次见活 + 窗口末尾），不再每轮套跑（.33 修慢）：
-          # 活了但出口没通时旧版每轮多等两次 curl，一批最坏拖约 2 分钟。
-          if [ $_verified -eq 0 ] || [ $_w -eq 12 ]; then
-            _verified=1
-            _exit=$(verify_exit) || _exit=""
-            [ -n "$_exit" ] && break
-          fi
-        done
-        if [ -n "$_alive" ] && [ -n "$_exit" ]; then
-          _tag=${_alive%%|*}; _rest=${_alive#*|}; _delay=${_rest%%|*}; _node_ip=${_rest#*|}
-          if exit_matches "$_exit" "$_node_ip"; then _match="出口与家宽节点同/24"
-          else _match="出口未对上家宽/24（可能自动组选了更快的住宅，家宽本身已活）"; fi
-          log "✅ 已连上：$_tag 延迟 ${_delay}ms，出口 $_exit，$_match（dial=$_phase，试连窗口 offset=$_off）"
-          # 记真正活的那台，下次排第一试（上游 lastIP；.30 修旧版记名单首台）
-          echo "$_node_ip" > "$ETC/last.txt"
-          exit 0
-        fi
-        if [ -n "$_alive" ]; then
-          log "✗ 家宽节点活但经核心出口没验通，换下一批台（offset=$_off）"
-        else
-          log "✗ 本窗口家宽节点全死/未就绪（不看回退载体的出口），换下一批台（offset=$_off）"
-        fi
-        _off=$((_off+3))
-      done
-    done
-    log "❌ WARP 前置试连窗口已用完，出口验活不通；未尝试直连回退"
-    exit 1
-    ;;
-  rotate)
-    _off=$(cat "$DIR/offset" 2>/dev/null || echo 0)
-    echo $((_off+3)) > "$DIR/offset"
-    regen
-    log "已换下一批家宽台（offset=$((_off+3))），等核心重启后验活"
-    ;;
-  status)
-    _n=0; [ -f "$DIR/nodes.json" ] && _n=$(grep -o '"tag"' "$DIR/nodes.json" | wc -l)
-    _t=从未; [ -f "$DIR/updated_at" ] && _t=$(date -d "@$(cat "$DIR/updated_at")" '+%F %T' 2>/dev/null || cat "$DIR/updated_at")
-    echo "启用: $([ "$(cfg enabled)" = 0 ] && echo 否 || echo 是)"
-    echo "拨号模式: WARP 前置（经 🚀节点选择；禁止直连回退）"
-    echo "发出节点: $_n（上限 $(cfg cap || echo 3)，同时运行隧道纪律）"
-    echo "优先国家: $(cfg cc || echo '空=按评分')"
-    echo "上次连通: $(cat "$ETC/last.txt" 2>/dev/null || echo 无)"
-    echo "上次更新: $_t"
-    ;;
-  list)
-    if [ -f "$DIR/browse.json" ]; then cat "$DIR/browse.json"
-    else echo "无节点，先更新清单"; fi
-    ;;
-  pin|unpin)
-    [ -n "${2:-}" ] || { echo "用法: homeip.sh $1 <ip或host>"; exit 1; }
-    touch "$ETC/pinned.txt"
-    if [ "$1" = pin ]; then
-      grep -qx "$2" "$ETC/pinned.txt" || echo "$2" >> "$ETC/pinned.txt"
-      echo "已点选排第一试: $2"
-    else
-      grep -vx "$2" "$ETC/pinned.txt" > "$ETC/pinned.txt.new" 2>/dev/null || true
-      mv "$ETC/pinned.txt.new" "$ETC/pinned.txt"
-      echo "已取消点选: $2"
-    fi
-    echo 0 > "$DIR/offset"
-    [ -f "$DIR/vpngate.csv" ] && regen
-    ;;
-  import)
-    _in=$(cat "${2:-/dev/stdin}" 2>/dev/null)
-    _n=0
-    for _l in $(echo "$_in" | tr '\r' '\n'); do
-      case "$_l" in vless://*|vmess://*|hy2://*|hysteria2://*|tuic://*|anytls://*|ss://*|trojan://*|socks5://*|http://*|https://*)
-        grep -qxF "$_l" "$ETC/imported.txt" 2>/dev/null || echo "$_l" >> "$ETC/imported.txt"; _n=$((_n+1));; esac
-    done
-    echo "已导入 $_n 条链接（vless/vmess/hy2/tuic/anytls/ss/trojan/socks5/订阅），HomeProxy 节点页更新订阅后生效"
-    ;;
-  speedtest)
-    _t=$(curl -o /dev/null -s -m 15 -x http://127.0.0.1:5330 -w '%{http_code} %{time_total}' https://www.google.com/generate_204 2>/dev/null)
-    case "$_t" in 204*) echo "真连接测速通过：$_t 秒";; *) echo "真连接测速不通：${_t:-无响应}";; esac
-    ;;
-  verify)
-    _alive=$(homeip_alive) || _alive=""
-    _exit=$(verify_exit) || _exit=""
-    if [ -n "$_alive" ]; then
-      _tag=${_alive%%|*}; _rest=${_alive#*|}; _delay=${_rest%%|*}; _node_ip=${_rest#*|}
-      echo "家宽节点活：$_tag 延迟 ${_delay}ms（节点 $_node_ip）"
-      if [ -n "$_exit" ]; then
-        if exit_matches "$_exit" "$_node_ip"; then echo "出口 IP: $_exit（与家宽节点同/24，真家宽出口）"
-        else echo "出口 IP: $_exit（未对上家宽/24，自动组可能选了更快的住宅）"; fi
-      else echo "出口验活失败：家宽活但经核心查不到出口 IP 或 generate_204 不通"; exit 1; fi
-    else
-      echo "家宽节点全死/未就绪${_exit:+（出口 $_exit 是回退载体/住宅的，不算家宽连上）}"
-      exit 1
-    fi
-    ;;
-  blacklist)
-    [ -n "${2:-}" ] || { echo "用法: homeip.sh blacklist <ip或host>"; exit 1; }
-    grep -qx "$2" "$ETC/blacklist.txt" 2>/dev/null || echo "$2" >> "$ETC/blacklist.txt"
-    echo "已加入黑名单: $2（下次更新生效）"
-    ;;
-  *) echo "用法: homeip.sh update|connect|rotate|status|list|verify|import|speedtest|blacklist <ip>|pin <ip>|unpin <ip>"; exit 1 ;;
-esac
+# Legacy HomeIP script disabled: multi-tunnel lifecycle is owned by /usr/bin/homeipd.
+echo 'HomeIP is managed by homeipd; use LuCI > HomeProxy > HomeIP.' >&2
+exit 1
 __HP_EOF__
 hp_put /etc/init.d/homeip <<'__HP_EOF__'
 #!/bin/sh /etc/rc.common
-# homeip 家宽节点服务（HP_HOMEIP_V1）：开机拉清单 + 每 6 小时更新
-START=99
 USE_PROCD=1
+START=99
+STOP=10
+
 start_service() {
-  [ "$(uci -q get homeip.config.enabled)" = "0" ] && return 0
-  procd_open_instance
-  procd_set_param command /bin/sh -c '/usr/libexec/homeip/homeip.sh update; while sleep 21600; do /usr/libexec/homeip/homeip.sh update; done'
-  procd_set_param respawn 3600 5 0
-  procd_set_param stdout 1
-  procd_set_param stderr 1
-  procd_close_instance
+	# 清理旧版 Hiddify 原生 OpenVPN 节点缓存，改由 homeipd 独立管理 TUN/SOCKS。
+	rm -rf /tmp/homeip
+	mkdir -p /etc/homeip /var/run/homeip
+	chmod 700 /etc/homeip /var/run/homeip
+	procd_open_instance
+	procd_set_param command /usr/bin/homeipd \
+		-listen 127.0.0.1:18089 \
+		-state-dir /etc/homeip \
+		-run-dir /var/run/homeip \
+		-openvpn /usr/sbin/openvpn \
+		-usque /usr/bin/usque \
+		-tun hip0 -table 4242 -mark 4242 -priority 1060 -max-tunnels 3
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
 }
 __HP_EOF__
 hp_put /etc/homeproxy/resources/default-app-rules.uci <<'__HP_EOF__'
@@ -8715,7 +8271,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.35';
+const HP_LAYER_VERSION='lee-20261230.36';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -12996,7 +12552,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.35';
+const HP_LAYER_VERSION='lee-20261230.36';
 const HP_THEME_CSS = `
 :root{--hp-bg:#f0ecf4;--hp-card:#fff;--hp-wash:#f4f0f5;--hp-ink:#29213a;--hp-muted:#51465a;--hp-line:#b7a9bf;--hp-accent:#9d5500;--hp-focus:#663b83;--hp-ok:#08774d;--hp-rainbow-1:#df9d19;--hp-rainbow-2:#24aab9;--hp-rainbow-3:#ad7ed4;--hp-rainbow-4:#db70a9;--hp-rainbow-5:#659add;--hp-rainbow-6:#46a782}
 :root[data-hp-mode="teal"]{--hp-bg:#201a2a;--hp-card:#30263b;--hp-wash:#40334a;--hp-ink:#faf2e8;--hp-muted:#e1d7e4;--hp-line:#a895ad;--hp-accent:#ffd185;--hp-focus:#f6c56f;--hp-ok:#9af0bb;--hp-rainbow-1:#f3c568;--hp-rainbow-2:#65d0dc;--hp-rainbow-3:#c39bef;--hp-rainbow-4:#f69cca;--hp-rainbow-5:#8cbcff;--hp-rainbow-6:#75d8aa}
@@ -14829,6 +14385,47 @@ function attach(root, config, map, proxyNodes, hashFn) {
 }
 
 return baseclass.extend({ attach, fixNodeLabels });
+__HP_EOF__
+hp_put /usr/share/rpcd/ucode/luci.homeip <<'__HP_EOF__'
+#!/usr/bin/ucode
+'use strict';
+
+import { popen } from 'fs';
+
+function shellquote(s) {
+	return "'" + replace(s, "'", "'\\''") + "'";
+}
+
+function api(path, payload) {
+	const base = 'http://127.0.0.1:18089/api/';
+	let cmd = 'curl -fsS --max-time 20 -H ' + shellquote('Content-Type: application/json');
+	if (payload != null)
+		cmd += ' --data ' + shellquote(sprintf('%.J', payload));
+	cmd += ' ' + shellquote(base + path) + ' 2>/dev/null';
+	const fd = popen(cmd);
+	if (!fd)
+		return { ok: false, error: 'HomeIP 服务未运行' };
+	const body = fd.read('all');
+	fd.close();
+	try {
+		return json(body);
+	} catch (e) {
+		return { ok: false, error: 'HomeIP 返回数据无法解析' };
+	}
+}
+
+const methods = {
+	status: { call: function() { return api('status', null); } },
+	nodes: { call: function() { return api('nodes', null); } },
+	refresh_nodes: { call: function() { return api('nodes?refresh=1', null); } },
+	connect: {
+		args: { ips: 'ips' },
+		call: function(req) { return api('connect', { ips: req.args?.ips || [] }); }
+	},
+	disconnect: { call: function() { return api('disconnect', {}); } }
+};
+
+return { 'luci.homeip': methods };
 __HP_EOF__
 }
 
