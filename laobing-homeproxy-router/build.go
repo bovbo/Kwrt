@@ -93,30 +93,67 @@ func effectiveFreePlan(maxFree, maxTunnels int, warpFront bool) (freeLimit int, 
 	return freeLimit, useWarp
 }
 
-// capFragmentTunnels 硬性截断片段里的隧道（endpoint）数量，
-// 并删除被截掉端点对应的 homeip 节点，保证同时运行的隧道不超上限。
+// capFragmentTunnels 硬性限制同时运行的隧道数量：
+// endpoints（WARP + 免费 openvpn-client）与 outbounds（配对/导入订阅）都算 1 条。
+// 超出时保留前 max 条并删除其余隧道，再按保留隧道的 tag 重建节点列表，
+// 保证片段里的 endpoints / outbounds / nodes 与 HomeProxy UCI 段一致。
 func capFragmentTunnels(frag *Fragment, max int) {
-	if frag == nil || max <= 0 || len(frag.Endpoints) <= max {
+	if frag == nil || max <= 0 {
 		return
 	}
-	removed := map[string]bool{}
-	for i := max; i < len(frag.Endpoints); i++ {
-		if t, ok := frag.Endpoints[i]["tag"].(string); ok {
-			removed[t] = true
+	keptEndpoints := frag.Endpoints
+	keptOutbounds := frag.Outbounds
+	if len(keptEndpoints) >= max {
+		keptEndpoints = keptEndpoints[:max]
+		keptOutbounds = nil
+	} else if keep := max - len(keptEndpoints); len(keptOutbounds) > keep {
+		keptOutbounds = keptOutbounds[:keep]
+	}
+
+	keptTags := map[string]bool{}
+	for _, ep := range keptEndpoints {
+		if t := tunnelTag(ep); t != "" {
+			keptTags[t] = true
 		}
 	}
-	frag.Endpoints = frag.Endpoints[:max]
-	if len(removed) == 0 || len(frag.Nodes) == 0 {
-		return
+	for _, ob := range keptOutbounds {
+		if t := tunnelTag(ob); t != "" {
+			keptTags[t] = true
+		}
 	}
-	kept := make([]NodeMeta, 0, len(frag.Nodes))
+
+	// 保留下来的端点不能引用已被截掉的 detour（WARP 等），否则 hiddify-core
+	// 会因找不到目标而拒绝配置；清掉 detour 让端点直连。
+	for _, ep := range keptEndpoints {
+		if d, _ := ep["detour"].(string); d != "" && !keptTags[d] {
+			delete(ep, "detour")
+			if ep["type"] == "openvpn-client" {
+				ep["mtu"] = 1400
+				ep["mss_fix"] = 1360
+			}
+		}
+	}
+
+	keptNodes := make([]NodeMeta, 0, len(frag.Nodes))
+	seen := map[string]bool{}
 	for _, n := range frag.Nodes {
-		if removed[n.Tag] {
+		if !keptTags[n.Tag] || seen[n.Tag] {
 			continue
 		}
-		kept = append(kept, n)
+		seen[n.Tag] = true
+		keptNodes = append(keptNodes, n)
 	}
-	frag.Nodes = kept
+	frag.Endpoints = keptEndpoints
+	frag.Outbounds = keptOutbounds
+	frag.Nodes = keptNodes
+}
+
+func tunnelTag(obj map[string]any) string {
+	if obj == nil {
+		return ""
+	}
+	s, _ := obj["tag"].(string)
+	return strings.TrimSpace(s)
 }
 
 // buildFree 是 CSV 包装，解析后交给 buildFreeNodes。

@@ -512,7 +512,7 @@ func cmdStatus(args []string) error {
 				list = append(list, item)
 			}
 			out["nodes"] = len(frag.Nodes)
-			out["active_tunnels"] = len(frag.Endpoints)
+			out["active_tunnels"] = len(frag.Endpoints) + len(frag.Outbounds)
 			out["by_kind"] = count
 			out["sources"] = frag.Sources
 			out["generated_at"] = frag.GeneratedAt

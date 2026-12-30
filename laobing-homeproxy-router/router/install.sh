@@ -1,9 +1,21 @@
 #!/bin/sh
 # 云上老兵·家宽 路由端安装脚本（OpenWrt / Kwrt，需 root）
 # 只装 homeipd 服务与 HomeProxy 接入补丁，不打包 hiddify-core，不动防火墙规则。
+# 同时支持两种目录结构，可重复执行：
+#   发布包（扁平）：install.sh、homeip.init、homeip.config、generate_client.uc、luci-app-homeip/
+#   仓库内（router/）：install.sh、files/、homeproxy/、luci-app-homeip/
 set -e
 
 BASE="$(cd "$(dirname "$0")" && pwd)"
+if [ -f "$BASE/homeip.init" ] && [ -f "$BASE/homeip.config" ]; then
+	DATA_DIR="$BASE"
+	HP_DIR="$BASE"
+else
+	DATA_DIR="$BASE/files"
+	HP_DIR="$BASE/homeproxy"
+fi
+LUCI_DIR="$BASE/luci-app-homeip"
+
 ARCH="$(uname -m)"
 case "$ARCH" in
 	x86_64|amd64) BIN_ARCH=amd64 ;;
@@ -14,13 +26,43 @@ case "$ARCH" in
 	riscv64) BIN_ARCH=riscv64 ;;
 	*) BIN_ARCH="$ARCH" ;;
 esac
-BIN_SRC="${HOMEIPD_BIN:-$BASE/homeipd-linux-$BIN_ARCH}"
-if [ -z "$HOMEIPD_BIN" ] && [ ! -f "$BIN_SRC" ] && [ -f "$BASE/homeipd" ]; then
-	BIN_SRC="$BASE/homeipd"
-fi
+
 HP_SCRIPT="/etc/homeproxy/scripts/generate_client.uc"
 HP_BACKUP="$HP_SCRIPT.homeip.orig"
-HP_BASE="$BASE/generate_client.uc.orig"
+HP_BASE="$HP_DIR/generate_client.uc.orig"
+
+# find_homeipd 按优先级定位二进制：显式 HOMEIPD_BIN > 发布包 > 仓库上级目录。
+find_homeipd() {
+	if [ -n "${HOMEIPD_BIN:-}" ]; then
+		if [ -f "$HOMEIPD_BIN" ]; then
+			printf '%s\n' "$HOMEIPD_BIN"
+			return 0
+		fi
+		echo "错误：HOMEIPD_BIN=$HOMEIPD_BIN 不存在或不是普通文件" >&2
+		return 1
+	fi
+	for c in \
+		"$BASE/homeipd-linux-$BIN_ARCH" \
+		"$BASE/homeipd" \
+		"$BASE/../homeipd-linux-$BIN_ARCH" \
+		"$BASE/../homeipd"; do
+		if [ -f "$c" ]; then
+			printf '%s\n' "$c"
+			return 0
+		fi
+	done
+	echo "错误：找不到 homeipd 二进制（架构 $BIN_ARCH）：$BASE/homeipd-linux-$BIN_ARCH（可用 HOMEIPD_BIN=路径 指定）" >&2
+	return 1
+}
+
+# list_has 判断 uci list 是否包含指定值（与 Go 侧 hasListValue 一致）。
+list_has() {
+	for v in $(uci -q get "homeproxy.config.$1" 2>/dev/null); do
+		v="$(printf '%s' "$v" | tr -d "'\"")"
+		[ "$v" = "$2" ] && return 0
+	done
+	return 1
+}
 
 # remove_homeip_sections 删掉 /etc/config/homeproxy 里 homeipd 写入的 homeip_ 段，
 # 并清理指向它们的引用；卸载或还原 HomeProxy 前必须做，否则上游脚本会读到
@@ -34,8 +76,10 @@ remove_homeip_sections() {
 		batch="$batch
 delete homeproxy.$s"
 		for list in main_urltest_nodes main_fallback_nodes main_balancer_nodes; do
-			batch="$batch
+			if list_has "$list" "$s"; then
+				batch="$batch
 del_list homeproxy.config.$list='$s'"
+			fi
 		done
 	done
 	mn="$(uci -q get homeproxy.config.main_node 2>/dev/null || true)"
@@ -48,6 +92,11 @@ set homeproxy.config.main_node='nil'"
 	printf '%s\ncommit homeproxy\n' "$batch" | uci batch >/dev/null 2>&1 || true
 }
 
+if [ "$(id -u)" != "0" ]; then
+	echo "请用 root 运行" >&2
+	exit 1
+fi
+
 if [ "$1" = "--uninstall" ]; then
 	[ -x /etc/init.d/homeip ] && /etc/init.d/homeip stop 2>/dev/null || true
 	[ -x /etc/init.d/homeip ] && /etc/init.d/homeip disable 2>/dev/null || true
@@ -59,7 +108,11 @@ if [ "$1" = "--uninstall" ]; then
 	remove_homeip_sections
 	if [ -f "$HP_BACKUP" ]; then
 		mv -f "$HP_BACKUP" "$HP_SCRIPT"
-		echo "已还原 HomeProxy generate_client.uc"
+		echo "已还原 HomeProxy generate_client.uc（来自备份）"
+	elif [ -f "$HP_SCRIPT" ] && [ -f "$HP_BASE" ] && grep -q 'homeip_merge' "$HP_SCRIPT" 2>/dev/null; then
+		# 没有备份但脚本仍是 homeip 补丁版：还原成随包上游基线
+		install -m 0755 "$HP_BASE" "$HP_SCRIPT"
+		echo "已还原 HomeProxy generate_client.uc（来自随包上游基线）"
 	fi
 	if [ -x /etc/init.d/homeproxy ] && /etc/init.d/homeproxy running >/dev/null 2>&1; then
 		/etc/init.d/homeproxy reload >/dev/null 2>&1 || true
@@ -68,15 +121,18 @@ if [ "$1" = "--uninstall" ]; then
 	exit 0
 fi
 
-if [ "$(id -u)" != "0" ]; then
-	echo "请用 root 运行" >&2
+for f in "$DATA_DIR/homeip.init" "$DATA_DIR/homeip.config" "$HP_DIR/generate_client.uc"; do
+	if [ ! -f "$f" ]; then
+		echo "错误：缺少安装文件 $f" >&2
+		exit 1
+	fi
+done
+if ! grep -q 'homeip_merge' "$HP_DIR/generate_client.uc" 2>/dev/null; then
+	echo "错误：$HP_DIR/generate_client.uc 没有 homeip 补丁，拒绝安装" >&2
 	exit 1
 fi
 
-[ -x "$BIN_SRC" ] || [ -f "$BIN_SRC" ] || {
-	echo "找不到 homeipd 二进制：$BIN_SRC（可用 HOMEIPD_BIN=路径 指定）" >&2
-	exit 1
-}
+BIN_SRC="$(find_homeipd)"
 
 # 安装前先确认能安全替换 HomeProxy 脚本：HomeProxy 升级后脚本内容会变，
 # 直接覆盖会把新版本降级成旧基线，所以默认拒绝，确认兼容后可用 HOMEIP_FORCE=1。
@@ -97,13 +153,13 @@ fi
 [ -x /usr/bin/hiddify-core ] || echo "警告：没找到 /usr/bin/hiddify-core，请先安装 HomeProxy（XiaoHaiSly 版，带 openvpn/masque 构建标签）"
 
 install -m 0755 "$BIN_SRC" /usr/bin/homeipd
-install -m 0755 "$BASE/homeip.init" /etc/init.d/homeip
-[ -f /etc/config/homeip ] || install -m 0600 "$BASE/homeip.config" /etc/config/homeip
+install -m 0755 "$DATA_DIR/homeip.init" /etc/init.d/homeip
+[ -f /etc/config/homeip ] || install -m 0600 "$DATA_DIR/homeip.config" /etc/config/homeip
 mkdir -p /var/run/homeip
 
 # 精简中文 LuCI 页面（不改 HomeProxy 主界面）
-if [ -d "$BASE/luci-app-homeip" ]; then
-	LUCI="$BASE/luci-app-homeip"
+if [ -d "$LUCI_DIR" ]; then
+	LUCI="$LUCI_DIR"
 	mkdir -p /usr/share/rpcd/ucode /usr/share/luci/menu.d /usr/share/rpcd/acl.d /www/luci-static/resources/view/homeproxy
 	install -m 0755 "$LUCI/root/usr/share/rpcd/ucode/luci.homeip" /usr/share/rpcd/ucode/luci.homeip
 	install -m 0644 "$LUCI/root/usr/share/luci/menu.d/luci-app-homeip.json" /usr/share/luci/menu.d/luci-app-homeip.json
@@ -114,8 +170,16 @@ if [ -d "$BASE/luci-app-homeip" ]; then
 fi
 
 if [ -f "$HP_SCRIPT" ]; then
-	[ -f "$HP_BACKUP" ] || cp -p "$HP_SCRIPT" "$HP_BACKUP"
-	install -m 0755 "$BASE/generate_client.uc" "$HP_SCRIPT"
+	if grep -q 'homeip_merge' "$HP_SCRIPT" 2>/dev/null; then
+		# 已是补丁版：不覆盖原备份；缺备份时用随包上游基线补一份
+		if [ ! -f "$HP_BACKUP" ] && [ -f "$HP_BASE" ]; then
+			cp -p "$HP_BASE" "$HP_BACKUP"
+		fi
+	else
+		# 上游原版（基线或强制替换）：备份当前实际版本，卸载时还原它
+		cp -p "$HP_SCRIPT" "$HP_BACKUP"
+	fi
+	install -m 0755 "$HP_DIR/generate_client.uc" "$HP_SCRIPT"
 	echo "已安装 HomeProxy generate_client.uc（原文件备份在 $HP_BACKUP）"
 else
 	echo "警告：没找到 $HP_SCRIPT，跳过 HomeProxy 补丁（未安装 HomeProxy？）"

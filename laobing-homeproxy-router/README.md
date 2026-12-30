@@ -66,8 +66,10 @@ homeipd（procd 服务）
 - 节点来源：优先拉取 VPNGate 节点浏览器排行源（`rank_url`，默认 `https://boat.gigi-3e5.workers.dev/api/servers`），失败自动回退 VPNGate 六源；
   排行源没有协议/端口字段，从返回的 `configDataBase64` 里的 `.ovpn` 解析，按 score 降序。
 - 默认最多 `max_free_nodes` 台（默认 10，443 端口优先、/24 打散），且受 `max_tunnels` 约束（默认 3，0 = 不限制）：
-  WARP 端点算 1 条隧道、每台 VPNGate openvpn-client 端点算 1 条隧道，合并后还会硬性截断超出的端点与节点，
-  确保同时运行的隧道不超上限（SSH/RAM 256MB 可控）。
+  WARP 端点算 1 条隧道、每台 VPNGate openvpn-client 端点算 1 条隧道，每个配对/导入订阅的 outbound 也算 1 条。
+  所有来源合并后按 endpoints → panel → import 顺序硬性截断到 `max_tunnels`，同时按保留隧道的 tag 重建节点列表，
+  被截掉的隧道不会在节点列表/HomeProxy UCI 中留下孤儿节点；若 WARP 被截掉，会清除剩余端点的 detour。
+  `homeipd status` 的 `active_tunnels` = endpoints 数 + outbounds 数，确保不超上限（SSH/RAM 256MB 可控）。
 
 ### 配对订阅（可选）与导入订阅
 
@@ -150,6 +152,11 @@ sh install.sh                 # 自动按 uname -m 选二进制；--uninstall �
 或在 OpenWrt SDK 中把 `router/Makefile` 作为包 `homeip` 编译。安装脚本会备份原 `generate_client.uc` 到 `generate_client.uc.homeip.orig`，
 不改 HomeProxy 的防火墙、DNS 与 UCI 主配置。
 
+`install.sh` 同时支持发布包扁平目录和仓库 `router/` 目录（自动识别 `files/`、`homeproxy/`）：
+- `HOMEIPD_BIN=/path/to/homeipd` 可显式指定二进制；不指定时依次找当前目录、仓库上级目录的 `homeipd-linux-<arch>` / `homeipd`；
+- 重复执行安全：保留已有 `/etc/config/homeip`，已是补丁版时保留原备份，上游新版被强制替换前会先备份；
+- `generate_client.uc.patch` 的路径相对项目根 `router/homeproxy/`，CI 在 `router/homeproxy/` 下用 `.orig` + patch 生成并逐字节比对 `generate_client.uc`。
+
 安装前会比对路由器上的 `generate_client.uc` 与随包上游基线 `generate_client.uc.orig`：
 - 相同或已带 homeip 补丁：直接安装；
 - 不一致（HomeProxy 升级过）：默认停止安装，避免用旧基线覆盖新版脚本；确认兼容后可用 `HOMEIP_FORCE=1 sh install.sh`；
@@ -178,13 +185,41 @@ logread -e homeip              # 日志
 
 - `go vet ./...`、`go test ./...` 通过；单测覆盖：VPNGate/.ovpn/链接解析、`.ovpn` 字段映射、
   `NodeSection`、`uci show` 解析、`/etc/config/homeproxy` 批处理脚本生成与幂等、不触碰非 homeip 节点、
-  HomeProxy 信息解析（端口 5339/9097）、DNS 查询构造、隧道上限换算与硬截断、节点浏览器排行源 JSON 解析与排序。
+  HomeProxy 信息解析（端口 5339/9097）、DNS 查询构造、隧道上限换算与硬截断（endpoints + 订阅 outbounds 统一计量、
+  截断后节点列表一致、detour 清理）、节点浏览器排行源 JSON 解析与排序。
 - 交叉编译 6 个架构静态二进制成功；`install.sh`、`homeip.init` 通过 `sh -n`；LuCI 菜单/ACL JSON 通过解析；
   LuCI JS 通过 Bun 语法打包检查。
 - 用 `seed.csv` 离线生成片段：1 个 `warp` 端点 + 每节点 1 个 `openvpn-client` 端点；`homeipd status` 能看到
   `node_list` 的段名（如 `homeip_free_JP_219_100_37_85`）、服务器与端口。
 - `generate_client.uc.patch` 相对上游 main 的 diff 只有 6 个 hunk（+129/−2 行）；随包上游基线 `generate_client.uc.orig` 打补丁后与 `generate_client.uc` 逐字节一致（CI 也做这项检查）。
 - 刷新时片段内容变化会触发重载，不变不重载；SIGHUP 重读配置后会重建所有定时器；启动后约 20 秒先校验一次、45 秒先测速一次。
+
+## 真机最小冒烟步骤（RT-AC42U / Kwrt）
+
+把发布包传到路由器后执行脚本（或按下面手动逐条跑）；每步看什么结果：
+
+```sh
+cd /tmp/laobing-homeproxy-router-0.1.0
+sh smoke.sh .
+```
+
+`smoke.sh` 会先跑一遍 `install.sh`，再依次检查 7 步并打印 PASS/FAIL/WARN。手动等价步骤：
+
+1. **安装**：`sh install.sh` → 退出码 0；`/usr/bin/homeipd`、`/etc/init.d/homeip`、`/etc/config/homeip`、
+   `/etc/homeproxy/scripts/generate_client.uc`（含 `homeip_merge`）和 LuCI 4 个文件都存在。
+2. **服务 / run**：`/etc/init.d/homeip restart && pidof homeipd` → 有 PID；`logread -e homeip | tail -20` 应看到
+   `节点片段已更新：N 个节点`，没有 `HomeProxy 生成脚本没有补丁` / `写入 HomeProxy 节点` 错误。
+3. **status**：`homeipd status` → JSON 里 `nodes > 0`、`node_list` 非空、`active_tunnels <= config.max_tunnels`、
+   `config.max_tunnels` 是配置的上限（默认 3）、`sources` 有来源记录。
+4. **refresh**：`homeipd refresh` → 输出 `ok: N 个节点 -> /var/run/homeip/profile.json` 且退出码 0；
+   离线时失败但旧片段会保留。
+5. **verify**：`homeipd verify` → 退出码 0，JSON `"ok": true`，`checks` 里 `tcp_exit`、`udp_exit`、`cn_direct_route`、
+   `firewall_homeproxy` 为 `ok`（无 IPv6 时 `ipv6_exit` 显示 `skipped` 属正常）；`exit_ip` 不能等于直连出口 IP。
+6. **ucode 语法**：`ucode -c /etc/homeproxy/scripts/generate_client.uc` 与
+   `ucode -c /usr/share/rpcd/ucode/luci.homeip` → 都退出码 0、无报错输出。
+7. **LuCI 后端**：`/etc/init.d/rpcd restart && ubus call luci.homeip status` → 返回 `"ok": true` 的 JSON；
+   `uci show homeproxy | grep -c '^homeproxy\.homeip_.*=node'` 应等于 `homeipd status` 的 `nodes`；
+   再在 LuCI 打开「服务 → HomeProxy → HomeIP 家宽」，确认节点表、来源、按钮都渲染。
 
 ## 未验证（需要在 RT-AC42U 真机确认）
 

@@ -14,7 +14,7 @@ type Config struct {
 	IncludeFree       bool   // 免费 VPNGate 家宽 + WARP
 	WarpFront         bool   // WARP 前置（hiddify-core 原生 warp 端点 MASQUE/H2）
 	MaxFreeNodes      int    // 一个片段里最多放多少台免费节点（默认 10，省内存）
-	MaxTunnels        int    // 同时运行的隧道上限（0 = 不限制；WARP 算 1 条，每台 VPNGate 算 1 条）
+	MaxTunnels        int    // 同时运行的隧道上限（0 = 不限制；WARP、每台 VPNGate、每个订阅 outbound 各算 1 条）
 	RankURL           string // 节点浏览器排行源 URL（留空关闭，失败回退 VPNGate 六源）
 	RefreshHours      int    // 免费清单刷新间隔（小时）
 	VerifyInterval    int    // 真实出口校验间隔（秒，0 关闭）

@@ -1,5 +1,5 @@
---- /tmp/up-generate_client.uc	2026-12-29 00:19:05.728337200 +0800
-+++ router/homeproxy/generate_client.uc	2026-12-29 00:17:59.277708500 +0800
+--- router/homeproxy/generate_client.uc.orig
++++ router/homeproxy/generate_client.uc
 @@ -240,6 +240,13 @@
  const node_out_tags = {};
  

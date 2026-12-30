@@ -159,19 +159,34 @@ func TestEffectiveFreePlan(t *testing.T) {
 func TestCapFragmentTunnels(t *testing.T) {
 	frag := &Fragment{
 		Endpoints: []map[string]any{{"tag": "a"}, {"tag": "b"}, {"tag": "c"}},
+		Outbounds: []map[string]any{{"tag": "panel-x"}},
 		Nodes:     []NodeMeta{{Tag: "a"}, {Tag: "b"}, {Tag: "c"}, {Tag: "panel-x"}},
 	}
-	capFragmentTunnels(frag, 2)
-	if len(frag.Endpoints) != 2 {
-		t.Fatalf("endpoints=%d, want 2", len(frag.Endpoints))
+	capFragmentTunnels(frag, 3)
+	if len(frag.Endpoints) != 3 || len(frag.Outbounds) != 0 {
+		t.Fatalf("endpoints=%d outbounds=%d, want 3/0", len(frag.Endpoints), len(frag.Outbounds))
 	}
 	if len(frag.Nodes) != 3 {
-		t.Fatalf("nodes=%d, want 3 (a,b,panel-x)", len(frag.Nodes))
+		t.Fatalf("nodes=%d, want 3 (a,b,c)", len(frag.Nodes))
 	}
 	for _, n := range frag.Nodes {
-		if n.Tag == "c" {
-			t.Fatalf("capped endpoint's node must be removed")
+		if n.Tag == "panel-x" {
+			t.Fatalf("capped outbound's node must be removed")
 		}
+	}
+	// endpoints+outbounds 合计截断：保留 outbound 时保留它的节点
+	frag = &Fragment{
+		Endpoints: []map[string]any{{"tag": "a"}, {"tag": "b"}, {"tag": "c"}},
+		Outbounds: []map[string]any{{"tag": "panel-x"}, {"tag": "import-y"}},
+		Nodes:     []NodeMeta{{Tag: "a"}, {Tag: "b"}, {Tag: "c"}, {Tag: "panel-x"}, {Tag: "import-y"}},
+	}
+	capFragmentTunnels(frag, 4)
+	if len(frag.Endpoints) != 3 || len(frag.Outbounds) != 1 || len(frag.Nodes) != 4 {
+		t.Fatalf("total cap wrong: endpoints=%d outbounds=%d nodes=%d, want 3/1/4",
+			len(frag.Endpoints), len(frag.Outbounds), len(frag.Nodes))
+	}
+	if frag.Outbounds[0]["tag"] != "panel-x" || frag.Nodes[3].Tag != "panel-x" {
+		t.Fatalf("unexpected kept outbound/nodes: %v %v", frag.Outbounds, frag.Nodes)
 	}
 	// max<=0 或未超上限不改动
 	frag2 := &Fragment{Endpoints: []map[string]any{{"tag": "a"}}, Nodes: []NodeMeta{{Tag: "a"}}}
@@ -179,6 +194,90 @@ func TestCapFragmentTunnels(t *testing.T) {
 	capFragmentTunnels(frag2, 5)
 	if len(frag2.Endpoints) != 1 || len(frag2.Nodes) != 1 {
 		t.Fatalf("no-op cap changed fragment: %+v", frag2)
+	}
+}
+
+func TestCapFragmentTunnelsConsistency(t *testing.T) {
+	// 无 tag 的端点、重复节点、孤儿节点、被截掉 detour 的端点都要处理好
+	frag := &Fragment{
+		Endpoints: []map[string]any{
+			{"tag": "warp", "type": "warp"},
+			{"tag": "ep1", "type": "openvpn-client", "detour": "warp"},
+			{"type": "openvpn-client", "detour": "warp"},
+			{"tag": "ep3", "type": "openvpn-client", "detour": "warp"},
+		},
+		Outbounds: []map[string]any{{"tag": "ob1"}, {"tag": "ob2"}},
+		Nodes: []NodeMeta{
+			{Tag: "ep1"}, {Tag: "ep3"}, {Tag: "ep1"},
+			{Tag: "ob1"}, {Tag: "ob2"}, {Tag: "orphan"},
+		},
+	}
+	capFragmentTunnels(frag, 2)
+	if len(frag.Endpoints) != 2 || len(frag.Outbounds) != 0 {
+		t.Fatalf("endpoints=%d outbounds=%d, want 2/0", len(frag.Endpoints), len(frag.Outbounds))
+	}
+	if len(frag.Nodes) != 1 || frag.Nodes[0].Tag != "ep1" {
+		t.Fatalf("nodes must match kept tunnels only, got %+v", frag.Nodes)
+	}
+	if frag.Endpoints[1]["detour"] != "warp" {
+		t.Fatalf("kept endpoint lost valid detour: %v", frag.Endpoints[1])
+	}
+
+	// max=1：WARP 被保留、openvpn 端点被截掉；不留下孤儿节点
+	frag = &Fragment{
+		Endpoints: []map[string]any{
+			{"tag": "warp", "type": "warp"},
+			{"tag": "ep1", "type": "openvpn-client", "detour": "warp"},
+		},
+		Nodes: []NodeMeta{{Tag: "ep1"}},
+	}
+	capFragmentTunnels(frag, 1)
+	if len(frag.Endpoints) != 1 || len(frag.Nodes) != 0 {
+		t.Fatalf("warp-only cap wrong: endpoints=%d nodes=%d", len(frag.Endpoints), len(frag.Nodes))
+	}
+
+	// 截掉 WARP 但保留依赖它的端点时，要清掉 detour 避免坏配置
+	frag = &Fragment{
+		Endpoints: []map[string]any{
+			{"tag": "ep1", "type": "openvpn-client", "detour": "warp"},
+			{"tag": "warp", "type": "warp"},
+		},
+		Nodes: []NodeMeta{{Tag: "ep1"}},
+	}
+	capFragmentTunnels(frag, 1)
+	if _, has := frag.Endpoints[0]["detour"]; has {
+		t.Fatalf("dangling detour must be removed: %v", frag.Endpoints[0])
+	}
+	if len(frag.Nodes) != 1 {
+		t.Fatalf("kept endpoint node missing: %+v", frag.Nodes)
+	}
+}
+
+func TestCapFragmentTunnelsSubscriptionOutbounds(t *testing.T) {
+	// 导入订阅的 outbound 也受 max_tunnels 限制
+	body := strings.Join([]string{
+		"vless://11111111-2222-3333-4444-555555555555@a.example.com:443?security=tls#A",
+		"trojan://pass123@b.example.com:443?sni=b.example.com#B",
+		"hy2://pw123@c.example.com:443?sni=c.example.com#C",
+	}, "\n")
+	names := newTagNamer()
+	frag := &Fragment{Nodes: []NodeMeta{}}
+	added, _, err := buildSubscription(body, "test", "import", names, frag)
+	if err != nil || added != 3 {
+		t.Fatalf("buildSubscription: added=%d err=%v", added, err)
+	}
+	capFragmentTunnels(frag, 2)
+	if len(frag.Outbounds) != 2 || len(frag.Nodes) != 2 {
+		t.Fatalf("outbounds=%d nodes=%d, want 2/2", len(frag.Outbounds), len(frag.Nodes))
+	}
+	kept := map[string]bool{}
+	for _, o := range frag.Outbounds {
+		kept[o["tag"].(string)] = true
+	}
+	for _, n := range frag.Nodes {
+		if !kept[n.Tag] {
+			t.Fatalf("node %q has no kept outbound", n.Tag)
+		}
 	}
 }
 
