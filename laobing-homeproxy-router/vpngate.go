@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"sort"
 	"strconv"
@@ -15,14 +17,24 @@ import (
 	"time"
 )
 
-// VPNGate 免费家宽节点清单：与 Windows 版同六个来源，先到先得。
+// VPNGate 免费家宽节点清单：只允许 HTTPS 来源（拒绝 HTTP 明文和 HTTPS 降级重定向）。
 var vpngateSources = []string{
 	"https://www.vpngate.net/api/iphone/",
 	"https://zjh012600.github.io/laobing-homeip/vpngate.csv",
 	"https://cdn.jsdelivr.net/gh/zjh012600/laobing-homeip@main/mirror/vpngate.csv",
 	"https://ghfast.top/https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv",
 	"https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv",
-	"http://www.vpngate.net/api/iphone/",
+}
+
+// noHTTPSDowngrade 拒绝 VPNGate 请求被重定向到非 HTTPS 地址。
+func noHTTPSDowngrade(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return errors.New("拒绝 VPNGate 来源 HTTPS 降级重定向")
+	}
+	if len(via) >= 4 {
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
 
 type FreeNode struct {
@@ -52,20 +64,36 @@ func fetchVPNGateCSV(ctx context.Context, cachePath string) (string, string, err
 		err  error
 	}
 	ch := make(chan res, len(vpngateSources))
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: noHTTPSDowngrade}
 	for _, src := range vpngateSources {
 		go func(src string) {
-			req, _ := http.NewRequestWithContext(ctx, "GET", src, nil)
+			if !strings.HasPrefix(src, "https://") {
+				ch <- res{err: fmt.Errorf("%s 不是 HTTPS 来源", src)}
+				return
+			}
+			req, err := http.NewRequestWithContext(ctx, "GET", src, nil)
+			if err != nil {
+				ch <- res{err: err}
+				return
+			}
 			req.Header.Set("User-Agent", "HiddifyNext")
 			resp, err := client.Do(req)
 			if err != nil {
 				ch <- res{err: err}
 				return
 			}
-			b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-			resp.Body.Close()
+			defer resp.Body.Close()
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				ch <- res{err: fmt.Errorf("%s: HTTP %d", src, resp.StatusCode)}
+				return
+			}
+			b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+			if err != nil {
+				ch <- res{err: err}
+				return
+			}
 			ns, perr := parseVPNGateCSV(string(b))
-			if perr != nil || len(ns) < 10 {
+			if perr != nil || len(ns) < 5 {
 				ch <- res{err: fmt.Errorf("%s 解析失败", src)}
 				return
 			}
@@ -76,14 +104,21 @@ func fetchVPNGateCSV(ctx context.Context, cachePath string) (string, string, err
 	for range vpngateSources {
 		r := <-ch
 		if r.err == nil {
-			if cachePath != "" && os.WriteFile(cachePath, []byte(r.body), 0o600) != nil {
-				// 缓存写不进不影响使用
+			if cachePath != "" {
+				tmp := cachePath + ".tmp"
+				if os.WriteFile(tmp, []byte(r.body), 0o600) == nil {
+					if os.Rename(tmp, cachePath) != nil {
+						_ = os.Remove(tmp)
+					}
+				} else {
+					_ = os.Remove(tmp)
+				}
 			}
 			return r.body, r.src, nil
 		}
 		lastErr = r.err
 	}
-	return "", "", fmt.Errorf("免费节点清单拉取失败：六个来源都不通（%v）", lastErr)
+	return "", "", fmt.Errorf("免费节点清单拉取失败：所有 HTTPS 来源都不通（%v）", lastErr)
 }
 
 func parseVPNGateCSV(text string) ([]FreeNode, error) {
@@ -103,22 +138,34 @@ func parseVPNGateCSV(text string) ([]FreeNode, error) {
 		return nil, fmt.Errorf("csv 空")
 	}
 	var nodes []FreeNode
+	seen := map[string]bool{}
 	for _, rec := range recs[1:] {
 		if len(rec) < 15 {
 			continue
 		}
-		score, _ := strconv.ParseInt(rec[2], 10, 64)
-		n := FreeNode{Host: rec[0], IP: rec[1], Score: score,
-			Country: rec[5], CountryShort: rec[6], OvpnB64: rec[14]}
-		if cfg, err := base64.StdEncoding.DecodeString(strings.TrimSpace(rec[14])); err == nil {
-			ov := parseOVPN(string(cfg))
-			n.Port = ov.Port
-			n.ProtoTCP = strings.HasPrefix(ov.Proto, "tcp")
-		}
-		if n.IP == "" || n.OvpnB64 == "" {
+		ip := strings.TrimSpace(rec[1])
+		if !validIPv4(ip) || seen[ip] {
 			continue
 		}
+		b64 := strings.TrimSpace(rec[14])
+		if b64 == "" || len(b64) > 700*1024 {
+			continue
+		}
+		cfg, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil || len(cfg) == 0 || len(cfg) > 512*1024 {
+			continue
+		}
+		score, _ := strconv.ParseInt(rec[2], 10, 64)
+		n := FreeNode{Host: rec[0], IP: ip, Score: score,
+			Country: rec[5], CountryShort: rec[6], OvpnB64: b64}
+		ov := parseOVPN(string(cfg))
+		n.Port = ov.Port
+		n.ProtoTCP = strings.HasPrefix(ov.Proto, "tcp")
+		seen[ip] = true
 		nodes = append(nodes, n)
+	}
+	if len(nodes) == 0 {
+		return nil, fmt.Errorf("CSV 里没有可用节点")
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Score > nodes[j].Score })
 	return nodes, nil
@@ -180,17 +227,23 @@ func parseRankJSON(data []byte) ([]FreeNode, error) {
 		}
 	}
 	var nodes []FreeNode
+	seen := map[string]bool{}
 	for _, s := range r.Servers {
-		if s.IP == "" || s.ConfigDataBase64 == "" {
+		ip := strings.TrimSpace(s.IP)
+		b64 := strings.TrimSpace(s.ConfigDataBase64)
+		if !validIPv4(ip) || seen[ip] || b64 == "" || len(b64) > 700*1024 {
 			continue
 		}
-		n := FreeNode{Host: s.HostName, IP: s.IP, Country: s.CountryLong,
-			CountryShort: s.CountryShort, Score: s.Score, OvpnB64: s.ConfigDataBase64}
-		if cfg, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s.ConfigDataBase64)); err == nil {
-			ov := parseOVPN(string(cfg))
-			n.Port = ov.Port
-			n.ProtoTCP = strings.HasPrefix(ov.Proto, "tcp")
+		cfg, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil || len(cfg) == 0 || len(cfg) > 512*1024 {
+			continue
 		}
+		n := FreeNode{Host: s.HostName, IP: ip, Country: s.CountryLong,
+			CountryShort: s.CountryShort, Score: s.Score, OvpnB64: b64}
+		ov := parseOVPN(string(cfg))
+		n.Port = ov.Port
+		n.ProtoTCP = strings.HasPrefix(ov.Proto, "tcp")
+		seen[ip] = true
 		nodes = append(nodes, n)
 	}
 	if len(nodes) == 0 {
@@ -201,15 +254,19 @@ func parseRankJSON(data []byte) ([]FreeNode, error) {
 }
 
 func fetchRankNodes(ctx context.Context, url string) ([]FreeNode, string, error) {
-	if strings.TrimSpace(url) == "" {
+	url = strings.TrimSpace(url)
+	if url == "" {
 		return nil, "", fmt.Errorf("rank_url 为空")
+	}
+	if !strings.HasPrefix(url, "https://") {
+		return nil, "", fmt.Errorf("rank_url 必须是 HTTPS 地址")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 25 * time.Second}
+	client := &http.Client{Timeout: 25 * time.Second, CheckRedirect: noHTTPSDowngrade}
 	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
 	req.Header.Set("User-Agent", "HiddifyNext")
 	resp, err := client.Do(req)
@@ -226,6 +283,11 @@ func fetchRankNodes(ctx context.Context, url string) ([]FreeNode, string, error)
 		return nil, "", err
 	}
 	return nodes, url, nil
+}
+
+func validIPv4(s string) bool {
+	addr, err := netip.ParseAddr(strings.TrimSpace(s))
+	return err == nil && addr.Is4()
 }
 
 func subnet24(ip string) string {

@@ -70,43 +70,49 @@ func atoiSafe(s string) int {
 
 // effectiveFreePlan 把 max_tunnels 换算成免费家宽计划：
 // WARP 端点算 1 条隧道，每台 VPNGate openvpn-client 端点算 1 条隧道。
-// max_tunnels<=0 表示不限制（保持原行为）；上限为 1 时关掉 WARP，只留 1 台直连。
+// WARP 前置是强制项：max_tunnels<=0 表示不限制；上限为 1 时没有空间容纳
+// 「WARP + VPNGate」，返回 0 台而不是直连；warp_front=0 同样返回 0 台。
 func effectiveFreePlan(maxFree, maxTunnels int, warpFront bool) (freeLimit int, useWarp bool) {
 	if maxFree < 1 {
 		maxFree = 1
 	}
-	if maxTunnels <= 0 {
-		return maxFree, warpFront
+	if !warpFront {
+		return 0, false
 	}
-	useWarp = warpFront && maxTunnels >= 2
+	if maxTunnels <= 0 {
+		return maxFree, true
+	}
+	if maxTunnels < 2 {
+		return 0, false
+	}
 	freeLimit = maxFree
-	if useWarp {
-		if maxTunnels-1 < freeLimit {
-			freeLimit = maxTunnels - 1
-		}
-	} else if maxTunnels < freeLimit {
-		freeLimit = maxTunnels
+	if maxTunnels-1 < freeLimit {
+		freeLimit = maxTunnels - 1
 	}
 	if freeLimit < 1 {
-		freeLimit = 1
+		freeLimit = 0
 	}
-	return freeLimit, useWarp
+	return freeLimit, true
 }
 
 // capFragmentTunnels 硬性限制同时运行的隧道数量：
 // endpoints（WARP + 免费 openvpn-client）与 outbounds（配对/导入订阅）都算 1 条。
 // 超出时保留前 max 条并删除其余隧道，再按保留隧道的 tag 重建节点列表，
 // 保证片段里的 endpoints / outbounds / nodes 与 HomeProxy UCI 段一致。
+// 有任何一条保留隧道的 detour 目标已被截掉时，直接丢弃该隧道而不是改成直连
+// （WARP 强制前置，fail-closed）。
 func capFragmentTunnels(frag *Fragment, max int) {
 	if frag == nil || max <= 0 {
 		return
 	}
 	keptEndpoints := frag.Endpoints
-	keptOutbounds := frag.Outbounds
-	if len(keptEndpoints) >= max {
+	if len(keptEndpoints) > max {
 		keptEndpoints = keptEndpoints[:max]
+	}
+	keptOutbounds := frag.Outbounds
+	if keep := max - len(keptEndpoints); keep <= 0 {
 		keptOutbounds = nil
-	} else if keep := max - len(keptEndpoints); len(keptOutbounds) > keep {
+	} else if len(keptOutbounds) > keep {
 		keptOutbounds = keptOutbounds[:keep]
 	}
 
@@ -122,18 +128,34 @@ func capFragmentTunnels(frag *Fragment, max int) {
 		}
 	}
 
-	// 保留下来的端点不能引用已被截掉的 detour（WARP 等），否则 hiddify-core
-	// 会因找不到目标而拒绝配置；清掉 detour 让端点直连。
+	validEndpoints := make([]map[string]any, 0, len(keptEndpoints))
 	for _, ep := range keptEndpoints {
 		if d, _ := ep["detour"].(string); d != "" && !keptTags[d] {
-			delete(ep, "detour")
-			if ep["type"] == "openvpn-client" {
-				ep["mtu"] = 1400
-				ep["mss_fix"] = 1360
-			}
+			continue
+		}
+		validEndpoints = append(validEndpoints, ep)
+	}
+	keptEndpoints = validEndpoints
+	validOutbounds := make([]map[string]any, 0, len(keptOutbounds))
+	for _, ob := range keptOutbounds {
+		if d, _ := ob["detour"].(string); d != "" && !keptTags[d] {
+			continue
+		}
+		validOutbounds = append(validOutbounds, ob)
+	}
+	keptOutbounds = validOutbounds
+
+	keptTags = map[string]bool{}
+	for _, ep := range keptEndpoints {
+		if t := tunnelTag(ep); t != "" {
+			keptTags[t] = true
 		}
 	}
-
+	for _, ob := range keptOutbounds {
+		if t := tunnelTag(ob); t != "" {
+			keptTags[t] = true
+		}
+	}
 	keptNodes := make([]NodeMeta, 0, len(frag.Nodes))
 	seen := map[string]bool{}
 	for _, n := range frag.Nodes {
@@ -168,17 +190,20 @@ func buildFree(csvBody string, src string, names *tagNamer, frag *Fragment, free
 
 // buildFreeNodes 免费家宽：WARP 端点（MASQUE/H2）+ 每台 VPNGate 节点一个 openvpn-client 端点。
 func buildFreeNodes(nodes []FreeNode, src string, names *tagNamer, frag *Fragment, freeLimit int, useWarp bool) (int, error) {
+	if !useWarp {
+		return 0, fmt.Errorf("WARP 前置是免费家宽必需项，拒绝直连 VPNGate")
+	}
+	if freeLimit < 1 {
+		return 0, fmt.Errorf("免费家宽名额为 0（max_tunnels 至少为 2 才能容纳 WARP + 1 台 VPNGate）")
+	}
 	// 先按端口/网段排序全部候选，再逐台解析，直到真正加入 freeLimit 台为止；
 	// 坏配置只跳过自己，不会占掉名额。
 	nodes = orderFreeNodes(nodes, 0)
 	if len(nodes) == 0 {
 		return 0, fmt.Errorf("清单里没有可用节点")
 	}
-	warpTag := ""
-	if useWarp {
-		warpTag = names.make("warp", "front")
-		frag.Endpoints = append(frag.Endpoints, warpEndpoint(warpTag))
-	}
+	warpTag := names.make("warp", "front")
+	frag.Endpoints = append(frag.Endpoints, warpEndpoint(warpTag))
 	added := 0
 	for _, n := range nodes {
 		if freeLimit > 0 && added >= freeLimit {
@@ -295,47 +320,55 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 	ctx := context.Background()
 	if cfg.IncludeFree {
 		freeLimit, useWarp := effectiveFreePlan(cfg.MaxFreeNodes, cfg.MaxTunnels, cfg.WarpFront)
-		var nodes []FreeNode
-		src := ""
-		if csvOverride != "" {
-			b, err := os.ReadFile(csvOverride)
-			if err != nil {
-				errs = append(errs, "读取 CSV 失败: "+err.Error())
-			} else if ns, perr := parseVPNGateCSV(string(b)); perr != nil {
-				errs = append(errs, "解析 CSV 失败: "+perr.Error())
+		if !useWarp || freeLimit < 1 {
+			if !cfg.WarpFront {
+				errs = append(errs, "免费家宽: warp_front=0，WARP 前置是必需项，拒绝直连 VPNGate，已跳过免费家宽")
 			} else {
-				nodes, src = ns, csvOverride
+				errs = append(errs, "免费家宽: max_tunnels 至少为 2 才能容纳 WARP 前置 + 1 台 VPNGate，已跳过免费家宽")
 			}
 		} else {
-			// 优先节点浏览器排行源，失败回退 VPNGate 六源；两者都失败才记错
-			var rankErr error
-			if cfg.RankURL != "" {
-				if ns, s, err := fetchRankNodes(ctx, cfg.RankURL); err == nil {
-					nodes, src = ns, s
-				} else {
-					rankErr = err
-				}
-			}
-			if nodes == nil {
-				b, s, err := fetchVPNGateCSV(ctx, cfg.CachePath())
+			var nodes []FreeNode
+			src := ""
+			if csvOverride != "" {
+				b, err := os.ReadFile(csvOverride)
 				if err != nil {
-					if rankErr != nil {
-						errs = append(errs, "节点浏览器: "+rankErr.Error())
-					}
-					errs = append(errs, err.Error())
-				} else if ns, perr := parseVPNGateCSV(b); perr != nil {
-					if rankErr != nil {
-						errs = append(errs, "节点浏览器: "+rankErr.Error())
-					}
+					errs = append(errs, "读取 CSV 失败: "+err.Error())
+				} else if ns, perr := parseVPNGateCSV(string(b)); perr != nil {
 					errs = append(errs, "解析 CSV 失败: "+perr.Error())
 				} else {
-					nodes, src = ns, s
+					nodes, src = ns, csvOverride
+				}
+			} else {
+				// 优先节点浏览器排行源，失败回退 VPNGate 六源；两者都失败才记错
+				var rankErr error
+				if cfg.RankURL != "" {
+					if ns, s, err := fetchRankNodes(ctx, cfg.RankURL); err == nil {
+						nodes, src = ns, s
+					} else {
+						rankErr = err
+					}
+				}
+				if nodes == nil {
+					b, s, err := fetchVPNGateCSV(ctx, cfg.CachePath())
+					if err != nil {
+						if rankErr != nil {
+							errs = append(errs, "节点浏览器: "+rankErr.Error())
+						}
+						errs = append(errs, err.Error())
+					} else if ns, perr := parseVPNGateCSV(b); perr != nil {
+						if rankErr != nil {
+							errs = append(errs, "节点浏览器: "+rankErr.Error())
+						}
+						errs = append(errs, "解析 CSV 失败: "+perr.Error())
+					} else {
+						nodes, src = ns, s
+					}
 				}
 			}
-		}
-		if nodes != nil {
-			if _, err := buildFreeNodes(nodes, src, names, frag, freeLimit, useWarp); err != nil {
-				errs = append(errs, "免费家宽: "+err.Error())
+			if nodes != nil {
+				if _, err := buildFreeNodes(nodes, src, names, frag, freeLimit, useWarp); err != nil {
+					errs = append(errs, "免费家宽: "+err.Error())
+				}
 			}
 		}
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -57,18 +58,61 @@ func TestVPNGateParseAndBuildEndpoints(t *testing.T) {
 	}
 }
 
-func TestNoWarpHasNoDetour(t *testing.T) {
+func TestFreeNodesRequireWarp(t *testing.T) {
 	body := seedBody(t)
 	names := newTagNamer()
 	frag := &Fragment{Nodes: []NodeMeta{}}
-	if err := buildFree(body, "seed.csv", names, frag, 1, false); err != nil {
-		t.Fatalf("buildFree: %v", err)
+	if err := buildFree(body, "seed.csv", names, frag, 1, false); err == nil {
+		t.Fatal("buildFree must refuse direct (no WARP) VPNGate nodes")
 	}
-	if len(frag.Endpoints) != 1 {
-		t.Fatalf("no-warp must not add warp endpoint, got %d endpoints", len(frag.Endpoints))
+	if len(frag.Endpoints) != 0 || len(frag.Nodes) != 0 {
+		t.Fatalf("refused build must not add tunnels: %+v", frag)
 	}
-	if _, has := frag.Endpoints[0]["detour"]; has {
-		t.Fatalf("direct openvpn endpoint must not have detour")
+	n, _ := parseVPNGateCSV(body)
+	if _, ok, err := buildOpenVPNEndpoint(n[0], "homeip-free-test", ""); err == nil || ok {
+		t.Fatal("buildOpenVPNEndpoint must refuse empty warpTag")
+	}
+}
+
+func TestVPNGateSourcesAreHTTPSOnly(t *testing.T) {
+	for _, src := range vpngateSources {
+		if !strings.HasPrefix(src, "https://") {
+			t.Fatalf("insecure VPNGate source present: %s", src)
+		}
+	}
+	if _, _, err := fetchRankNodes(context.Background(), "http://example.com/api/servers"); err == nil {
+		t.Fatal("rank_url must reject plain HTTP")
+	}
+}
+
+func TestParseOVPNDedupesCiphers(t *testing.T) {
+	o := parseOVPN("client\nproto tcp\nremote 1.2.3.4 443\ndata-ciphers AES-256-GCM:AES-128-GCM:AES-256-GCM:aes-128-gcm\n")
+	if len(o.DataCiphers) != 2 || o.DataCiphers[0] != "AES-256-GCM" || o.DataCiphers[1] != "AES-128-GCM" {
+		t.Fatalf("data ciphers not deduped: %v", o.DataCiphers)
+	}
+}
+
+func TestBuildOpenVPNEndpointValidatesConfig(t *testing.T) {
+	good := "client\nproto tcp\nremote 1.2.3.4 443\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
+	mk := func(cfg string) FreeNode {
+		return FreeNode{IP: "1.2.3.4", OvpnB64: base64.StdEncoding.EncodeToString([]byte(cfg))}
+	}
+	if _, ok, err := buildOpenVPNEndpoint(mk(good), "homeip-free-x", "homeip-warp-front"); err != nil || !ok {
+		t.Fatalf("valid config rejected: ok=%v err=%v", ok, err)
+	}
+	for _, bad := range []string{
+		"client\nproto tcp\nremote 1.2.3.4 443\n",
+		"client\nproto tcp\nremote 1.2.3.4 443\n<ca>\nnot a cert\n</ca>\n",
+		good + "<cert>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</cert>\n",
+	} {
+		if _, ok, err := buildOpenVPNEndpoint(mk(bad), "homeip-free-x", "homeip-warp-front"); err == nil || ok {
+			t.Fatalf("bad config accepted: %q", bad)
+		}
+	}
+	badIP := mk(good)
+	badIP.IP = "2001:db8::1"
+	if _, ok, err := buildOpenVPNEndpoint(badIP, "homeip-free-x", "homeip-warp-front"); err == nil || ok {
+		t.Fatal("IPv6 node IP must be rejected")
 	}
 }
 
@@ -138,12 +182,12 @@ func TestEffectiveFreePlan(t *testing.T) {
 		wantWarp            bool
 	}{
 		{10, 0, true, 10, true},
-		{10, 0, false, 10, false},
+		{10, 0, false, 0, false},
 		{10, 3, true, 2, true},
 		{10, 2, true, 1, true},
-		{10, 1, true, 1, false},
-		{10, 1, false, 1, false},
-		{10, 5, false, 5, false},
+		{10, 1, true, 0, false},
+		{10, 1, false, 0, false},
+		{10, 5, false, 0, false},
 		{3, 10, true, 3, true},
 		{0, 3, true, 1, true},
 	}
@@ -236,7 +280,7 @@ func TestCapFragmentTunnelsConsistency(t *testing.T) {
 		t.Fatalf("warp-only cap wrong: endpoints=%d nodes=%d", len(frag.Endpoints), len(frag.Nodes))
 	}
 
-	// 截掉 WARP 但保留依赖它的端点时，要清掉 detour 避免坏配置
+	// 截掉 WARP 但保留依赖它的端点时，必须丢弃该端点（不能改成直连）
 	frag = &Fragment{
 		Endpoints: []map[string]any{
 			{"tag": "ep1", "type": "openvpn-client", "detour": "warp"},
@@ -245,11 +289,8 @@ func TestCapFragmentTunnelsConsistency(t *testing.T) {
 		Nodes: []NodeMeta{{Tag: "ep1"}},
 	}
 	capFragmentTunnels(frag, 1)
-	if _, has := frag.Endpoints[0]["detour"]; has {
-		t.Fatalf("dangling detour must be removed: %v", frag.Endpoints[0])
-	}
-	if len(frag.Nodes) != 1 {
-		t.Fatalf("kept endpoint node missing: %+v", frag.Nodes)
+	if len(frag.Endpoints) != 0 || len(frag.Nodes) != 0 {
+		t.Fatalf("endpoint with missing detour must be dropped fail-closed: %+v", frag)
 	}
 }
 
@@ -318,12 +359,12 @@ func TestBuildFreeNodesSkipsBadCandidates(t *testing.T) {
 	all := append([]FreeNode{bad}, nodes...)
 	names := newTagNamer()
 	frag := &Fragment{Nodes: []NodeMeta{}}
-	added, err := buildFreeNodes(all, "seed.csv", names, frag, 2, false)
+	added, err := buildFreeNodes(all, "seed.csv", names, frag, 2, true)
 	if err != nil {
 		t.Fatalf("buildFreeNodes: %v", err)
 	}
-	if added != 2 || len(frag.Nodes) != 2 || len(frag.Endpoints) != 2 {
-		t.Fatalf("added=%d nodes=%d endpoints=%d, want 2/2/2", added, len(frag.Nodes), len(frag.Endpoints))
+	if added != 2 || len(frag.Nodes) != 2 || len(frag.Endpoints) != 3 {
+		t.Fatalf("added=%d nodes=%d endpoints=%d, want 2/2/3", added, len(frag.Nodes), len(frag.Endpoints))
 	}
 	for _, n := range frag.Nodes {
 		if n.Server == "9.9.9.9" {
@@ -367,6 +408,18 @@ func TestParseRankJSON(t *testing.T) {
 	// error=true 应报错
 	if _, err := parseRankJSON([]byte(`{"error":true,"servers":[]}`)); err == nil {
 		t.Fatal("error=true must fail")
+	}
+	// 非 IPv4、重复 IP、坏 base64 都要跳过
+	resp["servers"] = []any{
+		map[string]any{"ip": "2001:db8::1", "score": 99, "configDataBase64": n.OvpnB64},
+		map[string]any{"ip": "3.3.3.3", "score": 90, "configDataBase64": n.OvpnB64},
+		map[string]any{"ip": "3.3.3.3", "score": 80, "configDataBase64": n.OvpnB64},
+		map[string]any{"ip": "4.4.4.4", "score": 70, "configDataBase64": "!!notbase64!!"},
+	}
+	b, _ = json.Marshal(resp)
+	got, err = parseRankJSON(b)
+	if err != nil || len(got) != 1 || got[0].IP != "3.3.3.3" {
+		t.Fatalf("invalid/duplicate rank entries not filtered: %v %+v", err, got)
 	}
 }
 

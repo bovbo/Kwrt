@@ -64,8 +64,8 @@ func usage() {
 命令:
   run     [-c 配置]                     守护进程：定时刷新节点 + 校验真实出口
   refresh [-c 配置] [-csv 文件]         立即刷新一次片段并重载 HomeProxy
-  free    [--csv 文件] [-out 文件] [-limit N] [-max-tunnels N] [--no-warp]
-                                        只用 VPNGate 免费家宽生成片段（离线可测）
+  free    [--csv 文件] [-out 文件] [-limit N] [-max-tunnels N]
+                                        只用 VPNGate 免费家宽生成片段（必须经 WARP 前置，离线可测）
   sub     (-u 订阅链接 | -i 文本文件 | -text 文本) [-out 文件] [--kind panel|import]
                                         把配对/导入订阅转成片段
   verify  [-c 配置]                     经 homeip 真实节点端到端校验出口（TCP/UDP/IPv6/大陆直连）
@@ -270,9 +270,12 @@ func cmdFree(args []string) error {
 	out := fs.String("out", "", "输出片段文件（不给输出到标准输出）")
 	limit := fs.Int("limit", 10, "最多免费节点数")
 	maxTunnels := fs.Int("max-tunnels", 3, "同时运行的隧道上限（0=不限；WARP 算 1 条，每台 VPNGate 算 1 条）")
-	noWarp := fs.Bool("no-warp", false, "不用 WARP 前置（直连 OpenVPN）")
+	noWarp := fs.Bool("no-warp", false, "已禁用：免费家宽必须经 WARP 前置，不允许直连")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *noWarp {
+		return fmt.Errorf("免费家宽必须经 WARP 前置，已禁用 --no-warp（不允许直连 VPNGate）")
 	}
 	var nodes []FreeNode
 	src := ""
@@ -297,7 +300,10 @@ func cmdFree(args []string) error {
 		}
 		nodes, src = ns, s
 	}
-	freeLimit, useWarp := effectiveFreePlan(*limit, *maxTunnels, !*noWarp)
+	freeLimit, useWarp := effectiveFreePlan(*limit, *maxTunnels, true)
+	if !useWarp || freeLimit < 1 {
+		return fmt.Errorf("max_tunnels 至少为 2 才能容纳 WARP 前置 + 1 台 VPNGate（当前 %d）", *maxTunnels)
+	}
 	names := newTagNamer()
 	frag := &Fragment{GeneratedAt: time.Now().Format(time.RFC3339), Version: version, Nodes: []NodeMeta{}}
 	if _, err := buildFreeNodes(nodes, src, names, frag, freeLimit, useWarp); err != nil {

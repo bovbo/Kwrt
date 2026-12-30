@@ -13,7 +13,7 @@
 
 | 上游 | 职责 | 本项目怎么用 |
 | --- | --- | --- |
-| `laobing-homeip-windows` | 家宽节点获取、WARP、配对、出口切换业务逻辑 | 移植 VPNGate 六源拉取/排序、.ovpn 解析、链接与订阅解析、配对面板换出口接口；断线保护与测速口径改为路由端端到端校验 |
+| `laobing-homeip-windows` | 家宽节点获取、WARP、配对、出口切换业务逻辑 | 移植 VPNGate 五源拉取/排序、.ovpn 解析、链接与订阅解析、配对面板换出口接口；断线保护与测速口径改为路由端端到端校验 |
 | `XiaoHaiSly/luci-app-homeproxy` | 节点、订阅、分流、URLTest、故障转移、LuCI 界面 | 不改 HomeProxy 界面文件；只给 `generate_client.uc` 打补丁（6 处，见 `.patch`） |
 | `hiddify-core` | ARM 路由端代理执行（openvpn-client / warp 端点、TUN、转发） | 原生 OpenWrt 包独立安装，不重复打包；免费家宽直接用它的 `warp` + `openvpn-client` 端点 |
 | `bovbo/Kwrt` | 固件集成、交叉编译、GitHub Actions | 产物为静态二进制 + 安装脚本 + OpenWrt 包 Makefile；`.github/workflows/build.yml` 做测试、LuCI 资产检查、交叉编译和 QEMU 冒烟 |
@@ -39,7 +39,7 @@ hiddify-core（HomeProxy 启动，唯一代理内核）
 Kwrt 防火墙 / nftables（原样不动）
 
 homeipd（procd 服务）
-  ├─ 定时拉 VPNGate 清单（六源竞速）→ 解析 .ovpn → 写 tmpfs 片段
+  ├─ 定时拉 VPNGate 清单（五源 HTTPS 竞速）→ 解析 .ovpn → 写 tmpfs 片段
   ├─ 定时拉配对订阅（可选）与导入订阅（可选）
   ├─ 片段变更 → 同步 /etc/config/homeproxy 的 homeip 节点 → 重载正在运行的 HomeProxy
   ├─ 定时真实延迟测速（经每台 homeip 节点发真实 HTTP 请求）→ 选最快 → 调度
@@ -63,12 +63,15 @@ homeipd（procd 服务）
 - WARP 前置：hiddify-core 原生 `warp` 端点，`mode: masque`、`vhttp: h2`。
 - 家宽节点：VPNGate `.ovpn` 转 `openvpn-client` 端点，内联 CA/cert/key/tls-auth、`vpn/vpn`、`data_ciphers`/`auth`、
   `mtu 1200`/`mss_fix 1160`，`detour` 指向 WARP 端点。
-- 节点来源：优先拉取 VPNGate 节点浏览器排行源（`rank_url`，默认 `https://boat.gigi-3e5.workers.dev/api/servers`），失败自动回退 VPNGate 六源；
+- 节点来源：优先拉取 VPNGate 节点浏览器排行源（`rank_url`，默认 `https://boat.gigi-3e5.workers.dev/api/servers`），失败自动回退 VPNGate 五源；
   排行源没有协议/端口字段，从返回的 `configDataBase64` 里的 `.ovpn` 解析，按 score 降序。
+  所有清单源只允许 HTTPS（拒绝 HTTP 明文和 HTTPS 降级重定向）；节点 IP 必须是 IPv4 并去重，内联配置限制 512 KiB。
+- **WARP 强制前置**：免费家宽节点不能直连；`warp_front=0` 或 `max_tunnels=1`（放不下 WARP + 1 台 VPNGate）时会跳过免费家宽并记错，
+  `--no-warp` 已禁用。`.ovpn` 只映射白名单字段，校验 IPv4、端口、CA 证书 PEM、客户端证书/私钥和 tls 密钥块，`data-ciphers` 去重。
 - 默认最多 `max_free_nodes` 台（默认 10，443 端口优先、/24 打散），且受 `max_tunnels` 约束（默认 3，0 = 不限制）：
   WARP 端点算 1 条隧道、每台 VPNGate openvpn-client 端点算 1 条隧道，每个配对/导入订阅的 outbound 也算 1 条。
   所有来源合并后按 endpoints → panel → import 顺序硬性截断到 `max_tunnels`，同时按保留隧道的 tag 重建节点列表，
-  被截掉的隧道不会在节点列表/HomeProxy UCI 中留下孤儿节点；若 WARP 被截掉，会清除剩余端点的 detour。
+  被截掉的隧道不会在节点列表/HomeProxy UCI 中留下孤儿节点；若 WARP 被截掉，依赖它的端点直接丢弃（fail-closed，不改直连）。
   `homeipd status` 的 `active_tunnels` = endpoints 数 + outbounds 数，确保不超上限（SSH/RAM 256MB 可控）。
 
 ### 配对订阅（可选）与导入订阅
@@ -186,7 +189,8 @@ logread -e homeip              # 日志
 - `go vet ./...`、`go test ./...` 通过；单测覆盖：VPNGate/.ovpn/链接解析、`.ovpn` 字段映射、
   `NodeSection`、`uci show` 解析、`/etc/config/homeproxy` 批处理脚本生成与幂等、不触碰非 homeip 节点、
   HomeProxy 信息解析（端口 5339/9097）、DNS 查询构造、隧道上限换算与硬截断（endpoints + 订阅 outbounds 统一计量、
-  截断后节点列表一致、detour 清理）、节点浏览器排行源 JSON 解析与排序。
+  截断后节点列表一致、缺失 detour 端点丢弃）、节点浏览器排行源 JSON 解析与排序、VPNGate 仅 HTTPS、
+  无 WARP 拒绝生成直连节点、.ovpn 字段校验与 `data-ciphers` 去重、非法/重复排行节点过滤。
 - 交叉编译 6 个架构静态二进制成功；`install.sh`、`homeip.init` 通过 `sh -n`；LuCI 菜单/ACL JSON 通过解析；
   LuCI JS 通过 Bun 语法打包检查。
 - 用 `seed.csv` 离线生成片段：1 个 `warp` 端点 + 每节点 1 个 `openvpn-client` 端点；`homeipd status` 能看到
@@ -232,20 +236,18 @@ sh smoke.sh .
 - **`homeipd verify`** 的 TCP/UDP/IPv6 校验、SOCKS5 UDP 与 Clash API 选节点没有对真实 hiddify-core 跑过；
   Clash API 是否列出/接受 openvpn 端点标签取决于路由器上的 hiddify-core 版本（HTTP 出口校验走 `homeip-check-in`，不依赖 `/proxies` 列表里的端点）。
 - **大陆直连**只做到路由表与 nft 表检查；LAN 客户端侧 TCP/UDP/IPv6 大陆直连泄漏需要实测。
-- 路由器离线时无法拉 VPNGate 六源；可放一份 CSV 到 `/tmp` 后 `homeipd refresh -csv /tmp/vpngate.csv`。
+- 路由器离线时无法拉 VPNGate 五源；可放一份 CSV 到 `/tmp` 后 `homeipd refresh -csv /tmp/vpngate.csv`。
 
-## 与 bovbo/Kwrt 自带 custom/homeip 的比对
+## 与 feature/homeip-vpngate 的对比
 
-Kwrt 仓库里 `rt-ac42u-build/custom/homeip`（Actions run 52324757404 产出的 `homeip_0.1.0-r1_arm_cortex-a7_neon-vfpv4.ipk`）
-**不是本项目编译的**，是 Kwrt 仓库内另一套独立实现，例如：
+`feature/homeip-vpngate` 的 `rt-ac42u-build/custom/homeip`（.36）是另一套独立实现：
 
-- 它打包 usque 与调用原生 `openvpn`，自建 TUN `hip0`、路由表/fwmark 4242、本地 SOCKS 10888，注册单个 `homeip_free` UCI socks 节点；
-- 自带 18089 HTTP API，LuCI 页面嵌在 HomeProxy 里，init 用 START=99，持久化用 `/etc/homeip` 和 keep.d；
-- CI 只用 qemu 跑 `-version` 和 `sh -n`/JSON 校验，没有真机连通验证。
+- 它打包 `usque`、调用原生 `openvpn`，自建 TUN `hip0–hip2`、路由表/fwmark/优先级、独立 SOCKS5 端口（10888–10890），再把 SOCKS 节点注册进 HomeProxy；
+- 自带 18089 HTTP API 和节点浏览/勾选/连接界面，init 用 START=99，持久化用 `/etc/homeip` 和 keep.d；
+- 本次已把其 .35 的安全/可靠性优化合并到本项目：VPNGate 清单仅 HTTPS 并拒绝降级重定向、免费家宽强制 WARP 前置（无 WARP 不直连、缺失 detour 端点直接丢弃）、`.ovpn` 内联证书/私钥/端口/IP 校验、`data-ciphers` 去重、节点 IP 去重、缓存原子写入和回归单测。
 
-本项目的差异（也借鉴了它的 CI 思路）：不打包额外二进制，直接用 hiddify-core 原生 warp/openvpn-client 端点；
-每个节点都写入 HomeProxy UCI 而不是只注册一个本地 socks 节点；校验用专用入站做真实节点端到端多协议校验；
-GitHub Actions 增加了 LuCI 资产检查与 QEMU 冒烟。两套实现互不兼容，不要同时安装。
+本项目仍保持原架构：不打包额外二进制，直接用 hiddify-core 原生 `warp`/`openvpn-client` 端点；每个节点写入 HomeProxy UCI（`type=homeip`）；
+校验用专用入站做真实节点端到端多协议校验；`install.sh`/`smoke.sh` 面向本包布局。两套实现互不兼容，不要同时安装。
 
 ## 许可证
 

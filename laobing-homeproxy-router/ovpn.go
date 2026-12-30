@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 )
@@ -120,8 +121,11 @@ func parseOVPN(profile string) OVPNConfig {
 		case "cipher":
 			o.Cipher = strings.ToUpper(arg(0))
 		case "data-ciphers", "ncp-ciphers":
+			seen := map[string]bool{}
 			for _, c := range strings.Split(arg(0), ":") {
-				if c = strings.ToUpper(strings.TrimSpace(c)); c != "" {
+				c = strings.ToUpper(strings.TrimSpace(c))
+				if c != "" && safeCipherName(c) && !seen[c] {
+					seen[c] = true
 					o.DataCiphers = append(o.DataCiphers, c)
 				}
 			}
@@ -178,6 +182,33 @@ func parseOVPN(profile string) OVPNConfig {
 	}
 	o.Raw = profile
 	return o
+}
+
+func safeCipherName(name string) bool {
+	if len(name) == 0 || len(name) > 64 {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'A' && r <= 'Z') && !(r >= 'a' && r <= 'z') &&
+			!(r >= '0' && r <= '9') && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func validPEMBlock(s, marker string) bool {
+	return strings.Contains(s, "-----BEGIN "+marker+"-----") &&
+		strings.Contains(s, "-----END "+marker+"-----")
+}
+
+func validPrivateKeyBlock(s string) bool {
+	return (strings.Contains(s, "-----BEGIN PRIVATE KEY-----") ||
+		strings.Contains(s, "-----BEGIN RSA PRIVATE KEY-----") ||
+		strings.Contains(s, "-----BEGIN EC PRIVATE KEY-----")) &&
+		(strings.Contains(s, "-----END PRIVATE KEY-----") ||
+			strings.Contains(s, "-----END RSA PRIVATE KEY-----") ||
+			strings.Contains(s, "-----END EC PRIVATE KEY-----"))
 }
 
 func cleanHost(h string) string {
@@ -240,30 +271,49 @@ func ovpnDirection(d string) string {
 }
 
 // buildOpenVPNEndpoint 把一台 VPNGate 节点转成 hiddify-core / sing-box 的
-// openvpn-client endpoint。warpTag 非空时 detour 到 WARP 前置。
+// openvpn-client endpoint。免费家宽必须 detour 到 WARP 前置，warpTag 为空时拒绝生成直连节点。
 func buildOpenVPNEndpoint(n FreeNode, tag, warpTag string) (map[string]any, bool, error) {
-	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(n.OvpnB64))
-	if err != nil {
-		return nil, false, fmt.Errorf("配置 base64 解不开")
+	if strings.TrimSpace(warpTag) == "" {
+		return nil, false, fmt.Errorf("缺少 WARP 前置，拒绝直连 VPNGate")
+	}
+	b64 := strings.TrimSpace(n.OvpnB64)
+	if b64 == "" || len(b64) > 700*1024 {
+		return nil, false, fmt.Errorf("配置为空或过大")
+	}
+	b, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(b) == 0 || len(b) > 512*1024 {
+		return nil, false, fmt.Errorf("配置 base64 无效或过大")
 	}
 	o := parseOVPN(string(b))
 	host := n.IP
 	if host == "" {
 		host = o.Host
 	}
+	if addr, err := netip.ParseAddr(strings.TrimSpace(host)); err != nil || !addr.Is4() {
+		return nil, false, fmt.Errorf("节点地址不是 IPv4")
+	}
 	port := n.Port
 	if port <= 0 {
 		port = o.Port
 	}
-	if port <= 0 {
-		port = 443
+	if port <= 0 || port > 65535 {
+		return nil, false, fmt.Errorf("节点端口无效")
 	}
 	network := "tcp"
 	if !strings.HasPrefix(o.Proto, "tcp") {
 		network = "udp"
 	}
-	if o.CA == "" && o.Cert == "" {
-		return nil, false, fmt.Errorf("没有内联证书")
+	if !validPEMBlock(o.CA, "CERTIFICATE") {
+		return nil, false, fmt.Errorf("没有有效内联 CA 证书")
+	}
+	if (o.Cert == "") != (o.Key == "") {
+		return nil, false, fmt.Errorf("客户端证书和私钥不完整")
+	}
+	if o.Cert != "" && (!validPEMBlock(o.Cert, "CERTIFICATE") || !validPrivateKeyBlock(o.Key)) {
+		return nil, false, fmt.Errorf("客户端证书或私钥格式无效")
+	}
+	if o.WrapKey != "" && (!strings.Contains(o.WrapKey, "-----BEGIN ") || !strings.Contains(o.WrapKey, "-----END ")) {
+		return nil, false, fmt.Errorf("tls 密钥块格式无效")
 	}
 	tls := map[string]any{}
 	if o.CA != "" {
@@ -322,14 +372,9 @@ func buildOpenVPNEndpoint(n FreeNode, tag, warpTag string) (map[string]any, bool
 	if o.Compression != "" {
 		ep["compression"] = o.Compression
 	}
-	if warpTag != "" {
-		ep["detour"] = warpTag
-		ep["mtu"] = 1200
-		ep["mss_fix"] = 1160
-	} else {
-		ep["mtu"] = 1400
-		ep["mss_fix"] = 1360
-	}
+	ep["detour"] = warpTag
+	ep["mtu"] = 1200
+	ep["mss_fix"] = 1160
 	return ep, true, nil
 }
 
