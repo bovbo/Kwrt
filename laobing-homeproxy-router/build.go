@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -130,7 +131,9 @@ func buildFree(csvBody string, src string, names *tagNamer, frag *Fragment, free
 
 // buildFreeNodes 免费家宽：WARP 端点（MASQUE/H2）+ 每台 VPNGate 节点一个 openvpn-client 端点。
 func buildFreeNodes(nodes []FreeNode, src string, names *tagNamer, frag *Fragment, freeLimit int, useWarp bool) (int, error) {
-	nodes = orderFreeNodes(nodes, freeLimit)
+	// 先按端口/网段排序全部候选，再逐台解析，直到真正加入 freeLimit 台为止；
+	// 坏配置只跳过自己，不会占掉名额。
+	nodes = orderFreeNodes(nodes, 0)
 	if len(nodes) == 0 {
 		return 0, fmt.Errorf("清单里没有可用节点")
 	}
@@ -141,6 +144,9 @@ func buildFreeNodes(nodes []FreeNode, src string, names *tagNamer, frag *Fragmen
 	}
 	added := 0
 	for _, n := range nodes {
+		if freeLimit > 0 && added >= freeLimit {
+			break
+		}
 		cc := strings.ToUpper(n.CountryShort)
 		if cc == "" {
 			cc = "XX"
@@ -227,9 +233,14 @@ func writeJSONAtomic(path string, v any) error {
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func dirOf(p string) string {
@@ -319,14 +330,25 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 		}
 		return frag, fmt.Errorf("没有拿到任何节点：%s", strings.Join(errs, "；"))
 	}
+	oldFrag, _ := os.ReadFile(cfg.FragmentPath())
 	if err := writeJSONAtomic(cfg.FragmentPath(), frag); err != nil {
 		return frag, err
 	}
+	newFrag, _ := os.ReadFile(cfg.FragmentPath())
+	fragChanged := !bytes.Equal(oldFrag, newFrag)
+	needReload := false
 	if cfg.HomeproxyUCI {
-		if changed, err := syncHomeproxyNodes(frag, cfg); err != nil {
+		if err := homeproxyPatchInstalled(); err != nil {
+			errs = append(errs, err.Error())
+		} else if changed, err := syncHomeproxyNodes(frag, cfg); err != nil {
 			errs = append(errs, "写入 HomeProxy 节点: "+err.Error())
-		} else if changed && cfg.HomeproxyReload {
-			reloadHomeproxy()
+		} else if changed {
+			needReload = true
+		}
+	}
+	if cfg.HomeproxyReload && (needReload || fragChanged) {
+		if err := reloadHomeproxy(); err != nil {
+			errs = append(errs, "重载 HomeProxy: "+err.Error())
 		}
 	}
 	if len(errs) > 0 {
@@ -335,14 +357,18 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 	return frag, nil
 }
 
-func reloadHomeproxy() {
+// reloadHomeproxy 只在 HomeProxy 正在运行时重载；没装/没运行不算错误。
+func reloadHomeproxy() error {
 	if fi, err := os.Stat("/etc/init.d/homeproxy"); err != nil || fi.IsDir() {
-		return
+		return nil
 	}
 	if exec.Command("/etc/init.d/homeproxy", "running").Run() != nil {
-		return
+		return nil
 	}
-	_ = exec.Command("/etc/init.d/homeproxy", "reload").Run()
+	if out, err := exec.Command("/etc/init.d/homeproxy", "reload").CombinedOutput(); err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // panelBaseToken 从自家面板短链 https://host/s/<token> 解析面板地址与令牌。

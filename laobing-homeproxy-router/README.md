@@ -150,6 +150,14 @@ sh install.sh                 # 自动按 uname -m 选二进制；--uninstall �
 或在 OpenWrt SDK 中把 `router/Makefile` 作为包 `homeip` 编译。安装脚本会备份原 `generate_client.uc` 到 `generate_client.uc.homeip.orig`，
 不改 HomeProxy 的防火墙、DNS 与 UCI 主配置。
 
+安装前会比对路由器上的 `generate_client.uc` 与随包上游基线 `generate_client.uc.orig`：
+- 相同或已带 homeip 补丁：直接安装；
+- 不一致（HomeProxy 升级过）：默认停止安装，避免用旧基线覆盖新版脚本；确认兼容后可用 `HOMEIP_FORCE=1 sh install.sh`；
+- `sh install.sh --uninstall` 会同时删除 `/etc/config/homeproxy` 里所有 `homeip_` 段、清理主节点/URLTest/故障转移/负载均衡引用，并重载 HomeProxy。
+
+运行期保护：`homeipd` 每次写 HomeProxy 节点前确认已安装的 `generate_client.uc` 含 `homeip_merge`；
+若 HomeProxy 包升级把脚本覆盖了，会跳过写入并在刷新结果/日志里报错，提示重装补丁，不会把坏节点推进 HomeProxy。
+
 ### 配置（/etc/config/homeip 常用项）
 
 `enabled`、`include_free`、`warp_front`、`max_free_nodes`、`max_tunnels`、`rank_url`、`refresh_hours`、`verify_interval`、`speedtest_interval`、
@@ -175,7 +183,8 @@ logread -e homeip              # 日志
   LuCI JS 通过 Bun 语法打包检查。
 - 用 `seed.csv` 离线生成片段：1 个 `warp` 端点 + 每节点 1 个 `openvpn-client` 端点；`homeipd status` 能看到
   `node_list` 的段名（如 `homeip_free_JP_219_100_37_85`）、服务器与端口。
-- `generate_client.uc.patch` 相对上游 main 的 diff 只有 6 个 hunk（+129/−2 行）。
+- `generate_client.uc.patch` 相对上游 main 的 diff 只有 6 个 hunk（+129/−2 行）；随包上游基线 `generate_client.uc.orig` 打补丁后与 `generate_client.uc` 逐字节一致（CI 也做这项检查）。
+- 刷新时片段内容变化会触发重载，不变不重载；SIGHUP 重读配置后会重建所有定时器；启动后约 20 秒先校验一次、45 秒先测速一次。
 
 ## 未验证（需要在 RT-AC42U 真机确认）
 

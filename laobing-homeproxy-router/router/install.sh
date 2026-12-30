@@ -20,6 +20,33 @@ if [ -z "$HOMEIPD_BIN" ] && [ ! -f "$BIN_SRC" ] && [ -f "$BASE/homeipd" ]; then
 fi
 HP_SCRIPT="/etc/homeproxy/scripts/generate_client.uc"
 HP_BACKUP="$HP_SCRIPT.homeip.orig"
+HP_BASE="$BASE/generate_client.uc.orig"
+
+# remove_homeip_sections 删掉 /etc/config/homeproxy 里 homeipd 写入的 homeip_ 段，
+# 并清理指向它们的引用；卸载或还原 HomeProxy 前必须做，否则上游脚本会读到
+# 未知的 type=homeip 节点。
+remove_homeip_sections() {
+	command -v uci >/dev/null 2>&1 || return 0
+	secs="$(uci -q show homeproxy 2>/dev/null | sed -n 's/^homeproxy\.\(homeip_[A-Za-z0-9_]*\)=.*/\1/p' | sort -u)"
+	[ -n "$secs" ] || return 0
+	batch=""
+	for s in $secs; do
+		batch="$batch
+delete homeproxy.$s"
+		for list in main_urltest_nodes main_fallback_nodes main_balancer_nodes; do
+			batch="$batch
+del_list homeproxy.config.$list='$s'"
+		done
+	done
+	mn="$(uci -q get homeproxy.config.main_node 2>/dev/null || true)"
+	case "$mn" in
+	homeip_*)
+		batch="$batch
+set homeproxy.config.main_node='nil'"
+		;;
+	esac
+	printf '%s\ncommit homeproxy\n' "$batch" | uci batch >/dev/null 2>&1 || true
+}
 
 if [ "$1" = "--uninstall" ]; then
 	[ -x /etc/init.d/homeip ] && /etc/init.d/homeip stop 2>/dev/null || true
@@ -29,9 +56,13 @@ if [ "$1" = "--uninstall" ]; then
 	rm -f /usr/share/luci/menu.d/luci-app-homeip.json /usr/share/rpcd/acl.d/luci-app-homeip.json
 	rm -f /www/luci-static/resources/view/homeproxy/homeip.js
 	rm -rf /var/run/homeip
+	remove_homeip_sections
 	if [ -f "$HP_BACKUP" ]; then
 		mv -f "$HP_BACKUP" "$HP_SCRIPT"
 		echo "已还原 HomeProxy generate_client.uc"
+	fi
+	if [ -x /etc/init.d/homeproxy ] && /etc/init.d/homeproxy running >/dev/null 2>&1; then
+		/etc/init.d/homeproxy reload >/dev/null 2>&1 || true
 	fi
 	echo "homeip 已卸载（HomeProxy 与 hiddify-core 保持不动）"
 	exit 0
@@ -46,6 +77,22 @@ fi
 	echo "找不到 homeipd 二进制：$BIN_SRC（可用 HOMEIPD_BIN=路径 指定）" >&2
 	exit 1
 }
+
+# 安装前先确认能安全替换 HomeProxy 脚本：HomeProxy 升级后脚本内容会变，
+# 直接覆盖会把新版本降级成旧基线，所以默认拒绝，确认兼容后可用 HOMEIP_FORCE=1。
+if [ -f "$HP_SCRIPT" ]; then
+	if ! grep -q 'homeip_merge' "$HP_SCRIPT" 2>/dev/null; then
+		if [ -f "$HP_BASE" ] && cmp -s "$HP_SCRIPT" "$HP_BASE"; then
+			:
+		elif [ "${HOMEIP_FORCE:-0}" = "1" ]; then
+			echo "警告：$HP_SCRIPT 与随包的上游基线不一致，HOMEIP_FORCE=1 强制替换（请确认 HomeProxy 版本兼容）" >&2
+		else
+			echo "错误：$HP_SCRIPT 与随包的上游基线不一致（HomeProxy 可能已升级）。" >&2
+			echo "      为避免覆盖新版脚本，已停止安装。确认兼容后可 HOMEIP_FORCE=1 sh install.sh 强制替换，或更新补丁后重试。" >&2
+			exit 1
+		fi
+	fi
+fi
 
 [ -x /usr/bin/hiddify-core ] || echo "警告：没找到 /usr/bin/hiddify-core，请先安装 HomeProxy（XiaoHaiSly 版，带 openvpn/masque 构建标签）"
 

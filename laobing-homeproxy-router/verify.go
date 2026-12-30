@@ -223,8 +223,8 @@ func verifyExit(cfg Config) VerifyStatus {
 	// 6. 大陆直连：CN IPv4/IPv6 路由不能进 HomeProxy tun
 	st.Checks = append(st.Checks, checkCNDirect(info, cfg))
 
-	// 7. 防火墙：确认 HomeProxy 的 nft 表存在（信息性）
-	st.Checks = append(st.Checks, checkNftTable())
+	// 7. 防火墙：确认 HomeProxy 的 nft 表存在
+	st.Checks = append(st.Checks, checkNftTable(info))
 
 	allOK := tcpOK
 	for _, c := range st.Checks {
@@ -276,12 +276,14 @@ func checkCNDirect(info homeproxyInfo, cfg Config) Check {
 	return Check{Name: "cn_direct_route", OK: ok, Detail: strings.Join(details, "；")}
 }
 
-func checkNftTable() Check {
+func checkNftTable(info homeproxyInfo) Check {
 	out, err := exec.Command("nft", "list", "ruleset").CombinedOutput()
 	if err != nil {
 		return Check{Name: "firewall_homeproxy", Skipped: true, OK: true, Detail: "没有 nft 命令，跳过"}
 	}
-	if strings.Contains(string(out), "homeproxy") {
+	ruleset := string(out)
+	// 不同版本的 HomeProxy 表名可能不同：认表名，也认 tun 网卡名。
+	if strings.Contains(ruleset, "homeproxy") || (info.TunName != "" && strings.Contains(ruleset, info.TunName)) {
 		return Check{Name: "firewall_homeproxy", OK: true,
 			Detail: "nft 规则集里有 HomeProxy 表；真实 LAN 侧大陆直连需在客户端实测"}
 	}

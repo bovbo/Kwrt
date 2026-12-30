@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"strings"
@@ -204,6 +205,31 @@ func TestBuildFreeNodes(t *testing.T) {
 	}
 	if len(frag2.Endpoints) != 2 || len(frag2.Nodes) != 1 {
 		t.Fatalf("plan max_tunnels=2: endpoints=%d nodes=%d, want 2/1", len(frag2.Endpoints), len(frag2.Nodes))
+	}
+}
+
+func TestBuildFreeNodesSkipsBadCandidates(t *testing.T) {
+	nodes, err := parseVPNGateCSV(seedBody(t))
+	if err != nil || len(nodes) < 5 {
+		t.Fatalf("parse VPNGate: %v n=%d", err, len(nodes))
+	}
+	// 坏配置排在第一位（443 端口优先），不能占掉名额
+	bad := FreeNode{IP: "9.9.9.9", CountryShort: "XX", Port: 443,
+		OvpnB64: base64.StdEncoding.EncodeToString([]byte("remote 9.9.9.9 443\n"))}
+	all := append([]FreeNode{bad}, nodes...)
+	names := newTagNamer()
+	frag := &Fragment{Nodes: []NodeMeta{}}
+	added, err := buildFreeNodes(all, "seed.csv", names, frag, 2, false)
+	if err != nil {
+		t.Fatalf("buildFreeNodes: %v", err)
+	}
+	if added != 2 || len(frag.Nodes) != 2 || len(frag.Endpoints) != 2 {
+		t.Fatalf("added=%d nodes=%d endpoints=%d, want 2/2/2", added, len(frag.Nodes), len(frag.Endpoints))
+	}
+	for _, n := range frag.Nodes {
+		if n.Server == "9.9.9.9" {
+			t.Fatal("bad candidate must be skipped")
+		}
 	}
 }
 

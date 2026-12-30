@@ -15,6 +15,11 @@ jobs:
           go-version: '1.23'
       - run: go vet ./...
       - run: go test ./...
+      - name: Check HomeProxy patch matches baseline
+        run: |
+          patch -o /tmp/patched.uc router/homeproxy/generate_client.uc.orig < router/homeproxy/generate_client.uc.patch
+          cmp /tmp/patched.uc router/homeproxy/generate_client.uc
+          grep -q homeip_merge router/homeproxy/generate_client.uc
       - name: Check LuCI assets
         run: |
           python3 -m json.tool router/luci-app-homeip/root/usr/share/luci/menu.d/luci-app-homeip.json >/dev/null

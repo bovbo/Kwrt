@@ -111,55 +111,114 @@ func cmdRun(args []string) error {
 			log.Printf("节点片段已更新：%d 个节点 -> %s", len(frag.Nodes), cfg.FragmentPath())
 		}
 	}
+	doVerify := func() {
+		st := verifyExit(cfg)
+		if err := saveStatus(cfg, st); err != nil {
+			log.Printf("写状态失败: %v", err)
+		}
+		if st.OK {
+			log.Printf("出口校验通过：本机 %s -> 出口 %s (%s) via %s", st.LocalIP, st.ExitIP, st.ExitLoc, st.Via)
+		} else {
+			log.Printf("出口校验失败：%s", st.Error)
+		}
+	}
+	doSpeedtest := func() {
+		sp, err := runSpeedtest(cfg)
+		if err == nil && (sp == nil || sp.Best == "" || len(sp.Results) == 0) {
+			err = fmt.Errorf("没有测到可用节点")
+		}
+		if err != nil {
+			log.Printf("真实延迟测速: %v", err)
+			return
+		}
+		log.Printf("真实延迟测速完成：最快 %s (%dms)%s", sp.Best, sp.Results[bestResult(sp)].DelayMs, switchedNote(sp))
+	}
 	doRefresh()
 
 	refreshTick := time.NewTicker(time.Duration(cfg.RefreshHours) * time.Hour)
 	defer refreshTick.Stop()
-	var verifyTick *time.Ticker
-	var verifyCh <-chan time.Time
-	if cfg.VerifyInterval > 0 {
-		verifyTick = time.NewTicker(time.Duration(cfg.VerifyInterval) * time.Second)
-		verifyCh = verifyTick.C
-		defer verifyTick.Stop()
+
+	var verifyTick, speedTick *time.Ticker
+	var firstVerify, firstSpeed *time.Timer
+	var verifyCh, speedCh <-chan time.Time
+	setupTimers := func() {
+		if verifyTick != nil {
+			verifyTick.Stop()
+			verifyTick = nil
+		}
+		if speedTick != nil {
+			speedTick.Stop()
+			speedTick = nil
+		}
+		if firstVerify != nil {
+			firstVerify.Stop()
+			firstVerify = nil
+		}
+		if firstSpeed != nil {
+			firstSpeed.Stop()
+			firstSpeed = nil
+		}
+		verifyCh, speedCh = nil, nil
+		if cfg.VerifyInterval > 0 {
+			verifyTick = time.NewTicker(time.Duration(cfg.VerifyInterval) * time.Second)
+			verifyCh = verifyTick.C
+			// 启动后先尽快校验一次，不用等一整个间隔
+			firstVerify = time.NewTimer(20 * time.Second)
+		}
+		if cfg.SpeedtestInterval > 0 {
+			speedTick = time.NewTicker(time.Duration(cfg.SpeedtestInterval) * time.Second)
+			speedCh = speedTick.C
+			firstSpeed = time.NewTimer(45 * time.Second)
+		}
 	}
-	var speedTick *time.Ticker
-	var speedCh <-chan time.Time
-	if cfg.SpeedtestInterval > 0 {
-		speedTick = time.NewTicker(time.Duration(cfg.SpeedtestInterval) * time.Second)
-		speedCh = speedTick.C
-		defer speedTick.Stop()
-	}
+	setupTimers()
+	defer func() {
+		if verifyTick != nil {
+			verifyTick.Stop()
+		}
+		if speedTick != nil {
+			speedTick.Stop()
+		}
+		if firstVerify != nil {
+			firstVerify.Stop()
+		}
+		if firstSpeed != nil {
+			firstSpeed.Stop()
+		}
+	}()
+
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	for {
+		var firstVerifyCh, firstSpeedCh <-chan time.Time
+		if firstVerify != nil {
+			firstVerifyCh = firstVerify.C
+		}
+		if firstSpeed != nil {
+			firstSpeedCh = firstSpeed.C
+		}
 		select {
 		case <-refreshTick.C:
 			doRefresh()
-		case <-speedCh:
-			if cfg.SpeedtestInterval <= 0 {
-				continue
-			}
-			sp, err := runSpeedtest(cfg)
-			if err != nil {
-				log.Printf("真实延迟测速: %v", err)
-			} else {
-				log.Printf("真实延迟测速完成：最快 %s (%dms)%s", sp.Best, sp.Results[bestResult(sp)].DelayMs, switchedNote(sp))
-			}
+		case <-firstVerifyCh:
+			firstVerify = nil
+			doVerify()
 		case <-verifyCh:
-			st := verifyExit(cfg)
-			if err := saveStatus(cfg, st); err != nil {
-				log.Printf("写状态失败: %v", err)
-			}
-			if st.OK {
-				log.Printf("出口校验通过：本机 %s -> 出口 %s (%s) via %s", st.LocalIP, st.ExitIP, st.ExitLoc, st.Via)
-			} else {
-				log.Printf("出口校验失败：%s", st.Error)
-			}
+			doVerify()
+		case <-firstSpeedCh:
+			firstSpeed = nil
+			doSpeedtest()
+		case <-speedCh:
+			doSpeedtest()
 		case s := <-sig:
 			if s == syscall.SIGHUP {
 				log.Println("收到 SIGHUP，重新加载配置并刷新")
 				if c, err := loadConfig(*cfgPath); err == nil {
 					cfg = c
+					refreshTick.Reset(time.Duration(cfg.RefreshHours) * time.Hour)
+					setupTimers()
+				} else {
+					log.Printf("重新加载配置失败（保留旧配置）: %v", err)
 				}
 				doRefresh()
 				continue

@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/binary"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -69,6 +71,45 @@ func TestBuildHomeproxyUCIScript(t *testing.T) {
 	}}
 	if s := buildHomeproxyUCIScript(cur2, frag); s != "" {
 		t.Fatalf("expected no change, got:\n%s", s)
+	}
+}
+
+func TestHomeipDesiredSectionsDuplicateSuffix(t *testing.T) {
+	frag := &Fragment{Nodes: []NodeMeta{
+		{Tag: "homeip-free-JP-1.2.3.4", Kind: "free", Label: "a"},
+		{Tag: "homeip-free-JP-1_2_3_4", Kind: "free", Label: "b"},
+		{Tag: "homeip-free-JP-1-2-3-4", Kind: "free", Label: "c"},
+	}}
+	got := homeipDesiredSections(frag)
+	for _, want := range []string{"homeip_free_JP_1_2_3_4", "homeip_free_JP_1_2_3_4_2", "homeip_free_JP_1_2_3_4_3"} {
+		if got[want] == nil {
+			t.Fatalf("missing section %q, got %v", want, got)
+		}
+	}
+}
+
+func TestHomeproxyPatchInstalled(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "generate_client.uc")
+	old := homeproxyScriptPath
+	homeproxyScriptPath = p
+	defer func() { homeproxyScriptPath = old }()
+
+	if err := os.WriteFile(p, []byte("function generate() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := homeproxyPatchInstalled(); err == nil {
+		t.Fatal("unpatched script must be rejected")
+	}
+	if err := os.WriteFile(p, []byte("function homeip_merge() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := homeproxyPatchInstalled(); err != nil {
+		t.Fatalf("patched script rejected: %v", err)
+	}
+	homeproxyScriptPath = filepath.Join(dir, "missing.uc")
+	if err := homeproxyPatchInstalled(); err == nil {
+		t.Fatal("missing script must be rejected")
 	}
 }
 

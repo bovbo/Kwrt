@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -110,14 +111,15 @@ func homeipDesiredSections(frag *Fragment) map[string]map[string]string {
 	out := map[string]map[string]string{}
 	used := map[string]bool{}
 	for _, n := range frag.Nodes {
-		sec := NodeSection(n.Tag)
+		base := NodeSection(n.Tag)
+		sec := base
 		for i := 2; used[sec]; i++ {
 			suffix := "_" + strconv.Itoa(i)
-			base := sec
-			if len(base)+len(suffix) > 60 {
-				base = base[:60-len(suffix)]
+			b := base
+			if len(b)+len(suffix) > 60 {
+				b = b[:60-len(suffix)]
 			}
-			sec = base + suffix
+			sec = b + suffix
 		}
 		used[sec] = true
 		opts := map[string]string{
@@ -228,6 +230,24 @@ func hasListValue(cur map[string]*uciSection, sec, key, val string) bool {
 		}
 	}
 	return false
+}
+
+// homeproxyScriptPath 是 HomeProxy 生成 hiddify-core 配置的脚本。
+// 测试里可以替换成临时文件。
+var homeproxyScriptPath = "/etc/homeproxy/scripts/generate_client.uc"
+
+// homeproxyPatchInstalled 确认正在用的 generate_client.uc 带 homeip 补丁。
+// HomeProxy 包升级会覆盖这个脚本；这时若还往 /etc/config/homeproxy 写
+// type=homeip 的节点，上游脚本会把它当成未知节点生成坏配置，所以必须先拦住。
+func homeproxyPatchInstalled() error {
+	b, err := os.ReadFile(homeproxyScriptPath)
+	if err != nil {
+		return fmt.Errorf("读取 %s 失败: %v", homeproxyScriptPath, err)
+	}
+	if !bytes.Contains(b, []byte("homeip_merge")) {
+		return fmt.Errorf("HomeProxy generate_client.uc 没有 homeip 补丁（HomeProxy 升级覆盖了？请重新运行 install.sh），已跳过写入 HomeProxy 节点")
+	}
+	return nil
 }
 
 func uciShowHomeproxy() (string, error) {
