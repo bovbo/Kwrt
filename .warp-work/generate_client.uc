@@ -3041,8 +3041,14 @@ let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
 			if (!hp_tot_room()) { skip_budget++; continue; }
 			delete ep.hp_homeip;
 			ep.on_demand = false; /* .34 家宽常驻预连，旧 nodes.json 也强制 */
-			if (length(detour_tag)) ep.detour = detour_tag;
-			else delete ep.detour;
+			/* .35 直连拨号必须带 routing_mark 绕开自身透明拦截，否则拨号被截回
+			 * 核心回环到家宽自己，握手永远完不成（真机 .34 两阶段全 endpoint
+			 * is not ready yet，无 AUTH/TLS 行）；经载体拨号则删 mark 同住宅口径。 */
+			if (length(detour_tag)) { ep.detour = detour_tag; delete ep.routing_mark; }
+			else {
+				delete ep.detour;
+				if (length(self_mark)) ep.routing_mark = int(self_mark);
+			}
 			if (!length(config.endpoints)) config.endpoints = [];
 			push(config.endpoints, ep);
 			emitted_tags[ep.tag] = true;

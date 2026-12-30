@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""homeip .34 常驻预连断言（承 .32 独立注入）：服务/注入/LuCI 文件齐全，生成器注入标记与上限纪律。"""
+"""homeip .35 routing_mark 断言（承 .32 独立注入）：服务/注入/LuCI 文件齐全，生成器注入标记与上限纪律。"""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -34,7 +34,7 @@ assert 'hp_homeip_reserve' in diff and 'hp_tot_room_reserve' in diff  # .31 家�
 assert diff.count('hp_sel ? hp_tot_room() : hp_tot_room_reserve()') == 2  # 载体+常驻让位、手动优先
 assert 'hp_homeip_inject' in diff and '实际注入' in diff and 'skip_budget' in diff  # 报实际数+跳过原因
 assert 'nodes.json 读取/解析失败' in diff and '改直连拨号独立注入' in diff  # 读取失败明说、无载体直连不静默
-assert hp_layer.text().count('lee-20261227.34') == 3
+assert hp_layer.text().count('lee-20261227.35') == 3
 assert '家宽注入检查' in diff and "uci.get('homeip', 'config', 'enabled')" in diff  # .32 入口无条件日志+开关统一
 assert '家宽独立出口已接主流量' in diff and 'hp_homeip_inject(hp_hi_detour)' in diff  # WARP不在也注入自建统一组
 assert diff.index('家宽注入检查') < diff.index('if (length(hp_warp_landings))')  # 读取在WARP落地块外
@@ -46,4 +46,6 @@ assert 'ep.on_demand = false' in diff  # 生成器强制，旧 nodes.json 也常
 assert 'pem_lines' in uc and 'compression_lzo' in uc and 'tls_crypt_v2' in uc  # 住宅口径参数
 assert 'handshake_window' in uc and 'key-direction' in uc and 'data-ciphers' in uc
 assert 'while [ $_w -lt 12 ]' in sh  # 验活等握手 60s
-print('PASS homeip .34: resident preconnect, residential-grade ovpn parse, version x3')
+assert 'ep.routing_mark = int(self_mark)' in diff  # .35 直连拨号绕开自身透明拦截，防回环 not ready
+assert 'delete ep.routing_mark' in diff  # 经载体拨号删 mark，同住宅口径
+print('PASS homeip .35: direct-dial routing_mark anti-loopback, version x3')

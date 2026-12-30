@@ -1,5 +1,10 @@
 # 更新说明
 
+## lee-20261227.35（2026-12-30，homeip 直连拨号 routing_mark 防回环）
+
+- 真机 .34 常驻预连后两阶段仍全死，核心日志只有 `endpoint is not ready yet`、无 AUTH/TLS 行：家宽直连拨号没带 `routing_mark`，拨号 TCP 被自己的透明代理截回核心、路由回自动住宅出口指向家宽自己，握手永远完不成。住宅/载体/Tailscale 直连拨号都带 `routing_mark=self_mark`（默认 100）绕开自身拦截，唯独家宽注入裸 push 绕过了这套逻辑；WARP 阶段因订阅住宅落地丢失、载体组没建成，实际也变无 mark 直连，同一回环。
+- 修注入一处：有 detour（经 🚀节点选择 WARP 前置）删 routing_mark，无 detour（直连）加 `routing_mark=int(self_mark)`，与住宅同口径。链式清理只动有 detour 的项，直连 mark 不会被剥。不动 cipher/auth/证书、国内直连与 nftables，隧道数不变（家宽 3、总上限 36）。本地测试 PASS，真机待终端验证：生成配置家宽 endpoint 应带 `"routing_mark":100`，connect 后延迟转正、出口与节点同 /24。
+
 ## lee-20261227.34（2026-12-30，homeip 家宽常驻预连）
 
 - 真机 .33 家宽已注入（配置 6 处）但 connect 两阶段 18 台全死，核心日志全是 `context deadline exceeded`：家宽 endpoint `on_demand=true` 按需临时握手，OpenVPN TCP 经载体/直连握手慢（上游 Windows 实测约 25 秒起隧道），urltest 探活 deadline 先到判死。住宅自动组常驻预连能活，家宽改同口径：homeip.uc 发出 `on_demand=false`，生成器注入时再强制一次（旧 nodes.json 也常驻）；同时只发 3 台、隧道上限 36 不变。
