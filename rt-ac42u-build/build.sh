@@ -742,7 +742,7 @@ deps = [x.strip() for x in p.read_text().strip().split(',') if x.strip()]
 for dep in ('openvpn-openssl', 'kmod-tun', 'ip-full', 'ca-bundle', 'curl', 'ucode'):
     if dep not in deps:
         deps.append(dep)
-p.write_text(', '.join(deps) + '\\n')
+p.write_text(', '.join(deps) + '\n')
 PY_HOMEIP_DEPS
   root="$(find_pkg_root luci-app-homeproxy)"; [ -n "$root" ] || die "找不到 luci-app-homeproxy 安装目录"
   local hp_stage="$WORKDIR/hp-stage" hp_baseline="$WORKDIR/hp-baseline-stage"
