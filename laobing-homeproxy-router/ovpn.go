@@ -342,7 +342,7 @@ func buildOpenVPNEndpoint(n FreeNode, tag, warpTag string) (map[string]any, bool
 		"mode":        "tls",
 		"username":    "vpn",
 		"password":    "vpn",
-		"auth_retry":  "none",
+		"auth_retry":  "nointeract",
 		"tls":         tls,
 	}
 	if o.Username != "" {

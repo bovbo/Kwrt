@@ -128,9 +128,21 @@ func capFragmentTunnels(frag *Fragment, max int) {
 		}
 	}
 
+	// detour 目标不在保留隧道里就丢弃（fail-closed）；唯一例外是 WARP 端点
+	// 的 warp_detour 指向外部 HomeProxy 节点/组（非 homeip-* 标签）。
+	missingDetour := func(obj map[string]any) bool {
+		d, _ := obj["detour"].(string)
+		if d == "" || keptTags[d] {
+			return false
+		}
+		if t := tunnelTag(obj); strings.HasPrefix(t, "homeip-warp-") && !strings.HasPrefix(d, "homeip-") {
+			return false
+		}
+		return true
+	}
 	validEndpoints := make([]map[string]any, 0, len(keptEndpoints))
 	for _, ep := range keptEndpoints {
-		if d, _ := ep["detour"].(string); d != "" && !keptTags[d] {
+		if missingDetour(ep) {
 			continue
 		}
 		validEndpoints = append(validEndpoints, ep)
@@ -138,7 +150,7 @@ func capFragmentTunnels(frag *Fragment, max int) {
 	keptEndpoints = validEndpoints
 	validOutbounds := make([]map[string]any, 0, len(keptOutbounds))
 	for _, ob := range keptOutbounds {
-		if d, _ := ob["detour"].(string); d != "" && !keptTags[d] {
+		if missingDetour(ob) {
 			continue
 		}
 		validOutbounds = append(validOutbounds, ob)
@@ -168,6 +180,20 @@ func capFragmentTunnels(frag *Fragment, max int) {
 	frag.Endpoints = keptEndpoints
 	frag.Outbounds = keptOutbounds
 	frag.Nodes = keptNodes
+}
+
+// applyWarpDetour 让 WARP 端点经已有 HomeProxy 节点/组出站（例如网络直连
+// Cloudflare MASQUE 被阻断时，用 warp_detour 指定一个可用节点）。
+func applyWarpDetour(frag *Fragment, detour string) {
+	detour = strings.TrimSpace(detour)
+	if frag == nil || detour == "" {
+		return
+	}
+	for _, ep := range frag.Endpoints {
+		if t, _ := ep["tag"].(string); strings.HasPrefix(t, "homeip-warp-") {
+			ep["detour"] = detour
+		}
+	}
 }
 
 func tunnelTag(obj map[string]any) string {
@@ -368,6 +394,8 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 			if nodes != nil {
 				if _, err := buildFreeNodes(nodes, src, names, frag, freeLimit, useWarp); err != nil {
 					errs = append(errs, "免费家宽: "+err.Error())
+				} else {
+					applyWarpDetour(frag, cfg.WarpDetour)
 				}
 			}
 		}

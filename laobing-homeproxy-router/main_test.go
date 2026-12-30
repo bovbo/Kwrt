@@ -373,6 +373,37 @@ func TestBuildFreeNodesSkipsBadCandidates(t *testing.T) {
 	}
 }
 
+func TestWarpDetour(t *testing.T) {
+	nodes, err := parseVPNGateCSV(seedBody(t))
+	if err != nil || len(nodes) < 2 {
+		t.Fatalf("parse VPNGate: %v n=%d", err, len(nodes))
+	}
+	names := newTagNamer()
+	frag := &Fragment{Nodes: []NodeMeta{}}
+	if _, err := buildFreeNodes(nodes, "seed.csv", names, frag, 2, true); err != nil {
+		t.Fatal(err)
+	}
+	applyWarpDetour(frag, "FI-Hetzner_Online")
+	if got, _ := frag.Endpoints[0]["detour"].(string); got != "FI-Hetzner_Online" {
+		t.Fatalf("warp detour=%q, want FI-Hetzner_Online", got)
+	}
+	// 外部 detour 不能因为不在片段里就被截断逻辑丢掉
+	capFragmentTunnels(frag, 3)
+	if len(frag.Endpoints) != 3 {
+		t.Fatalf("external detour dropped: endpoints=%d", len(frag.Endpoints))
+	}
+	// homeip-* 的 detour 目标被截掉时仍必须丢弃（fail-closed）
+	frag2 := &Fragment{Nodes: []NodeMeta{}}
+	if _, err := buildFreeNodes(nodes, "seed.csv", newTagNamer(), frag2, 2, true); err != nil {
+		t.Fatal(err)
+	}
+	frag2.Endpoints = frag2.Endpoints[:1] // 只剩 WARP，依赖它的 openvpn 端点必须丢弃
+	capFragmentTunnels(frag2, 4)
+	if len(frag2.Endpoints) != 1 || len(frag2.Nodes) != 0 {
+		t.Fatalf("missing local detour kept: endpoints=%d nodes=%d", len(frag2.Endpoints), len(frag2.Nodes))
+	}
+}
+
 func TestParseRankJSON(t *testing.T) {
 	nodes, err := parseVPNGateCSV(seedBody(t))
 	if err != nil || len(nodes) == 0 {

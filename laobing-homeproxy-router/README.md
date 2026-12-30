@@ -5,9 +5,9 @@
 **HomeProxy**（[XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy)）+ **hiddify-core**
 （[bovbo/Kwrt](https://github.com/bovbo/Kwrt) ac42u-hiddify-6 / RT-AC42U，256 MB 内存）。不引入 mihomo，也不额外装 usque/openvpn 二进制。
 
-> 精度说明：本项目所有代码只在开发机（Windows）上编译、跑单测、离线生成配置，并做了静态检查。
-> **没有在真实 RT-AC42U / Kwrt 上运行过**：ucode 补丁、procd 服务、WARP + OpenVPN 实际连通、真实内存占用、
-> LuCI 页面与 rpcd 后端都没有真机实测数据。第「未验证」一节逐项列出。
+> 精度说明：本项目在开发机（Windows）上编译、跑单测、离线生成配置；2026-12-30 已在真实 RT-AC42U（Kwrt 25.12.7）上装过一次，
+> procd 服务、LuCI 后端、HomeProxy 生成、真实出口校验已有真机结果（见「真机验证结果」一节）。
+> 仍未验证或仍失败的项在第「未验证」一节逐项列出。
 
 ## 上游职责
 
@@ -68,6 +68,10 @@ homeipd（procd 服务）
   所有清单源只允许 HTTPS（拒绝 HTTP 明文和 HTTPS 降级重定向）；节点 IP 必须是 IPv4 并去重，内联配置限制 512 KiB。
 - **WARP 强制前置**：免费家宽节点不能直连；`warp_front=0` 或 `max_tunnels=1`（放不下 WARP + 1 台 VPNGate）时会跳过免费家宽并记错，
   `--no-warp` 已禁用。`.ovpn` 只映射白名单字段，校验 IPv4、端口、CA 证书 PEM、客户端证书/私钥和 tls 密钥块，`data-ciphers` 去重。
+- **WARP 前置出口（`warp_detour`，可选）**：留空时 WARP 端点直连 Cloudflare MASQUE。部分宽带直接访问 `cloudflareaccess.com` / MASQUE 地址会超时，
+  这时把 `warp_detour` 设为一个已可用的 HomeProxy 节点标签或分组名（例如 `option warp_detour 'FI-Hetzner_Online'`），WARP 端点就会经它出站。
+  不要填包含 homeip 节点的组（例如主节点为 urltest 时的 `main-out`），否则会形成回环。openvpn-client 端点保留 `auth_retry=nointeract`，
+  避免 VPNGate 偶发 AUTH_FAILED 后端点永久不可用。
 - 默认最多 `max_free_nodes` 台（默认 10，443 端口优先、/24 打散），且受 `max_tunnels` 约束（默认 3，0 = 不限制）：
   WARP 端点算 1 条隧道、每台 VPNGate openvpn-client 端点算 1 条隧道，每个配对/导入订阅的 outbound 也算 1 条。
   所有来源合并后按 endpoints → panel → import 顺序硬性截断到 `max_tunnels`，同时按保留隧道的 tag 重建节点列表，
@@ -170,7 +174,7 @@ sh install.sh                 # 自动按 uname -m 选二进制；--uninstall �
 
 ### 配置（/etc/config/homeip 常用项）
 
-`enabled`、`include_free`、`warp_front`、`max_free_nodes`、`max_tunnels`、`rank_url`、`refresh_hours`、`verify_interval`、`speedtest_interval`、
+`enabled`、`include_free`、`warp_front`、`warp_detour`、`max_free_nodes`、`max_tunnels`、`rank_url`、`refresh_hours`、`verify_interval`、`speedtest_interval`、
 `speedtest_url`、`auto_switch`、`homeproxy_uci`、`verify_node`、`check_port`、`proxy_mixed_port`、`pairing_url`、
 `subscription_urls`、`homeproxy_reload`、`panel_country`、`tmp_dir`。
 
@@ -195,7 +199,9 @@ logread -e homeip              # 日志
   LuCI JS 通过 Bun 语法打包检查。
 - 用 `seed.csv` 离线生成片段：1 个 `warp` 端点 + 每节点 1 个 `openvpn-client` 端点；`homeipd status` 能看到
   `node_list` 的段名（如 `homeip_free_JP_219_100_37_85`）、服务器与端口。
-- `generate_client.uc.patch` 相对上游 main 的 diff 只有 6 个 hunk（+129/−2 行）；随包上游基线 `generate_client.uc.orig` 打补丁后与 `generate_client.uc` 逐字节一致（CI 也做这项检查）。
+- `generate_client.uc.patch` 已按 RT-AC42U 当前 Kwrt（12.23.2026）HomeProxy 的 `generate_client.uc`（143337 字节，md5 `54f01954bbaf5d251155fc9f57344a61`）重做基线：
+  7 个 hunk，随包 `generate_client.uc.orig` 打补丁后与 `generate_client.uc` 逐字节一致（CI 也做这项检查）。
+  补丁相对原版增加了对 `homeip_tag` 节点的跳过（含固件版 HP_CHAIN_DETOUR 节点扫描循环）、`selector` 组、带 detour 的端点不写 `routing_mark`。
 - 刷新时片段内容变化会触发重载，不变不重载；SIGHUP 重读配置后会重建所有定时器；启动后约 20 秒先校验一次、45 秒先测速一次。
 
 ## 真机最小冒烟步骤（RT-AC42U / Kwrt）
@@ -225,16 +231,27 @@ sh smoke.sh .
    `uci show homeproxy | grep -c '^homeproxy\.homeip_.*=node'` 应等于 `homeipd status` 的 `nodes`；
    再在 LuCI 打开「服务 → HomeProxy → HomeIP 家宽」，确认节点表、来源、按钮都渲染。
 
+## 真机验证结果（RT-AC42U / Kwrt 25.12.7，2026-12-30）
+
+按下面第 7 步在路由器上实际执行过（先卸载 `feature/homeip-vpngate` 的旧实现并备份，备份在路由器 `/tmp/homeip-backup.tar.gz`）：
+
+- `install.sh`、procd 服务 `homeipd`、`/var/run/homeip/profile.json`、`/etc/config/homeproxy` 的 `homeip_*` 节点段写入与清理正常；
+- `ucode -c` 检查 `generate_client.uc` 与 `luci.homeip` 均退出 0；`ubus call luci.homeip status` 返回 JSON；
+- HomeProxy 生成的 `/var/run/homeproxy/hiddify-core-c.json` 含 `homeip-warp-front`、两台 `homeip-free-*` openvpn-client 端点、
+  `homeip-auto-out`、`homeip-out`（原先把 type 写成 `select` 被 hiddify-core 6.2.1 判为 unknown outbound type，已改为 `selector`）、
+  `homeip-check-in`（127.0.0.1:5339）和第一条 `homeip-check-in → homeip-out` 规则，hiddify-core 6.2.1 能正常加载；
+- `homeipd verify`：`node_select` 通过（Clash API 9097 选中节点生效）；配置 `warp_detour='FI-Hetzner_Online'` 后 WARP 端点连通，
+  一台 VPNGate 节点 TCP 出口校验通过（`exit_ip=219.100.37.245`，JP/NRT，延迟约 7 秒，`warp=off`）；`cn_direct_route`、`firewall_homeproxy` 通过；
+- 这台宽带直连 Cloudflare MASQUE（`cloudflareaccess.com` / 162.159.198.2:443）超时，必须用 `warp_detour`；
+  VPNGate 免费服务器经常 `AUTH_FAILED`（`auth_retry` 已改 `nointeract`），同一批节点不是每次都能连上。
+
 ## 未验证（需要在 RT-AC42U 真机确认）
 
-- **没有在 RT-AC42U / Kwrt 上运行**：homeipd procd 服务、`uci batch` 写 `/etc/config/homeproxy` 与 HomeProxy 实际重载未真机验证。
-- **generate_client.uc 补丁没有在 ucode 里执行过**：包括 homeip 节点映射、`homeip-check-in` 入站与路由规则、
-  `homeip-out` 组。若 `hiddify-core parse` 报错，请先确认 hiddify-core 带 `with_openvpn`、`with_masque`，再核对入站/路由字段。
-- **WARP + OpenVPN 实际连通、真实延迟数值、内存占用**均未测。建议上机后用 `free` / `/proc/<pid>/status` 采集
-  hiddify-core 与 homeipd 的 RSS，并观察 `logread -e homeip` 与 `homeipd verify` 的逐项结果。
-- **LuCI 页面与 rpcd ucode 后端**只做了静态检查，未在 LuCI 中打开过；`luci.homeip` 的 ucode 语法未用 ucode 运行时验证。
-- **`homeipd verify`** 的 TCP/UDP/IPv6 校验、SOCKS5 UDP 与 Clash API 选节点没有对真实 hiddify-core 跑过；
-  Clash API 是否列出/接受 openvpn 端点标签取决于路由器上的 hiddify-core 版本（HTTP 出口校验走 `homeip-check-in`，不依赖 `/proxies` 列表里的端点）。
+- **UDP 出口校验**：真机上 SOCKS5 UDP DNS 经节点超时（`udp_exit` 失败），未确认是 VPNGate 服务器不带 UDP、还是 hiddify-core mixed UDP 转发问题；
+  后续可换节点/换协议抓包确认。IPv6 出口校验未测（该宽带无 IPv6 出口，检查项显示 skipped）。
+- **真实延迟测速与自动切换**：`homeipd speedtest` 在真机上未完整跑通（节点认证失败率高）；测速后自动切主节点逻辑尚未真机验证。
+- **LuCI 页面**：只验证了菜单/ACL/JS 已安装、`luci.homeip` ubus 后端可用；没有在浏览器里打开「服务 → HomeProxy → HomeIP 家宽」逐项点按钮。
+- **内存占用**：未采集 hiddify-core 与 homeipd 的 RSS；真机空闲内存约 30 MB，建议用 `free` / `/proc/<pid>/status` 观察。
 - **大陆直连**只做到路由表与 nft 表检查；LAN 客户端侧 TCP/UDP/IPv6 大陆直连泄漏需要实测。
 - 路由器离线时无法拉 VPNGate 五源；可放一份 CSV 到 `/tmp` 后 `homeipd refresh -csv /tmp/vpngate.csv`。
 

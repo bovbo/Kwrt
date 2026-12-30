@@ -50,7 +50,7 @@ const methods = {
 	refresh: {
 		call: function() {
 			const r = homeipd('refresh', 70);
-			return { ok: match(r.out, /^ok:/m) != null, output: trim(r.out), code: r.code };
+			return { ok: match(r.out, /^ok:/) != null, output: trim(r.out), code: r.code };
 		}
 	},
 

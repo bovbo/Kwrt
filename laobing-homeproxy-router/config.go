@@ -13,6 +13,7 @@ type Config struct {
 	Enabled           bool
 	IncludeFree       bool   // 免费 VPNGate 家宽 + WARP
 	WarpFront         bool   // WARP 前置（hiddify-core 原生 warp 端点 MASQUE/H2）
+	WarpDetour        string // 可选：WARP 端点经哪个已有 HomeProxy 节点/组出站（留空=直连 Cloudflare）
 	MaxFreeNodes      int    // 一个片段里最多放多少台免费节点（默认 10，省内存）
 	MaxTunnels        int    // 同时运行的隧道上限（0 = 不限制；WARP、每台 VPNGate、每个订阅 outbound 各算 1 条）
 	RankURL           string // 节点浏览器排行源 URL（留空关闭，失败回退 VPNGate 六源）
@@ -108,6 +109,8 @@ func loadConfig(path string) (Config, error) {
 			cfg.IncludeFree = uciBool(val, cfg.IncludeFree)
 		case "warp_front":
 			cfg.WarpFront = uciBool(val, cfg.WarpFront)
+		case "warp_detour":
+			cfg.WarpDetour = val
 		case "max_free_nodes":
 			if n, err := strconv.Atoi(val); err == nil && n > 0 {
 				cfg.MaxFreeNodes = n

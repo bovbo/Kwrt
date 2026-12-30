@@ -1,6 +1,6 @@
 --- router/homeproxy/generate_client.uc.orig
 +++ router/homeproxy/generate_client.uc
-@@ -240,6 +240,13 @@
+@@ -311,6 +311,13 @@
  const node_out_tags = {};
  
  uci.foreach(uciconfig, ucinode, (cfg) => {
@@ -14,18 +14,18 @@
  	const base = trim(cfg.label || '') || cfg['.name'];
  	let tag = base, suffix = 2;
  
-@@ -1050,7 +1057,9 @@
+@@ -1631,7 +1638,9 @@
  		group_nodes = main_balancer_nodes;
  	} else {
  		const main_node_cfg = uci.get_all(uciconfig, main_node) || {};
--		if (main_node_cfg.type === 'wireguard') {
+-		if (hp_node_is_endpoint(main_node_cfg)) {
 +		if (!isEmpty(main_node_cfg.homeip_tag)) {
 +			/* emitted by homeip_merge() */
-+		} else if (main_node_cfg.type === 'wireguard') {
++		} else if (hp_node_is_endpoint(main_node_cfg)) {
  			push(config.endpoints, generate_endpoint(main_node_cfg));
  			config.endpoints[length(config.endpoints)-1].tag = main_out_tag;
  		} else {
-@@ -1063,7 +1072,7 @@
+@@ -1644,7 +1653,7 @@
  		const group_node = uci.get_all(uciconfig, i) || {};
  
  		/* a node may already be emitted (main node, app rules) */
@@ -33,8 +33,8 @@
 +		if (!isEmpty(group_node.homeip_tag) || isEmpty(group_node.type) || outbound_tag_defined(node_out_tag(i)))
  			continue;
  
- 		if (group_node.type === 'wireguard') {
-@@ -1076,6 +1085,123 @@
+ 		if (hp_node_is_endpoint(group_node)) {
+@@ -1657,6 +1666,125 @@
  	}
  }
  
@@ -83,7 +83,10 @@
 +		if (type(ep) !== 'object' || isEmpty(ep.tag))
 +			continue;
 +
-+		ep.routing_mark = strToInt(self_mark);
++		if (isEmpty(ep.detour))
++			ep.routing_mark = strToInt(self_mark);
++		else
++			delete ep.routing_mark;
 +		homeip_add_obj(config.endpoints, ep);
 +		push(tags, ep.tag);
 +	}
@@ -123,7 +126,7 @@
 +		push(chooser, t);
 +
 +	push(config.outbounds, {
-+		type: 'select',
++		type: 'selector',
 +		tag: 'homeip-out',
 +		outbounds: chooser,
 +		default: 'homeip-auto-out'
@@ -154,11 +157,10 @@
 +
 +homeip_merge();
 +/* HomeIP integration end */
-+
  /* Outbound end */
  
  /* Application routing helper start */
-@@ -1124,6 +1250,10 @@
+@@ -1705,6 +1833,10 @@
  	if (isEmpty(cfg.type))
  		return;
  
@@ -166,13 +168,21 @@
 +	if (!isEmpty(cfg.homeip_tag))
 +		return;
 +
- 	if (cfg.type === 'wireguard')
+ 	if (hp_node_is_endpoint(cfg))
  		push(config.endpoints, generate_endpoint(cfg));
  	else
-@@ -1541,6 +1671,35 @@
- 
- /* Routing rules end */
- 
+@@ -2930,6 +3062,7 @@
+ 	};
+ 	uci.foreach(uciconfig, ucinode, (ncfg) => {
+ 		const nid = ncfg['.name'];
++		if (!isEmpty(ncfg.homeip_tag)) return;
+ 		if (length(ncfg.label)) label_to_id[ncfg.label] = nid;
+ 		const gh = ncfg.grouphash || 'manual';
+ 		if (hp_node_is_endpoint(ncfg)) {
+@@ -3510,5 +3643,33 @@
+  * byte-identical to pristine upstream. */
+ if (config.endpoints && isEmpty(config.endpoints))
+ 	config.endpoints = null;
 +/* HomeIP verify inbound start */
 +/*
 + * Dedicated loopback mixed inbound used by `homeipd verify`: its traffic is
@@ -201,7 +211,5 @@
 +	config.route.rules = homeip_rules;
 +}
 +/* HomeIP verify inbound end */
-+
- /* Normalize empty collections */
- if (config.endpoints && isEmpty(config.endpoints))
- 	config.endpoints = null;
+ system('mkdir -p ' + RUN_DIR);
+ writefile(RUN_DIR + '/hiddify-core-c.json', sprintf('%.J\n', removeBlankAttrs(config)));

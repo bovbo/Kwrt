@@ -92,6 +92,11 @@ set homeproxy.config.main_node='nil'"
 	printf '%s\ncommit homeproxy\n' "$batch" | uci batch >/dev/null 2>&1 || true
 }
 
+# put 拷贝文件并设置权限（BusyBox 环境可能没有 install 命令）。
+put() {
+	cp -f "$2" "$3" && chmod "$1" "$3"
+}
+
 if [ "$(id -u)" != "0" ]; then
 	echo "请用 root 运行" >&2
 	exit 1
@@ -111,7 +116,7 @@ if [ "$1" = "--uninstall" ]; then
 		echo "已还原 HomeProxy generate_client.uc（来自备份）"
 	elif [ -f "$HP_SCRIPT" ] && [ -f "$HP_BASE" ] && grep -q 'homeip_merge' "$HP_SCRIPT" 2>/dev/null; then
 		# 没有备份但脚本仍是 homeip 补丁版：还原成随包上游基线
-		install -m 0755 "$HP_BASE" "$HP_SCRIPT"
+		put 0755 "$HP_BASE" "$HP_SCRIPT"
 		echo "已还原 HomeProxy generate_client.uc（来自随包上游基线）"
 	fi
 	if [ -x /etc/init.d/homeproxy ] && /etc/init.d/homeproxy running >/dev/null 2>&1; then
@@ -152,19 +157,19 @@ fi
 
 [ -x /usr/bin/hiddify-core ] || echo "警告：没找到 /usr/bin/hiddify-core，请先安装 HomeProxy（XiaoHaiSly 版，带 openvpn/masque 构建标签）"
 
-install -m 0755 "$BIN_SRC" /usr/bin/homeipd
-install -m 0755 "$DATA_DIR/homeip.init" /etc/init.d/homeip
-[ -f /etc/config/homeip ] || install -m 0600 "$DATA_DIR/homeip.config" /etc/config/homeip
+put 0755 "$BIN_SRC" /usr/bin/homeipd
+put 0755 "$DATA_DIR/homeip.init" /etc/init.d/homeip
+[ -f /etc/config/homeip ] || put 0600 "$DATA_DIR/homeip.config" /etc/config/homeip
 mkdir -p /var/run/homeip
 
 # 精简中文 LuCI 页面（不改 HomeProxy 主界面）
 if [ -d "$LUCI_DIR" ]; then
 	LUCI="$LUCI_DIR"
 	mkdir -p /usr/share/rpcd/ucode /usr/share/luci/menu.d /usr/share/rpcd/acl.d /www/luci-static/resources/view/homeproxy
-	install -m 0755 "$LUCI/root/usr/share/rpcd/ucode/luci.homeip" /usr/share/rpcd/ucode/luci.homeip
-	install -m 0644 "$LUCI/root/usr/share/luci/menu.d/luci-app-homeip.json" /usr/share/luci/menu.d/luci-app-homeip.json
-	install -m 0644 "$LUCI/root/usr/share/rpcd/acl.d/luci-app-homeip.json" /usr/share/rpcd/acl.d/luci-app-homeip.json
-	install -m 0644 "$LUCI/htdocs/luci-static/resources/view/homeproxy/homeip.js" /www/luci-static/resources/view/homeproxy/homeip.js
+	put 0755 "$LUCI/root/usr/share/rpcd/ucode/luci.homeip" /usr/share/rpcd/ucode/luci.homeip
+	put 0644 "$LUCI/root/usr/share/luci/menu.d/luci-app-homeip.json" /usr/share/luci/menu.d/luci-app-homeip.json
+	put 0644 "$LUCI/root/usr/share/rpcd/acl.d/luci-app-homeip.json" /usr/share/rpcd/acl.d/luci-app-homeip.json
+	put 0644 "$LUCI/htdocs/luci-static/resources/view/homeproxy/homeip.js" /www/luci-static/resources/view/homeproxy/homeip.js
 	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 	echo "已安装 LuCI 页面：服务 → HomeProxy → HomeIP 家宽"
 fi
@@ -179,7 +184,7 @@ if [ -f "$HP_SCRIPT" ]; then
 		# 上游原版（基线或强制替换）：备份当前实际版本，卸载时还原它
 		cp -p "$HP_SCRIPT" "$HP_BACKUP"
 	fi
-	install -m 0755 "$HP_DIR/generate_client.uc" "$HP_SCRIPT"
+	put 0755 "$HP_DIR/generate_client.uc" "$HP_SCRIPT"
 	echo "已安装 HomeProxy generate_client.uc（原文件备份在 $HP_BACKUP）"
 else
 	echo "警告：没找到 $HP_SCRIPT，跳过 HomeProxy 补丁（未安装 HomeProxy？）"
