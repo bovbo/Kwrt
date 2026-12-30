@@ -1,0 +1,132 @@
+name: RT-AC42U HomeProxy + HomeIP multi-tunnel validation
+
+on:
+  push:
+    branches:
+      - feature/homeip-vpngate
+    paths:
+      - 'rt-ac42u-build/**'
+      - '.github/workflows/rt-ac42u-homeip-multitunnel.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: rt-ac42u-homeip-multitunnel-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout feature/homeip-vpngate
+        uses: actions/checkout@v4
+        with:
+          ref: feature/homeip-vpngate
+
+      - name: Confirm source and target
+        run: |
+          set -eu
+          git rev-parse HEAD
+          git show -s --format=%s HEAD
+          test -s rt-ac42u-build/build.sh
+          test -s rt-ac42u-build/custom/homeip/homeipd.go
+          grep -E 'EXPECTED_KERNEL:=|HIDDIFY_VERSION:=|PACKAGES_GOLANG_REF:=' rt-ac42u-build/build.sh
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential clang flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev python3 python3-setuptools rsync swig unzip zlib1g-dev \
+            file wget curl zstd xz-utils jq binutils perl busybox-static squashfs-tools qemu-user-static
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h /
+          free -g
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            rt-ac42u-build/work/*.tar.zst
+            rt-ac42u-build/work/*.tar.gz
+            rt-ac42u-build/work/sdk/dl
+          key: ac42u-homeip-${{ hashFiles('rt-ac42u-build/build.sh') }}
+          restore-keys: ac42u-homeip-
+
+      - name: Build firmware and integrated HomeProxy/HomeIP packages
+        env:
+          HIDDIFY_BUILDS: slim
+          HIDDIFY_EMBED: none
+          HP_DASHBOARD: full
+        run: bash rt-ac42u-build/build.sh
+
+      - name: Smoke-test firmware, Hiddify IPK and integrated HomeIP binaries
+        run: |
+          set -eu
+          IMG=$(find rt-ac42u-build/out/firmware -maxdepth 1 -name '*sysupgrade.bin' -print -quit)
+          MANIFEST=$(find rt-ac42u-build/out/firmware -maxdepth 1 -name '*.manifest' -print -quit)
+          CORE_IPK=$(find rt-ac42u-build/out/ipk -maxdepth 1 -name 'hiddify-core_*_slim.ipk' -print -quit)
+          HP_IPK=$(find rt-ac42u-build/out/ipk -maxdepth 1 -name 'luci-app-homeproxy_*.ipk' -print -quit)
+          test -n "$IMG" && test -n "$MANIFEST" && test -n "$CORE_IPK" && test -n "$HP_IPK"
+
+          if grep -q '^hiddify-core - ' "$MANIFEST"; then
+            echo 'ERROR: firmware manifest contains hiddify-core' >&2; exit 1
+          fi
+
+          mkdir -p /tmp/ac42u-smoke
+          tar -xf "$IMG" -C /tmp/ac42u-smoke
+          SQUASH=$(find /tmp/ac42u-smoke -type f -name root -print -quit)
+          test -n "$SQUASH"
+          unsquashfs -ll "$SQUASH" > /tmp/ac42u-smoke/list.txt
+          if grep -q 'squashfs-root/usr/bin/hiddify-core$' /tmp/ac42u-smoke/list.txt; then
+            echo 'ERROR: hiddify-core binary is embedded in firmware' >&2; exit 1
+          fi
+
+          mkdir -p /tmp/ac42u-smoke/rootfs
+          unsquashfs -quiet -no-xattrs -d /tmp/ac42u-smoke/rootfs "$SQUASH" lib
+          tar -xzOf "$CORE_IPK" ./data.tar.gz | tar -xz -C /tmp/ac42u-smoke/rootfs ./usr/bin/hiddify-core
+          BIN=/tmp/ac42u-smoke/rootfs/usr/bin/hiddify-core
+          test -x "$BIN"
+          qemu-arm-static -cpu cortex-a7 -L /tmp/ac42u-smoke/rootfs "$BIN" version | tee /tmp/ac42u-smoke/hiddify-version.txt
+          EXPECTED_HIDDIFY_VERSION="$(sed -n 's/^: "${HIDDIFY_VERSION:=\([^}]*\)}".*/\1/p' rt-ac42u-build/build.sh | head -n 1)"
+          test -n "$EXPECTED_HIDDIFY_VERSION"
+          grep -Fq "hiddify-core version ${EXPECTED_HIDDIFY_VERSION} hiddify-sing-box version ${EXPECTED_HIDDIFY_VERSION}" /tmp/ac42u-smoke/hiddify-version.txt
+          HP_SMOKE_ROOT=/tmp/ac42u-smoke/rootfs HP_EXPECTED_HIDDIFY_VERSION="$EXPECTED_HIDDIFY_VERSION" python3 rt-ac42u-build/tests/hiddify6-arm-smoke.py
+
+          mkdir -p /tmp/ac42u-smoke/homeproxy
+          tar -xzOf "$HP_IPK" ./data.tar.gz | tar -xz -C /tmp/ac42u-smoke/homeproxy
+          for f in usr/bin/homeipd usr/bin/usque etc/init.d/homeip usr/share/rpcd/ucode/luci.homeip \
+                   usr/share/rpcd/acl.d/luci-app-homeip.json usr/share/luci/menu.d/luci-app-homeip.json \
+                   www/luci-static/resources/view/homeip/homeip.js lib/upgrade/keep.d/homeip; do
+            test -s "/tmp/ac42u-smoke/homeproxy/$f" || { echo "Missing HomeIP payload: $f" >&2; exit 1; }
+          done
+          test -L /tmp/ac42u-smoke/homeproxy/etc/rc.d/S99homeip
+          readelf -h /tmp/ac42u-smoke/homeproxy/usr/bin/homeipd | grep -Eq 'Machine:[[:space:]]+ARM$'
+          readelf -h /tmp/ac42u-smoke/homeproxy/usr/bin/usque | grep -Eq 'Machine:[[:space:]]+ARM$'
+          ar p "$HP_IPK" control.tar.gz | tar -xzOf - ./control | tee /tmp/ac42u-smoke/homeproxy-control
+          grep '^Depends:' /tmp/ac42u-smoke/homeproxy-control | grep -q 'openvpn-openssl'
+
+      - name: Check firewall dependencies
+        run: |
+          set -eu
+          LOG=rt-ac42u-build/out/logs/imagebuilder.log
+          FW_ERRORS="$(grep -E 'Unknown package|cannot find dependency|Cannot install package|Cannot satisfy the following dependencies|Collected errors' "$LOG" | grep -E 'firewall4|kmod-nft|nftables|libnftables' || true)"
+          if [ -n "$FW_ERRORS" ]; then
+            printf '%s\n' "$FW_ERRORS" >&2
+            echo 'Firewall dependency unresolved.' >&2
+            exit 1
+          fi
+
+      - name: Upload validation artifacts (no Release)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rt-ac42u-homeproxy-homeip-multitunnel
+          path: |
+            rt-ac42u-build/out/firmware/*
+            rt-ac42u-build/out/ipk/*.ipk
+            rt-ac42u-build/out/ipk/SHA256SUMS
+            rt-ac42u-build/out/logs/*
+          retention-days: 30
