@@ -54,7 +54,7 @@ for token in ('hip%d', "base.Table + slot", "base.Mark + slot", "base.Priority +
     assert token in daemon
 assert "startWarp" in daemon and "fetchNodesViaWarp" in daemon
 assert "SO_MARK" in openvpn and "route-nopull" in openvpn
-assert "remote 127.0.0.1" in openvpn and "proto tcp-client" in openvpn
+assert "remote %s %d tcp-client" in openvpn and "proto tcp-client" in openvpn
 assert "Every VPNGate endpoint is reached through the shared verified WARP SOCKS" in openvpn
 assert "vpnGateSources" in nodes and 'https://' in nodes and 'http://' not in nodes
 assert "main_urltest_nodes" in homeproxy and "routing_node" not in homeproxy
