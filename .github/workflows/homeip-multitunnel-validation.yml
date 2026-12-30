@@ -1,4 +1,5 @@
 name: HomeIP multi-tunnel validation
+# Triggered only for feature/homeip-vpngate pushes; no firmware release or publish step.
 
 on:
   push:
