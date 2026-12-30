@@ -64,6 +64,7 @@ assert "TestStopSOCKSClosesAcceptedConnections" in tests
 assert "TestTunnelConfigSlotsAreIsolated" in tests
 assert "TestStatusReportsOnlyConnectedTunnelsAsConnected" in tests
 assert "go 1.27.5" in go_mod and "GOARCH=arm GOARM=7" in build_homeip and "CGO_ENABLED=0" in build_homeip
+build_script = (root / "build.sh").read_text()
 assert "build-homeip.sh" in build_script
 assert "2d68f449d38b52d661cf94b31c687e8aacbae1b0" in build_script
 assert "openvpn-openssl" in build_script and "homeip-build/stage/usr/bin/homeipd" in build_script
