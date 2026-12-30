@@ -1,0 +1,44 @@
+name: HomeIP multi-tunnel validation
+
+on:
+  push:
+    branches:
+      - feature/homeip-vpngate
+    paths:
+      - 'rt-ac42u-build/custom/homeproxy-ui-layer.sh'
+      - 'rt-ac42u-build/tests/test-homeip.py'
+      - '.github/workflows/homeip-multitunnel-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  homeip-precheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install validation tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3 busybox-static diffutils gawk
+
+      - name: Validate HomeIP layer and regression assertions
+        run: |
+          set -euo pipefail
+          python3 rt-ac42u-build/tests/test-homeip.py
+          python3 rt-ac42u-build/tests/test-ui-layer.py
+          bash -n rt-ac42u-build/build.sh
+          busybox ash -n rt-ac42u-build/custom/homeproxy-ui-layer.sh
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, 'rt-ac42u-build/tests')
+          import hp_layer
+          Path('/tmp/homeip.sh').write_text(
+              hp_layer.payload('/usr/libexec/homeip/homeip.sh'), encoding='utf-8')
+          PY
+          busybox ash -n /tmp/homeip.sh
+          echo "HomeIP multi-tunnel validation passed."
