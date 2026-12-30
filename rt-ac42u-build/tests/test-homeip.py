@@ -64,10 +64,11 @@ assert "TestStopSOCKSClosesAcceptedConnections" in tests
 assert "TestTunnelConfigSlotsAreIsolated" in tests
 assert "TestStatusReportsOnlyConnectedTunnelsAsConnected" in tests
 assert "go 1.27.5" in go_mod and "GOARCH=arm GOARM=7" in build_homeip and "CGO_ENABLED=0" in build_homeip
-assert "build-homeip.sh" in build
-assert "2d68f449d38b52d661cf94b31c687e8aacbae1b0" in build
-assert "openvpn-openssl" in build and "homeip-build/stage/usr/bin/homeipd" in build
-assert "homeip-build/stage/usr/bin/usque" in build
+assert "build-homeip.sh" in build_script
+assert "2d68f449d38b52d661cf94b31c687e8aacbae1b0" in build_script
+assert "openvpn-openssl" in build_script and "homeip-build/stage/usr/bin/homeipd" in build_script
+assert "homeip-build/stage/usr/bin/usque" in build_script
+assert r"p.write_text(', '.join(deps) + '\n')" in build_script
 
 diff = hp_layer.diff("/etc/homeproxy/scripts/generate_client.uc")
 assert "if (!length(detour_tag))" in diff and "拒绝直连注入家宽节点" in diff
