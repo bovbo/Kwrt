@@ -1,0 +1,60 @@
+name: HomeIP multi-tunnel validation
+
+on:
+  push:
+    branches:
+      - feature/homeip-vpngate
+    paths:
+      - 'rt-ac42u-build/custom/homeip/**'
+      - 'rt-ac42u-build/custom/homeproxy-ui-layer.sh'
+      - 'rt-ac42u-build/tests/test-homeip.py'
+      - '.github/workflows/homeip-multitunnel-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  homeip-precheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go 1.27.5
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: rt-ac42u-build/custom/homeip/go.mod
+
+      - name: Install validation tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3 busybox-static diffutils gawk binutils
+
+      - name: Validate HomeIP layer
+        run: |
+          set -euo pipefail
+          python3 rt-ac42u-build/tests/test-homeip.py
+          python3 rt-ac42u-build/tests/test-ui-layer.py
+          bash -n rt-ac42u-build/build.sh
+          bash -n rt-ac42u-build/custom/homeip/build-homeip.sh
+          busybox ash -n rt-ac42u-build/custom/homeproxy-ui-layer.sh
+
+      - name: Run HomeIP Go tests and vet
+        working-directory: rt-ac42u-build/custom/homeip
+        run: |
+          set -euo pipefail
+          go test ./...
+          go vet ./...
+
+      - name: Cross-build ARMv7 HomeIP and WARP binaries
+        run: |
+          set -euo pipefail
+          GO_BIN="$(command -v go)" ARCH_PKG=arm_cortex-a7_neon-vfpv4 \
+            rt-ac42u-build/custom/homeip/build-homeip.sh \
+            "$RUNNER_TEMP/homeip-ipk" "$RUNNER_TEMP/homeip-work"
+          file "$RUNNER_TEMP/homeip-work/stage/usr/bin/homeipd" "$RUNNER_TEMP/homeip-work/stage/usr/bin/usque"
+          readelf -h "$RUNNER_TEMP/homeip-work/stage/usr/bin/homeipd" | grep -Eq 'Machine:[[:space:]]+ARM$'
+          readelf -h "$RUNNER_TEMP/homeip-work/stage/usr/bin/usque" | grep -Eq 'Machine:[[:space:]]+ARM$'
