@@ -11,12 +11,12 @@ for path in ['/etc/init.d/homeip', '/usr/libexec/homeip/homeip.sh', '/usr/libexe
              '/www/luci-static/resources/view/homeip/homeip.js']:
     assert path in rows and rows[path][0] == 'new', path
 sh = hp_layer.payload('/usr/libexec/homeip/homeip.sh')
+uc = hp_layer.payload('/usr/libexec/homeip/homeip.uc')
 assert 'zjh012600.github.io/laobing-homeip/vpngate.csv' in sh and '127.0.0.1:5330' in sh and 'blacklist.txt' in sh
 assert 'WARP 前置' in sh and '不允许直连回退' in sh and '阶段2/2·直连回退' not in sh and 'for _phase in warp; do' in sh and 'connect)' in sh and 'rotate)' in sh
 assert 'http://www.vpngate.net' not in sh and 'https://www.vpngate.net' in sh
 assert 'https://*) echo "$_u"' in sh
 assert "const dial = 'warp'" in uc and 'const try_max = 10' in uc and 'dial_raw' not in uc
-uc = hp_layer.payload('/usr/libexec/homeip/homeip.uc')
 assert 'HP_HOMEIP_V4' in uc and 'pinned.txt' in uc and 'browse.json' in uc and "username: 'vpn'" in uc and 'block_ipv6: true' in uc
 assert 'diversify' in uc and 'authblacklist.txt' in uc and 'last.txt' in uc and 'try_max' in uc and 'score' in uc
 diff = hp_layer.diff('/etc/homeproxy/scripts/generate_client.uc')
