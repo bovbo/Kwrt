@@ -218,3 +218,10 @@ homeproxy.c.type='hysteria2'
 		t.Fatalf("plan=%v, want node-b first", plan)
 	}
 }
+
+func TestProbeCandidatesNilProbe(t *testing.T) {
+	r, e, passed := probeCandidates(nil, []string{"a", "b"}, 4)
+	if len(r) != 0 || len(e) != 0 || len(passed) != 0 {
+		t.Fatalf("nil probe should return empty, got %v %v %v", r, e, passed)
+	}
+}

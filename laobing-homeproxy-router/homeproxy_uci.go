@@ -174,8 +174,9 @@ func buildHomeproxyUCIScript(cur map[string]*uciSection, frag *Fragment) string 
 			}
 		}
 		if mainNode == sec {
-			lines = append(lines, "set homeproxy.config.main_node="+uciQuote("nil"))
-			mainNode = "nil"
+			// 主节点被轮换删掉时改指 urltest 自动组，绝不留 nil 静默无出口
+			lines = append(lines, "set homeproxy.config.main_node="+uciQuote("urltest"))
+			mainNode = "urltest"
 		}
 	}
 

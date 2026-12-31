@@ -15,7 +15,7 @@ type Config struct {
 	WarpFront         bool     // WARP 前置（hiddify-core 原生 warp 端点 MASQUE/H2）
 	WarpDetour        string   // 可选：WARP 端点经哪个已有 HomeProxy 节点/组出站（留空=直连 Cloudflare）
 	WarpDetourAuto    bool     // warp_detour 找不到或不可达时，自动从 HomeProxy 节点里选一个可达的前置
-	MaxFreeNodes      int      // 一个片段里最多放多少台免费节点（默认 10，省内存）
+	MaxFreeNodes      int      // 一个片段里最多放多少台免费节点（定版默认 12）
 	MaxTunnels        int      // 同时运行的隧道上限（0 = 不限制；WARP、每台 VPNGate、每个订阅 outbound 各算 1 条）
 	RankURL           string   // 节点浏览器排行源 URL（留空关闭，失败回退 VPNGate 六源）
 	PurityURLs        []string // 纯净度源 data.json（ono/mi99，只作选台排序信号；空=关闭）
@@ -46,8 +46,8 @@ func defaultConfig() Config {
 		WarpFront:            true,
 		WarpDetourAuto:       true,
 		WarpDetourPreferFast: true,
-		MaxFreeNodes:         10,
-		MaxTunnels:           3,
+		MaxFreeNodes:         12,
+		MaxTunnels:           13, // 12 台家宽 + 1 条 WARP 前置
 		RankURL:              "https://boat.gigi-3e5.workers.dev/api/servers",
 		PurityURLs:           append([]string(nil), defaultPurityURLs...),
 		RefreshHours:         6,

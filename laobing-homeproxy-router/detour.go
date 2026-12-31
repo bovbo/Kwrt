@@ -667,8 +667,15 @@ func ensureWarpDetour(cfg Config) (string, bool) {
 // ensureWarpDetourForce 在出口校验失败时调用：实测当前 WARP 路径（经 WARP 端点
 // 发一次真实请求），确实不可用就跳过当前 detour，强制换候选并实测。
 // 返回是否切换成功。
+var lastWarpForceAttempt time.Time
+
+const warpForceCooldown = 30 * time.Minute
+
 func ensureWarpDetourForce(cfg Config) bool {
 	if !cfg.WarpFront || !cfg.WarpDetourAuto {
+		return false
+	}
+	if !lastWarpForceAttempt.IsZero() && time.Since(lastWarpForceAttempt) < warpForceCooldown {
 		return false
 	}
 	frag := &Fragment{}
@@ -680,6 +687,7 @@ func ensureWarpDetourForce(cfg Config) bool {
 	if cur != "" && tryWarpPath(cfg) == nil {
 		return false
 	}
+	lastWarpForceAttempt = time.Now()
 	prev := frag.WarpDetour
 	if prev == cur {
 		prev = ""
@@ -774,6 +782,10 @@ func healthFresh(rec NodeHealthRecord, ttl time.Duration) bool {
 
 // probeCandidates 并行探测候选节点，返回探测通过的标签（保持原顺序）。
 func probeCandidates(probe func(string) (int, error), tags []string, concurrency int) (map[string]int, map[string]error, []string) {
+	if probe == nil {
+		// Clash API 不可用：不探测、不 panic，调用方走保守分支
+		return map[string]int{}, map[string]error{}, nil
+	}
 	if concurrency < 1 {
 		concurrency = 1
 	}

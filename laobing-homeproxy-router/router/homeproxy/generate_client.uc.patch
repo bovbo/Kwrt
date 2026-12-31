@@ -47,7 +47,7 @@
  			continue;
  
  		if (hp_node_is_endpoint(group_node)) {
-@@ -1657,6 +1670,125 @@
+@@ -1657,6 +1670,127 @@
  	}
  }
  
@@ -101,7 +101,9 @@
 +		else
 +			delete ep.routing_mark;
 +		homeip_add_obj(config.endpoints, ep);
-+		push(tags, ep.tag);
++		/* WARP 前置只是拨号通道，绝不能进自动组当家宽出口 */
++		if (!match(ep.tag, /^homeip-warp-/))
++			push(tags, ep.tag);
 +	}
 +
 +	for (let ob in (type(fragment.outbounds) === 'array' ? fragment.outbounds : [])) {
@@ -173,7 +175,7 @@
  /* Outbound end */
  
  /* Application routing helper start */
-@@ -1705,6 +1837,10 @@
+@@ -1705,6 +1839,10 @@
  	if (isEmpty(cfg.type))
  		return;
  
@@ -184,7 +186,7 @@
  	if (hp_node_is_endpoint(cfg))
  		push(config.endpoints, generate_endpoint(cfg));
  	else
-@@ -2930,6 +3066,7 @@
+@@ -2930,6 +3068,7 @@
  	};
  	uci.foreach(uciconfig, ucinode, (ncfg) => {
  		const nid = ncfg['.name'];
@@ -192,7 +194,7 @@
  		if (length(ncfg.label)) label_to_id[ncfg.label] = nid;
  		const gh = ncfg.grouphash || 'manual';
  		if (hp_node_is_endpoint(ncfg)) {
-@@ -3510,5 +3647,33 @@
+@@ -3510,5 +3649,33 @@
   * byte-identical to pristine upstream. */
  if (config.endpoints && isEmpty(config.endpoints))
  	config.endpoints = null;

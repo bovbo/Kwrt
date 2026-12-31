@@ -113,8 +113,9 @@ func cmdRun(args []string) error {
 		}
 		if frag != nil && len(frag.Nodes) > 0 {
 			log.Printf("节点片段已更新：%d 个节点 -> %s", len(frag.Nodes), cfg.FragmentPath())
+			return err == nil
 		}
-		return true
+		return false
 	}
 	doVerify := func() {
 		ensureWarpDetour(cfg)
@@ -144,17 +145,20 @@ func cmdRun(args []string) error {
 		}
 		log.Printf("真实延迟测速完成：最快 %s (%dms)%s", sp.Best, sp.Results[bestResult(sp)].DelayMs, switchedNote(sp))
 	}
-	// 开机时网络/DNS 可能尚未就绪，首次刷新失败后按退避重试，避免整段时间没有节点。
-	var startupRetry *time.Timer
-	startupDelay := 15 * time.Second
-	if !doRefresh() {
-		startupRetry = time.NewTimer(startupDelay)
-	}
-	defer func() {
-		if startupRetry != nil {
-			startupRetry.Stop()
+	refreshFails := 0
+	var refreshRetry *time.Timer
+	scheduleRefreshRetry := func() {
+		if refreshRetry != nil {
+			refreshRetry.Stop()
 		}
-	}()
+		d := refreshRetryDelay(refreshFails)
+		refreshRetry = time.NewTimer(d)
+		log.Printf("刷新未成功，%s 后重试（连续失败 %d 次）", d, refreshFails)
+	}
+	if !doRefresh() {
+		refreshFails++
+		scheduleRefreshRetry()
+	}
 
 	refreshTick := time.NewTicker(time.Duration(cfg.RefreshHours) * time.Hour)
 	defer refreshTick.Stop()
@@ -211,21 +215,9 @@ func cmdRun(args []string) error {
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	for {
-		var firstVerifyCh, firstSpeedCh <-chan time.Time
-		if startupRetry != nil {
-			select {
-			case <-startupRetry.C:
-				if doRefresh() {
-					startupRetry = nil
-				} else {
-					if startupDelay < 2*time.Minute {
-						startupDelay *= 2
-					}
-					startupRetry.Reset(startupDelay)
-				}
-				continue
-			default:
-			}
+		var firstVerifyCh, firstSpeedCh, refreshRetryCh <-chan time.Time
+		if refreshRetry != nil {
+			refreshRetryCh = refreshRetry.C
 		}
 		if firstVerify != nil {
 			firstVerifyCh = firstVerify.C
@@ -235,10 +227,19 @@ func cmdRun(args []string) error {
 		}
 		select {
 		case <-refreshTick.C:
-			doRefresh()
-			if startupRetry != nil {
-				startupRetry.Stop()
-				startupRetry = nil
+			if doRefresh() {
+				refreshFails = 0
+			} else {
+				refreshFails++
+				scheduleRefreshRetry()
+			}
+		case <-refreshRetryCh:
+			refreshRetry = nil
+			if doRefresh() {
+				refreshFails = 0
+			} else {
+				refreshFails++
+				scheduleRefreshRetry()
 			}
 		case <-firstVerifyCh:
 			firstVerify = nil
@@ -260,13 +261,33 @@ func cmdRun(args []string) error {
 				} else {
 					log.Printf("重新加载配置失败（保留旧配置）: %v", err)
 				}
-				doRefresh()
+				if doRefresh() {
+					refreshFails = 0
+				} else {
+					refreshFails++
+					scheduleRefreshRetry()
+				}
 				continue
 			}
 			log.Println("收到退出信号，停止")
 			return nil
 		}
 	}
+}
+
+// refreshRetryDelay 刷新失败退避：30s 起翻倍，上限 30 分钟。
+func refreshRetryDelay(fails int) time.Duration {
+	if fails < 1 {
+		fails = 1
+	}
+	d := 30 * time.Second
+	for i := 1; i < fails && d < 30*time.Minute; i++ {
+		d *= 2
+	}
+	if d > 30*time.Minute {
+		d = 30 * time.Minute
+	}
+	return d
 }
 
 func cmdRefresh(args []string) error {
@@ -308,8 +329,8 @@ func cmdFree(args []string) error {
 	fs := flag.NewFlagSet("free", flag.ContinueOnError)
 	csv := fs.String("csv", "", "本地 VPNGate CSV 文件（不给则在线拉取）")
 	out := fs.String("out", "", "输出片段文件（不给输出到标准输出）")
-	limit := fs.Int("limit", 10, "最多免费节点数")
-	maxTunnels := fs.Int("max-tunnels", 3, "同时运行的隧道上限（0=不限；WARP 算 1 条，每台 VPNGate 算 1 条）")
+	limit := fs.Int("limit", 12, "最多免费节点数")
+	maxTunnels := fs.Int("max-tunnels", 13, "同时运行的隧道上限（0=不限；WARP 算 1 条，每台 VPNGate 算 1 条）")
 	noWarp := fs.Bool("no-warp", false, "已禁用：免费家宽必须经 WARP 前置，不允许直连")
 	if err := fs.Parse(args); err != nil {
 		return err

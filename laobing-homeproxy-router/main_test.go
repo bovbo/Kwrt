@@ -598,3 +598,22 @@ func TestPurityBeatsPort443(t *testing.T) {
 		t.Fatalf("clean residential non-443 must beat datacenter 443: %v", got)
 	}
 }
+
+func TestRefreshRetryDelayAndDefaults(t *testing.T) {
+	if refreshRetryDelay(1) != 30*time.Second || refreshRetryDelay(3) != 120*time.Second || refreshRetryDelay(99) != 30*time.Minute {
+		t.Fatalf("backoff wrong: %v %v %v", refreshRetryDelay(1), refreshRetryDelay(3), refreshRetryDelay(99))
+	}
+	cfg := defaultConfig()
+	if cfg.MaxFreeNodes != 12 || cfg.MaxTunnels != 13 {
+		t.Fatalf("defaults %d/%d want 12/13", cfg.MaxFreeNodes, cfg.MaxTunnels)
+	}
+	for _, p := range []string{"router/homeproxy/generate_client.uc", "router/homeproxy/generate_client.uc.patch"} {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "if (!match(ep.tag, /^homeip-warp-/))") {
+			t.Fatalf("%s missing warp member exclusion", p)
+		}
+	}
+}

@@ -1720,7 +1720,9 @@ function homeip_merge() {
 		else
 			delete ep.routing_mark;
 		homeip_add_obj(config.endpoints, ep);
-		push(tags, ep.tag);
+		/* WARP 前置只是拨号通道，绝不能进自动组当家宽出口 */
+		if (!match(ep.tag, /^homeip-warp-/))
+			push(tags, ep.tag);
 	}
 
 	for (let ob in (type(fragment.outbounds) === 'array' ? fragment.outbounds : [])) {

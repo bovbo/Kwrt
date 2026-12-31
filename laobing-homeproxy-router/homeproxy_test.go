@@ -44,7 +44,7 @@ func TestBuildHomeproxyUCIScript(t *testing.T) {
 	for _, want := range []string{
 		"delete homeproxy.homeip_free_old",
 		"del_list homeproxy.config.main_urltest_nodes='homeip_free_old'",
-		"set homeproxy.config.main_node='nil'",
+		"set homeproxy.config.main_node='urltest'",
 		"set homeproxy.homeip_free_JP_1_2_3_4=node",
 		"set homeproxy.homeip_free_JP_1_2_3_4.homeip_tag='homeip-free-JP-1.2.3.4'",
 		"set homeproxy.homeip_free_JP_1_2_3_4.type='homeip'",
@@ -62,7 +62,7 @@ func TestBuildHomeproxyUCIScript(t *testing.T) {
 
 	// 幂等：把期望字段写回后再生成，应无变化
 	cur2 := parseUCIShow(sampleShow)
-	cur2["config"].Opts["main_node"] = "nil"
+	cur2["config"].Opts["main_node"] = "urltest"
 	cur2["config"].Opts["main_urltest_nodes"] = "homeproxy_user"
 	delete(cur2, "homeip_free_old")
 	cur2["homeip_free_JP_1_2_3_4"] = &uciSection{Type: "node", Opts: map[string]string{
