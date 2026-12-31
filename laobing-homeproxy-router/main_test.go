@@ -125,8 +125,8 @@ func TestParseLinksToOutbounds(t *testing.T) {
 		"hy2://pw123@hy2.example.com:443?sni=hy2.example.com&insecure=1#Hy2",
 		"ss://YWVzLTI1Ni1nY206cGFzcw==@ss.example.com:8388#SS",
 	}, "\n")
-	proxies, raw, skipped := parseSubscriptionText(text)
-	if len(raw) != 0 || skipped != 0 || len(proxies) != 4 {
+	proxies, raw, eps, skipped := parseSubscriptionText(text)
+	if len(raw) != 0 || len(eps) != 0 || skipped != 0 || len(proxies) != 4 {
 		t.Fatalf("parse: proxies=%d raw=%d skipped=%d", len(proxies), len(raw), skipped)
 	}
 	names := newTagNamer()
@@ -153,8 +153,8 @@ func TestParseLinksToOutbounds(t *testing.T) {
 
 func TestSingBoxJSONSubscription(t *testing.T) {
 	body := `{"outbounds":[{"type":"direct","tag":"direct"},{"type":"vless","tag":"n1","server":"a.example.com","server_port":443,"uuid":"u"},{"type":"selector","tag":"s","outbounds":["n1"]}]}`
-	proxies, raw, skipped := parseSubscriptionText(body)
-	if len(proxies) != 0 || len(raw) != 1 || skipped != 0 {
+	proxies, raw, eps, skipped := parseSubscriptionText(body)
+	if len(proxies) != 0 || len(raw) != 1 || len(eps) != 0 || skipped != 0 {
 		t.Fatalf("proxies=%d raw=%d skipped=%d", len(proxies), len(raw), skipped)
 	}
 	names := newTagNamer()

@@ -38,6 +38,7 @@ type Proxy struct {
 	PluginPath          string
 	PluginTLS           bool
 	HttpUpgrade         bool
+	Dialer              string // 订阅内部链式前置名字（Clash dialer-proxy），装配时换 tag
 }
 
 func jsonStr(m map[string]any, k string) string {
@@ -283,38 +284,60 @@ var nodeSchemes = []string{
 	"tuic://", "anytls://", "ss://", "trojan://", "socks5://", "socks://",
 }
 
-// parseSubscriptionText 认：sing-box JSON(outbounds) / 节点链接逐行 / 整串 base64。
-// Clash YAML 不在路由端解析（HomeProxy 自身可直接导入）。
-func parseSubscriptionText(body string) (proxies []Proxy, rawOutbounds []map[string]any, skipped int) {
+// parseSubscriptionText 认：sing-box JSON(outbounds+endpoints) /
+// Clash/Mihomo YAML(proxies) / 节点链接逐行 / 整串 base64（链接或 YAML）。
+func parseSubscriptionText(body string) (proxies []Proxy, rawOutbounds, rawEndpoints []importedNode, skipped int) {
 	raw := strings.TrimSpace(body)
-	if strings.HasPrefix(raw, "{") && strings.Contains(raw, `"outbounds"`) {
+	if strings.HasPrefix(raw, "{") &&
+		(strings.Contains(raw, `"outbounds"`) || strings.Contains(raw, `"endpoints"`)) {
 		var doc struct {
 			Outbounds []map[string]any `json:"outbounds"`
+			Endpoints []map[string]any `json:"endpoints"`
 		}
-		if json.Unmarshal([]byte(raw), &doc) == nil && len(doc.Outbounds) > 0 {
+		if json.Unmarshal([]byte(raw), &doc) == nil &&
+			(len(doc.Outbounds) > 0 || len(doc.Endpoints) > 0) {
 			for _, o := range doc.Outbounds {
 				t, _ := o["type"].(string)
 				switch t {
 				case "vless", "vmess", "trojan", "shadowsocks", "hysteria", "hysteria2", "tuic", "anytls", "socks", "http":
-					if f, ok := o["detour"]; ok && f != nil && fmt.Sprint(f) != "" {
-						skipped++
-						continue
-					}
-					rawOutbounds = append(rawOutbounds, o)
+					dialer, _ := o["detour"].(string)
+					delete(o, "detour")
+					rawOutbounds = append(rawOutbounds, importedNode{
+						Label: jsonStr(o, "tag"), Server: jsonStr(o, "server"),
+						Port: atoiSafe(jsonStr(o, "server_port")), Obj: o, Dialer: dialer})
 				case "direct", "block", "selector", "urltest", "dns":
 				default:
 					skipped++
 				}
 			}
-			return nil, rawOutbounds, skipped
+			for _, o := range doc.Endpoints {
+				t, _ := o["type"].(string)
+				switch t {
+				case "wireguard", "warp", "masque", "masque-client", "awg", "amneziawg", "openvpn-client":
+					dialer, _ := o["detour"].(string)
+					delete(o, "detour")
+					rawEndpoints = append(rawEndpoints, importedNode{
+						Label: jsonStr(o, "tag"), Server: jsonStr(o, "server"),
+						Port: atoiSafe(jsonStr(o, "server_port")), Obj: o, Dialer: dialer})
+				default:
+					skipped++
+				}
+			}
+			return nil, rawOutbounds, rawEndpoints, skipped
 		}
 	}
-	if strings.Contains(raw, "proxies:") && !strings.Contains(raw, "://") {
-		return nil, nil, 0
+	if proxies, endpoints, sk, ok := parseClashYAML(raw); ok {
+		return proxies, nil, endpoints, sk
 	}
 	if !strings.Contains(raw, "://") {
-		if dec, err := decodeB64Loose(strings.Join(strings.Fields(raw), "")); err == nil && strings.Contains(string(dec), "://") {
-			raw = string(dec)
+		if dec, err := decodeB64Loose(strings.Join(strings.Fields(raw), "")); err == nil {
+			decoded := string(dec)
+			if proxies, endpoints, sk, ok := parseClashYAML(decoded); ok {
+				return proxies, nil, endpoints, sk
+			}
+			if strings.Contains(decoded, "://") {
+				raw = decoded
+			}
 		}
 	}
 	for _, line := range strings.Split(raw, "\n") {
@@ -339,7 +362,7 @@ func parseSubscriptionText(body string) (proxies []Proxy, rawOutbounds []map[str
 			skipped++
 		}
 	}
-	return proxies, nil, skipped
+	return proxies, nil, nil, skipped
 }
 
 func fetchSubscription(urlStr string) (string, error) {

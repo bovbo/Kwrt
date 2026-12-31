@@ -301,45 +301,112 @@ func buildFreeNodesSelect(nodes []FreeNode, src string, names *tagNamer, frag *F
 	return added, nil
 }
 
-// buildSubscription 配对订阅或导入订阅：解析成 sing-box outbounds。
+// buildSubscription 配对订阅或导入订阅：解析成 sing-box outbounds + endpoints。
+// 链式前置（dialer-proxy/detour）按订阅内名字解析成 homeip tag；
+// 解析不到前置的节点直接跳过，绝不生成悬空 detour 拖垮整个 HomeProxy 配置。
 func buildSubscription(body, srcURL, kind string, names *tagNamer, frag *Fragment) (added int, skipped int, err error) {
-	proxies, rawOutbounds, skipped := parseSubscriptionText(body)
-	if len(proxies) == 0 && len(rawOutbounds) == 0 {
+	proxies, rawOutbounds, rawEndpoints, skipped := parseSubscriptionText(body)
+	if len(proxies) == 0 && len(rawOutbounds) == 0 && len(rawEndpoints) == 0 {
 		if strings.Contains(body, "proxies:") {
-			return 0, skipped, fmt.Errorf("这是 Clash YAML 订阅，路由端只解析节点链接或 sing-box JSON（HomeProxy 界面可直接导入 Clash 订阅）")
+			if skipped == 0 {
+				return 0, skipped, fmt.Errorf("认出 Clash/Mihomo YAML，但 proxies 段里没有节点（只有分组/规则或节点在 proxy-providers 里，homeip 不解析）")
+			}
+			return 0, skipped, fmt.Errorf("认出 Clash/Mihomo YAML，但里面的节点类型都不支持或字段不全（跳过 %d）", skipped)
 		}
 		return 0, skipped, fmt.Errorf("订阅里没认出节点")
+	}
+	// 第一遍：给每个节点发 tag 并登记名字→tag，供链式前置解析
+	labelTag := map[string]string{}
+	proxyTags := make([]string, len(proxies))
+	for i, p := range proxies {
+		name := p.Name
+		if name == "" {
+			name = fmt.Sprintf("%s-%d", p.Type, i+1)
+		}
+		proxyTags[i] = names.make(kind, name)
+		if _, exists := labelTag[name]; !exists {
+			labelTag[name] = proxyTags[i]
+		}
+	}
+	assignTags := func(nodes []importedNode) []string {
+		tags := make([]string, len(nodes))
+		for i, n := range nodes {
+			label := n.Label
+			if label == "" {
+				label = fmt.Sprintf("%v-%d", n.Obj["type"], i+1)
+			}
+			tags[i] = names.make(kind, label)
+			if _, exists := labelTag[label]; !exists {
+				labelTag[label] = tags[i]
+			}
+		}
+		return tags
+	}
+	outboundTags := assignTags(rawOutbounds)
+	endpointTags := assignTags(rawEndpoints)
+	// 前置解析：名字在订阅内才算数；指向自己或找不到都跳过该节点
+	resolveDetour := func(dialer, selfTag string) (string, bool) {
+		if dialer == "" {
+			return "", true
+		}
+		tag, ok := labelTag[dialer]
+		if !ok || tag == selfTag {
+			return "", false
+		}
+		return tag, true
 	}
 	for i, p := range proxies {
 		name := p.Name
 		if name == "" {
 			name = fmt.Sprintf("%s-%d", p.Type, i+1)
 		}
-		tag := names.make(kind, name)
-		o := proxyToOutbound(p, tag)
+		o := proxyToOutbound(p, proxyTags[i])
 		if o == nil {
 			skipped++
 			continue
 		}
+		if detour, ok := resolveDetour(p.Dialer, proxyTags[i]); ok {
+			if detour != "" {
+				o["detour"] = detour
+			}
+		} else {
+			skipped++
+			continue
+		}
 		frag.Outbounds = append(frag.Outbounds, o)
-		frag.Nodes = append(frag.Nodes, NodeMeta{Tag: tag, Kind: kind, Label: name, Server: p.Server, Port: p.Port})
+		frag.Nodes = append(frag.Nodes, NodeMeta{Tag: proxyTags[i], Kind: kind, Label: name, Server: p.Server, Port: p.Port})
 		added++
 	}
-	for i, raw := range rawOutbounds {
-		label := jsonStr(raw, "tag")
-		if label == "" {
-			label = fmt.Sprintf("%v-%d", raw["type"], i+1)
+	addRaw := func(nodes []importedNode, tags []string, isEndpoint bool) {
+		for i, n := range nodes {
+			label := n.Label
+			if label == "" {
+				label = fmt.Sprintf("%v-%d", n.Obj["type"], i+1)
+			}
+			detour, ok := resolveDetour(n.Dialer, tags[i])
+			if !ok {
+				skipped++
+				continue
+			}
+			o := make(map[string]any, len(n.Obj)+2)
+			for k, v := range n.Obj {
+				o[k] = v
+			}
+			o["tag"] = tags[i]
+			if detour != "" {
+				o["detour"] = detour
+			}
+			if isEndpoint {
+				frag.Endpoints = append(frag.Endpoints, o)
+			} else {
+				frag.Outbounds = append(frag.Outbounds, o)
+			}
+			frag.Nodes = append(frag.Nodes, NodeMeta{Tag: tags[i], Kind: kind, Label: label, Server: n.Server, Port: n.Port})
+			added++
 		}
-		tag := names.make(kind, label)
-		o := make(map[string]any, len(raw))
-		for k, v := range raw {
-			o[k] = v
-		}
-		o["tag"] = tag
-		frag.Outbounds = append(frag.Outbounds, o)
-		frag.Nodes = append(frag.Nodes, NodeMeta{Tag: tag, Kind: kind, Label: label, Server: jsonStr(raw, "server"), Port: atoiSafe(jsonStr(raw, "server_port"))})
-		added++
 	}
+	addRaw(rawEndpoints, endpointTags, true)
+	addRaw(rawOutbounds, outboundTags, false)
 	if added > 0 {
 		frag.Sources = append(frag.Sources, fmt.Sprintf("%s 节点 %d 个（跳过 %d）来源 %s", kind, added, skipped, srcURL))
 	}
@@ -478,11 +545,16 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 			errs = append(errs, "导入订阅: "+err.Error())
 		}
 	}
+	nodesBeforeCap := len(frag.Nodes)
 	capFragmentTunnels(frag, cfg.MaxTunnels)
 	_, availMB := readMemInfoMB()
 	if capN := memoryDegradeCap(cfg.MaxTunnels, availMB); capN > 0 {
 		capFragmentTunnels(frag, capN)
 		frag.Sources = append(frag.Sources, fmt.Sprintf("内存可用仅 %dMB，已自动把同时运行隧道降级到 %d 条", availMB, capN))
+	}
+	if dropped := nodesBeforeCap - len(frag.Nodes); dropped > 0 {
+		// 导入节点与免费家宽共用隧道额度，截断必须明说，不能装作全导入了
+		frag.Sources = append(frag.Sources, fmt.Sprintf("隧道上限 %d 条，本次截断 %d 台（免费家宽与导入节点共用额度，要留导入节点请调大 max_tunnels 或减少免费台数）", cfg.MaxTunnels, dropped))
 	}
 	if len(frag.Nodes) == 0 {
 		// 全部失败：保留旧片段，避免 HomeProxy 被重载成空节点

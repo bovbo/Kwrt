@@ -90,7 +90,7 @@ homeipd（procd 服务）
 ### 配对订阅（可选）与导入订阅
 
 - `pairing_url` 留空即不访问面板、不占内存；填入自家面板短链则拉取并转成 outbounds，`panel_country` 可开机切面板出口。
-- `subscription_urls` 可加多条：节点链接、整串 base64、sing-box JSON（`outbounds`）。Clash YAML 不解析（HomeProxy 界面可导入）。
+- `subscription_urls` 可加多条：节点链接、整串 base64、sing-box JSON（`outbounds`+`endpoints`）、Clash/Mihomo YAML（`proxies` 段，含 wireguard/masque/openvpn 转 endpoints、普通协议转 outbounds、`dialer-proxy` 链式前置按订阅内名字/组名解析，解析不到前置的节点跳过不留悬空 detour）。导入节点与免费家宽共用 `max_tunnels` 额度，截断会在来源里明说。
 - 面板换出口 CLI：`homeipd exit-list -u <短链>`、`homeipd exit-switch -u <短链> -country JP`。
 
 ### 真实延迟测速与调度
