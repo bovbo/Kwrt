@@ -116,8 +116,51 @@ func detourHealthy(p clashProxyInfo) (int, bool) {
 	return h.Delay, true
 }
 
+// detourClearlyFaster 判断候选是否明显快于当前前置：至少快 100ms 且不超过
+// 当前的一半。门槛防抖——差几十毫秒不值得重载 HomeProxy 换前置来回跳。
+func detourClearlyFaster(current, cand int) bool {
+	return cand > 0 && current-cand >= 100 && cand*2 <= current
+}
+
+// probeFasterDetour 在非 CDN 候选里找明显快于当前前置的节点：
+// 先用 Clash 历史延迟筛（历史都不明显更快的直接跳过，不逐个探测），
+// 再对最快的至多 4 个做真实 warpProbeURL 探测，返回探测最快且明显更快的。
+// 没有返回空。当前前置本身不在候选里。
+func probeFasterDetour(uciShow string, proxies map[string]clashProxyInfo, probe func(tag string) (int, error), currentTag string, currentDelay int) (string, int) {
+	if probe == nil || proxies == nil || currentDelay <= 0 {
+		return "", 0
+	}
+	cands := homeproxyDetourCandidates(uciShow)
+	types := homeproxyNodeTypes(uciShow)
+	type cand struct {
+		tag   string
+		delay int
+	}
+	var list []cand
+	for _, t := range cands {
+		if t == currentTag || isCDNProxyType(types[t]) || !detourExists(t, cands, proxies) {
+			continue
+		}
+		if d, ok := detourHealthy(proxies[t]); ok && detourClearlyFaster(currentDelay, d) {
+			list = append(list, cand{t, d})
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].delay < list[j].delay })
+	best, bestDelay := "", 0
+	for i, c := range list {
+		if i >= 4 {
+			break
+		}
+		if d, err := probe(c.tag); err == nil && detourClearlyFaster(currentDelay, d) && (best == "" || d < bestDelay) {
+			best, bestDelay = c.tag, d
+		}
+	}
+	return best, bestDelay
+}
+
 // resolveWarpDetour 选择 WARP 端点要用的 detour：
-//  1. 配置的 warp_detour 存在且探测可达 -> 原样使用；
+//  1. 配置的 warp_detour 存在且探测可达 -> 原样使用（warp_detour_prefer_fast
+//     开时例外：明显慢于候选/上次生效值就改选更快的，芬兰台只作兜底）；
 //  2. 配置值为空、找不到或探测失败，且 warp_detour_auto=1 -> 从候选节点里
 //     按最近延迟排序，逐个探测（最多 6 个，每个 3 秒），选第一个可达的；
 //  3. Clash API 不可用（无法探测）时，配置值存在就保留；否则按最近延迟选，
@@ -151,6 +194,23 @@ func resolveWarpDetour(cfg Config, uciShow string, proxies map[string]clashProxy
 			return configured, ""
 		}
 		if d, err := probe(configured); err == nil {
+			if auto && cfg.WarpDetourPreferFast {
+				// 上次生效值明显更快时先以它为基准，避免自动选出的近台
+				// 被慢的配置值（芬兰台）抢回去；再看有没有更快的候选。
+				baseTag, baseDelay := configured, d
+				types := homeproxyNodeTypes(uciShow)
+				if prev != "" && prev != configured && exists(prev) && !isCDNProxyType(types[prev]) {
+					if pd, perr := probe(prev); perr == nil && detourClearlyFaster(d, pd) {
+						baseTag, baseDelay = prev, pd
+					}
+				}
+				if faster, fd := probeFasterDetour(uciShow, proxies, probe, baseTag, baseDelay); faster != "" {
+					return faster, fmt.Sprintf("配置的节点 %s 探测 %dms，改选明显更快的 %s（%dms）", configured, d, faster, fd)
+				}
+				if baseTag != configured {
+					return baseTag, fmt.Sprintf("配置的节点 %s 探测 %dms，沿用明显更快的当前节点 %s（%dms）", configured, d, baseTag, baseDelay)
+				}
+			}
 			return configured, fmt.Sprintf("配置的节点可达（%dms）", d)
 		}
 		probedFail[configured] = true
@@ -175,6 +235,11 @@ func resolveWarpDetour(cfg Config, uciShow string, proxies map[string]clashProxy
 			return prev, "Clash API 暂不可用，沿用上次的节点"
 		}
 		if d, err := probe(prev); err == nil {
+			if cfg.WarpDetourPreferFast {
+				if faster, fd := probeFasterDetour(uciShow, proxies, probe, prev, d); faster != "" {
+					return faster, fmt.Sprintf("当前节点 %s 探测 %dms，改选明显更快的 %s（%dms）", prev, d, faster, fd)
+				}
+			}
 			return prev, fmt.Sprintf("沿用当前可达节点（%dms）", d)
 		}
 		probedFail[prev] = true
@@ -333,9 +398,11 @@ func detourExists(tag string, cands []string, proxies map[string]clashProxyInfo)
 	return false
 }
 
-// warpDetourPlan 给出按优先级排列的候选 detour：配置值、上次生效值、其他普通节点
-// （按最近健康延迟从快到慢，没有历史数据的排后）。只包含当前存在的节点。
-func warpDetourPlan(cfg Config, uciShow string, proxies map[string]clashProxyInfo, prev, skip string) []string {
+// warpDetourPlan 给出按优先级排列的候选 detour：resolve 选中的（prefer_fast
+// 时是明显更快的台，必须排第一做真实验证，不能让慢的配置值先实测通过抢回）、
+// 配置值、上次生效值、其他普通节点（按最近健康延迟从快到慢，没有历史数据的
+// 排后）。只包含当前存在的节点。
+func warpDetourPlan(cfg Config, uciShow string, proxies map[string]clashProxyInfo, prev, skip, first string) []string {
 	cands := homeproxyDetourCandidates(uciShow)
 	types := homeproxyNodeTypes(uciShow)
 	var plan []string
@@ -351,6 +418,7 @@ func warpDetourPlan(cfg Config, uciShow string, proxies map[string]clashProxyInf
 		seen[tag] = true
 		plan = append(plan, tag)
 	}
+	add(first)
 	add(strings.TrimSpace(cfg.WarpDetour))
 	add(prev)
 	type cand struct {
@@ -440,13 +508,14 @@ func applyWarpDetourWithFallback(cfg Config, frag *Fragment, prev, skip string) 
 	if !cfg.WarpDetourAuto || chosen == "" {
 		return apply(chosen, note)
 	}
-	// 稳定的两种情况：配置值仍在且探测可达；或配置为空、沿用了上次生效值。
-	stable := skip == "" && ((configured != "" && chosen == configured) || (configured == "" && prev != "" && chosen == prev))
+	// 稳定的情况：配置值仍在且探测可达；或沿用了上次生效值（含 prefer_fast
+	// 时当前台明显快于配置值，不重载、不抢回）。
+	stable := skip == "" && ((configured != "" && chosen == configured) || (prev != "" && chosen == prev))
 	if stable {
 		return apply(chosen, note)
 	}
-	// 需要回退：按候选顺序逐个做真实 WARP 连通性验证（最多 4 个）。
-	plan := warpDetourPlan(cfg, uciShow, proxies, prev, skip)
+	// 需要回退/换更快前置：按候选顺序逐个做真实 WARP 连通性验证（最多 4 个）。
+	plan := warpDetourPlan(cfg, uciShow, proxies, prev, skip, chosen)
 	// 并行探测所有候选，记录健康画像，优先使用探测通过的节点
 	probeResults, probeErrors, passed := probeCandidates(probe, plan, 4)
 	for _, t := range plan {
@@ -515,6 +584,8 @@ func applyWarpDetourWithFallback(cfg Config, frag *Fragment, prev, skip string) 
 
 // ensureWarpDetour 在运行时检查 WARP 端点当前的 detour 是否仍可用。
 // 失效（订阅刷新改标签、节点挂了）时自动重选、实测、写回片段并重载 HomeProxy。
+// warp_detour_prefer_fast 开时，当前台可达但明显慢于候选也会换（resolve 里
+// 以当前台为基准比，换不动就原样返回，不重载）。
 // 返回 (当前生效的 detour, 是否做了修改)。
 func ensureWarpDetour(cfg Config) (string, bool) {
 	if !cfg.WarpFront {
@@ -536,7 +607,7 @@ func ensureWarpDetour(cfg Config) (string, bool) {
 			return cur, false
 		}
 	} else if probe != nil {
-		if _, err := probe(cur); err == nil {
+		if _, err := probe(cur); err == nil && !(cfg.WarpDetourAuto && cfg.WarpDetourPreferFast) {
 			return cur, false
 		}
 	}

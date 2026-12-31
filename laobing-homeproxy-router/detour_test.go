@@ -139,4 +139,82 @@ func TestProbeAnyURLFallback(t *testing.T) {
 	if err := probeAnyURL(client, srv.URL+"/forbidden"); err == nil {
 		t.Fatal("403 must fail when no fallback passes")
 	}
+	// 预热记住胜出 URL，计时只测它
+	winner, err := probeAnyURLWinner(client, 0, srv.URL+"/forbidden", srv.URL+"/ok")
+	if err != nil || winner != srv.URL+"/ok" {
+		t.Fatalf("winner=%q err=%v, want %q", winner, err, srv.URL+"/ok")
+	}
+}
+
+func TestResolveWarpDetourPreferFast(t *testing.T) {
+	uci := `homeproxy.config=homeproxy
+homeproxy.a=node
+homeproxy.a.label='FI-Hetzner_Online'
+homeproxy.a.type='hysteria2'
+homeproxy.b=node
+homeproxy.b.label='node-b'
+homeproxy.b.type='hysteria2'
+homeproxy.c=node
+homeproxy.c.label='node-c'
+homeproxy.c.type='hysteria2'
+`
+	hist := func(d int) []struct {
+		Delay int    `json:"delay"`
+		Error string `json:"error"`
+	} {
+		return []struct {
+			Delay int    `json:"delay"`
+			Error string `json:"error"`
+		}{{Delay: d}}
+	}
+	proxies := map[string]clashProxyInfo{
+		"FI-Hetzner_Online": {Type: "Hysteria2", History: hist(320)},
+		"node-b":            {Type: "Hysteria2", History: hist(80)},
+		"node-c":            {Type: "Hysteria2"},
+	}
+	probe := func(tag string) (int, error) {
+		switch tag {
+		case "FI-Hetzner_Online":
+			return 400, nil
+		case "node-b":
+			return 90, nil
+		}
+		return 0, fmt.Errorf("timeout")
+	}
+	// 配置台可达但明显慢：改选更快的
+	cfg := Config{WarpDetour: "FI-Hetzner_Online", WarpDetourAuto: true, WarpDetourPreferFast: true}
+	if got, note := resolveWarpDetour(cfg, uci, proxies, probe, ""); got != "node-b" {
+		t.Fatalf("prefer fast: got %q (%s), want node-b", got, note)
+	}
+	// 关 prefer_fast：配置台可达就一直用
+	cfg.WarpDetourPreferFast = false
+	if got, _ := resolveWarpDetour(cfg, uci, proxies, probe, ""); got != "FI-Hetzner_Online" {
+		t.Fatalf("prefer fast off: got %q, want FI-Hetzner_Online", got)
+	}
+	// 候选只快一点点（400->300，不到一半）：不换，防抖
+	cfg.WarpDetourPreferFast = true
+	slightly := func(tag string) (int, error) {
+		if tag == "node-b" {
+			return 300, nil
+		}
+		return probe(tag)
+	}
+	if got, _ := resolveWarpDetour(cfg, uci, proxies, slightly, ""); got != "FI-Hetzner_Online" {
+		t.Fatalf("slightly faster must not switch: got %q", got)
+	}
+	// 当前生效台明显快于配置台：不被慢配置抢回
+	if got, _ := resolveWarpDetour(cfg, uci, proxies, probe, "node-b"); got != "node-b" {
+		t.Fatalf("prev faster: got %q, want node-b", got)
+	}
+	// 配置为空、当前台慢：同样改选更快的
+	cfg.WarpDetour = ""
+	if got, _ := resolveWarpDetour(cfg, uci, proxies, probe, "FI-Hetzner_Online"); got != "node-b" {
+		t.Fatalf("prev slow: got %q, want node-b", got)
+	}
+	// 实测计划里 resolve 选中的排第一，慢配置只作兜底
+	cfg.WarpDetour = "FI-Hetzner_Online"
+	plan := warpDetourPlan(cfg, uci, proxies, "FI-Hetzner_Online", "", "node-b")
+	if len(plan) == 0 || plan[0] != "node-b" {
+		t.Fatalf("plan=%v, want node-b first", plan)
+	}
 }

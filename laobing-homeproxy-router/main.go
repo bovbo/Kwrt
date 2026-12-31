@@ -526,6 +526,8 @@ func cmdStatus(args []string) error {
 				}
 				if d, ok := delays[n.Tag]; ok {
 					item["delay_ms"] = d.DelayMs
+					item["warmup_ms"] = d.WarmupMs
+					item["probe_url"] = d.ProbeURL
 					item["delay_ok"] = d.OK
 					item["delay_error"] = d.Error
 				}
@@ -552,7 +554,7 @@ func cmdStatus(args []string) error {
 		"purity_urls":     cfg.PurityURLs,
 		"verify_interval": cfg.VerifyInterval, "speedtest_interval": cfg.SpeedtestInterval,
 		"auto_switch": cfg.AutoSwitch, "auto_switch_mode": cfg.effectiveAutoSwitchMode(), "homeproxy_uci": cfg.HomeproxyUCI,
-		"warp_detour": cfg.WarpDetour, "warp_detour_auto": cfg.WarpDetourAuto,
+		"warp_detour": cfg.WarpDetour, "warp_detour_auto": cfg.WarpDetourAuto, "warp_detour_prefer_fast": cfg.WarpDetourPreferFast,
 		"pairing_url_set": cfg.PairingURL != "", "subscription_urls": len(cfg.SubscriptionURLs),
 		"check_port": cfg.CheckPort(),
 	}

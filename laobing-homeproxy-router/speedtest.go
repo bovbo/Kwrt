@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"time"
@@ -17,8 +19,13 @@ type DelayResult struct {
 	Kind    string `json:"kind"`
 	Country string `json:"country,omitempty"`
 	DelayMs int    `json:"delay_ms"`
-	OK      bool   `json:"ok"`
-	Error   string `json:"error,omitempty"`
+	// WarmupMs 是预热（冷连接，含 OpenVPN 握手/AUTH 重试）耗时，与热连接
+	// DelayMs 分开报，避免把建连时间冒充节点延迟。ProbeURL 是预热胜出的
+	// 测速目标，计时只测它，不再把失败目标的耗时算进延迟。
+	WarmupMs int    `json:"warmup_ms,omitempty"`
+	ProbeURL string `json:"probe_url,omitempty"`
+	OK       bool   `json:"ok"`
+	Error    string `json:"error,omitempty"`
 }
 
 // SpeedStatus 是最近一次测速调度结果，写入 /var/run/homeip/speed.json。
@@ -41,6 +48,14 @@ var speedtestFallbackURLs = []string{
 
 // probeAnyURL 依次请求主 URL 与备用 URL，任一成功即通过；返回最后一条错误。
 func probeAnyURL(client *http.Client, urls ...string) error {
+	_, err := probeAnyURLWinner(client, 0, urls...)
+	return err
+}
+
+// probeAnyURLWinner 同 probeAnyURL，但返回胜出的 URL：测速预热用它记住哪个
+// 目标通，计时只测那一个，失败目标的耗时不再算进延迟。
+// timeout>0 时每个目标单独限时（共用同一 client 复用连接）。
+func probeAnyURLWinner(client *http.Client, timeout time.Duration, urls ...string) (string, error) {
 	var lastErr error
 	seen := map[string]bool{}
 	for _, u := range urls {
@@ -48,8 +63,8 @@ func probeAnyURL(client *http.Client, urls ...string) error {
 			continue
 		}
 		seen[u] = true
-		if err := probeURL(client, u); err == nil {
-			return nil
+		if err := probeURLTimeout(client, u, timeout); err == nil {
+			return u, nil
 		} else {
 			lastErr = err
 		}
@@ -57,7 +72,7 @@ func probeAnyURL(client *http.Client, urls ...string) error {
 	if lastErr == nil {
 		lastErr = fmt.Errorf("没有测速目标")
 	}
-	return lastErr
+	return "", lastErr
 }
 
 // verifyMainPath 切换主节点后经 HomeProxy mixed 入站（主流量路径）复验：
@@ -82,7 +97,17 @@ func verifyMainPath(info homeproxyInfo, testURL string) error {
 }
 
 func probeURL(client *http.Client, u string) error {
-	req, err := http.NewRequest(http.MethodGet, u, nil)
+	return probeURLTimeout(client, u, 0)
+}
+
+func probeURLTimeout(client *http.Client, u string, timeout time.Duration) error {
+	ctx := context.Background()
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return err
 	}
@@ -91,6 +116,8 @@ func probeURL(client *http.Client, u string) error {
 	if err != nil {
 		return err
 	}
+	// 读完（限量）再关，连接才能回池复用；直接 Close 会让计时那次又是冷连接。
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
@@ -137,16 +164,23 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 			sp.Results = append(sp.Results, r)
 			continue
 		}
-		// 预热一次不计时：OpenVPN 握手/AUTH_FAILED 重试（auth_retry=nointeract）
+		// 预热一次不计入 DelayMs：OpenVPN 握手/AUTH_FAILED 重试（auth_retry=nointeract）
 		// 的时间不能算进延迟，更不能因此误杀活节点。预热失败才判死。
-		if err := probeAnyURL(proxyClient(checkPort, 15*time.Second), append([]string{testURL}, speedtestFallbackURLs...)...); err != nil {
+		// 预热与计时共用同一 client（连接复用），计时只测预热胜出的 URL，
+		// 失败目标的耗时不再叠进延迟；冷耗时单独记 WarmupMs。
+		// 仍串行逐台：homeip-out 是单个 selector，并行测会互相切节点。
+		client := proxyClient(checkPort, 15*time.Second)
+		warmStart := time.Now()
+		winner, err := probeAnyURLWinner(client, 15*time.Second, append([]string{testURL}, speedtestFallbackURLs...)...)
+		r.WarmupMs = int(time.Since(warmStart).Milliseconds())
+		if err != nil {
 			r.Error = "预热失败: " + err.Error()
 			sp.Results = append(sp.Results, r)
 			continue
 		}
-		client := proxyClient(checkPort, 8*time.Second)
+		r.ProbeURL = winner
 		start := time.Now()
-		if err := probeAnyURL(client, append([]string{testURL}, speedtestFallbackURLs...)...); err != nil {
+		if err := probeURLTimeout(client, winner, 8*time.Second); err != nil {
 			r.Error = err.Error()
 		} else {
 			r.OK = true
