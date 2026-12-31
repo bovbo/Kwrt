@@ -35,28 +35,31 @@ type Config struct {
 	SpeedtestURL      string // 测速 URL（经 homeip 真实节点请求，返回 2xx/3xx 即通）
 	VerifyNode        string // 出口校验/测速指定的节点标签（空则用最近测速最快或第一个节点）
 	VerifyPort        int    // 校验用本地 mixed 入站端口（0 = HomeProxy mixed_port + 9）
+
+	WarpDetourPreferFast bool // 前置明显慢于候选（≥100ms 且候选≤一半）时改选更快的，防芬兰绕行；需 warp_detour_auto
 }
 
 func defaultConfig() Config {
 	return Config{
-		Enabled:           true,
-		IncludeFree:       true,
-		WarpFront:         true,
-		WarpDetourAuto:    true,
-		MaxFreeNodes:      10,
-		MaxTunnels:        3,
-		RankURL:           "https://boat.gigi-3e5.workers.dev/api/servers",
-		PurityURLs:        append([]string(nil), defaultPurityURLs...),
-		RefreshHours:      6,
-		VerifyInterval:    300,
-		ProxyHost:         "127.0.0.1",
-		ProxyMixedPort:    5330,
-		HomeproxyReload:   true,
-		TmpDir:            "/var/run/homeip",
-		HomeproxyUCI:      true,
-		AutoSwitch:        true,
-		SpeedtestInterval: 600,
-		SpeedtestURL:      "https://cp.cloudflare.com/generate_204",
+		Enabled:              true,
+		IncludeFree:          true,
+		WarpFront:            true,
+		WarpDetourAuto:       true,
+		WarpDetourPreferFast: true,
+		MaxFreeNodes:         10,
+		MaxTunnels:           3,
+		RankURL:              "https://boat.gigi-3e5.workers.dev/api/servers",
+		PurityURLs:           append([]string(nil), defaultPurityURLs...),
+		RefreshHours:         6,
+		VerifyInterval:       300,
+		ProxyHost:            "127.0.0.1",
+		ProxyMixedPort:       5330,
+		HomeproxyReload:      true,
+		TmpDir:               "/var/run/homeip",
+		HomeproxyUCI:         true,
+		AutoSwitch:           true,
+		SpeedtestInterval:    600,
+		SpeedtestURL:         "https://cp.cloudflare.com/generate_204",
 	}
 }
 
@@ -120,6 +123,8 @@ func loadConfig(path string) (Config, error) {
 			cfg.WarpDetour = val
 		case "warp_detour_auto", "warp_detour_fallback": // fallback 为旧名兼容
 			cfg.WarpDetourAuto = uciBool(val, cfg.WarpDetourAuto)
+		case "warp_detour_prefer_fast":
+			cfg.WarpDetourPreferFast = uciBool(val, cfg.WarpDetourPreferFast)
 		case "max_free_nodes":
 			if n, err := strconv.Atoi(val); err == nil && n > 0 {
 				cfg.MaxFreeNodes = n
