@@ -1,6 +1,19 @@
 --- router/homeproxy/generate_client.uc.orig
 +++ router/homeproxy/generate_client.uc
-@@ -311,6 +311,13 @@
+@@ -262,7 +262,11 @@
+ 	tun_mtu = uci.get(uciconfig, uciinfra, 'tun_mtu') || '9000';
+ }
+ 
+-const log_level = uci.get(uciconfig, ucimain, 'log_level') || 'warn';
++/* HomeIP: OpenVPN 认证失败只写在 debug 级别；homeip 片段存在时自动提升到 debug，
++   用户不用改 HomeProxy 的 log_level（clean_log.sh 会把核心日志限制在约 50KB）。 */
++let log_level = uci.get(uciconfig, ucimain, 'log_level') || 'warn';
++if (log_level != 'debug' && length(readfile('/var/run/homeip/profile.json')))
++	log_level = 'debug';
+ 
+ /* The bundled sing-box dashboard is served by the core itself */
+ const dashboard_path = HP_DIR + '/dashboard';
+@@ -311,6 +315,13 @@
  const node_out_tags = {};
  
  uci.foreach(uciconfig, ucinode, (cfg) => {
@@ -14,7 +27,7 @@
  	const base = trim(cfg.label || '') || cfg['.name'];
  	let tag = base, suffix = 2;
  
-@@ -1631,7 +1638,9 @@
+@@ -1631,7 +1642,9 @@
  		group_nodes = main_balancer_nodes;
  	} else {
  		const main_node_cfg = uci.get_all(uciconfig, main_node) || {};
@@ -25,7 +38,7 @@
  			push(config.endpoints, generate_endpoint(main_node_cfg));
  			config.endpoints[length(config.endpoints)-1].tag = main_out_tag;
  		} else {
-@@ -1644,7 +1653,7 @@
+@@ -1644,7 +1657,7 @@
  		const group_node = uci.get_all(uciconfig, i) || {};
  
  		/* a node may already be emitted (main node, app rules) */
@@ -34,7 +47,7 @@
  			continue;
  
  		if (hp_node_is_endpoint(group_node)) {
-@@ -1657,6 +1666,125 @@
+@@ -1657,6 +1670,125 @@
  	}
  }
  
@@ -160,7 +173,7 @@
  /* Outbound end */
  
  /* Application routing helper start */
-@@ -1705,6 +1833,10 @@
+@@ -1705,6 +1837,10 @@
  	if (isEmpty(cfg.type))
  		return;
  
@@ -171,7 +184,7 @@
  	if (hp_node_is_endpoint(cfg))
  		push(config.endpoints, generate_endpoint(cfg));
  	else
-@@ -2930,6 +3062,7 @@
+@@ -2930,6 +3066,7 @@
  	};
  	uci.foreach(uciconfig, ucinode, (ncfg) => {
  		const nid = ncfg['.name'];
@@ -179,7 +192,7 @@
  		if (length(ncfg.label)) label_to_id[ncfg.label] = nid;
  		const gh = ncfg.grouphash || 'manual';
  		if (hp_node_is_endpoint(ncfg)) {
-@@ -3510,5 +3643,33 @@
+@@ -3510,5 +3647,33 @@
   * byte-identical to pristine upstream. */
  if (config.endpoints && isEmpty(config.endpoints))
  	config.endpoints = null;

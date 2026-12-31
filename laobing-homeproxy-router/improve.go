@@ -85,9 +85,10 @@ func isAuthError(err error) bool {
 	return strings.Contains(s, "auth") || strings.Contains(s, "authentication") || strings.Contains(s, "认证")
 }
 
-// hiddifyLogPath 是 HomeProxy 核心日志；Clash API 对 OpenVPN 认证失败只回笼统错误，
-// 核心在 debug 级别会写 "authentication failed"/"AUTH_FAILED"，这里按节点标签匹配
-// 最近 5 分钟的日志行作为补充判断。
+// hiddifyLogPath 是 HomeProxy 核心日志；Clash API 对 OpenVPN 认证失败只回笼统错误。
+// 核心在 debug 级别才写 "authentication failed"/"AUTH_FAILED"，generate_client.uc 补丁
+// 在 homeip 片段存在时自动把核心日志级别提升到 debug（不用改 HomeProxy 的 log_level）；
+// 这里按节点标签匹配最近 5 分钟的日志行。
 var hiddifyLogPath = "/var/run/homeproxy/hiddify-core-c.log"
 
 func authFailureInHiddifyLog(tag string) bool {

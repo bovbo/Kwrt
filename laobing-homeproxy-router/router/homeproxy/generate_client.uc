@@ -262,7 +262,11 @@ if (match(proxy_mode, /tun/)) {
 	tun_mtu = uci.get(uciconfig, uciinfra, 'tun_mtu') || '9000';
 }
 
-const log_level = uci.get(uciconfig, ucimain, 'log_level') || 'warn';
+/* HomeIP: OpenVPN 认证失败只写在 debug 级别；homeip 片段存在时自动提升到 debug，
+   用户不用改 HomeProxy 的 log_level（clean_log.sh 会把核心日志限制在约 50KB）。 */
+let log_level = uci.get(uciconfig, ucimain, 'log_level') || 'warn';
+if (log_level != 'debug' && length(readfile('/var/run/homeip/profile.json')))
+	log_level = 'debug';
 
 /* The bundled sing-box dashboard is served by the core itself */
 const dashboard_path = HP_DIR + '/dashboard';

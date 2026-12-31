@@ -304,8 +304,11 @@ func verifyExit(cfg Config) VerifyStatus {
 		localV6 = tr6["ip"]
 	}
 	if localV6 == "" {
-		st.Checks = append(st.Checks, Check{Name: "ipv6_exit", Skipped: true, OK: true,
-			Detail: "本机没有可用 IPv6 出口，跳过 IPv6 出口对比（IPv6 直连路径另由路由检查覆盖）"})
+		detail := "本机没有可用 IPv6 出口，跳过 IPv6 出口对比（IPv6 直连路径另由路由检查覆盖）"
+		if globalIPv6() != "" {
+			detail = "路由器有全局 IPv6 地址，但直连 IPv6 trace 不可用（本机 DNS 不下发 AAAA 或海外 IPv6 受限），跳过 IPv6 出口对比"
+		}
+		st.Checks = append(st.Checks, Check{Name: "ipv6_exit", Skipped: true, OK: true, Detail: detail})
 	} else {
 		tr6, err := fetchTraceURL(pc, traceURLv6)
 		switch {

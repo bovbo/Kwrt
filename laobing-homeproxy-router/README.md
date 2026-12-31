@@ -60,7 +60,7 @@ homeipd（procd 服务）
 
 ### 免费家宽出口（无需 VPS）
 
-- WARP 前置：hiddify-core 原生 `warp` 端点，`mode: masque`、`vhttp: h2`。
+- WARP 前置：hiddify-core 原生 `warp` 端点，`mode: masque`、`vhttp: h2`。一个片段只建一个 WARP 端点，所有免费家宽节点共用它作为前置出口（WARP 算 1 条隧道；多建 WARP 只会多占内存和隧道名额，不增加出口）。
 - 家宽节点：VPNGate `.ovpn` 转 `openvpn-client` 端点，内联 CA/cert/key/tls-auth、`vpn/vpn`、`data_ciphers`/`auth`、
   `mtu 1200`/`mss_fix 1160`，`detour` 指向 WARP 端点。
 - 节点来源：优先拉取 VPNGate 节点浏览器排行源（`rank_url`，默认 `https://boat.gigi-3e5.workers.dev/api/servers`），失败自动回退 VPNGate 五源；
@@ -105,6 +105,8 @@ homeipd（procd 服务）
 
 1. 选节点：候选先按纯净度 + 健康画像排序并并行预筛；`verify_node` 指定 > 最近测速最快 > 纯净度/健康最优节点；
    认证失败节点临时拉黑 30 分钟并自动换下一台候选；通过 Clash API 把 `homeip-out` 组选到选定节点。
+   OpenVPN 认证失败只写在 hiddify-core 的 debug 日志里：`generate_client.uc` 补丁在 `/var/run/homeip/profile.json` 存在时
+   自动把生成配置的核心日志级别提升为 `debug`，用户不需要改 HomeProxy 的 `log_level`（HomeProxy 的 `clean_log.sh` 把日志限制在约 50KB）。
 2. **TCP 出口**：经 `homeip-check-in`（`127.0.0.1:5339`，规则固定路由到 `homeip-out`）请求 `cdn-cgi/trace`，取真实出口 IP/loc/warp/colo；
    请求失败、出口 IP 等于直连出口、或 loc=CN 都判失败。
 3. **UDP 出口**：经同一入站做 SOCKS5 UDP ASSOCIATE，向 `1.1.1.1:53` 发 DNS A 查询，校验事务 ID、rcode 与应答记录。
@@ -284,13 +286,20 @@ sh smoke.sh .
   `homeip-free-KR-220.118.39.41` 校验通过（出口 KR）；随后 `homeipd speedtest` 对该节点输出「认证失败临时拉黑，跳过」，
   `best` 为 `homeip-free-KR-220.118.39.41`。测试后已还原 profile、health 与 HomeProxy log_level。
 
+- **认证失败检测不依赖手动 debug**：`generate_client.uc` 补丁在 homeip 片段存在时自动把生成配置的核心日志级别设为 `debug`
+  （HomeProxy UCI 的 `log_level` 仍为 `warn`，日志由 `clean_log.sh` 限制在约 50KB）。真机再次改错节点凭据后，`homeipd verify`
+  写入 `"auth_failed": true`、`"auth_at"` 并切到 `homeip-free-JP-111.96.156.52` 校验通过；`lan-check.sh` 改用多目标查询出口 IP，
+  连通性通过但 IP 查询失败时明确提示「不算出口失败」。
+
 ## 未验证（需要在 RT-AC42U 真机确认）
 
 - **内存占用**：未采集 hiddify-core 与 homeipd 的 RSS；真机可用内存常在 30–45MB，建议用 `free` / `/proc/<pid>/status` 观察。
 - **路由器 IPv6 直连出口**：路由器有全局 IPv6 地址但 `curl -6` 海外 trace 仍失败，`verify` 的 `ipv6_exit` 仍标记跳过；
   LAN 客户端直连大陆 IPv6 正常，经代理（main-out）IPv6 可用，但经 homeip 节点（5339）测 IPv6 未通过，需运营商/节点侧进一步确认。
-- **认证失败检测依赖 hiddify-core 日志**：默认 `log_level=warn` 时核心不写 `authentication failed`，
-  自动拉黑需把 HomeProxy 的 `log_level` 设为 `debug`（或后续版本在 warn 级别输出）；Clash API 自身只返回笼统错误。
+- **节点不支持 IPv6**：真机日志显示经 homeip 节点访问 IPv6 报 `outbound/openvpn-client[...]: missing IPv6 local address`，
+  原因是 VPNGate OpenVPN 端点没有 IPv6 本地地址（服务端不提供 IPv6）；LAN 经 5330（main-out）可走 IPv6 出口（`api6.ipify.org` 返回代理 IPv6），
+  经 homeip 节点（5339）不能。路由器直连 IPv6 可用（大陆 IPv6、ping 国外地址正常），但本机 DNS 对部分域名不返回 AAAA、部分海外 IPv6 TCP 超时，
+  因此 `verify` 的 `ipv6_exit` 仍可能跳过。
 - 路由器离线时无法拉 VPNGate 五源；可放一份 CSV 到 `/tmp` 后 `homeipd refresh -csv /tmp/vpngate.csv`。
 
 ## 与 feature/homeip-vpngate 的对比
