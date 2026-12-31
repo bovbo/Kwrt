@@ -11,24 +11,26 @@ import (
 // 临时数据（节点缓存、生成的片段、状态）全部放 tmpfs，不写 SquashFS。
 type Config struct {
 	Enabled           bool
-	IncludeFree       bool   // 免费 VPNGate 家宽 + WARP
-	WarpFront         bool   // WARP 前置（hiddify-core 原生 warp 端点 MASQUE/H2）
-	WarpDetour        string // 可选：WARP 端点经哪个已有 HomeProxy 节点/组出站（留空=直连 Cloudflare）
-	WarpDetourAuto    bool   // warp_detour 找不到或不可达时，自动从 HomeProxy 节点里选一个可达的前置
-	MaxFreeNodes      int    // 一个片段里最多放多少台免费节点（默认 10，省内存）
-	MaxTunnels        int    // 同时运行的隧道上限（0 = 不限制；WARP、每台 VPNGate、每个订阅 outbound 各算 1 条）
-	RankURL           string // 节点浏览器排行源 URL（留空关闭，失败回退 VPNGate 六源）
-	RefreshHours      int    // 免费清单刷新间隔（小时）
-	VerifyInterval    int    // 真实出口校验间隔（秒，0 关闭）
-	ProxyHost         string // HomeProxy mixed 入站地址
-	ProxyMixedPort    int    // HomeProxy mixed 入站端口（默认 5330）
-	PairingURL        string // 自家面板配对订阅链接（可选，没有 VPS 留空）
+	IncludeFree       bool     // 免费 VPNGate 家宽 + WARP
+	WarpFront         bool     // WARP 前置（hiddify-core 原生 warp 端点 MASQUE/H2）
+	WarpDetour        string   // 可选：WARP 端点经哪个已有 HomeProxy 节点/组出站（留空=直连 Cloudflare）
+	WarpDetourAuto    bool     // warp_detour 找不到或不可达时，自动从 HomeProxy 节点里选一个可达的前置
+	MaxFreeNodes      int      // 一个片段里最多放多少台免费节点（默认 10，省内存）
+	MaxTunnels        int      // 同时运行的隧道上限（0 = 不限制；WARP、每台 VPNGate、每个订阅 outbound 各算 1 条）
+	RankURL           string   // 节点浏览器排行源 URL（留空关闭，失败回退 VPNGate 六源）
+	PurityURLs        []string // 纯净度源 data.json（ono/mi99，只作选台排序信号；空=关闭）
+	RefreshHours      int      // 免费清单刷新间隔（小时）
+	VerifyInterval    int      // 真实出口校验间隔（秒，0 关闭）
+	ProxyHost         string   // HomeProxy mixed 入站地址
+	ProxyMixedPort    int      // HomeProxy mixed 入站端口（默认 5330）
+	PairingURL        string   // 自家面板配对订阅链接（可选，没有 VPS 留空）
 	SubscriptionURLs  []string
 	HomeproxyReload   bool   // 片段更新后重载正在运行的 HomeProxy
 	PanelCountry      string // 启动时让面板把出口切到该国（可选）
 	TmpDir            string // /var/run/homeip（tmpfs）
 	HomeproxyUCI      bool   // 把 homeip 节点同步进 /etc/config/homeproxy（HomeProxy 节点管理）
-	AutoSwitch        bool   // 真实延迟测速后，自动把 HomeProxy 主节点切到最快的 homeip 节点
+	AutoSwitch        bool   // 真实延迟测速后，自动把 HomeProxy 主节点切到最快的 homeip 节点（旧开关）
+	AutoSwitchMode    string // homeip_only（默认，主节点已是 homeip 才切）/ always（测速后切最快 homeip）/ off
 	SpeedtestInterval int    // 真实延迟测速调度间隔（秒，0 关闭）
 	SpeedtestURL      string // 测速 URL（经 homeip 真实节点请求，返回 2xx/3xx 即通）
 	VerifyNode        string // 出口校验/测速指定的节点标签（空则用最近测速最快或第一个节点）
@@ -44,6 +46,7 @@ func defaultConfig() Config {
 		MaxFreeNodes:      10,
 		MaxTunnels:        3,
 		RankURL:           "https://boat.gigi-3e5.workers.dev/api/servers",
+		PurityURLs:        append([]string(nil), defaultPurityURLs...),
 		RefreshHours:      6,
 		VerifyInterval:    300,
 		ProxyHost:         "127.0.0.1",
@@ -87,6 +90,7 @@ func loadConfig(path string) (Config, error) {
 		return cfg, err
 	}
 	defer f.Close()
+	puritySeen := false
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -114,7 +118,7 @@ func loadConfig(path string) (Config, error) {
 			cfg.WarpFront = uciBool(val, cfg.WarpFront)
 		case "warp_detour":
 			cfg.WarpDetour = val
-		case "warp_detour_auto":
+		case "warp_detour_auto", "warp_detour_fallback": // fallback 为旧名兼容
 			cfg.WarpDetourAuto = uciBool(val, cfg.WarpDetourAuto)
 		case "max_free_nodes":
 			if n, err := strconv.Atoi(val); err == nil && n > 0 {
@@ -126,6 +130,15 @@ func loadConfig(path string) (Config, error) {
 			}
 		case "rank_url":
 			cfg.RankURL = val
+		case "purity_urls":
+			// 第一条 list 覆盖默认源；option purity_urls '' 关闭纯净度并入
+			if !puritySeen {
+				cfg.PurityURLs = nil
+				puritySeen = true
+			}
+			if val != "" {
+				cfg.PurityURLs = append(cfg.PurityURLs, val)
+			}
 		case "refresh_hours":
 			if n, err := strconv.Atoi(val); err == nil && n > 0 {
 				cfg.RefreshHours = n
@@ -160,6 +173,11 @@ func loadConfig(path string) (Config, error) {
 			cfg.HomeproxyUCI = uciBool(val, cfg.HomeproxyUCI)
 		case "auto_switch":
 			cfg.AutoSwitch = uciBool(val, cfg.AutoSwitch)
+		case "auto_switch_mode":
+			switch strings.ToLower(val) {
+			case "homeip_only", "always", "off":
+				cfg.AutoSwitchMode = strings.ToLower(val)
+			}
 		case "speedtest_interval":
 			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
 				cfg.SpeedtestInterval = n
@@ -177,6 +195,30 @@ func loadConfig(path string) (Config, error) {
 		}
 	}
 	return cfg, sc.Err()
+}
+
+// effectiveAutoSwitchMode 决定测速后自动切换语义：
+// auto_switch_mode 显式设置优先；否则旧开关 auto_switch=1 等于 homeip_only，0 等于 off。
+// 默认 homeip_only：主节点不是 homeip 时不擅自抢主节点，要抢须显式设 always。
+func (c Config) effectiveAutoSwitchMode() string {
+	if c.AutoSwitchMode != "" {
+		return c.AutoSwitchMode
+	}
+	if c.AutoSwitch {
+		return "homeip_only"
+	}
+	return "off"
+}
+
+// shouldAutoSwitch 判断本次测速后是否把主节点切到最快 homeip 节点。
+func shouldAutoSwitch(mode, mainNode string) bool {
+	switch mode {
+	case "always":
+		return true
+	case "homeip_only":
+		return strings.HasPrefix(mainNode, homeipSectionPrefix)
+	}
+	return false
 }
 
 func uciBool(s string, def bool) bool {

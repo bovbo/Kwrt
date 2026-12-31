@@ -81,7 +81,7 @@ return view.extend({
 					E('p', {}, [ '校验结果：' + (st.ok ? '通过' : '失败') + (st.error ? '（' + st.error + '）' : '') +
 						' · 时间：' + val(st.checked_at) + ' · 延迟：' + val(st.latency_ms, '—') + ' ms' ]),
 					(st.checks && st.checks.length) ? E('ul', {}, st.checks.map((c) =>
-						E('li', {}, [ c.name + '：' + (c.skipped ? '跳过' : (c.warn ? '警告' : (c.ok ? '通过' : '失败'))) + ' — ' + val(c.detail) ])
+						E('li', { 'style': 'word-break:break-all' }, [ c.name + '：' + (c.skipped ? '跳过' : (c.warn ? '警告' : (c.ok ? '通过' : '失败'))) + ' — ' + val(c.detail) ])
 					)) : ''
 				]);
 			}
@@ -91,7 +91,7 @@ return view.extend({
 					' · 同时运行隧道：' + val(d.active_tunnels, '0') + '/' + (cfg.max_tunnels ? cfg.max_tunnels : '不限') +
 					' · 当前 HomeProxy 主节点：' + val(d.main_node, '未设置') +
 					' · HomeProxy 节点同步：' + (cfg.homeproxy_uci ? '已开启' : '已关闭') ]),
-				sp ? E('p', {}, [ '最近测速：' + val(sp.at) + ' · 最快：' + val(sp.best) + (sp.switched_to ? ' · 已自动切换' : '') ]) : '',
+				sp ? E('p', { 'style': 'word-break:break-all' }, [ '最近测速：' + val(sp.at) + ' · 最快：' + val(sp.best) + (sp.switched_to ? ' · 已自动切换到 ' + sp.switched_to : '') + (sp.error ? ' · 错误：' + sp.error : '') + ' · 自动切换模式：' + val(cfg.auto_switch_mode) ]) : '',
 				E('p', {}, [ 'WARP 前置（warp_detour）：' + (d.warp_detour ? d.warp_detour + '（生效中）' : '未使用') +
 					' · 自动回退：' + (cfg.warp_detour_auto ? '已开启' : '已关闭') +
 					(cfg.warp_detour && d.warp_detour && cfg.warp_detour !== d.warp_detour ? ' · 配置值 ' + cfg.warp_detour + ' 已失效，已自动改选' : '') ]),
@@ -113,7 +113,7 @@ return view.extend({
 			const rows = [
 				E('tr', {}, [
 					E('th', {}, [ '节点' ]), E('th', {}, [ '来源' ]), E('th', {}, [ '国家' ]),
-					E('th', {}, [ '服务器' ]), E('th', {}, [ '真实延迟' ]), E('th', {}, [ '操作' ])
+					E('th', {}, [ '服务器' ]), E('th', {}, [ '纯净度' ]), E('th', {}, [ '真实延迟' ]), E('th', {}, [ '操作' ])
 				])
 			];
 			const list = (d && d.node_list) || [];
@@ -137,11 +137,19 @@ return view.extend({
 				}, [ n.selected ? '当前主节点' : '切换为主节点' ]);
 				if (n.selected)
 					btn.disabled = true;
+				let purity = '—';
+				if (n.clean != null || n.residential != null) {
+					const parts = [];
+					if (n.clean != null) parts.push(String(n.clean));
+					if (n.residential != null) parts.push(n.residential ? '住宅' : '机房');
+					purity = E('span', { 'style': 'color:' + (n.residential === false ? '#c0392b' : (n.clean >= 80 ? '#16a34a' : '#d97706')) + ';font-weight:bold' }, [ parts.join(' ') ]);
+				}
 				rows.push(E('tr', {}, [
 					E('td', {}, [ val(n.label), n.best ? E('span', { 'style': 'color:#16a34a' }, [ ' ★最快' ]) : '' ]),
 					E('td', {}, [ kindText(n.kind) ]),
 					E('td', {}, [ val(n.country) ]),
 					E('td', {}, [ val(n.server) + (n.port ? ':' + n.port : '') ]),
+					E('td', {}, [ purity ]),
 					E('td', {}, [ delay ]),
 					E('td', {}, [ btn ])
 				]));

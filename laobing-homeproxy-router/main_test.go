@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func seedBody(t *testing.T) string {
@@ -457,5 +459,142 @@ func TestParseRankJSON(t *testing.T) {
 func TestUCIBool(t *testing.T) {
 	if !uciBool("1", false) || uciBool("0", true) || !uciBool("true", false) {
 		t.Fatal("uciBool wrong")
+	}
+}
+
+func TestCheckUDPExit(t *testing.T) {
+	fail := func(string, string, string, time.Duration) ([]byte, error) {
+		return nil, fmt.Errorf("timeout")
+	}
+	// TCP 通 + UDP 全失败 = 警告，不判死
+	c := checkUDPExit(5339, true, fail)
+	if !c.Warn || c.OK {
+		t.Fatalf("tcp ok udp fail must downgrade: %+v", c)
+	}
+	// TCP 不通 + UDP 全失败 = 真失败
+	c = checkUDPExit(5339, false, fail)
+	if c.Warn || c.OK {
+		t.Fatalf("tcp fail udp fail must fail: %+v", c)
+	}
+	// 第二个目标通即通过并写明目标
+	probe := func(_, target, _ string, _ time.Duration) ([]byte, error) {
+		if target == "8.8.8.8:53" {
+			return []byte{1}, nil
+		}
+		return nil, fmt.Errorf("timeout")
+	}
+	c = checkUDPExit(5339, true, probe)
+	if !c.OK || c.Warn || !strings.Contains(c.Detail, "8.8.8.8:53") {
+		t.Fatalf("second target ok: %+v", c)
+	}
+}
+
+func TestAutoSwitchMode(t *testing.T) {
+	if shouldAutoSwitch("homeip_only", "urltest") {
+		t.Fatal("homeip_only must not steal main node")
+	}
+	if !shouldAutoSwitch("homeip_only", "homeip_free_JP_1") {
+		t.Fatal("homeip_only must switch when main is homeip")
+	}
+	if !shouldAutoSwitch("always", "urltest") {
+		t.Fatal("always must switch")
+	}
+	if shouldAutoSwitch("off", "homeip_free_JP_1") {
+		t.Fatal("off must not switch")
+	}
+	cfg := defaultConfig()
+	if cfg.effectiveAutoSwitchMode() != "homeip_only" {
+		t.Fatalf("default mode %q", cfg.effectiveAutoSwitchMode())
+	}
+	cfg.AutoSwitch = false
+	if cfg.effectiveAutoSwitchMode() != "off" {
+		t.Fatalf("legacy off mode %q", cfg.effectiveAutoSwitchMode())
+	}
+	cfg.AutoSwitchMode = "always"
+	if cfg.effectiveAutoSwitchMode() != "always" {
+		t.Fatalf("explicit mode %q", cfg.effectiveAutoSwitchMode())
+	}
+}
+
+func TestPurityParseAndSort(t *testing.T) {
+	// gate 模板形态：countries -> nodes，住宅/机房 + SSTP 成功
+	gate := []byte(`{"schema_version":1,"countries":{"KR":{"code":"KR","nodes":[
+		{"host":"a.opengw.net","ip":"1.2.3.4","status":"success","success":true,"residential":"residential","exit":{"is_datacenter":false}},
+		{"host":"b.opengw.net","ip":"5.6.7.8","status":"success","success":true,"residential":"datacenter","exit":{"is_datacenter":true}}
+	]}}}`)
+	info, err := parsePurityJSON(gate)
+	if err != nil || len(info) != 2 {
+		t.Fatalf("gate purity parse: %v %v", err, info)
+	}
+	if !info["1.2.3.4"].Residential || !info["1.2.3.4"].SSTPOK {
+		t.Fatalf("residential not parsed: %+v", info["1.2.3.4"])
+	}
+	if !info["5.6.7.8"].ResidentialKnown || info["5.6.7.8"].Residential {
+		t.Fatalf("datacenter not parsed: %+v", info["5.6.7.8"])
+	}
+	// ono 扁平形态：clean 纯净度分
+	ono := []byte(`{"nodes":[{"ip":"9.9.9.9","clean":92,"residential":true,"success":true},{"ip":"8.8.8.8","purity":30}]}`)
+	info2, err := parsePurityJSON(ono)
+	if err != nil || !info2["9.9.9.9"].CleanKnown || info2["9.9.9.9"].Clean != 92 {
+		t.Fatalf("ono purity parse: %v %v", err, info2)
+	}
+	// 排序：干净住宅 > 未知 > 已知机房；同档速度快者优先；纯净度源没有的台不消失
+	nodes := []FreeNode{
+		{IP: "5.6.7.8", Port: 443, Score: 999999, Speed: 999999},
+		{IP: "2.2.2.2", Port: 443, Score: 500000, Speed: 500000},
+		{IP: "1.2.3.4", Port: 443, Score: 100, Speed: 100},
+		{IP: "9.9.9.9", Port: 443, Score: 50, Speed: 50},
+	}
+	merged := map[string]purityInfo{}
+	for ip, v := range info {
+		merged[ip] = v
+	}
+	for ip, v := range info2 {
+		merged[ip] = v
+	}
+	if hit := applyPurity(nodes, merged); hit != 3 {
+		t.Fatalf("applyPurity hit=%d want 3", hit)
+	}
+	ordered := orderFreeNodes(nodes, 0)
+	if len(ordered) != 4 {
+		t.Fatalf("purity merge must not add/drop nodes: %d", len(ordered))
+	}
+	// 1.2.3.4 与 9.9.9.9 同为干净档，SSTP 都通，速度 100>50 在前；
+	// 未知 2.2.2.2 居中；已知机房 5.6.7.8 即使速度最高也最后
+	want := []string{"1.2.3.4", "9.9.9.9", "2.2.2.2", "5.6.7.8"}
+	for i, ip := range want {
+		if ordered[i].IP != ip {
+			t.Fatalf("purity order[%d]=%s want %s (all=%v)", i, ordered[i].IP, ip, ordered)
+		}
+	}
+	// 无纯净度信号时退回速度排序
+	plain := []FreeNode{{IP: "1.1.1.1", Port: 443, Speed: 10}, {IP: "2.2.2.2", Port: 443, Speed: 99}}
+	if got := orderFreeNodes(plain, 0); got[0].IP != "2.2.2.2" {
+		t.Fatalf("speed order fallback wrong: %v", got)
+	}
+	if _, err := parsePurityJSON([]byte(`{"nodes":[]}`)); err == nil {
+		t.Fatal("empty purity must fail")
+	}
+}
+
+func TestPurityConfigDefaults(t *testing.T) {
+	cfg := defaultConfig()
+	if len(cfg.PurityURLs) != 2 {
+		t.Fatalf("default purity urls: %v", cfg.PurityURLs)
+	}
+	for _, u := range cfg.PurityURLs {
+		if len(u) < 8 || u[:8] != "https://" {
+			t.Fatalf("purity url must be https: %s", u)
+		}
+	}
+}
+
+func TestPurityBeatsPort443(t *testing.T) {
+	nodes := []FreeNode{
+		{IP: "1.1.1.1", Port: 443, Clean: 40, CleanKnown: true, ResidentialKnown: true, Speed: 999},
+		{IP: "2.2.2.2", Port: 995, Clean: 100, CleanKnown: true, ResidentialKnown: true, Residential: true, Speed: 10},
+	}
+	if got := orderFreeNodes(nodes, 0); got[0].IP != "2.2.2.2" {
+		t.Fatalf("clean residential non-443 must beat datacenter 443: %v", got)
 	}
 }

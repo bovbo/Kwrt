@@ -231,13 +231,8 @@ func verifyExit(cfg Config) VerifyStatus {
 	if picked.Tag == "" {
 		st.Checks = append(st.Checks, Check{Name: "udp_exit", Skipped: true, OK: true,
 			Detail: "节点未就绪，跳过 UDP 校验（先修复节点/前置）"})
-	} else if _, err := socks5UDPDNS(fmt.Sprintf("127.0.0.1:%d", checkPort), "1.1.1.1:53", "example.com", 6*time.Second); err != nil {
-		// 真机实测：部分 VPNGate 免费服务器只转发 TCP、不转发 UDP（同一节点 TCP 出口正常、
-		// UDP DNS 超时；支持 UDP 的节点两者都通过）。所以 UDP 不通记为警告，不算整体失败。
-		st.Checks = append(st.Checks, Check{Name: "udp_exit", OK: false, Warn: true,
-			Detail: "经节点 UDP 失败（该 VPNGate 节点可能不转发 UDP，TCP 出口仍可用）: " + err.Error()})
 	} else {
-		st.Checks = append(st.Checks, Check{Name: "udp_exit", OK: true, Detail: "经节点 SOCKS5 UDP DNS 查询成功（1.1.1.1:53）"})
+		st.Checks = append(st.Checks, checkUDPExit(checkPort, tcpOK, socks5UDPDNS))
 	}
 
 	// 5. IPv6：本机有 IPv6 时，经节点必须拿到 IPv6 出口且与直连 IPv6 不同
@@ -287,6 +282,31 @@ func verifyExit(cfg Config) VerifyStatus {
 	}
 	st.OK = true
 	return st
+}
+
+// udpDNSTargets 是 UDP 校验依次尝试的 DNS 目标：单目标被节点侧挡住不等于 UDP 不通。
+var udpDNSTargets = []string{"1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53"}
+
+// checkUDPExit 经节点 SOCKS5 UDP 逐个目标发 DNS 查询，任一成功即通过并写明目标。
+// 全部失败时：TCP 出口已证明家宽链路通的，记警告不判死（VPNGate 节点可能
+// 不转发 UDP，是节点能力问题）；TCP 也不通的才算真失败。probe 可注入便于测试。
+func checkUDPExit(checkPort int, tcpOK bool, probe func(proxyAddr, dnsServer, domain string, timeout time.Duration) ([]byte, error)) Check {
+	addr := fmt.Sprintf("127.0.0.1:%d", checkPort)
+	var errs []string
+	for _, target := range udpDNSTargets {
+		if _, err := probe(addr, target, "example.com", 4*time.Second); err == nil {
+			return Check{Name: "udp_exit", OK: true,
+				Detail: "经节点 SOCKS5 UDP DNS 查询成功（" + target + "）"}
+		} else {
+			errs = append(errs, target+": "+err.Error())
+		}
+	}
+	detail := "经节点 UDP 三个目标都不通（" + strings.Join(errs, "；") + "）"
+	if tcpOK {
+		return Check{Name: "udp_exit", OK: false, Warn: true,
+			Detail: "TCP 出口正常，" + detail + "，该 VPNGate 节点可能不转发 UDP，TCP 出口仍可用"}
+	}
+	return Check{Name: "udp_exit", OK: false, Detail: detail}
 }
 
 // checkCNDirect 检查大陆目标不走 HomeProxy tun（IPv4 223.5.5.5 / IPv6 2400:3200::1）。
