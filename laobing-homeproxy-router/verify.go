@@ -20,6 +20,7 @@ type Check struct {
 	Name    string `json:"name"`
 	OK      bool   `json:"ok"`
 	Skipped bool   `json:"skipped,omitempty"`
+	Warn    bool   `json:"warn,omitempty"`
 	Detail  string `json:"detail"`
 }
 
@@ -151,13 +152,50 @@ func verifyExit(cfg Config) VerifyStatus {
 	}
 	st.Node = node.Tag
 
-	// 1. 把 homeip-out 切到这台真实节点
-	if err := clashSelect(info, "homeip-out", node.Tag); err != nil {
-		st.Checks = append(st.Checks, Check{Name: "node_select", OK: false,
-			Detail: "无法经 Clash API 选中节点: " + err.Error()})
-		return fail("无法经 Clash API 选中节点: " + err.Error())
+	// 1. 按顺序选节点（verify_node/最快/第一台，失败再换下一台，最多 3 台）。
+	// VPNGate 免费节点经常未就绪（认证超时/连接重置），换一台再判，
+	// 避免把“节点没连上”误判成 UDP 转发或出口问题。
+	pc := proxyClient(checkPort, 15*time.Second)
+	ordered := []NodeMeta{node}
+	for _, n := range frag.Nodes {
+		if n.Tag != node.Tag {
+			ordered = append(ordered, n)
+		}
 	}
-	st.Checks = append(st.Checks, Check{Name: "node_select", OK: true, Detail: node.Tag})
+	var picked NodeMeta
+	var tcpErr error
+	selected := false
+	for i, cand := range ordered {
+		if i >= 3 {
+			break
+		}
+		if err := clashSelect(info, "homeip-out", cand.Tag); err != nil {
+			tcpErr = fmt.Errorf("无法经 Clash API 选中节点: %v", err)
+			continue
+		}
+		selected = true
+		start := time.Now()
+		tr, err := fetchTrace(pc)
+		if err != nil {
+			tcpErr = err
+			continue
+		}
+		picked = cand
+		st.Node = cand.Tag
+		st.LatencyMs = int(time.Since(start).Milliseconds())
+		st.ExitIP, st.ExitLoc, st.Warp, st.Colo = tr["ip"], tr["loc"], tr["warp"], tr["colo"]
+		break
+	}
+	if !selected {
+		st.Checks = append(st.Checks, Check{Name: "node_select", OK: false, Detail: tcpErr.Error()})
+		return fail(tcpErr.Error())
+	}
+	if picked.Tag != "" {
+		st.Checks = append(st.Checks, Check{Name: "node_select", OK: true, Detail: picked.Tag})
+	} else {
+		st.Checks = append(st.Checks, Check{Name: "node_select", OK: true,
+			Detail: fmt.Sprintf("已选中 %s，但节点未就绪（已尝试 %d 台）", node.Tag, min(3, len(ordered)))})
+	}
 
 	// 2. 直连出口（基线）
 	if tr, err := fetchTrace(directClient(8 * time.Second)); err == nil {
@@ -165,32 +203,37 @@ func verifyExit(cfg Config) VerifyStatus {
 	}
 
 	// 3. TCP：经真实节点 HTTPS trace
-	pc := proxyClient(checkPort, 15*time.Second)
-	start := time.Now()
-	tr, err := fetchTrace(pc)
-	tcpOK := false
-	if err != nil {
-		st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false, Detail: "经节点取出口失败: " + err.Error()})
+	tcpOK := picked.Tag != ""
+	if !tcpOK {
+		st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false,
+			Detail: fmt.Sprintf("尝试 %d 台节点均取不到出口: %v", min(3, len(ordered)), tcpErr)})
 	} else {
-		st.LatencyMs = int(time.Since(start).Milliseconds())
-		st.ExitIP, st.ExitLoc, st.Warp, st.Colo = tr["ip"], tr["loc"], tr["warp"], tr["colo"]
 		switch {
 		case st.LocalIP != "" && st.ExitIP == st.LocalIP:
+			tcpOK = false
 			st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false,
 				Detail: "出口 IP 与直连相同（" + st.ExitIP + "），节点未生效"})
 		case strings.EqualFold(st.ExitLoc, "CN"):
+			tcpOK = false
 			st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false,
 				Detail: "出口定位为 CN（" + st.ExitIP + "），不像家宽出口"})
 		default:
-			tcpOK = true
 			st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: true,
 				Detail: fmt.Sprintf("出口 %s (%s, warp=%s, colo=%s) 延迟 %dms", st.ExitIP, st.ExitLoc, st.Warp, st.Colo, st.LatencyMs)})
 		}
 	}
 
-	// 4. UDP：经节点 SOCKS5 UDP 转发 DNS 查询
-	if _, err := socks5UDPDNS(fmt.Sprintf("127.0.0.1:%d", checkPort), "1.1.1.1:53", "example.com", 6*time.Second); err != nil {
-		st.Checks = append(st.Checks, Check{Name: "udp_exit", OK: false, Detail: "经节点 UDP 失败: " + err.Error()})
+	// 4. UDP：经节点 SOCKS5 UDP 转发 DNS 查询。
+	// 节点根本没连上时不做 UDP 判定（真机实测：节点可用时 TCP/UDP 同时通过,
+	// 节点未就绪时两者同时失败，不是 mixed 入站 UDP 转发问题）。
+	if picked.Tag == "" {
+		st.Checks = append(st.Checks, Check{Name: "udp_exit", Skipped: true, OK: true,
+			Detail: "节点未就绪，跳过 UDP 校验（先修复节点/前置）"})
+	} else if _, err := socks5UDPDNS(fmt.Sprintf("127.0.0.1:%d", checkPort), "1.1.1.1:53", "example.com", 6*time.Second); err != nil {
+		// 真机实测：部分 VPNGate 免费服务器只转发 TCP、不转发 UDP（同一节点 TCP 出口正常、
+		// UDP DNS 超时；支持 UDP 的节点两者都通过）。所以 UDP 不通记为警告，不算整体失败。
+		st.Checks = append(st.Checks, Check{Name: "udp_exit", OK: false, Warn: true,
+			Detail: "经节点 UDP 失败（该 VPNGate 节点可能不转发 UDP，TCP 出口仍可用）: " + err.Error()})
 	} else {
 		st.Checks = append(st.Checks, Check{Name: "udp_exit", OK: true, Detail: "经节点 SOCKS5 UDP DNS 查询成功（1.1.1.1:53）"})
 	}
@@ -228,13 +271,13 @@ func verifyExit(cfg Config) VerifyStatus {
 
 	allOK := tcpOK
 	for _, c := range st.Checks {
-		if !c.Skipped && !c.OK {
+		if !c.Skipped && !c.Warn && !c.OK {
 			allOK = false
 		}
 	}
 	if !allOK {
 		for _, c := range st.Checks {
-			if !c.Skipped && !c.OK {
+			if !c.Skipped && !c.Warn && !c.OK {
 				return fail(c.Name + ": " + c.Detail)
 			}
 		}

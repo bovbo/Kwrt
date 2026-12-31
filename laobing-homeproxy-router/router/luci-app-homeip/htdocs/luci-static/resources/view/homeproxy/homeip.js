@@ -19,6 +19,9 @@ const callSpeedtest = rpc.declare({
 const callSwitch = rpc.declare({
 	object: 'luci.homeip', method: 'switch_node', params: [ 'node' ], expect: { '': {} }
 });
+const callSetWarp = rpc.declare({
+	object: 'luci.homeip', method: 'set_warp', params: [ 'detour', 'auto' ], expect: { '': {} }
+});
 
 function val(v, dash) {
 	return (v === undefined || v === null || v === '') ? (dash || '—') : String(v);
@@ -72,13 +75,13 @@ return view.extend({
 			else {
 				summary = E('div', {}, [
 					E('p', {}, [
-						'真实出口：' + E('strong', {}, [ val(st.exit_ip) ]) + '（' + val(st.exit_loc) + '，WARP=' + val(st.warp) + '）',
-						st.node ? E('span', {}, [ ' · 校验节点：' + st.node ]) : ''
+						'真实出口：', E('strong', {}, [ val(st.exit_ip) ]), '（' + val(st.exit_loc) + '，WARP=' + val(st.warp) + '）',
+						st.node ? ' · 校验节点：' + st.node : ''
 					]),
 					E('p', {}, [ '校验结果：' + (st.ok ? '通过' : '失败') + (st.error ? '（' + st.error + '）' : '') +
 						' · 时间：' + val(st.checked_at) + ' · 延迟：' + val(st.latency_ms, '—') + ' ms' ]),
 					(st.checks && st.checks.length) ? E('ul', {}, st.checks.map((c) =>
-						E('li', {}, [ c.name + '：' + (c.skipped ? '跳过' : (c.ok ? '通过' : '失败')) + ' — ' + val(c.detail) ])
+						E('li', {}, [ c.name + '：' + (c.skipped ? '跳过' : (c.warn ? '警告' : (c.ok ? '通过' : '失败'))) + ' — ' + val(c.detail) ])
 					)) : ''
 				]);
 			}
@@ -89,6 +92,10 @@ return view.extend({
 					' · 当前 HomeProxy 主节点：' + val(d.main_node, '未设置') +
 					' · HomeProxy 节点同步：' + (cfg.homeproxy_uci ? '已开启' : '已关闭') ]),
 				sp ? E('p', {}, [ '最近测速：' + val(sp.at) + ' · 最快：' + val(sp.best) + (sp.switched_to ? ' · 已自动切换' : '') ]) : '',
+				E('p', {}, [ 'WARP 前置（warp_detour）：' + (d.warp_detour ? d.warp_detour + '（生效中）' : '未使用') +
+					' · 自动回退：' + (cfg.warp_detour_auto ? '已开启' : '已关闭') +
+					(cfg.warp_detour && d.warp_detour && cfg.warp_detour !== d.warp_detour ? ' · 配置值 ' + cfg.warp_detour + ' 已失效，已自动改选' : '') ]),
+				d.warp_detour_note ? E('p', {}, [ 'WARP 前置说明：' + d.warp_detour_note ]) : '',
 				summary
 			);
 		}
@@ -191,6 +198,26 @@ return view.extend({
 			})
 		}, [ '真实延迟测速' ]);
 
+		const cfg0 = last.config || {};
+		const inpDetour = E('input', {
+			'class': 'cbi-input-text', 'style': 'width: 340px',
+			'placeholder': '留空=自动选择；也可填 HomeProxy 节点标签，如 FI-Hetzner_Online',
+			'value': cfg0.warp_detour || ''
+		});
+		const chkWarpAuto = E('input', {
+			'type': 'checkbox', 'checked': cfg0.warp_detour_auto !== false
+		});
+		const btnSaveWarp = E('button', {
+			'class': 'btn cbi-button cbi-button-save',
+			'click': ui.createHandlerFn(self, function() {
+				notify('正在保存 WARP 前置设置并刷新节点…', 'info');
+				return self.busy(btnSaveWarp, L.resolveDefault(callSetWarp(inpDetour.value.trim(), chkWarpAuto.checked), {}).then((r) => {
+					notify(r.ok ? 'WARP 前置设置已保存并刷新' : ('保存失败：' + val(r.output, '未知错误')), r.ok ? 'info' : 'error');
+					return refresh();
+				}));
+			})
+		}, [ '保存 WARP 前置' ]);
+
 		apply(last);
 		poll.add(L.bind(function() { return refresh(); }, this), 5);
 
@@ -199,6 +226,19 @@ return view.extend({
 			E('p', {}, [ '本页管理 VPNGate 免费家宽与订阅节点：查看来源和真实出口，刷新节点，经真实节点测速，并把 HomeProxy 主节点切到某台节点。不改动 HomeProxy 主界面、DNS 与分流规则。' ]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', {}, [ btnRefresh, ' ', btnVerify, ' ', btnSpeed ])
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, [ 'WARP 前置（warp_detour）' ]),
+				E('p', {}, [ 'WARP 端点经哪个已有 HomeProxy 节点出站（订阅刷新改了节点标签会自动回退）。留空=自动挑选可达节点。' ]),
+				E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, [ '指定节点标签' ]),
+					E('div', { 'class': 'cbi-value-field' }, [ inpDetour ])
+				]),
+				E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, [ '自动回退' ]),
+					E('div', { 'class': 'cbi-value-field' }, [ chkWarpAuto, ' 找不到或不可达时自动挑选可达前置' ])
+				]),
+				E('div', {}, [ btnSaveWarp ])
 			]),
 			statusBox,
 			sourcesBox,

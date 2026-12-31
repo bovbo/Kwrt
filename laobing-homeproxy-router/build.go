@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"regexp"
@@ -33,6 +34,9 @@ type Fragment struct {
 	Nodes       []NodeMeta       `json:"nodes"`
 	Endpoints   []map[string]any `json:"endpoints,omitempty"`
 	Outbounds   []map[string]any `json:"outbounds,omitempty"`
+	// WARP 前置实际使用的 detour（配置的 warp_detour 失效时会自动改选）
+	WarpDetour     string `json:"warp_detour,omitempty"`
+	WarpDetourNote string `json:"warp_detour_note,omitempty"`
 }
 
 type tagNamer struct {
@@ -394,8 +398,22 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 			if nodes != nil {
 				if _, err := buildFreeNodes(nodes, src, names, frag, freeLimit, useWarp); err != nil {
 					errs = append(errs, "免费家宽: "+err.Error())
-				} else {
-					applyWarpDetour(frag, cfg.WarpDetour)
+				} else if fragHasWarp(frag) {
+					// 配置的 warp_detour 可能因订阅刷新改了标签而失效；自动回退到可达节点
+					prev := ""
+					if b, err := os.ReadFile(cfg.FragmentPath()); err == nil {
+						old := Fragment{}
+						if json.Unmarshal(b, &old) == nil {
+							prev = old.WarpDetour
+							if prev == "" {
+								prev = warpDetourOf(&old)
+							}
+						}
+					}
+					chosen, note := applyWarpDetourWithFallback(cfg, frag, prev, "")
+					if note != "" {
+						log.Printf("WARP 前置 detour=%q：%s", chosen, note)
+					}
 				}
 			}
 		}

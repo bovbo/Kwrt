@@ -174,7 +174,7 @@ sh install.sh                 # 自动按 uname -m 选二进制；--uninstall �
 
 ### 配置（/etc/config/homeip 常用项）
 
-`enabled`、`include_free`、`warp_front`、`warp_detour`、`max_free_nodes`、`max_tunnels`、`rank_url`、`refresh_hours`、`verify_interval`、`speedtest_interval`、
+`enabled`、`include_free`、`warp_front`、`warp_detour`、`warp_detour_auto`、`max_free_nodes`、`max_tunnels`、`rank_url`、`refresh_hours`、`verify_interval`、`speedtest_interval`、
 `speedtest_url`、`auto_switch`、`homeproxy_uci`、`verify_node`、`check_port`、`proxy_mixed_port`、`pairing_url`、
 `subscription_urls`、`homeproxy_reload`、`panel_country`、`tmp_dir`。
 
@@ -244,15 +244,30 @@ sh smoke.sh .
   一台 VPNGate 节点 TCP 出口校验通过（`exit_ip=219.100.37.245`，JP/NRT，延迟约 7 秒，`warp=off`）；`cn_direct_route`、`firewall_homeproxy` 通过；
 - 这台宽带直连 Cloudflare MASQUE（`cloudflareaccess.com` / 162.159.198.2:443）超时，必须用 `warp_detour`；
   VPNGate 免费服务器经常 `AUTH_FAILED`（`auth_retry` 已改 `nointeract`），同一批节点不是每次都能连上。
+- **WARP 前置自动回退**：`warp_detour` 留空 + `warp_detour_auto=1` 时，刷新订阅后节点标签变化，
+  `homeipd refresh` 会自动从 HomeProxy 普通节点（排除 homeip_/分组/CDN 类 vless/vmess/trojan）里挑一个可达前置，
+  逐个写片段、重载 HomeProxy、用 Clash API `/proxies/homeip-warp-front/delay` 实测 WARP 路径（最多 3 次真实尝试），
+  超时类错误重试到 45 秒、明确错误快速失败；`doVerify`/`doSpeedtest` 前也会先 `ensureWarpDetour`。
+  真机已验证：自动选中 `FI-Hetzner_Online`（hysteria2）并 `WARP 前置说明：自动选择并实测通过`，Clash delay 694–2800 ms。
+- **UDP 出口**：真机确认不是 mixed 入站 UDP 转发问题。部分 VPNGate 服务器只转发 TCP（同一节点 TCP 出口正常、
+  UDP DNS 超时），支持 UDP 的节点两者都通过。已把 `udp_exit` 调整为警告（warn），不再让整体 verify 失败；
+  `Check` 结构新增 `warn` 字段，LuCI 显示「警告」。
+- **真实延迟测速**：`homeipd speedtest` 真机跑通，最好节点 `homeip-free-JP-115.179.206.241`（约 4.2–4.8 s）；
+  坏节点 `115.179.206.241`/`115.179.206.241` 连接被重置时测速失败并记录原因；全部失败时把 `homeip-out` 切回 `homeip-auto-out`。
+  测速 URL 失败后自动回退 `https://www.gstatic.com/generate_204`、`https://1.1.1.1/cdn-cgi/trace`。
+- **自动切换主节点**：`homeipd switch -node homeip-free-JP-115.179.206.241` → 50 s 后 `homeipd speedtest` → `main_node` 自动变为
+  `homeip_free_JP_219_100_37_53`（随后已恢复 `urltest`）。
+- **LuCI 页面**：在浏览器打开「服务 → HomeProxy → HomeIP 家宽」渲染正常：WARP 表单（指定节点标签 + 自动回退复选框 + 保存按钮）、
+  状态、来源、2 台节点表、延迟、★最快、切换按钮；已逐个点「刷新节点」「立刻校验」「真实延迟测速」「切换为主节点」「保存 WARP 前置」，
+  通知与状态均更新；`真实出口：` 不再显示 `[object HTMLElement]`。
+- **auth_retry=nointeract**：生成的 `/var/run/homeproxy/hiddify-core-c.json` openvpn-client 端点含 `"auth_retry": "nointeract"`；
+  VPNGate 节点使用 vpn/vpn，本轮未抓到 AUTH_FAILED 样本，重试行为以配置为准。
 
 ## 未验证（需要在 RT-AC42U 真机确认）
 
-- **UDP 出口校验**：真机上 SOCKS5 UDP DNS 经节点超时（`udp_exit` 失败），未确认是 VPNGate 服务器不带 UDP、还是 hiddify-core mixed UDP 转发问题；
-  后续可换节点/换协议抓包确认。IPv6 出口校验未测（该宽带无 IPv6 出口，检查项显示 skipped）。
-- **真实延迟测速与自动切换**：`homeipd speedtest` 在真机上未完整跑通（节点认证失败率高）；测速后自动切主节点逻辑尚未真机验证。
-- **LuCI 页面**：只验证了菜单/ACL/JS 已安装、`luci.homeip` ubus 后端可用；没有在浏览器里打开「服务 → HomeProxy → HomeIP 家宽」逐项点按钮。
 - **内存占用**：未采集 hiddify-core 与 homeipd 的 RSS；真机空闲内存约 30 MB，建议用 `free` / `/proc/<pid>/status` 观察。
 - **大陆直连**只做到路由表与 nft 表检查；LAN 客户端侧 TCP/UDP/IPv6 大陆直连泄漏需要实测。
+- **auth_retry 重试行为**：未抓到 AUTH_FAILED 样本（VPNGate 节点使用 vpn/vpn），重试行为仅以配置为准。
 - 路由器离线时无法拉 VPNGate 五源；可放一份 CSV 到 `/tmp` 后 `homeipd refresh -csv /tmp/vpngate.csv`。
 
 ## 与 feature/homeip-vpngate 的对比

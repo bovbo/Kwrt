@@ -112,7 +112,12 @@ func cmdRun(args []string) error {
 		}
 	}
 	doVerify := func() {
+		ensureWarpDetour(cfg)
 		st := verifyExit(cfg)
+		if !st.OK && ensureWarpDetourForce(cfg) {
+			// WARP 前置实测不可用并已自动换了一个，重新校验一次
+			st = verifyExit(cfg)
+		}
 		if err := saveStatus(cfg, st); err != nil {
 			log.Printf("写状态失败: %v", err)
 		}
@@ -123,6 +128,7 @@ func cmdRun(args []string) error {
 		}
 	}
 	doSpeedtest := func() {
+		ensureWarpDetour(cfg)
 		sp, err := runSpeedtest(cfg)
 		if err == nil && (sp == nil || sp.Best == "" || len(sp.Results) == 0) {
 			err = fmt.Errorf("没有测到可用节点")
@@ -385,6 +391,7 @@ func cmdSpeedtest(args []string) error {
 	if err != nil {
 		return err
 	}
+	ensureWarpDetour(cfg)
 	sp, err := runSpeedtest(cfg)
 	b, _ := json.MarshalIndent(sp, "", "  ")
 	if sp != nil {
@@ -448,7 +455,11 @@ func cmdVerify(args []string) error {
 	if err != nil {
 		return err
 	}
+	ensureWarpDetour(cfg)
 	st := verifyExit(cfg)
+	if !st.OK && ensureWarpDetourForce(cfg) {
+		st = verifyExit(cfg)
+	}
 	if err := saveStatus(cfg, st); err != nil {
 		return err
 	}
@@ -524,6 +535,8 @@ func cmdStatus(args []string) error {
 			out["generated_at"] = frag.GeneratedAt
 			out["node_list"] = list
 			out["main_node"] = info.MainNode
+			out["warp_detour"] = frag.WarpDetour
+			out["warp_detour_note"] = frag.WarpDetourNote
 		}
 	}
 	out["config"] = map[string]any{
@@ -532,6 +545,7 @@ func cmdStatus(args []string) error {
 		"rank_url_set": cfg.RankURL != "", "rank_url": cfg.RankURL, "refresh_hours": cfg.RefreshHours,
 		"verify_interval": cfg.VerifyInterval, "speedtest_interval": cfg.SpeedtestInterval,
 		"auto_switch": cfg.AutoSwitch, "homeproxy_uci": cfg.HomeproxyUCI,
+		"warp_detour": cfg.WarpDetour, "warp_detour_auto": cfg.WarpDetourAuto,
 		"pairing_url_set": cfg.PairingURL != "", "subscription_urls": len(cfg.SubscriptionURLs),
 		"check_port": cfg.CheckPort(),
 	}

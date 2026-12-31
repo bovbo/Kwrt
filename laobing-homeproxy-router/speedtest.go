@@ -33,6 +33,34 @@ type SpeedStatus struct {
 	Error      string        `json:"error,omitempty"`
 }
 
+// speedtestFallbackURLs 是主测速 URL 失败后的备用目标（返回 2xx/3xx 即通）。
+// cp.cloudflare.com 偶尔对某些家宽出口返回 403，换 gstatic/1.1.1.1 trace 再测。
+var speedtestFallbackURLs = []string{
+	"https://www.gstatic.com/generate_204",
+	"https://1.1.1.1/cdn-cgi/trace",
+}
+
+// probeAnyURL 依次请求主 URL 与备用 URL，任一成功即通过；返回最后一条错误。
+func probeAnyURL(client *http.Client, urls ...string) error {
+	var lastErr error
+	seen := map[string]bool{}
+	for _, u := range urls {
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		if err := probeURL(client, u); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("没有测速目标")
+	}
+	return lastErr
+}
+
 func probeURL(client *http.Client, u string) error {
 	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
@@ -89,7 +117,7 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 		}
 		client := proxyClient(checkPort, 8*time.Second)
 		start := time.Now()
-		if err := probeURL(client, testURL); err != nil {
+		if err := probeAnyURL(client, append([]string{testURL}, speedtestFallbackURLs...)...); err != nil {
 			r.Error = err.Error()
 		} else {
 			r.OK = true
@@ -120,6 +148,8 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 		}
 	} else {
 		sp.Error = "所有节点测速都失败"
+		// 全部失败时不要把 homeip-out 留在最后一台坏节点上，交回自动测速组
+		_ = clashSelect(info, "homeip-out", "homeip-auto-out")
 	}
 
 	if err := writeJSONAtomic(cfg.SpeedPath(), sp); err != nil {

@@ -49,7 +49,7 @@ const methods = {
 	/* 立即刷新节点（VPNGate/配对/导入），写片段与 HomeProxy 节点并重载 */
 	refresh: {
 		call: function() {
-			const r = homeipd('refresh', 70);
+			const r = homeipd('refresh', 160);
 			return { ok: match(r.out, /^ok:/) != null, output: trim(r.out), code: r.code };
 		}
 	},
@@ -57,7 +57,7 @@ const methods = {
 	/* 立刻做一次真实出口校验（TCP/UDP/IPv6/大陆直连） */
 	verify: {
 		call: function() {
-			const r = homeipd('verify', 60);
+			const r = homeipd('verify', 120);
 			const data = parseJSON(r.out);
 			if (!data)
 				return { ok: false, error: trim(r.out) || '校验没有返回数据' };
@@ -73,6 +73,24 @@ const methods = {
 			if (!data)
 				return { ok: false, error: trim(r.out) || '测速没有返回数据' };
 			return { ok: true, speed: data };
+		}
+	},
+
+	/* 保存 WARP 前置设置（warp_detour 留空=自动；warp_detour_auto 自动回退开关） */
+	set_warp: {
+		args: { detour: 'detour', auto: 'auto' },
+		call: function(req) {
+			const detour = trim(req.args?.detour || '');
+			const auto = (req.args?.auto === true || req.args?.auto === '1') ? '1' : '0';
+			if (length(detour) > 128 || match(detour, /[\r\n]/))
+				return { ok: false, error: '节点标签不合法' };
+			const script = sprintf("uci set homeip.main.warp_detour=%s; uci set homeip.main.warp_detour_auto=%s; uci commit homeip",
+				shellquote(detour), shellquote(auto));
+			const s = run(script, 10);
+			if (s.code !== 0)
+				return { ok: false, error: '保存失败：' + trim(s.out) };
+			const r = homeipd('refresh', 160);
+			return { ok: r.code === 0, output: trim(r.out), code: r.code };
 		}
 	},
 
