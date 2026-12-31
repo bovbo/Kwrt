@@ -113,7 +113,7 @@ return view.extend({
 			const rows = [
 				E('tr', {}, [
 					E('th', {}, [ '节点' ]), E('th', {}, [ '来源' ]), E('th', {}, [ '国家' ]),
-					E('th', {}, [ '服务器' ]), E('th', {}, [ '真实延迟' ]), E('th', {}, [ '操作' ])
+					E('th', {}, [ '服务器' ]), E('th', {}, [ '纯净度' ]), E('th', {}, [ '真实延迟' ]), E('th', {}, [ '操作' ])
 				])
 			];
 			const list = (d && d.node_list) || [];
@@ -137,11 +137,19 @@ return view.extend({
 				}, [ n.selected ? '当前主节点' : '切换为主节点' ]);
 				if (n.selected)
 					btn.disabled = true;
+				let purity = '—';
+				if (n.clean != null || n.residential != null) {
+					const parts = [];
+					if (n.clean != null) parts.push(String(n.clean));
+					if (n.residential != null) parts.push(n.residential ? '住宅' : '机房');
+					purity = E('span', { 'style': 'color:' + (n.residential === false ? '#c0392b' : (n.clean >= 80 ? '#16a34a' : '#d97706')) + ';font-weight:bold' }, [ parts.join(' ') ]);
+				}
 				rows.push(E('tr', {}, [
 					E('td', {}, [ val(n.label), n.best ? E('span', { 'style': 'color:#16a34a' }, [ ' ★最快' ]) : '' ]),
 					E('td', {}, [ kindText(n.kind) ]),
 					E('td', {}, [ val(n.country) ]),
 					E('td', {}, [ val(n.server) + (n.port ? ':' + n.port : '') ]),
+					E('td', {}, [ purity ]),
 					E('td', {}, [ delay ]),
 					E('td', {}, [ btn ])
 				]));

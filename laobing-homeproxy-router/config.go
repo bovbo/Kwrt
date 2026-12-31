@@ -11,18 +11,19 @@ import (
 // 临时数据（节点缓存、生成的片段、状态）全部放 tmpfs，不写 SquashFS。
 type Config struct {
 	Enabled           bool
-	IncludeFree       bool   // 免费 VPNGate 家宽 + WARP
-	WarpFront         bool   // WARP 前置（hiddify-core 原生 warp 端点 MASQUE/H2）
-	WarpDetour        string // 可选：WARP 端点经哪个已有 HomeProxy 节点/组出站（留空=直连 Cloudflare）
-	WarpDetourAuto    bool   // warp_detour 找不到或不可达时，自动从 HomeProxy 节点里选一个可达的前置
-	MaxFreeNodes      int    // 一个片段里最多放多少台免费节点（默认 10，省内存）
-	MaxTunnels        int    // 同时运行的隧道上限（0 = 不限制；WARP、每台 VPNGate、每个订阅 outbound 各算 1 条）
-	RankURL           string // 节点浏览器排行源 URL（留空关闭，失败回退 VPNGate 六源）
-	RefreshHours      int    // 免费清单刷新间隔（小时）
-	VerifyInterval    int    // 真实出口校验间隔（秒，0 关闭）
-	ProxyHost         string // HomeProxy mixed 入站地址
-	ProxyMixedPort    int    // HomeProxy mixed 入站端口（默认 5330）
-	PairingURL        string // 自家面板配对订阅链接（可选，没有 VPS 留空）
+	IncludeFree       bool     // 免费 VPNGate 家宽 + WARP
+	WarpFront         bool     // WARP 前置（hiddify-core 原生 warp 端点 MASQUE/H2）
+	WarpDetour        string   // 可选：WARP 端点经哪个已有 HomeProxy 节点/组出站（留空=直连 Cloudflare）
+	WarpDetourAuto    bool     // warp_detour 找不到或不可达时，自动从 HomeProxy 节点里选一个可达的前置
+	MaxFreeNodes      int      // 一个片段里最多放多少台免费节点（默认 10，省内存）
+	MaxTunnels        int      // 同时运行的隧道上限（0 = 不限制；WARP、每台 VPNGate、每个订阅 outbound 各算 1 条）
+	RankURL           string   // 节点浏览器排行源 URL（留空关闭，失败回退 VPNGate 六源）
+	PurityURLs        []string // 纯净度源 data.json（ono/mi99，只作选台排序信号；空=关闭）
+	RefreshHours      int      // 免费清单刷新间隔（小时）
+	VerifyInterval    int      // 真实出口校验间隔（秒，0 关闭）
+	ProxyHost         string   // HomeProxy mixed 入站地址
+	ProxyMixedPort    int      // HomeProxy mixed 入站端口（默认 5330）
+	PairingURL        string   // 自家面板配对订阅链接（可选，没有 VPS 留空）
 	SubscriptionURLs  []string
 	HomeproxyReload   bool   // 片段更新后重载正在运行的 HomeProxy
 	PanelCountry      string // 启动时让面板把出口切到该国（可选）
@@ -45,6 +46,7 @@ func defaultConfig() Config {
 		MaxFreeNodes:      10,
 		MaxTunnels:        3,
 		RankURL:           "https://boat.gigi-3e5.workers.dev/api/servers",
+		PurityURLs:        append([]string(nil), defaultPurityURLs...),
 		RefreshHours:      6,
 		VerifyInterval:    300,
 		ProxyHost:         "127.0.0.1",
@@ -87,6 +89,7 @@ func loadConfig(path string) (Config, error) {
 		return cfg, err
 	}
 	defer f.Close()
+	puritySeen := false
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -126,6 +129,15 @@ func loadConfig(path string) (Config, error) {
 			}
 		case "rank_url":
 			cfg.RankURL = val
+		case "purity_urls":
+			// 第一条 list 覆盖默认源；option purity_urls '' 关闭纯净度并入
+			if !puritySeen {
+				cfg.PurityURLs = nil
+				puritySeen = true
+			}
+			if val != "" {
+				cfg.PurityURLs = append(cfg.PurityURLs, val)
+			}
 		case "refresh_hours":
 			if n, err := strconv.Atoi(val); err == nil && n > 0 {
 				cfg.RefreshHours = n

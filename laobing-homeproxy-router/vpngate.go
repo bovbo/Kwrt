@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -40,9 +39,17 @@ func noHTTPSDowngrade(req *http.Request, via []*http.Request) error {
 type FreeNode struct {
 	Host, IP, Country, CountryShort string
 	Score                           int64
+	Ping                            int   // ms，0=未知
+	Speed                           int64 // VPNGate 测速值，0=未知
 	Port                            int
 	ProtoTCP                        bool
 	OvpnB64                         string
+	// 纯净度信号（boat quality / ono·mi99 data.json 按 IP 叠加，只影响排序）
+	Clean            int
+	CleanKnown       bool
+	Residential      bool
+	ResidentialKnown bool
+	SSTPOK           bool // SSTP 检测站实测通（不等于 OpenVPN 通，只作排序信号）
 }
 
 func fetchVPNGateCSV(ctx context.Context, cachePath string) (string, string, error) {
@@ -156,7 +163,9 @@ func parseVPNGateCSV(text string) ([]FreeNode, error) {
 			continue
 		}
 		score, _ := strconv.ParseInt(rec[2], 10, 64)
-		n := FreeNode{Host: rec[0], IP: ip, Score: score,
+		ping, _ := strconv.Atoi(strings.TrimSpace(rec[3]))
+		speed, _ := strconv.ParseInt(strings.TrimSpace(rec[4]), 10, 64)
+		n := FreeNode{Host: rec[0], IP: ip, Score: score, Ping: ping, Speed: speed,
 			Country: rec[5], CountryShort: rec[6], OvpnB64: b64}
 		ov := parseOVPN(string(cfg))
 		n.Port = ov.Port
@@ -167,7 +176,7 @@ func parseVPNGateCSV(text string) ([]FreeNode, error) {
 	if len(nodes) == 0 {
 		return nil, fmt.Errorf("CSV 里没有可用节点")
 	}
-	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Score > nodes[j].Score })
+	sortFreeNodes(nodes)
 	return nodes, nil
 }
 
@@ -239,7 +248,20 @@ func parseRankJSON(data []byte) ([]FreeNode, error) {
 			continue
 		}
 		n := FreeNode{Host: s.HostName, IP: ip, Country: s.CountryLong,
-			CountryShort: s.CountryShort, Score: s.Score, OvpnB64: b64}
+			CountryShort: s.CountryShort, Score: s.Score, Ping: s.Ping, Speed: s.Speed, OvpnB64: b64}
+		// boat 已带 quality 纯净度画像，之前被丢弃；现在进排序
+		if s.Quality.Clean > 0 {
+			n.Clean = s.Quality.Clean
+			n.CleanKnown = true
+		}
+		kind := strings.ToLower(s.Quality.Kind)
+		switch {
+		case s.Quality.Hosting || s.Quality.Proxy || strings.Contains(kind, "hosting") || strings.Contains(kind, "proxy"):
+			n.ResidentialKnown = true
+		case s.Quality.Mobile || strings.Contains(kind, "residential") || strings.Contains(kind, "mobile"):
+			n.ResidentialKnown = true
+			n.Residential = true
+		}
 		ov := parseOVPN(string(cfg))
 		n.Port = ov.Port
 		n.ProtoTCP = strings.HasPrefix(ov.Proto, "tcp")
@@ -249,7 +271,7 @@ func parseRankJSON(data []byte) ([]FreeNode, error) {
 	if len(nodes) == 0 {
 		return nil, fmt.Errorf("节点浏览器没有可用节点")
 	}
-	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Score > nodes[j].Score })
+	sortFreeNodes(nodes)
 	return nodes, nil
 }
 
@@ -314,17 +336,12 @@ func diversifyNodes(nodes []FreeNode) []FreeNode {
 	return append(first, rest...)
 }
 
-// orderFreeNodes 与 Windows 版同口径：443 端口优先，其次按 /24 打散。
+// orderFreeNodes：纯净度·速度竞争排序后按 /24 打散，避免同网段占满名额。
+// 纯净度未知不惩罚（档位居中）；443 只作同档优先，不再整组压过干净台。
 func orderFreeNodes(nodes []FreeNode, limit int) []FreeNode {
-	var p443, other []FreeNode
-	for _, n := range nodes {
-		if n.Port == 443 || n.Port == 0 {
-			p443 = append(p443, n)
-		} else {
-			other = append(other, n)
-		}
-	}
-	all := append(diversifyNodes(p443), diversifyNodes(other)...)
+	sorted := append([]FreeNode(nil), nodes...)
+	sortFreeNodes(sorted)
+	all := diversifyNodes(sorted)
 	if limit > 0 && len(all) > limit {
 		all = all[:limit]
 	}

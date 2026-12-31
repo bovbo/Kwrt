@@ -17,12 +17,14 @@ import (
 const version = "0.1.0"
 
 type NodeMeta struct {
-	Tag     string `json:"tag"`
-	Kind    string `json:"kind"` // free / panel / import
-	Label   string `json:"label"`
-	Country string `json:"country,omitempty"`
-	Server  string `json:"server,omitempty"`
-	Port    int    `json:"port,omitempty"`
+	Tag         string `json:"tag"`
+	Kind        string `json:"kind"` // free / panel / import
+	Label       string `json:"label"`
+	Country     string `json:"country,omitempty"`
+	Server      string `json:"server,omitempty"`
+	Port        int    `json:"port,omitempty"`
+	Clean       *int   `json:"clean,omitempty"`       // 纯净度 0-100，未知不输出
+	Residential *bool  `json:"residential,omitempty"` // 住宅/机房，未知不输出
 }
 
 // Fragment 是 homeipd 写给 HomeProxy 的临时片段（/var/run/homeip/profile.json）。
@@ -255,8 +257,23 @@ func buildFreeNodes(nodes []FreeNode, src string, names *tagNamer, frag *Fragmen
 				port = ts
 			}
 		}
-		frag.Nodes = append(frag.Nodes, NodeMeta{Tag: tag, Kind: "free",
-			Label: fmt.Sprintf("免费家宽 %s %s", cc, n.IP), Country: cc, Server: n.IP, Port: port})
+		meta := NodeMeta{Tag: tag, Kind: "free",
+			Label: fmt.Sprintf("免费家宽 %s %s", cc, n.IP), Country: cc, Server: n.IP, Port: port}
+		if n.CleanKnown {
+			clean := n.Clean
+			meta.Clean = &clean
+			meta.Label += fmt.Sprintf(" 纯净%d", clean)
+		}
+		if n.ResidentialKnown {
+			res := n.Residential
+			meta.Residential = &res
+			if res {
+				meta.Label += " 住宅"
+			} else {
+				meta.Label += " 机房"
+			}
+		}
+		frag.Nodes = append(frag.Nodes, meta)
 		added++
 	}
 	if added == 0 {
@@ -396,6 +413,15 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 				}
 			}
 			if nodes != nil {
+				// 纯净度多源竞争：ono/mi99 data.json 只叠排序信号，拉不到退回速度排序，不记硬错误
+				if len(cfg.PurityURLs) > 0 && csvOverride == "" {
+					if purity, used, perr := fetchPurity(ctx, cfg.PurityURLs); perr == nil {
+						hit := applyPurity(nodes, purity)
+						frag.Sources = append(frag.Sources, fmt.Sprintf("纯净度排序命中 %d/%d 台（来源 %s）", hit, len(nodes), strings.Join(used, " ")))
+					} else {
+						frag.Sources = append(frag.Sources, "纯净度源不可用，已按速度/评分排序（"+perr.Error()+"）")
+					}
+				}
 				if _, err := buildFreeNodes(nodes, src, names, frag, freeLimit, useWarp); err != nil {
 					errs = append(errs, "免费家宽: "+err.Error())
 				} else if fragHasWarp(frag) {

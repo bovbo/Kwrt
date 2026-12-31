@@ -518,6 +518,12 @@ func cmdStatus(args []string) error {
 					"delay_ms": 0, "delay_ok": false, "delay_error": "",
 					"selected": info.MainNode == sec,
 				}
+				if n.Clean != nil {
+					item["clean"] = *n.Clean
+				}
+				if n.Residential != nil {
+					item["residential"] = *n.Residential
+				}
 				if d, ok := delays[n.Tag]; ok {
 					item["delay_ms"] = d.DelayMs
 					item["delay_ok"] = d.OK
@@ -543,6 +549,7 @@ func cmdStatus(args []string) error {
 		"include_free": cfg.IncludeFree, "warp_front": cfg.WarpFront,
 		"max_free_nodes": cfg.MaxFreeNodes, "max_tunnels": cfg.MaxTunnels,
 		"rank_url_set": cfg.RankURL != "", "rank_url": cfg.RankURL, "refresh_hours": cfg.RefreshHours,
+		"purity_urls":     cfg.PurityURLs,
 		"verify_interval": cfg.VerifyInterval, "speedtest_interval": cfg.SpeedtestInterval,
 		"auto_switch": cfg.AutoSwitch, "auto_switch_mode": cfg.effectiveAutoSwitchMode(), "homeproxy_uci": cfg.HomeproxyUCI,
 		"warp_detour": cfg.WarpDetour, "warp_detour_auto": cfg.WarpDetourAuto,
