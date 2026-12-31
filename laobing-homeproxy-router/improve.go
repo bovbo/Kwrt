@@ -201,29 +201,29 @@ func readMemInfoMB() (total, avail int) {
 	return total, avail
 }
 
-// 内存保护：可用内存低于 48MB 时把同时运行的隧道降到 12 条（WARP + 11 台免费节点）。
-// 只影响本次片段与 HomeProxy 同步，不改 /etc/config/homeip 的 max_tunnels。
-const (
-	memoryPressureThresholdMB = 48
-	memoryPressureTunnelCap   = 12
-)
-
-// memoryPressure 在可用内存很低时返回 true，用于自动降级并发/跳过高成本探测。
+// memoryPressure 在可用内存很低时返回 true，只用于跳过高成本探测。
+// RT-AC42U 256MB 正常可用约 33MB，旧阈值 48MB 等于永久触发。
 func memoryPressure() bool {
 	_, avail := readMemInfoMB()
-	return avail > 0 && avail < memoryPressureThresholdMB
+	return avail > 0 && avail < 20
 }
 
-// memoryPressureTunnelLimit 返回内存紧张时应采用的隧道上限。
-// 配置为 0（不限）或大于 12 时降到 12；本来就小于等于 12 时保持不变。
-func memoryPressureTunnelLimit(availMB, configured int) (int, bool) {
-	if availMB <= 0 || availMB >= memoryPressureThresholdMB {
-		return configured, false
+// memoryDegradeCap 返回内存真正危险时的隧道上限，0 表示不降级。
+// 显式设定的 max_tunnels（如 13=12 台家宽+WARP）在正常内存下不被覆盖：
+// 可用 >=20MB 不降级；12-19MB 砍到 6 条；<12MB 才砍到 2 条保命。
+func memoryDegradeCap(maxTunnels, availMB int) int {
+	if availMB <= 0 || (maxTunnels > 0 && maxTunnels <= 2) {
+		return 0
 	}
-	if configured == 0 || configured > memoryPressureTunnelCap {
-		return memoryPressureTunnelCap, true
+	switch {
+	case availMB < 12:
+		return 2
+	case availMB < 20:
+		if maxTunnels == 0 || maxTunnels > 6 {
+			return 6
+		}
 	}
-	return configured, false
+	return 0
 }
 
 // purityInfoTier 把纯净度源记录转成档位（大者优先）：
