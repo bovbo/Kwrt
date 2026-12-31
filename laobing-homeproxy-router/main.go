@@ -367,7 +367,7 @@ func cmdFree(args []string) error {
 	}
 	names := newTagNamer()
 	frag := &Fragment{GeneratedAt: time.Now().Format(time.RFC3339), Version: version, Nodes: []NodeMeta{}}
-	if _, err := buildFreeNodes(nodes, src, names, frag, freeLimit, useWarp); err != nil {
+	if _, err := buildFreeNodesSelect(nodes, src, names, frag, freeLimit, useWarp, defaultConfig()); err != nil {
 		return err
 	}
 	capFragmentTunnels(frag, *maxTunnels)
@@ -579,6 +579,12 @@ func cmdStatus(args []string) error {
 				if n.Residential != nil {
 					item["residential"] = *n.Residential
 				}
+				if n.UptimeDays != nil {
+					item["uptime_days"] = *n.UptimeDays
+				}
+				if n.StableScore != nil {
+					item["stable_score"] = *n.StableScore
+				}
 				if d, ok := delays[n.Tag]; ok {
 					item["delay_ms"] = d.DelayMs
 					item["warmup_ms"] = d.WarmupMs
@@ -611,7 +617,11 @@ func cmdStatus(args []string) error {
 		"auto_switch": cfg.AutoSwitch, "auto_switch_mode": cfg.effectiveAutoSwitchMode(), "homeproxy_uci": cfg.HomeproxyUCI,
 		"warp_detour": cfg.WarpDetour, "warp_detour_auto": cfg.WarpDetourAuto, "warp_detour_prefer_fast": cfg.WarpDetourPreferFast,
 		"pairing_url_set": cfg.PairingURL != "", "subscription_urls": len(cfg.SubscriptionURLs),
-		"check_port": cfg.CheckPort(),
+		"select_stable_mode": cfg.SelectStableMode, "select_min_up_days": cfg.SelectMinUpDays,
+		"select_min_clean": cfg.SelectMinClean, "select_per24": cfg.SelectPer24,
+		"select_countries": cfg.SelectCountries, "select_max_risk": cfg.SelectMaxRisk,
+		"select_clean_only": cfg.SelectCleanOnly,
+		"check_port":        cfg.CheckPort(),
 	}
 	b, _ := json.MarshalIndent(out, "", "  ")
 	fmt.Println(string(b))

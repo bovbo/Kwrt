@@ -43,6 +43,8 @@ type FreeNode struct {
 	Speed                           int64 // VPNGate 测速值，0=未知
 	Port                            int
 	ProtoTCP                        bool
+	UptimeMs                        int64 // 这次连续运行毫秒（稳定榜主信号，0=未知）
+	Sessions                        int   // 当前在线人数（0=未知，>150 稳定分扣分）
 	OvpnB64                         string
 	// 纯净度信号（boat quality / ono·mi99 data.json 按 IP 叠加，只影响排序）
 	Clean            int
@@ -165,8 +167,11 @@ func parseVPNGateCSV(text string) ([]FreeNode, error) {
 		score, _ := strconv.ParseInt(rec[2], 10, 64)
 		ping, _ := strconv.Atoi(strings.TrimSpace(rec[3]))
 		speed, _ := strconv.ParseInt(strings.TrimSpace(rec[4]), 10, 64)
+		sessions, _ := strconv.Atoi(strings.TrimSpace(rec[7]))
+		uptime, _ := strconv.ParseInt(strings.TrimSpace(rec[8]), 10, 64)
 		n := FreeNode{Host: rec[0], IP: ip, Score: score, Ping: ping, Speed: speed,
-			Country: rec[5], CountryShort: rec[6], OvpnB64: b64}
+			Country: rec[5], CountryShort: rec[6], OvpnB64: b64,
+			Sessions: sessions, UptimeMs: uptime}
 		ov := parseOVPN(string(cfg))
 		n.Port = ov.Port
 		n.ProtoTCP = strings.HasPrefix(ov.Proto, "tcp")
@@ -248,7 +253,8 @@ func parseRankJSON(data []byte) ([]FreeNode, error) {
 			continue
 		}
 		n := FreeNode{Host: s.HostName, IP: ip, Country: s.CountryLong,
-			CountryShort: s.CountryShort, Score: s.Score, Ping: s.Ping, Speed: s.Speed, OvpnB64: b64}
+			CountryShort: s.CountryShort, Score: s.Score, Ping: s.Ping, Speed: s.Speed, OvpnB64: b64,
+			Sessions: s.NumSessions, UptimeMs: s.Uptime}
 		// boat 已带 quality 纯净度画像，之前被丢弃；现在进排序
 		if s.Quality.Clean > 0 {
 			n.Clean = s.Quality.Clean

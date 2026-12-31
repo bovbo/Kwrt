@@ -79,6 +79,11 @@ homeipd（procd 服务）
   `homeipd status` 的 `active_tunnels` = endpoints 数 + outbounds 数，确保不超上限（SSH/RAM 256MB 可控）。
 - **内存保护**：刷新时若 `MemAvailable < 48MB`，本次片段自动把同时运行隧道上限降到 12 条（WARP + 11 台免费节点），
   节点列表与 HomeProxy 节点段同步重建；只影响本次片段，不修改 `/etc/config/homeip` 的 `max_tunnels`，内存恢复后下次刷新自动恢复原上限。
+- **选台（稳定榜）**：原本地双跳订阅的稳定榜并入 homeip（双跳订阅机制退役，前置只留 WARP）。
+  稳定分 = 运行时长（封顶30天）45% + 纯净度 35% + 速度（封顶500Mbps）20%，在线人数>150 扣分；
+  `select_stable_mode=add`（默认）稳定榜先占一半名额、其余纯净·速度补满，`only` 只用稳定榜，`off` 关。
+  设置在 HomeIP 页「选台设置」或 UCI `select_*`（最短天数/最低纯净/同网段上限/国家/最高风险/只要纯净住宅），
+  默认值即原双跳设置（追加/2天/纯净50/同网段2），旧 UCI 没有这些行也按默认生效。
 - **纯净度与并发预筛**：纯净度源（ono/mi99）按 IP 叠加到候选排序；WARP 前置候选（HomeProxy 节点）也按纯净度档位 + 健康衰减分排序。
   speedtest/verify 先用 Clash API 并行预筛候选（内存紧张时并发 2，否则 4），预筛超时/认证失败的节点不再进入串行实测。
 

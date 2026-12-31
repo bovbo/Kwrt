@@ -37,6 +37,15 @@ type Config struct {
 	VerifyPort        int    // 校验用本地 mixed 入站端口（0 = HomeProxy mixed_port + 9）
 
 	WarpDetourPreferFast bool // 前置明显慢于候选（≥100ms 且候选≤一半）时改选更快的，防芬兰绕行；需 warp_detour_auto
+
+	// 选台设置（原本地双跳订阅 hp_chain_* 迁入，设置只留 homeip 一个入口）
+	SelectStableMode string // off=关 / add=追加稳定榜放最前（默认）/ only=只用稳定榜
+	SelectMinUpDays  int    // 稳定榜最短连续运行天数（默认 2，不够自动放宽到 1 天、再到不限）
+	SelectMinClean   int    // 稳定榜最低纯净度（默认 50，0=不限；挡筑波官方台这类纯净40被标代理的）
+	SelectPer24      int    // 稳定榜同一 /24 网段最多几台（默认 2）
+	SelectCountries  string // 国家过滤，两位代码逗号分隔如 JP,KR（空=不限，凑不够用全球补位）
+	SelectMaxRisk    int    // 最高风险值（=100-纯净度；-1=不限，0=只要纯净100）
+	SelectCleanOnly  bool   // 只要纯净住宅（没被标代理/机房且纯净>=50）
 }
 
 func defaultConfig() Config {
@@ -60,6 +69,12 @@ func defaultConfig() Config {
 		AutoSwitch:           true,
 		SpeedtestInterval:    600,
 		SpeedtestURL:         "https://cp.cloudflare.com/generate_204",
+		// lee 现行双跳设置迁移默认值：追加稳定榜、最短2天、最低纯净50、同网段最多2
+		SelectStableMode: "add",
+		SelectMinUpDays:  2,
+		SelectMinClean:   50,
+		SelectPer24:      2,
+		SelectMaxRisk:    -1,
 	}
 }
 
@@ -193,6 +208,33 @@ func loadConfig(path string) (Config, error) {
 			}
 		case "verify_node":
 			cfg.VerifyNode = val
+		case "select_stable_mode":
+			switch strings.ToLower(val) {
+			case "off", "add", "only":
+				cfg.SelectStableMode = strings.ToLower(val)
+			}
+		case "select_min_up_days":
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 && n <= 60 {
+				cfg.SelectMinUpDays = n
+			}
+		case "select_min_clean":
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 && n <= 100 {
+				cfg.SelectMinClean = n
+			}
+		case "select_per24":
+			if n, err := strconv.Atoi(val); err == nil && n >= 1 && n <= 10 {
+				cfg.SelectPer24 = n
+			}
+		case "select_countries":
+			cfg.SelectCountries = strings.ToUpper(val)
+		case "select_max_risk":
+			if val == "" {
+				cfg.SelectMaxRisk = -1
+			} else if n, err := strconv.Atoi(val); err == nil && n >= -1 && n <= 100 {
+				cfg.SelectMaxRisk = n
+			}
+		case "select_clean_only":
+			cfg.SelectCleanOnly = uciBool(val, cfg.SelectCleanOnly)
 		case "check_port":
 			if n, err := strconv.Atoi(val); err == nil && n > 0 {
 				cfg.VerifyPort = n

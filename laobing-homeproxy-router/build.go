@@ -17,14 +17,16 @@ import (
 const version = "0.1.0"
 
 type NodeMeta struct {
-	Tag         string `json:"tag"`
-	Kind        string `json:"kind"` // free / panel / import
-	Label       string `json:"label"`
-	Country     string `json:"country,omitempty"`
-	Server      string `json:"server,omitempty"`
-	Port        int    `json:"port,omitempty"`
-	Clean       *int   `json:"clean,omitempty"`       // 纯净度 0-100，未知不输出
-	Residential *bool  `json:"residential,omitempty"` // 住宅/机房，未知不输出
+	Tag         string   `json:"tag"`
+	Kind        string   `json:"kind"` // free / panel / import
+	Label       string   `json:"label"`
+	Country     string   `json:"country,omitempty"`
+	Server      string   `json:"server,omitempty"`
+	Port        int      `json:"port,omitempty"`
+	Clean       *int     `json:"clean,omitempty"`        // 纯净度 0-100，未知不输出
+	Residential *bool    `json:"residential,omitempty"`  // 住宅/机房，未知不输出
+	UptimeDays  *float64 `json:"uptime_days,omitempty"`  // 连续运行天数，未知不输出
+	StableScore *float64 `json:"stable_score,omitempty"` // 稳定分 0-100，未知不输出
 }
 
 // Fragment 是 homeipd 写给 HomeProxy 的临时片段（/var/run/homeip/profile.json）。
@@ -220,17 +222,22 @@ func buildFree(csvBody string, src string, names *tagNamer, frag *Fragment, free
 	return err
 }
 
-// buildFreeNodes 免费家宽：WARP 端点（MASQUE/H2）+ 每台 VPNGate 节点一个 openvpn-client 端点。
+// buildFreeNodes 免费家宽（默认选台设置）：WARP 端点 + 每台 VPNGate 一个 openvpn-client 端点。
 func buildFreeNodes(nodes []FreeNode, src string, names *tagNamer, frag *Fragment, freeLimit int, useWarp bool) (int, error) {
+	return buildFreeNodesSelect(nodes, src, names, frag, freeLimit, useWarp, defaultConfig())
+}
+
+// buildFreeNodesSelect 同上，选台按 cfg 的 select_* 设置（稳定榜/国家/风险等）。
+func buildFreeNodesSelect(nodes []FreeNode, src string, names *tagNamer, frag *Fragment, freeLimit int, useWarp bool, cfg Config) (int, error) {
 	if !useWarp {
 		return 0, fmt.Errorf("WARP 前置是免费家宽必需项，拒绝直连 VPNGate")
 	}
 	if freeLimit < 1 {
 		return 0, fmt.Errorf("免费家宽名额为 0（max_tunnels 至少为 2 才能容纳 WARP + 1 台 VPNGate）")
 	}
-	// 先按端口/网段排序全部候选，再逐台解析，直到真正加入 freeLimit 台为止；
-	// 坏配置只跳过自己，不会占掉名额。
-	nodes = orderFreeNodes(nodes, 0)
+	// 先按选台设置排全部候选（稳定榜/纯净/速度竞争），再逐台解析，
+	// 直到真正加入 freeLimit 台为止；坏配置只跳过自己，不会占掉名额。
+	nodes = selectFreeNodes(nodes, cfg, freeLimit)
 	if len(nodes) == 0 {
 		return 0, fmt.Errorf("清单里没有可用节点")
 	}
@@ -273,12 +280,19 @@ func buildFreeNodes(nodes []FreeNode, src string, names *tagNamer, frag *Fragmen
 				meta.Label += " 机房"
 			}
 		}
+		if n.UptimeMs > 0 {
+			days := float64(n.UptimeMs) / 86400000
+			meta.UptimeDays = &days
+			score := stableScore(n)
+			meta.StableScore = &score
+		}
 		frag.Nodes = append(frag.Nodes, meta)
 		added++
 	}
 	if added == 0 {
 		return 0, fmt.Errorf("清单节点全部解析失败")
 	}
+	frag.Sources = append(frag.Sources, selectSummary(cfg, freeLimit))
 	label := fmt.Sprintf("VPNGate %d 台", added)
 	if useWarp {
 		label += " + WARP(MASQUE/H2)"
@@ -422,7 +436,7 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 						frag.Sources = append(frag.Sources, "纯净度源不可用，已按速度/评分排序（"+perr.Error()+"）")
 					}
 				}
-				if _, err := buildFreeNodes(nodes, src, names, frag, freeLimit, useWarp); err != nil {
+				if _, err := buildFreeNodesSelect(nodes, src, names, frag, freeLimit, useWarp, cfg); err != nil {
 					errs = append(errs, "免费家宽: "+err.Error())
 				} else if fragHasWarp(frag) {
 					// 配置的 warp_detour 可能因订阅刷新改了标签而失效；自动回退到可达节点

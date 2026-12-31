@@ -8,7 +8,7 @@
 		},
 		"write": {
 			"ubus": {
-				"luci.homeip": [ "refresh", "verify", "speedtest", "switch_node", "set_warp" ]
+				"luci.homeip": [ "refresh", "verify", "speedtest", "switch_node", "set_warp", "set_select" ]
 			}
 		}
 	}

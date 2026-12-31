@@ -105,6 +105,50 @@ const methods = {
 		}
 	},
 
+	/* 保存选台设置（稳定榜/国家/风险，原双跳订阅设置迁入）并刷新节点 */
+	set_select: {
+		args: { mode: 'mode', min_up_days: 'min_up_days', min_clean: 'min_clean',
+			per24: 'per24', countries: 'countries', max_risk: 'max_risk', clean_only: 'clean_only' },
+		call: function(req) {
+			const mode = trim(req.args?.mode || 'add');
+			if (mode !== 'off' && mode !== 'add' && mode !== 'only')
+				return { ok: false, error: '稳定榜模式不合法' };
+			const num = function(v, lo, hi, def) {
+				if (type(v) !== 'string' && type(v) !== 'int')
+					return def;
+				const s = trim('' + v);
+				if (!match(s, /^[0-9]+$/))
+					return def;
+				const n = int(s);
+				return (n >= lo && n <= hi) ? n : def;
+			};
+			const minUp = num(req.args?.min_up_days, 0, 60, 2);
+			const minClean = num(req.args?.min_clean, 0, 100, 50);
+			const per24 = num(req.args?.per24, 1, 10, 2);
+			const countries = uc(trim(req.args?.countries || ''));
+			if (length(countries) > 64 || match(countries, /[^A-Z, ]/))
+				return { ok: false, error: '国家代码不合法（两位代码逗号分隔，如 JP,KR）' };
+			let maxRisk = (type(req.args?.max_risk) === 'string' || type(req.args?.max_risk) === 'int')
+				? trim('' + req.args.max_risk) : '';
+			if (maxRisk !== '' && !match(maxRisk, /^[0-9]+$/))
+				return { ok: false, error: '最高风险值不合法（空=不限）' };
+			if (maxRisk !== '' && int(maxRisk) > 100)
+				return { ok: false, error: '最高风险值范围 0-100' };
+			const cleanOnly = (req.args?.clean_only === true || req.args?.clean_only === '1') ? '1' : '0';
+			const script = sprintf("uci set homeip.main.select_stable_mode=%s; uci set homeip.main.select_min_up_days=%s; " +
+				"uci set homeip.main.select_min_clean=%s; uci set homeip.main.select_per24=%s; " +
+				"uci set homeip.main.select_countries=%s; uci set homeip.main.select_max_risk=%s; " +
+				"uci set homeip.main.select_clean_only=%s; uci commit homeip",
+				shellquote(mode), shellquote('' + minUp), shellquote('' + minClean), shellquote('' + per24),
+				shellquote(countries), shellquote(maxRisk), shellquote(cleanOnly));
+			const s = run(script, 10);
+			if (s.code !== 0)
+				return { ok: false, error: '保存失败：' + trim(s.out) };
+			const r = homeipd('refresh', 160);
+			return { ok: r.code === 0, output: trim(r.out), code: r.code };
+		}
+	},
+
 	/* 切换 HomeProxy 主节点到指定 homeip 节点（段名或标签） */
 	switch_node: {
 		args: { node: 'node' },

@@ -25,6 +25,11 @@ const callDiag = rpc.declare({
 const callSetWarp = rpc.declare({
 	object: 'luci.homeip', method: 'set_warp', params: [ 'detour', 'auto' ], expect: { '': {} }
 });
+const callSetSelect = rpc.declare({
+	object: 'luci.homeip', method: 'set_select',
+	params: [ 'mode', 'min_up_days', 'min_clean', 'per24', 'countries', 'max_risk', 'clean_only' ],
+	expect: { '': {} }
+});
 
 function val(v, dash) {
 	return (v === undefined || v === null || v === '') ? (dash || '—') : String(v);
@@ -116,7 +121,7 @@ return view.extend({
 			const rows = [
 				E('tr', {}, [
 					E('th', {}, [ '节点' ]), E('th', {}, [ '来源' ]), E('th', {}, [ '国家' ]),
-					E('th', {}, [ '服务器' ]), E('th', {}, [ '纯净度' ]), E('th', {}, [ '真实延迟' ]), E('th', {}, [ '操作' ])
+					E('th', {}, [ '服务器' ]), E('th', {}, [ '纯净度' ]), E('th', {}, [ '连续运行' ]), E('th', {}, [ '真实延迟' ]), E('th', {}, [ '操作' ])
 				])
 			];
 			const list = (d && d.node_list) || [];
@@ -153,6 +158,7 @@ return view.extend({
 					E('td', {}, [ val(n.country) ]),
 					E('td', {}, [ val(n.server) + (n.port ? ':' + n.port : '') ]),
 					E('td', {}, [ purity ]),
+					E('td', {}, [ n.uptime_days != null ? (Math.round(n.uptime_days * 10) / 10 + ' 天') : '—' ]),
 					E('td', {}, [ delay ]),
 					E('td', {}, [ btn ])
 				]));
@@ -241,6 +247,37 @@ return view.extend({
 			})
 		}, [ '保存 WARP 前置' ]);
 
+		const selMode = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'add' }, [ '追加稳定榜（放最前）' ]),
+			E('option', { 'value': 'only' }, [ '只用稳定榜' ]),
+			E('option', { 'value': 'off' }, [ '关（纯净·速度竞争）' ])
+		]);
+		selMode.value = cfg0.select_stable_mode || 'add';
+		const inpMinUp = E('input', { 'class': 'cbi-input-text', 'style': 'width: 90px', 'value': cfg0.select_min_up_days != null ? cfg0.select_min_up_days : 2 });
+		const inpMinClean = E('input', { 'class': 'cbi-input-text', 'style': 'width: 90px', 'value': cfg0.select_min_clean != null ? cfg0.select_min_clean : 50 });
+		const inpPer24 = E('input', { 'class': 'cbi-input-text', 'style': 'width: 90px', 'value': cfg0.select_per24 != null ? cfg0.select_per24 : 2 });
+		const inpCountries = E('input', { 'class': 'cbi-input-text', 'style': 'width: 180px', 'placeholder': '空=不限，如 JP,KR', 'value': cfg0.select_countries || '' });
+		const inpMaxRisk = E('input', { 'class': 'cbi-input-text', 'style': 'width: 90px', 'placeholder': '空=不限', 'value': (cfg0.select_max_risk != null && cfg0.select_max_risk >= 0) ? cfg0.select_max_risk : '' });
+		const chkCleanOnly = E('input', { 'type': 'checkbox', 'checked': !!cfg0.select_clean_only });
+		const btnSaveSelect = E('button', {
+			'class': 'btn cbi-button cbi-button-save',
+			'click': ui.createHandlerFn(self, function() {
+				notify('正在保存选台设置并刷新节点…', 'info');
+				return self.busy(btnSaveSelect, L.resolveDefault(callSetSelect(
+					selMode.value, inpMinUp.value.trim(), inpMinClean.value.trim(), inpPer24.value.trim(),
+					inpCountries.value.trim(), inpMaxRisk.value.trim(), chkCleanOnly.checked), {}).then((r) => {
+					notify(r.ok ? '选台设置已保存并刷新' : ('保存失败：' + val(r.error || r.output, '未知错误')), r.ok ? 'info' : 'error');
+					return refresh();
+				}));
+			})
+		}, [ '保存选台设置' ]);
+		const selRow = function(title, field, desc) {
+			return E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, [ title ]),
+				E('div', { 'class': 'cbi-value-field' }, [ field, desc ? E('div', { 'class': 'cbi-value-description' }, [ desc ]) : '' ])
+			]);
+		};
+
 		apply(last);
 		poll.add(L.bind(function() { return refresh(); }, this), 5);
 
@@ -262,6 +299,18 @@ return view.extend({
 					E('div', { 'class': 'cbi-value-field' }, [ chkWarpAuto, ' 找不到或不可达时自动挑选可达前置' ])
 				]),
 				E('div', {}, [ btnSaveWarp ])
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, [ '选台设置（稳定榜）' ]),
+				E('p', {}, [ '按运行时长 45% + 纯净度 35% + 速度 20% 综合打分选台，运行时长越长越不容易突然下线。追加：稳定榜先占一半名额，其余纯净·速度补满；只用稳定榜：台最少、最省内存。' ]),
+				selRow('稳定节点优先', selMode),
+				selRow('最短运行天数', inpMinUp, '这次连续运行不到这么多天的不要（不够自动放宽到 1 天、再到不限）。默认 2，范围 0-60。'),
+				selRow('最低纯净度', inpMinClean, '默认 50。填 0 不限：会选上筑波官方台这类运行很久但纯净 40、被标为代理的节点。'),
+				selRow('同一网段最多几台', inpPer24, '同一 /24 网段通常一起掉线。默认 2，范围 1-10。'),
+				selRow('国家', inpCountries, '两位国家代码逗号分隔，如 JP,KR。空 = 不限，凑不够用全球补位。'),
+				selRow('最高风险值', inpMaxRisk, '风险 = 100 − 纯净度。空 = 不限；填 30 ≈ 只要纯净 100 的。'),
+				selRow('只要纯净住宅', E('span', {}, [ chkCleanOnly, ' 没被标代理/机房且纯净 50 以上' ])),
+				E('div', {}, [ btnSaveSelect ])
 			]),
 			statusBox,
 			sourcesBox,
