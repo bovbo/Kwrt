@@ -77,6 +77,10 @@ homeipd（procd 服务）
   所有来源合并后按 endpoints → panel → import 顺序硬性截断到 `max_tunnels`，同时按保留隧道的 tag 重建节点列表，
   被截掉的隧道不会在节点列表/HomeProxy UCI 中留下孤儿节点；若 WARP 被截掉，依赖它的端点直接丢弃（fail-closed，不改直连）。
   `homeipd status` 的 `active_tunnels` = endpoints 数 + outbounds 数，确保不超上限（SSH/RAM 256MB 可控）。
+- **内存保护**：刷新时若 `MemAvailable < 48MB`，本次片段自动把同时运行隧道上限降到 12 条（WARP + 11 台免费节点），
+  节点列表与 HomeProxy 节点段同步重建；只影响本次片段，不修改 `/etc/config/homeip` 的 `max_tunnels`，内存恢复后下次刷新自动恢复原上限。
+- **纯净度与并发预筛**：纯净度源（ono/mi99）按 IP 叠加到候选排序；WARP 前置候选（HomeProxy 节点）也按纯净度档位 + 健康衰减分排序。
+  speedtest/verify 先用 Clash API 并行预筛候选（内存紧张时并发 2，否则 4），预筛超时/认证失败的节点不再进入串行实测。
 
 ### 配对订阅（可选）与导入订阅
 
@@ -87,9 +91,10 @@ homeipd（procd 服务）
 ### 真实延迟测速与调度
 
 - `speedtest`（定时 `speedtest_interval`，默认 600 秒，也可在 LuCI 点「真实延迟测速」）：
-  - 逐台把 `homeip-out` 选到该节点，再经 `homeip-check-in` 请求 `speedtest_url`（默认 `https://cp.cloudflare.com/generate_204`）；
+  - 先按纯净度档位 + 健康衰减分排序，并用 Clash API 并行预筛候选，跳过认证黑名单与预筛失败节点；
+  - 逐台把 `homeip-out` 选到通过的节点，再经 `homeip-check-in` 请求 `speedtest_url`（默认 `https://cp.cloudflare.com/generate_204`）；
   - 请求真实穿过 WARP + OpenVPN/订阅节点，延迟包含整条家宽链路；失败记原因；
-  - 串行测速，避免同时在 256 MB 路由器上拉起多条隧道；
+  - 预筛并发执行，真正建连测速仍串行，避免同时在 256 MB 路由器上拉起多条隧道；
   - 测完把 `homeip-out` 停在最快节点（供校验和外部使用）；`auto_switch=1` 且 HomeProxy 主节点当前是
     homeip 节点时，自动把主节点切到最快那台并重载。结果写 `/var/run/homeip/speed.json`，`homeipd status` 可见。
 - 若 HomeProxy 主节点是 URLTest/故障转移，则由 HomeProxy 自己的测速与故障转移选节点。
@@ -98,7 +103,8 @@ homeipd（procd 服务）
 
 `homeipd verify`（定时 `verify_interval`，默认 300 秒）不再只比较直连出口 IP：
 
-1. 选节点：`verify_node` 指定 > 最近测速最快 > 片段第一个节点；通过 Clash API 把 `homeip-out` 组选到这台节点。
+1. 选节点：候选先按纯净度 + 健康画像排序并并行预筛；`verify_node` 指定 > 最近测速最快 > 纯净度/健康最优节点；
+   认证失败节点临时拉黑 30 分钟并自动换下一台候选；通过 Clash API 把 `homeip-out` 组选到选定节点。
 2. **TCP 出口**：经 `homeip-check-in`（`127.0.0.1:5339`，规则固定路由到 `homeip-out`）请求 `cdn-cgi/trace`，取真实出口 IP/loc/warp/colo；
    请求失败、出口 IP 等于直连出口、或 loc=CN 都判失败。
 3. **UDP 出口**：经同一入站做 SOCKS5 UDP ASSOCIATE，向 `1.1.1.1:53` 发 DNS A 查询，校验事务 ID、rcode 与应答记录。
@@ -121,7 +127,7 @@ homeipd（procd 服务）
 
 - 显示：节点数、HomeProxy 当前主节点、同步开关、节点来源、最近测速最快节点、真实出口与逐项校验结果；
 - 节点表格：节点名、来源（VPNGate 免费家宽/配对订阅/导入订阅）、国家、服务器、真实延迟、是否当前主节点；
-- 操作：「刷新节点」「立刻校验」「真实延迟测速」「切换为主节点」。
+- 操作：「刷新节点」「立刻校验」「真实延迟测速」「切换为主节点」「诊断」（显示 HomeProxy 状态、内存、健康画像与最近错误）。
 
 文件：`router/luci-app-homeip/`（rpcd ucode 后端 `luci.homeip`、menu.d、acl.d、JS 视图），安装脚本和 Makefile 都会装进固件。
 
@@ -260,14 +266,31 @@ sh smoke.sh .
 - **LuCI 页面**：在浏览器打开「服务 → HomeProxy → HomeIP 家宽」渲染正常：WARP 表单（指定节点标签 + 自动回退复选框 + 保存按钮）、
   状态、来源、2 台节点表、延迟、★最快、切换按钮；已逐个点「刷新节点」「立刻校验」「真实延迟测速」「切换为主节点」「保存 WARP 前置」，
   通知与状态均更新；`真实出口：` 不再显示 `[object HTMLElement]`。
-- **auth_retry=nointeract**：生成的 `/var/run/homeproxy/hiddify-core-c.json` openvpn-client 端点含 `"auth_retry": "nointeract"`；
-  VPNGate 节点使用 vpn/vpn，本轮未抓到 AUTH_FAILED 样本，重试行为以配置为准。
+- **auth_retry=nointeract**：生成的 `/var/run/homeproxy/hiddify-core-c.json` openvpn-client 端点含 `"auth_retry": "nointeract"`。
+
+## 真机验证结果（2026-12-31 补充）
+
+- **内存保护**：路由器可用内存约 36–41MB；临时用 tmpfs 占 16MB 使 `MemAvailable=22MB` 后执行 `homeipd refresh`，
+  片段自动截到 12 条隧道（1 WARP + 11 free），`sources` 写明「内存可用 22MB 低于 48MB，已自动把同时运行隧道降级到 12 条」，
+  `status.nodes=11`、`active_tunnels=12` 与 `/etc/config/homeproxy` 的 11 个 `homeip_free_*` 段一致；`max_tunnels` 配置仍为 13（未被永久改写）。
+- **LuCI 诊断**：真实浏览器登录后点「诊断」，首次因 ACL 未放行 `diag` 返回 `Access denied`；补上 `luci-app-homeip` ACL 的 `diag` 后重试成功，
+  通知显示「HomeProxy=运行中 · 内存可用 23/234 MB（内存紧张） · 健康记录 24 条 · 主节点 urltest」。
+- **LAN 客户端检查**：`router/lan-check.sh http://10.0.0.1:5330` 在 LAN 主机（10.0.0.223）实测：
+  直连大陆 IPv4/IPv6 `www.baidu.com` 均 HTTP 200，大陆 IPv4 223.5.5.5 已连通；经 5330 代理 IPv4 `www.google.com` 204、
+  出口 IP `132.243.30.210`，代理 IPv6 `ipv6.google.com` 204。
+- **认证失败拉黑与换候选**：临时把 profile 第一台 OpenVPN 节点的用户名/密码改错，hiddify-core（debug 日志）出现
+  `session ... failed; retrying in 1s: authentication failed`；`homeipd verify` 写入 `health.json`：
+  `"error": "AUTH_FAILED: ..."`、`"auth_failed": true`、`"auth_at": "2026-12-31T09:39:08Z"`，自动跳过该节点并切到
+  `homeip-free-KR-220.118.39.41` 校验通过（出口 KR）；随后 `homeipd speedtest` 对该节点输出「认证失败临时拉黑，跳过」，
+  `best` 为 `homeip-free-KR-220.118.39.41`。测试后已还原 profile、health 与 HomeProxy log_level。
 
 ## 未验证（需要在 RT-AC42U 真机确认）
 
-- **内存占用**：未采集 hiddify-core 与 homeipd 的 RSS；真机空闲内存约 30 MB，建议用 `free` / `/proc/<pid>/status` 观察。
-- **大陆直连**只做到路由表与 nft 表检查；LAN 客户端侧 TCP/UDP/IPv6 大陆直连泄漏需要实测。
-- **auth_retry 重试行为**：未抓到 AUTH_FAILED 样本（VPNGate 节点使用 vpn/vpn），重试行为仅以配置为准。
+- **内存占用**：未采集 hiddify-core 与 homeipd 的 RSS；真机可用内存常在 30–45MB，建议用 `free` / `/proc/<pid>/status` 观察。
+- **路由器 IPv6 直连出口**：路由器有全局 IPv6 地址但 `curl -6` 海外 trace 仍失败，`verify` 的 `ipv6_exit` 仍标记跳过；
+  LAN 客户端直连大陆 IPv6 正常，经代理（main-out）IPv6 可用，但经 homeip 节点（5339）测 IPv6 未通过，需运营商/节点侧进一步确认。
+- **认证失败检测依赖 hiddify-core 日志**：默认 `log_level=warn` 时核心不写 `authentication failed`，
+  自动拉黑需把 HomeProxy 的 `log_level` 设为 `debug`（或后续版本在 warn 级别输出）；Clash API 自身只返回笼统错误。
 - 路由器离线时无法拉 VPNGate 五源；可放一份 CSV 到 `/tmp` 后 `homeipd refresh -csv /tmp/vpngate.csv`。
 
 ## 与 feature/homeip-vpngate 的对比

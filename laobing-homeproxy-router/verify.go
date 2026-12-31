@@ -199,8 +199,10 @@ func verifyExit(cfg Config) VerifyStatus {
 	// VPNGate 免费节点经常未就绪（认证超时/连接重置），换一台再判，
 	// 避免把“节点没连上”误判成 UDP 转发或出口问题。
 	pc := proxyClient(checkPort, 15*time.Second)
+	// 并行预筛全部候选并写入健康画像；真实流量校验只跑预筛可用（通过或 API 不认识）的节点。
+	_, preErrs := preScreenHomeipNodes(cfg, info, frag.Nodes, traceURLs[0], 8000)
 	ordered := []NodeMeta{node}
-	for _, n := range frag.Nodes {
+	for _, n := range orderHomeipNodes(cfg, frag.Nodes) {
 		if n.Tag != node.Tag {
 			ordered = append(ordered, n)
 		}
@@ -208,14 +210,20 @@ func verifyExit(cfg Config) VerifyStatus {
 	var picked NodeMeta
 	var tcpErr error
 	selected := false
-	for i, cand := range ordered {
-		if i >= 3 {
+	triedCandidates := 0
+	for _, cand := range ordered {
+		if triedCandidates >= 3 {
 			break
 		}
 		if authBlacklisted(cfg, cand.Tag) {
 			tcpErr = fmt.Errorf("节点 %s 认证失败，临时跳过", cand.Tag)
 			continue
 		}
+		if perr, ok := preErrs[cand.Tag]; ok && !preScreenUsable(perr) {
+			tcpErr = fmt.Errorf("节点 %s 并行预筛失败: %v", cand.Tag, perr)
+			continue
+		}
+		triedCandidates++
 		if err := clashSelect(info, "homeip-out", cand.Tag); err != nil {
 			tcpErr = fmt.Errorf("无法经 Clash API 选中节点: %v", err)
 			continue
@@ -226,7 +234,7 @@ func verifyExit(cfg Config) VerifyStatus {
 		if err != nil {
 			tcpErr = err
 			recordNodeHealth(cfg, cand.Tag, 0, err)
-			if isAuthError(err) {
+			if isAuthErrorForNode(err, cand.Tag) {
 				recordAuthFailure(cfg, cand.Tag)
 			}
 			continue
@@ -239,6 +247,9 @@ func verifyExit(cfg Config) VerifyStatus {
 		break
 	}
 	if !selected {
+		if tcpErr == nil {
+			tcpErr = fmt.Errorf("没有通过并行预筛的候选节点")
+		}
 		st.Checks = append(st.Checks, Check{Name: "node_select", OK: false, Detail: tcpErr.Error()})
 		return fail(tcpErr.Error())
 	}
@@ -246,7 +257,7 @@ func verifyExit(cfg Config) VerifyStatus {
 		st.Checks = append(st.Checks, Check{Name: "node_select", OK: true, Detail: picked.Tag})
 	} else {
 		st.Checks = append(st.Checks, Check{Name: "node_select", OK: true,
-			Detail: fmt.Sprintf("已选中 %s，但节点未就绪（已尝试 %d 台）", node.Tag, min(3, len(ordered)))})
+			Detail: fmt.Sprintf("%s 未就绪（已尝试 %d 台）", node.Tag, triedCandidates)})
 	}
 
 	// 2. 直连出口（基线）

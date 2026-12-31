@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -84,6 +85,47 @@ func isAuthError(err error) bool {
 	return strings.Contains(s, "auth") || strings.Contains(s, "authentication") || strings.Contains(s, "认证")
 }
 
+// hiddifyLogPath 是 HomeProxy 核心日志；Clash API 对 OpenVPN 认证失败只回笼统错误，
+// 核心在 debug 级别会写 "authentication failed"/"AUTH_FAILED"，这里按节点标签匹配
+// 最近 5 分钟的日志行作为补充判断。
+var hiddifyLogPath = "/var/run/homeproxy/hiddify-core-c.log"
+
+func authFailureInHiddifyLog(tag string) bool {
+	if tag == "" {
+		return false
+	}
+	b, err := os.ReadFile(hiddifyLogPath)
+	if err != nil || len(b) == 0 {
+		return false
+	}
+	if len(b) > 256*1024 {
+		b = b[len(b)-256*1024:]
+	}
+	now := time.Now()
+	for _, line := range strings.Split(string(b), "\n") {
+		ls := strings.ToLower(line)
+		if !strings.Contains(ls, "authentication failed") && !strings.Contains(ls, "auth_failed") {
+			continue
+		}
+		if !strings.Contains(line, tag) {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) >= 3 {
+			if t, err := time.ParseInLocation("2006-01-02 15:04:05", f[1]+" "+f[2], time.Local); err == nil && now.Sub(t) > 5*time.Minute {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// isAuthErrorForNode 综合错误文本与核心日志判断节点认证失败。
+func isAuthErrorForNode(err error, tag string) bool {
+	return isAuthError(err) || authFailureInHiddifyLog(tag)
+}
+
 // recordAuthFailure 记录认证失败并加入临时黑名单。
 func recordAuthFailure(cfg Config, tag string) {
 	p := loadHealthProfile(cfg)
@@ -158,10 +200,99 @@ func readMemInfoMB() (total, avail int) {
 	return total, avail
 }
 
+// 内存保护：可用内存低于 48MB 时把同时运行的隧道降到 12 条（WARP + 11 台免费节点）。
+// 只影响本次片段与 HomeProxy 同步，不改 /etc/config/homeip 的 max_tunnels。
+const (
+	memoryPressureThresholdMB = 48
+	memoryPressureTunnelCap   = 12
+)
+
 // memoryPressure 在可用内存很低时返回 true，用于自动降级并发/跳过高成本探测。
 func memoryPressure() bool {
 	_, avail := readMemInfoMB()
-	return avail > 0 && avail < 48
+	return avail > 0 && avail < memoryPressureThresholdMB
+}
+
+// memoryPressureTunnelLimit 返回内存紧张时应采用的隧道上限。
+// 配置为 0（不限）或大于 12 时降到 12；本来就小于等于 12 时保持不变。
+func memoryPressureTunnelLimit(availMB, configured int) (int, bool) {
+	if availMB <= 0 || availMB >= memoryPressureThresholdMB {
+		return configured, false
+	}
+	if configured == 0 || configured > memoryPressureTunnelCap {
+		return memoryPressureTunnelCap, true
+	}
+	return configured, false
+}
+
+// purityInfoTier 把纯净度源记录转成档位（大者优先）：
+// 4=干净住宅/高分 3=一般 2=未知 1=机房或低纯净。
+func purityInfoTier(info purityInfo) int {
+	if info.ResidentialKnown && !info.Residential {
+		return 1
+	}
+	if info.CleanKnown {
+		switch {
+		case info.Clean >= 80:
+			return 4
+		case info.Clean >= 50:
+			return 3
+		default:
+			return 1
+		}
+	}
+	if info.ResidentialKnown && info.Residential {
+		return 4
+	}
+	return 2
+}
+
+// recordNodePurityTier 把纯净度档位写进健康画像，供后续候选排序复用。
+func recordNodePurityTier(cfg Config, tag string, tier int) {
+	if tag == "" || tier <= 0 {
+		return
+	}
+	p := loadHealthProfile(cfg)
+	rec, ok := p.Nodes[tag]
+	if !ok {
+		rec.Tag = tag
+	}
+	if rec.PurityTier == tier {
+		return
+	}
+	rec.PurityTier = tier
+	p.Nodes[tag] = rec
+	saveHealthProfile(cfg, p)
+}
+
+// updateDetourPurity 按 IP 把纯净度源匹配到 HomeProxy 节点（WARP 前置候选），
+// 写入健康画像的 purity_tier；拉不到纯净度源时静默跳过。
+func updateDetourPurity(cfg Config, uciShow string) {
+	if len(cfg.PurityURLs) == 0 {
+		return
+	}
+	addrs := homeproxyNodeAddresses(uciShow)
+	if len(addrs) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	purity, _, err := fetchPurity(ctx, cfg.PurityURLs)
+	if err != nil {
+		return
+	}
+	for tag, addr := range addrs {
+		info, ok := purity[strings.TrimSpace(addr)]
+		if !ok {
+			continue
+		}
+		recordNodePurityTier(cfg, tag, purityInfoTier(info))
+	}
+}
+
+// detourCandidatePriority 排序 WARP 前置候选：纯净度档位优先，其次健康衰减分。
+func detourCandidatePriority(hp NodeHealthProfile, tag string) float64 {
+	return float64(hp.Nodes[tag].PurityTier)*1e6 + healthDecayScore(hp.Nodes[tag])*100
 }
 
 // sortCandidatesByHealth 按时间衰减健康分排序候选标签。
@@ -172,6 +303,63 @@ func sortCandidatesByHealth(cfg Config, tags []string) []string {
 		return healthDecayScore(p.Nodes[out[i]]) > healthDecayScore(p.Nodes[out[j]])
 	})
 	return out
+}
+
+// orderHomeipNodes 按纯净度档位 + 健康衰减分排序 homeip 候选。
+func orderHomeipNodes(cfg Config, nodes []NodeMeta) []NodeMeta {
+	p := loadHealthProfile(cfg)
+	out := append([]NodeMeta(nil), nodes...)
+	sort.SliceStable(out, func(i, j int) bool {
+		si := float64(nodePurityTier(out[i]))*1e6 + healthDecayScore(p.Nodes[out[i].Tag])*100
+		sj := float64(nodePurityTier(out[j]))*1e6 + healthDecayScore(p.Nodes[out[j].Tag])*100
+		return si > sj
+	})
+	return out
+}
+
+// preScreenHomeipNodes 用 Clash API 并行预筛 homeip 候选（不切换 homeip-out），
+// 结果写入健康画像。内存紧张时并发降到 2，否则最多 4。
+func preScreenHomeipNodes(cfg Config, info homeproxyInfo, nodes []NodeMeta, probeURL string, timeoutMs int) (map[string]int, map[string]error) {
+	if len(nodes) == 0 || probeURL == "" {
+		return nil, nil
+	}
+	var tags []string
+	for _, n := range nodes {
+		if authBlacklisted(cfg, n.Tag) {
+			continue
+		}
+		tags = append(tags, n.Tag)
+	}
+	if len(tags) == 0 {
+		return map[string]int{}, map[string]error{}
+	}
+	conc := 4
+	if memoryPressure() {
+		conc = 2
+	}
+	probe := func(tag string) (int, error) {
+		return clashDelay(info, tag, probeURL, timeoutMs)
+	}
+	res, errs, _ := probeCandidates(probe, tags, conc)
+	for _, t := range tags {
+		if d, ok := res[t]; ok {
+			recordNodeHealth(cfg, t, d, nil)
+		} else if e, ok := errs[t]; ok {
+			recordNodeHealth(cfg, t, 0, e)
+		}
+	}
+	return res, errs
+}
+
+// preScreenUsable 判断预筛结果是否仍应进入真实串行测试：探测成功，
+// 或 Clash API 不认识该节点（404/not found，例如部分版本的 openvpn 端点）时
+// 退回原路径；明确超时/认证失败则不进入后续测试。
+func preScreenUsable(err error) bool {
+	if err == nil {
+		return true
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "404") || strings.Contains(s, "not found") || strings.Contains(s, "not exist")
 }
 
 // diagnosticReport 生成 LuCI 诊断面板所需数据。

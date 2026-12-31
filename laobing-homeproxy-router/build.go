@@ -465,9 +465,11 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 		}
 	}
 	capFragmentTunnels(frag, cfg.MaxTunnels)
-	if memoryPressure() && cfg.MaxTunnels > 2 {
-		capFragmentTunnels(frag, 2)
-		frag.Sources = append(frag.Sources, "内存可用低于 48MB，已自动把同时运行隧道降级到 2 条")
+	if _, avail := readMemInfoMB(); avail > 0 {
+		if limit, degraded := memoryPressureTunnelLimit(avail, cfg.MaxTunnels); degraded {
+			capFragmentTunnels(frag, limit)
+			frag.Sources = append(frag.Sources, fmt.Sprintf("内存可用 %dMB 低于 %dMB，已自动把同时运行隧道降级到 %d 条", avail, memoryPressureThresholdMB, limit))
+		}
 	}
 	if len(frag.Nodes) == 0 {
 		// 全部失败：保留旧片段，避免 HomeProxy 被重载成空节点

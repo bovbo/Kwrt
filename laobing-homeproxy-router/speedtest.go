@@ -156,11 +156,22 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 	}
 	sp := &SpeedStatus{At: time.Now().Format(time.RFC3339), URL: testURL, Results: []DelayResult{}}
 
+	// 先按纯净度 + 健康画像排序，再用 Clash API 并行预筛候选，
+	// 预筛失败（超时/认证失败等）的节点不再占用串行实测时间。
+	ordered := orderHomeipNodes(cfg, frag.Nodes)
+	preRes, preErrs := preScreenHomeipNodes(cfg, info, ordered, testURL, 8000)
+	_ = preRes
+
 	bestIdx := -1
-	for _, n := range frag.Nodes {
+	for _, n := range ordered {
 		r := DelayResult{Tag: n.Tag, Label: n.Label, Kind: n.Kind, Country: n.Country}
 		if authBlacklisted(cfg, n.Tag) {
 			r.Error = "认证失败临时拉黑，跳过"
+			sp.Results = append(sp.Results, r)
+			continue
+		}
+		if perr, ok := preErrs[n.Tag]; ok && !preScreenUsable(perr) {
+			r.Error = "并行预筛失败: " + perr.Error()
 			sp.Results = append(sp.Results, r)
 			continue
 		}
@@ -181,7 +192,7 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 		if err != nil {
 			r.Error = "预热失败: " + err.Error()
 			recordNodeHealth(cfg, n.Tag, 0, err)
-			if isAuthError(err) {
+			if isAuthErrorForNode(err, n.Tag) {
 				recordAuthFailure(cfg, n.Tag)
 			}
 			sp.Results = append(sp.Results, r)

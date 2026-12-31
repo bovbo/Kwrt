@@ -61,6 +61,32 @@ func homeproxyDetourCandidates(uciShow string) []string {
 	return out
 }
 
+// homeproxyNodeAddresses 返回 标签 -> 服务器地址（IPv4/域名），用于匹配纯净度源。
+func homeproxyNodeAddresses(uciShow string) map[string]string {
+	secs := parseUCIShow(uciShow)
+	m := map[string]string{}
+	for sec, s := range secs {
+		if s == nil || s.Type != "node" {
+			continue
+		}
+		if strings.HasPrefix(sec, homeipSectionPrefix) || s.Opts["type"] == homeipManagedType || s.Opts["homeip_tag"] != "" {
+			continue
+		}
+		tag := strings.TrimSpace(s.Opts["label"])
+		if tag == "" {
+			tag = sec
+		}
+		addr := strings.TrimSpace(s.Opts["address"])
+		if addr == "" {
+			addr = strings.TrimSpace(s.Opts["server"])
+		}
+		if tag != "" && addr != "" {
+			m[tag] = addr
+		}
+	}
+	return m
+}
+
 // homeproxyNodeTypes 返回 标签 -> 节点类型（hysteria2/vless/...），用于挑选候选时
 // 优先非 CDN WS 类节点（实测多数 vless-over-CDN 节点能上网但转发不了 MASQUE）。
 func homeproxyNodeTypes(uciShow string) map[string]string {
@@ -275,7 +301,12 @@ func resolveWarpDetour(cfg Config, uciShow string, proxies map[string]clashProxy
 		}
 		return "", "没有可用作 WARP 前置的 HomeProxy 节点"
 	}
+	hp := loadHealthProfile(cfg)
 	sort.SliceStable(list, func(i, j int) bool {
+		pi, pj := detourCandidatePriority(hp, list[i].tag), detourCandidatePriority(hp, list[j].tag)
+		if pi != pj {
+			return pi > pj
+		}
 		if list[i].known != list[j].known {
 			return list[i].known
 		}
@@ -439,7 +470,12 @@ func warpDetourPlan(cfg Config, uciShow string, proxies map[string]clashProxyInf
 		}
 		rest = append(rest, c)
 	}
+	hp := loadHealthProfile(cfg)
 	sort.SliceStable(rest, func(i, j int) bool {
+		pi, pj := detourCandidatePriority(hp, rest[i].tag), detourCandidatePriority(hp, rest[j].tag)
+		if pi != pj {
+			return pi > pj
+		}
 		if rest[i].known != rest[j].known {
 			return rest[i].known
 		}
@@ -497,6 +533,7 @@ func tryWarpPath(cfg Config) error {
 // 实测 WARP 路径，第一个实测通过的保留，避免选中“能上网但不能转发 MASQUE”的节点。
 func applyWarpDetourWithFallback(cfg Config, frag *Fragment, prev, skip string) (string, string) {
 	uciShow, proxies, probe := loadDetourContext()
+	updateDetourPurity(cfg, uciShow)
 	configured := strings.TrimSpace(cfg.WarpDetour)
 	chosen, note := resolveWarpDetour(cfg, uciShow, proxies, probe, prev)
 	apply := func(tag, note string) (string, string) {
@@ -708,7 +745,8 @@ func recordNodeHealth(cfg Config, tag string, delay int, err error) {
 	if err != nil {
 		rec.Error = err.Error()
 		rec.Fails++
-		if isAuthError(err) {
+		if isAuthErrorForNode(err, tag) {
+			rec.Error = "AUTH_FAILED: " + err.Error()
 			rec.AuthFailed = true
 			rec.AuthAt = rec.ProbedAt
 		}
