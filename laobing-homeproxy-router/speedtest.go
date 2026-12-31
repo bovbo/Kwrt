@@ -97,6 +97,8 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	_ = ensureHomeproxyRunning(10 * time.Second)
+	_ = waitForClashAPI(info, 15*time.Second)
 	checkPort := info.checkPort()
 	if cfg.VerifyPort > 0 {
 		checkPort = cfg.VerifyPort

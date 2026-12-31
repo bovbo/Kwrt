@@ -130,6 +130,8 @@ func pickVerifyNode(cfg Config, frag *Fragment) (NodeMeta, bool) {
 //     防火墙表（真实 LAN 侧直连需在客户端实测，见 README）。
 func verifyExit(cfg Config) VerifyStatus {
 	info, _ := loadHomeproxyInfo() // uci 不可用时仍用默认端口
+	_ = ensureHomeproxyRunning(10 * time.Second)
+	_ = waitForClashAPI(info, 15*time.Second)
 	checkPort := info.checkPort()
 	if cfg.VerifyPort > 0 {
 		checkPort = cfg.VerifyPort

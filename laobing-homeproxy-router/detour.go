@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -446,11 +447,24 @@ func applyWarpDetourWithFallback(cfg Config, frag *Fragment, prev, skip string) 
 	}
 	// 需要回退：按候选顺序逐个做真实 WARP 连通性验证（最多 4 个）。
 	plan := warpDetourPlan(cfg, uciShow, proxies, prev, skip)
+	// 并行探测所有候选，记录健康画像，优先使用探测通过的节点
+	probeResults, probeErrors, passed := probeCandidates(probe, plan, 4)
+	for _, t := range plan {
+		if d, ok := probeResults[t]; ok {
+			recordNodeHealth(cfg, t, d, nil)
+		} else {
+			recordNodeHealth(cfg, t, 0, probeErrors[t])
+		}
+	}
+	candidates := plan
+	if len(passed) > 0 {
+		candidates = passed
+	}
 	tries := 0
 	probes := 0
 	lastCand := ""
 	var lastErr error
-	for _, cand := range plan {
+	for _, cand := range candidates {
 		if tries >= 3 || probes >= 10 {
 			break
 		}
@@ -572,4 +586,96 @@ func ensureWarpDetourForce(cfg Config) bool {
 	}
 	log.Printf("WARP 前置 detour 实测不可用，已切换：%q -> %q（%s）", cur, chosen, note)
 	return true
+}
+
+// ---- 节点健康画像：记录每次探测结果，加速后续刷新的候选排序 ----
+
+type NodeHealthRecord struct {
+	Tag      string `json:"tag"`
+	DelayMs  int    `json:"delay_ms,omitempty"`
+	OK       bool   `json:"ok"`
+	Error    string `json:"error,omitempty"`
+	ProbedAt string `json:"probed_at"`
+}
+
+type NodeHealthProfile struct {
+	UpdatedAt string                      `json:"updated_at"`
+	Nodes     map[string]NodeHealthRecord `json:"nodes"`
+}
+
+func loadHealthProfile(cfg Config) NodeHealthProfile {
+	p := NodeHealthProfile{Nodes: map[string]NodeHealthRecord{}}
+	b, err := os.ReadFile(cfg.HealthPath())
+	if err != nil {
+		return p
+	}
+	_ = json.Unmarshal(b, &p)
+	if p.Nodes == nil {
+		p.Nodes = map[string]NodeHealthRecord{}
+	}
+	return p
+}
+
+func saveHealthProfile(cfg Config, p NodeHealthProfile) {
+	p.UpdatedAt = time.Now().Format(time.RFC3339)
+	_ = writeJSONAtomic(cfg.HealthPath(), p)
+}
+
+func recordNodeHealth(cfg Config, tag string, delay int, err error) {
+	p := loadHealthProfile(cfg)
+	rec := NodeHealthRecord{Tag: tag, DelayMs: delay, OK: err == nil, ProbedAt: time.Now().Format(time.RFC3339)}
+	if err != nil {
+		rec.Error = err.Error()
+	}
+	p.Nodes[tag] = rec
+	saveHealthProfile(cfg, p)
+}
+
+// healthFresh 判断一条健康记录是否还新鲜（默认 10 分钟内）。
+func healthFresh(rec NodeHealthRecord, ttl time.Duration) bool {
+	if rec.ProbedAt == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, rec.ProbedAt)
+	if err != nil {
+		return false
+	}
+	return time.Since(t) <= ttl
+}
+
+// probeCandidates 并行探测候选节点，返回探测通过的标签（保持原顺序）。
+func probeCandidates(probe func(string) (int, error), tags []string, concurrency int) (map[string]int, map[string]error, []string) {
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	results := make(map[string]int)
+	errors := make(map[string]error)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, concurrency)
+	for _, t := range tags {
+		t := t
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			d, err := probe(t)
+			mu.Lock()
+			if err == nil {
+				results[t] = d
+			} else {
+				errors[t] = err
+			}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	var passed []string
+	for _, t := range tags {
+		if _, ok := results[t]; ok {
+			passed = append(passed, t)
+		}
+	}
+	return results, errors, passed
 }

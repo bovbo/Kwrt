@@ -61,6 +61,7 @@ func (c Config) FragmentPath() string { return c.TmpDir + "/profile.json" }
 func (c Config) StatusPath() string   { return c.TmpDir + "/status.json" }
 func (c Config) CachePath() string    { return c.TmpDir + "/nodes.csv" }
 func (c Config) SpeedPath() string    { return c.TmpDir + "/speed.json" }
+func (c Config) HealthPath() string   { return c.TmpDir + "/health.json" }
 
 // CheckPort 是 generate_client.uc 里 homeip-check-in 的监听端口（mixed_port + 9）。
 func (c Config) CheckPort() int {

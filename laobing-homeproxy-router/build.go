@@ -466,6 +466,9 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 		if err := reloadHomeproxy(); err != nil {
 			errs = append(errs, "重载 HomeProxy: "+err.Error())
 		}
+		if err := waitForHomeproxyReady(cfg, 40*time.Second); err != nil {
+			errs = append(errs, "HomeProxy 就绪等待: "+err.Error())
+		}
 	}
 	if len(errs) > 0 {
 		return frag, fmt.Errorf("部分来源失败：%s", strings.Join(errs, "；"))
@@ -473,18 +476,103 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 	return frag, nil
 }
 
-// reloadHomeproxy 只在 HomeProxy 正在运行时重载；没装/没运行不算错误。
+// reloadHomeproxy 重载正在运行的 HomeProxy；没装不算错误。服务掉线时先启动，
+// 重载失败或掉线时也尝试拉起，避免刷新把 HomeProxy 留在非活动状态。
 func reloadHomeproxy() error {
 	if fi, err := os.Stat("/etc/init.d/homeproxy"); err != nil || fi.IsDir() {
 		return nil
 	}
-	if exec.Command("/etc/init.d/homeproxy", "running").Run() != nil {
-		return nil
+	if !homeproxyRunning() {
+		return startHomeproxy()
 	}
-	if out, err := exec.Command("/etc/init.d/homeproxy", "reload").CombinedOutput(); err != nil {
-		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/etc/init.d/homeproxy", "reload")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		_ = startHomeproxy()
+		return fmt.Errorf("reload HomeProxy 失败: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	if err := waitForHomeproxyRunning(30 * time.Second); err != nil {
+		_ = startHomeproxy()
+		return err
 	}
 	return nil
+}
+
+// homeproxyRunning 检查 HomeProxy 服务是否在运行。
+func homeproxyRunning() bool {
+	if fi, err := os.Stat("/etc/init.d/homeproxy"); err != nil || fi.IsDir() {
+		return false
+	}
+	return exec.Command("/etc/init.d/homeproxy", "running").Run() == nil
+}
+
+// startHomeproxy 启动 HomeProxy 并等待它进入运行状态。
+func startHomeproxy() error {
+	if fi, err := os.Stat("/etc/init.d/homeproxy"); err != nil || fi.IsDir() {
+		return nil
+	}
+	out, err := exec.Command("/etc/init.d/homeproxy", "start").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("start HomeProxy 失败: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return waitForHomeproxyRunning(30 * time.Second)
+}
+
+// waitForHomeproxyRunning 等待 HomeProxy 进入运行状态。
+func waitForHomeproxyRunning(timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if homeproxyRunning() {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("等待 HomeProxy 服务启动超时")
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// waitForClashAPI 等待 HomeProxy 的 Clash API 可用。
+func waitForClashAPI(info homeproxyInfo, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if _, err := clashProxies(info); err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("等待 HomeProxy Clash API 超时")
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// waitForHomeproxyReady 等待 HomeProxy 服务、Clash API 与 homeip-out 组就绪。
+func waitForHomeproxyReady(cfg Config, timeout time.Duration) error {
+	if err := waitForHomeproxyRunning(timeout); err != nil {
+		return err
+	}
+	info, err := loadHomeproxyInfo()
+	if err != nil {
+		return err
+	}
+	if err := waitForClashAPI(info, timeout); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		proxies, err := clashProxies(info)
+		if err == nil {
+			if _, ok := proxies["homeip-out"]; ok {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("等待 HomeProxy homeip-out 组就绪超时")
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 // panelBaseToken 从自家面板短链 https://host/s/<token> 解析面板地址与令牌。
@@ -496,4 +584,12 @@ func panelBaseToken(subURL string) (string, string, bool) {
 		return "", "", false
 	}
 	return m[1], m[2], true
+}
+
+// ensureHomeproxyRunning 确保 HomeProxy 服务正在运行（必要时启动）。
+func ensureHomeproxyRunning(timeout time.Duration) error {
+	if homeproxyRunning() {
+		return nil
+	}
+	return startHomeproxy()
 }
