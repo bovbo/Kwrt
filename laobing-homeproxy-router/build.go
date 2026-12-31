@@ -465,6 +465,10 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 		}
 	}
 	capFragmentTunnels(frag, cfg.MaxTunnels)
+	if memoryPressure() && cfg.MaxTunnels > 2 {
+		capFragmentTunnels(frag, 2)
+		frag.Sources = append(frag.Sources, "内存可用低于 48MB，已自动把同时运行隧道降级到 2 条")
+	}
 	if len(frag.Nodes) == 0 {
 		// 全部失败：保留旧片段，避免 HomeProxy 被重载成空节点
 		if b, err := os.ReadFile(cfg.FragmentPath()); err == nil && len(b) > 0 {

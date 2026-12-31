@@ -19,6 +19,9 @@ const callSpeedtest = rpc.declare({
 const callSwitch = rpc.declare({
 	object: 'luci.homeip', method: 'switch_node', params: [ 'node' ], expect: { '': {} }
 });
+const callDiag = rpc.declare({
+	object: 'luci.homeip', method: 'diag', expect: { '': {} }
+});
 const callSetWarp = rpc.declare({
 	object: 'luci.homeip', method: 'set_warp', params: [ 'detour', 'auto' ], expect: { '': {} }
 });
@@ -194,6 +197,18 @@ return view.extend({
 			})
 		}, [ '立刻校验' ]);
 
+		const btnDiag = E('button', {
+			'class': 'btn cbi-button cbi-button-neutral',
+			'click': ui.createHandlerFn(self, function() {
+				return self.busy(btnDiag, L.resolveDefault(callDiag(), {}).then((r) => {
+					if (!r.ok) { notify('诊断失败：' + val(r.error), 'error'); return; }
+					const d = r.diag || {};
+					const hp = d.health && d.health.nodes ? Object.keys(d.health.nodes).length : 0;
+					notify('HomeProxy=' + (d.homeproxy_running ? '运行中' : '未运行') + ' · 内存可用 ' + val(d.mem_avail_mb) + '/' + val(d.mem_total_mb) + ' MB' + (d.memory_pressure ? '（内存紧张）' : '') + ' · 健康记录 ' + hp + ' 条 · 主节点 ' + val(d.main_node), d.memory_pressure ? 'warning' : 'info');
+				}));
+			})
+		}, [ '诊断' ]);
+
 		const btnSpeed = E('button', {
 			'class': 'btn cbi-button cbi-button-action',
 			'click': ui.createHandlerFn(self, function() {
@@ -233,7 +248,7 @@ return view.extend({
 			E('h2', {}, [ 'HomeIP 家宽' ]),
 			E('p', {}, [ '本页管理 VPNGate 免费家宽与订阅节点：查看来源和真实出口，刷新节点，经真实节点测速，并把 HomeProxy 主节点切到某台节点。不改动 HomeProxy 主界面、DNS 与分流规则。' ]),
 			E('div', { 'class': 'cbi-section' }, [
-				E('div', {}, [ btnRefresh, ' ', btnVerify, ' ', btnSpeed ])
+				E('div', {}, [ btnRefresh, ' ', btnVerify, ' ', btnSpeed, ' ', btnDiag ])
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, [ 'WARP 前置（warp_detour）' ]),

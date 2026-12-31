@@ -91,6 +91,34 @@ func directClient(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: nil}}
 }
 
+// globalIPv6 返回本机第一个全局 IPv6 地址（用于源地址路由选择）。
+func globalIPv6() string {
+	out, err := exec.Command("ip", "-6", "addr", "show", "scope", "global").CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(out), string(rune(10))) {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "inet6" {
+			ip := strings.Split(f[1], "/")[0]
+			if net.ParseIP(ip) != nil {
+				return ip
+			}
+		}
+	}
+	return ""
+}
+
+// directClientV6 绑定本机全局 IPv6 源地址直连，适配源地址默认路由。
+func directClientV6(timeout time.Duration) *http.Client {
+	addr := globalIPv6()
+	if addr == "" {
+		return directClient(timeout)
+	}
+	d := &net.Dialer{Timeout: timeout, LocalAddr: &net.TCPAddr{IP: net.ParseIP(addr)}}
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: nil, DialContext: d.DialContext}}
+}
+
 func proxyClient(port int, timeout time.Duration) *http.Client {
 	pu := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}
 	return &http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
@@ -118,7 +146,20 @@ func pickVerifyNode(cfg Config, frag *Fragment) (NodeMeta, bool) {
 			}
 		}
 	}
-	return frag.Nodes[0], true
+	// 没有指定节点时：按纯净度档位 + 健康画像选择，避免只看第一台
+	best := frag.Nodes[0]
+	bestScore := float64(nodePurityTier(best))*10000 + healthDecayScore(loadHealthProfile(cfg).Nodes[best.Tag])*10
+	for _, n := range frag.Nodes[1:] {
+		if authBlacklisted(cfg, n.Tag) {
+			continue
+		}
+		score := float64(nodePurityTier(n))*10000 + healthDecayScore(loadHealthProfile(cfg).Nodes[n.Tag])*10
+		if score > bestScore {
+			bestScore = score
+			best = n
+		}
+	}
+	return best, true
 }
 
 // verifyExit 经 homeip 真实节点做端到端出口校验：
@@ -171,6 +212,10 @@ func verifyExit(cfg Config) VerifyStatus {
 		if i >= 3 {
 			break
 		}
+		if authBlacklisted(cfg, cand.Tag) {
+			tcpErr = fmt.Errorf("节点 %s 认证失败，临时跳过", cand.Tag)
+			continue
+		}
 		if err := clashSelect(info, "homeip-out", cand.Tag); err != nil {
 			tcpErr = fmt.Errorf("无法经 Clash API 选中节点: %v", err)
 			continue
@@ -180,8 +225,13 @@ func verifyExit(cfg Config) VerifyStatus {
 		tr, err := fetchTrace(pc)
 		if err != nil {
 			tcpErr = err
+			recordNodeHealth(cfg, cand.Tag, 0, err)
+			if isAuthError(err) {
+				recordAuthFailure(cfg, cand.Tag)
+			}
 			continue
 		}
+		recordNodeHealth(cfg, cand.Tag, int(time.Since(start).Milliseconds()), nil)
 		picked = cand
 		st.Node = cand.Tag
 		st.LatencyMs = int(time.Since(start).Milliseconds())
@@ -232,12 +282,14 @@ func verifyExit(cfg Config) VerifyStatus {
 		st.Checks = append(st.Checks, Check{Name: "udp_exit", Skipped: true, OK: true,
 			Detail: "节点未就绪，跳过 UDP 校验（先修复节点/前置）"})
 	} else {
-		st.Checks = append(st.Checks, checkUDPExit(checkPort, tcpOK, socks5UDPDNS))
+		uc := checkUDPExit(checkPort, tcpOK, socks5UDPDNS)
+		st.Checks = append(st.Checks, uc)
+		recordNodeUDP(cfg, picked.Tag, uc.OK && !uc.Warn && !uc.Skipped)
 	}
 
 	// 5. IPv6：本机有 IPv6 时，经节点必须拿到 IPv6 出口且与直连 IPv6 不同
 	localV6 := ""
-	if tr6, err := fetchTraceURL(directClient(6*time.Second), traceURLv6); err == nil && strings.Contains(tr6["ip"], ":") {
+	if tr6, err := fetchTraceURL(directClientV6(6*time.Second), traceURLv6); err == nil && strings.Contains(tr6["ip"], ":") {
 		localV6 = tr6["ip"]
 	}
 	if localV6 == "" {
@@ -330,6 +382,11 @@ func checkCNDirect(info homeproxyInfo, cfg Config) Check {
 	}
 
 	out6, err6 := exec.Command("ip", "-6", "route", "get", "2400:3200::1").CombinedOutput()
+	if err6 != nil {
+		if src := globalIPv6(); src != "" {
+			out6, err6 = exec.Command("ip", "-6", "route", "get", "2400:3200::1", "from", src).CombinedOutput()
+		}
+	}
 	if err6 != nil {
 		details = append(details, "无 CN IPv6 路由/未启用 IPv6（跳过）")
 	} else if strings.Contains(string(out6), "dev "+tun) {

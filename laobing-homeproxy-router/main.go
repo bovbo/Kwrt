@@ -40,6 +40,8 @@ func main() {
 		err = cmdSwitch(args)
 	case "status":
 		err = cmdStatus(args)
+	case "diag":
+		err = cmdDiag(args)
 	case "exit-list":
 		err = cmdExitList(args)
 	case "exit-switch":
@@ -72,6 +74,7 @@ func usage() {
   speedtest [-c 配置]                   经 homeip 真实节点逐台测速，选最快并调度
   switch  [-c 配置] -node 节点标签|段名   把 HomeProxy 主节点切到指定 homeip 节点（urltest 可切回 URLTest）
   status  [-c 配置]                     查看状态、节点、测速与片段摘要
+  diag    [-c 配置]                     诊断：HomeProxy 状态、内存、健康画像、最近错误
   exit-list   -u 配对短链               列出面板可换出口（VPS 配对功能，可选）
   exit-switch -u 配对短链 [-country JP | -node 节点ID]
 `, version)
@@ -557,6 +560,21 @@ func cmdStatus(args []string) error {
 		"check_port": cfg.CheckPort(),
 	}
 	b, _ := json.MarshalIndent(out, "", "  ")
+	fmt.Println(string(b))
+	return nil
+}
+
+func cmdDiag(args []string) error {
+	fs := flag.NewFlagSet("diag", flag.ContinueOnError)
+	cfgPath := flagCfg(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := loadConfig(*cfgPath)
+	if err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(diagnosticReport(cfg), "", "  ")
 	fmt.Println(string(b))
 	return nil
 }

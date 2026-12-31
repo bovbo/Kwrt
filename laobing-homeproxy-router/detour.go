@@ -591,11 +591,17 @@ func ensureWarpDetourForce(cfg Config) bool {
 // ---- 节点健康画像：记录每次探测结果，加速后续刷新的候选排序 ----
 
 type NodeHealthRecord struct {
-	Tag      string `json:"tag"`
-	DelayMs  int    `json:"delay_ms,omitempty"`
-	OK       bool   `json:"ok"`
-	Error    string `json:"error,omitempty"`
-	ProbedAt string `json:"probed_at"`
+	Tag        string `json:"tag"`
+	DelayMs    int    `json:"delay_ms,omitempty"`
+	OK         bool   `json:"ok"`
+	Error      string `json:"error,omitempty"`
+	ProbedAt   string `json:"probed_at"`
+	Fails      int    `json:"fails,omitempty"`
+	UDPKnown   bool   `json:"udp_known,omitempty"`
+	UDP        bool   `json:"udp,omitempty"`
+	AuthFailed bool   `json:"auth_failed,omitempty"`
+	AuthAt     string `json:"auth_at,omitempty"`
+	PurityTier int    `json:"purity_tier,omitempty"`
 }
 
 type NodeHealthProfile struct {
@@ -623,9 +629,23 @@ func saveHealthProfile(cfg Config, p NodeHealthProfile) {
 
 func recordNodeHealth(cfg Config, tag string, delay int, err error) {
 	p := loadHealthProfile(cfg)
-	rec := NodeHealthRecord{Tag: tag, DelayMs: delay, OK: err == nil, ProbedAt: time.Now().Format(time.RFC3339)}
+	rec := p.Nodes[tag]
+	rec.Tag = tag
+	rec.DelayMs = delay
+	rec.OK = err == nil
+	rec.ProbedAt = time.Now().Format(time.RFC3339)
 	if err != nil {
 		rec.Error = err.Error()
+		rec.Fails++
+		if isAuthError(err) {
+			rec.AuthFailed = true
+			rec.AuthAt = rec.ProbedAt
+		}
+	} else {
+		rec.Error = ""
+		rec.Fails = 0
+		rec.AuthFailed = false
+		rec.AuthAt = ""
 	}
 	p.Nodes[tag] = rec
 	saveHealthProfile(cfg, p)

@@ -132,6 +132,11 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 	bestIdx := -1
 	for _, n := range frag.Nodes {
 		r := DelayResult{Tag: n.Tag, Label: n.Label, Kind: n.Kind, Country: n.Country}
+		if authBlacklisted(cfg, n.Tag) {
+			r.Error = "认证失败临时拉黑，跳过"
+			sp.Results = append(sp.Results, r)
+			continue
+		}
 		if err := clashSelect(info, "homeip-out", n.Tag); err != nil {
 			r.Error = "选择节点失败: " + err.Error()
 			sp.Results = append(sp.Results, r)
@@ -141,6 +146,10 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 		// 的时间不能算进延迟，更不能因此误杀活节点。预热失败才判死。
 		if err := probeAnyURL(proxyClient(checkPort, 15*time.Second), append([]string{testURL}, speedtestFallbackURLs...)...); err != nil {
 			r.Error = "预热失败: " + err.Error()
+			recordNodeHealth(cfg, n.Tag, 0, err)
+			if isAuthError(err) {
+				recordAuthFailure(cfg, n.Tag)
+			}
 			sp.Results = append(sp.Results, r)
 			continue
 		}
@@ -151,13 +160,16 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 		} else {
 			r.OK = true
 			r.DelayMs = int(time.Since(start).Milliseconds())
-			if bestIdx < 0 || r.DelayMs < sp.Results[bestIdx].DelayMs {
-				bestIdx = len(sp.Results)
+			recordNodeHealth(cfg, n.Tag, r.DelayMs, nil)
+			if !memoryPressure() {
+				_, uerr := socks5UDPDNS(fmt.Sprintf("127.0.0.1:%d", checkPort), "1.1.1.1:53", "example.com", 2*time.Second)
+				recordNodeUDP(cfg, n.Tag, uerr == nil)
 			}
 		}
 		sp.Results = append(sp.Results, r)
 	}
 
+	bestIdx = bestSpeedResult(cfg, frag.Nodes, sp.Results)
 	if bestIdx >= 0 {
 		sp.Best = sp.Results[bestIdx].Tag
 		// 让 homeip-out 停在最快节点（校验入站与手动使用都走它）

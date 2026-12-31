@@ -46,6 +46,17 @@ const methods = {
 		}
 	},
 
+	/* 诊断：HomeProxy 状态、内存、健康画像、最近错误 */
+	diag: {
+		call: function() {
+			const r = homeipd('diag', 15);
+			const data = parseJSON(r.out);
+			if (!data)
+				return { ok: false, error: trim(r.out) || '诊断没有返回数据' };
+			return { ok: true, diag: data };
+		}
+	},
+
 	/* 立即刷新节点（VPNGate/配对/导入），写片段与 HomeProxy 节点并重载 */
 	refresh: {
 		call: function() {
