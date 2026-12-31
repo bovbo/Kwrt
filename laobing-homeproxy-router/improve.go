@@ -82,7 +82,7 @@ func isAuthError(err error) bool {
 		return false
 	}
 	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "auth") || strings.Contains(s, "authentication") || strings.Contains(s, "认证")
+	return strings.Contains(s, "auth") || strings.Contains(s, "认证")
 }
 
 // hiddifyLogPath 是 HomeProxy 核心日志；Clash API 对 OpenVPN 认证失败只回笼统错误。

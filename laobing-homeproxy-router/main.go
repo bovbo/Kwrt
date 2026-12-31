@@ -105,14 +105,16 @@ func cmdRun(args []string) error {
 			log.Printf("已请求面板把出口切到 %s", cfg.PanelCountry)
 		}
 	}
-	doRefresh := func() {
+	doRefresh := func() bool {
 		frag, err := refresh(cfg, "")
 		if err != nil {
 			log.Printf("刷新节点: %v", err)
+			return false
 		}
 		if frag != nil && len(frag.Nodes) > 0 {
 			log.Printf("节点片段已更新：%d 个节点 -> %s", len(frag.Nodes), cfg.FragmentPath())
 		}
+		return true
 	}
 	doVerify := func() {
 		ensureWarpDetour(cfg)
@@ -142,7 +144,17 @@ func cmdRun(args []string) error {
 		}
 		log.Printf("真实延迟测速完成：最快 %s (%dms)%s", sp.Best, sp.Results[bestResult(sp)].DelayMs, switchedNote(sp))
 	}
-	doRefresh()
+	// 开机时网络/DNS 可能尚未就绪，首次刷新失败后按退避重试，避免整段时间没有节点。
+	var startupRetry *time.Timer
+	startupDelay := 15 * time.Second
+	if !doRefresh() {
+		startupRetry = time.NewTimer(startupDelay)
+	}
+	defer func() {
+		if startupRetry != nil {
+			startupRetry.Stop()
+		}
+	}()
 
 	refreshTick := time.NewTicker(time.Duration(cfg.RefreshHours) * time.Hour)
 	defer refreshTick.Stop()
@@ -200,6 +212,21 @@ func cmdRun(args []string) error {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	for {
 		var firstVerifyCh, firstSpeedCh <-chan time.Time
+		if startupRetry != nil {
+			select {
+			case <-startupRetry.C:
+				if doRefresh() {
+					startupRetry = nil
+				} else {
+					if startupDelay < 2*time.Minute {
+						startupDelay *= 2
+					}
+					startupRetry.Reset(startupDelay)
+				}
+				continue
+			default:
+			}
+		}
 		if firstVerify != nil {
 			firstVerifyCh = firstVerify.C
 		}
@@ -209,6 +236,10 @@ func cmdRun(args []string) error {
 		select {
 		case <-refreshTick.C:
 			doRefresh()
+			if startupRetry != nil {
+				startupRetry.Stop()
+				startupRetry = nil
+			}
 		case <-firstVerifyCh:
 			firstVerify = nil
 			doVerify()

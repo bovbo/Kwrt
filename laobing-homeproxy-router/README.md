@@ -291,6 +291,13 @@ sh smoke.sh .
   写入 `"auth_failed": true`、`"auth_at"` 并切到 `homeip-free-JP-111.96.156.52` 校验通过；`lan-check.sh` 改用多目标查询出口 IP，
   连通性通过但 IP 查询失败时明确提示「不算出口失败」。
 
+## 与 homeproxy-ui-layer 共存
+
+如果路由器装过 `homeproxy-ui-layer`（如 `lee-20261227.35`），它的清单会管理
+`generate_client.uc`、`/etc/init.d/homeip`、`/usr/libexec/homeip/*`、`luci-app-homeip` 的菜单/ACL 和旧版
+`view/homeip/homeip.js`。开机自检发现哈希不一致时会把这些文件重装成旧版，覆盖 homeip 补丁和页面。
+处理：备份后从该脚本的生成清单（`hp_manifest`）删除这 7 行，再执行 `install.sh`；否则每次重启都会回到旧版。
+
 ## 未验证（需要在 RT-AC42U 真机确认）
 
 - **内存占用**：未采集 hiddify-core 与 homeipd 的 RSS；真机可用内存常在 30–45MB，建议用 `free` / `/proc/<pid>/status` 观察。
