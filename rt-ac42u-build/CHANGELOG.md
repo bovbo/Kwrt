@@ -1,5 +1,14 @@
 # 更新说明
 
+## lee-20261227.36（2027-01-01，精简一体化：双跳/旧 homeip 层退役）
+
+- 删除本地双跳订阅生成器 `hp_chain_sub.uc`（1619 行）与旧 homeip 层文件（`homeip.sh`/`homeip.uc`/旧家宽页等 7 个文件），界面层 20198 行/1,199,487B → 17896 行/1,093,186B。家宽统一走 homeip-router 的 homeipd + HomeIP 家宽页（稳定榜选台、YAML 订阅已并入），界面层不再内置第二套家宽实现。
+- 旧订阅地址 `127.0.0.1/hp-chain` 更新时明确报错并保留旧节点，提示删除入口；不再建 `homeproxy.hp_chain` UCI 段。安装时只清理旧层独有残留文件，不动新 homeipd 的 `/etc/init.d/homeip` 与 menu/acl。
+- 新增 `homeproxy-ui-layer.sh unify-check`：一体化自检界面层版本、homeipd 是否安装、旧文件是否删净、配置里是否还有 hp-chain 入口、generate 是否含 homeip_merge。
+- 修复清单里 generate_client.uc 目标 sha256 与内嵌 diff 实际生成结果不一致（fresh 安装会 fail-closed）：以 pristine 上游（homeproxy-2026.12.26-r1 ipk，14/14 patch 原版哈希全对）重打包。
+- 保留：WARP 住宅落地/emit-slim/AI 住宅优先门控/分流/only-IPv4（HP_CHAIN_DETOUR 块内住宅逻辑未动）。未做（二期）：OpenVPN 独立组与节点页 hp_chain_* 选项、generate 内 HP_HOMEIP 旧注入段的外科摘除——与住宅块交织，需真机基线对齐后单独一版。
+- 本地模拟：fresh 安装、重复安装（0 文件变更）、verify、unify-check 均过；未推送、未装真机。
+
 ## lee-20261227.35（2026-12-30，HomeIP 多隧道 WARP 强制前置）
 
 - 保留最多 3 个独立 OpenVPN outbound（每台独立 tag、独立连接状态），每个 outbound 必须设置 WARP carrier detour；WARP carrier 缺失时拒绝注入，不再清除 detour 直连。

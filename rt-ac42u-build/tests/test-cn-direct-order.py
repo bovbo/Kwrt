@@ -55,7 +55,7 @@ assert 'cs_bits < ((index(cs_value' in cs and '? 16 : 8)' in cs and 'continue' i
     'customsite ip_cidr width guard missing'
 # 4. fail-closed blackhole payload: awk filters keep only /8+ v4, /16+ v6
 bh = section('hp_put /etc/homeproxy/scripts/hp_blackhole.sh',
-             ['hp_put /etc/homeproxy/scripts/hp_chain_sub.uc'])
+             ['hp_put /etc/homeproxy/scripts/hp_deferred_restart.sh'])
 assert '$2+0>=8' in bh and '$2+0>=16' in bh, 'blackhole width guard missing'
 assert 'HP_BLACKHOLE_FW4_V2' in bh and 'echo "table ' not in bh, 'blackhole must be fw4 table-scoped (no nested table)'
 # 5. cn-ip updater: live manual refresh rejects, custom merge drops over-broad
