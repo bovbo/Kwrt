@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func seedBody(t *testing.T) string {
@@ -457,5 +459,59 @@ func TestParseRankJSON(t *testing.T) {
 func TestUCIBool(t *testing.T) {
 	if !uciBool("1", false) || uciBool("0", true) || !uciBool("true", false) {
 		t.Fatal("uciBool wrong")
+	}
+}
+
+func TestCheckUDPExit(t *testing.T) {
+	fail := func(string, string, string, time.Duration) ([]byte, error) {
+		return nil, fmt.Errorf("timeout")
+	}
+	// TCP 通 + UDP 全失败 = 警告，不判死
+	c := checkUDPExit(5339, true, fail)
+	if !c.Warn || c.OK {
+		t.Fatalf("tcp ok udp fail must downgrade: %+v", c)
+	}
+	// TCP 不通 + UDP 全失败 = 真失败
+	c = checkUDPExit(5339, false, fail)
+	if c.Warn || c.OK {
+		t.Fatalf("tcp fail udp fail must fail: %+v", c)
+	}
+	// 第二个目标通即通过并写明目标
+	probe := func(_, target, _ string, _ time.Duration) ([]byte, error) {
+		if target == "8.8.8.8:53" {
+			return []byte{1}, nil
+		}
+		return nil, fmt.Errorf("timeout")
+	}
+	c = checkUDPExit(5339, true, probe)
+	if !c.OK || c.Warn || !strings.Contains(c.Detail, "8.8.8.8:53") {
+		t.Fatalf("second target ok: %+v", c)
+	}
+}
+
+func TestAutoSwitchMode(t *testing.T) {
+	if shouldAutoSwitch("homeip_only", "urltest") {
+		t.Fatal("homeip_only must not steal main node")
+	}
+	if !shouldAutoSwitch("homeip_only", "homeip_free_JP_1") {
+		t.Fatal("homeip_only must switch when main is homeip")
+	}
+	if !shouldAutoSwitch("always", "urltest") {
+		t.Fatal("always must switch")
+	}
+	if shouldAutoSwitch("off", "homeip_free_JP_1") {
+		t.Fatal("off must not switch")
+	}
+	cfg := defaultConfig()
+	if cfg.effectiveAutoSwitchMode() != "homeip_only" {
+		t.Fatalf("default mode %q", cfg.effectiveAutoSwitchMode())
+	}
+	cfg.AutoSwitch = false
+	if cfg.effectiveAutoSwitchMode() != "off" {
+		t.Fatalf("legacy off mode %q", cfg.effectiveAutoSwitchMode())
+	}
+	cfg.AutoSwitchMode = "always"
+	if cfg.effectiveAutoSwitchMode() != "always" {
+		t.Fatalf("explicit mode %q", cfg.effectiveAutoSwitchMode())
 	}
 }

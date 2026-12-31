@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 )
 
@@ -57,6 +56,27 @@ func probeAnyURL(client *http.Client, urls ...string) error {
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("没有测速目标")
+	}
+	return lastErr
+}
+
+// verifyMainPath 切换主节点后经 HomeProxy mixed 入站（主流量路径）复验：
+// 重载期间核心短暂不可用，重试几轮再判死。失败由调用方回滚原主节点。
+func verifyMainPath(info homeproxyInfo, testURL string) error {
+	port := info.MixedPort
+	if port <= 0 {
+		port = 5330
+	}
+	var lastErr error
+	for i := 0; i < 5; i++ {
+		if i > 0 {
+			time.Sleep(3 * time.Second)
+		}
+		if err := probeAnyURL(proxyClient(port, 6*time.Second), append([]string{testURL}, speedtestFallbackURLs...)...); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
 	}
 	return lastErr
 }
@@ -115,6 +135,13 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 			sp.Results = append(sp.Results, r)
 			continue
 		}
+		// 预热一次不计时：OpenVPN 握手/AUTH_FAILED 重试（auth_retry=nointeract）
+		// 的时间不能算进延迟，更不能因此误杀活节点。预热失败才判死。
+		if err := probeAnyURL(proxyClient(checkPort, 15*time.Second), append([]string{testURL}, speedtestFallbackURLs...)...); err != nil {
+			r.Error = "预热失败: " + err.Error()
+			sp.Results = append(sp.Results, r)
+			continue
+		}
 		client := proxyClient(checkPort, 8*time.Second)
 		start := time.Now()
 		if err := probeAnyURL(client, append([]string{testURL}, speedtestFallbackURLs...)...); err != nil {
@@ -136,11 +163,16 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 			sp.Error = "恢复选择最快节点失败: " + err.Error()
 		}
 		// 自动调度：主节点当前是 homeip 节点时，切到最快那台
-		if cfg.AutoSwitch && strings.HasPrefix(info.MainNode, homeipSectionPrefix) {
+		if shouldAutoSwitch(cfg.effectiveAutoSwitchMode(), info.MainNode) {
 			bestSec := NodeSection(sp.Best)
 			if info.MainNode != bestSec {
+				prev := info.MainNode
 				if err := switchMainNode(bestSec, cfg); err != nil {
 					sp.Error = "切换 HomeProxy 主节点失败: " + err.Error()
+				} else if err := verifyMainPath(info, testURL); err != nil {
+					// 切完经主流量路径复验不通：回滚原主节点，不留坏出口
+					_ = switchMainNode(prev, cfg)
+					sp.Error = "切换后主路径复验失败，已回滚原主节点 " + prev + ": " + err.Error()
 				} else {
 					sp.SwitchedTo = sp.Best
 				}

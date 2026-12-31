@@ -81,7 +81,7 @@ return view.extend({
 					E('p', {}, [ '校验结果：' + (st.ok ? '通过' : '失败') + (st.error ? '（' + st.error + '）' : '') +
 						' · 时间：' + val(st.checked_at) + ' · 延迟：' + val(st.latency_ms, '—') + ' ms' ]),
 					(st.checks && st.checks.length) ? E('ul', {}, st.checks.map((c) =>
-						E('li', {}, [ c.name + '：' + (c.skipped ? '跳过' : (c.warn ? '警告' : (c.ok ? '通过' : '失败'))) + ' — ' + val(c.detail) ])
+						E('li', { 'style': 'word-break:break-all' }, [ c.name + '：' + (c.skipped ? '跳过' : (c.warn ? '警告' : (c.ok ? '通过' : '失败'))) + ' — ' + val(c.detail) ])
 					)) : ''
 				]);
 			}
@@ -91,7 +91,7 @@ return view.extend({
 					' · 同时运行隧道：' + val(d.active_tunnels, '0') + '/' + (cfg.max_tunnels ? cfg.max_tunnels : '不限') +
 					' · 当前 HomeProxy 主节点：' + val(d.main_node, '未设置') +
 					' · HomeProxy 节点同步：' + (cfg.homeproxy_uci ? '已开启' : '已关闭') ]),
-				sp ? E('p', {}, [ '最近测速：' + val(sp.at) + ' · 最快：' + val(sp.best) + (sp.switched_to ? ' · 已自动切换' : '') ]) : '',
+				sp ? E('p', { 'style': 'word-break:break-all' }, [ '最近测速：' + val(sp.at) + ' · 最快：' + val(sp.best) + (sp.switched_to ? ' · 已自动切换到 ' + sp.switched_to : '') + (sp.error ? ' · 错误：' + sp.error : '') + ' · 自动切换模式：' + val(cfg.auto_switch_mode) ]) : '',
 				E('p', {}, [ 'WARP 前置（warp_detour）：' + (d.warp_detour ? d.warp_detour + '（生效中）' : '未使用') +
 					' · 自动回退：' + (cfg.warp_detour_auto ? '已开启' : '已关闭') +
 					(cfg.warp_detour && d.warp_detour && cfg.warp_detour !== d.warp_detour ? ' · 配置值 ' + cfg.warp_detour + ' 已失效，已自动改选' : '') ]),

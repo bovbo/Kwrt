@@ -28,7 +28,8 @@ type Config struct {
 	PanelCountry      string // 启动时让面板把出口切到该国（可选）
 	TmpDir            string // /var/run/homeip（tmpfs）
 	HomeproxyUCI      bool   // 把 homeip 节点同步进 /etc/config/homeproxy（HomeProxy 节点管理）
-	AutoSwitch        bool   // 真实延迟测速后，自动把 HomeProxy 主节点切到最快的 homeip 节点
+	AutoSwitch        bool   // 真实延迟测速后，自动把 HomeProxy 主节点切到最快的 homeip 节点（旧开关）
+	AutoSwitchMode    string // homeip_only（默认，主节点已是 homeip 才切）/ always（测速后切最快 homeip）/ off
 	SpeedtestInterval int    // 真实延迟测速调度间隔（秒，0 关闭）
 	SpeedtestURL      string // 测速 URL（经 homeip 真实节点请求，返回 2xx/3xx 即通）
 	VerifyNode        string // 出口校验/测速指定的节点标签（空则用最近测速最快或第一个节点）
@@ -113,7 +114,7 @@ func loadConfig(path string) (Config, error) {
 			cfg.WarpFront = uciBool(val, cfg.WarpFront)
 		case "warp_detour":
 			cfg.WarpDetour = val
-		case "warp_detour_auto":
+		case "warp_detour_auto", "warp_detour_fallback": // fallback 为旧名兼容
 			cfg.WarpDetourAuto = uciBool(val, cfg.WarpDetourAuto)
 		case "max_free_nodes":
 			if n, err := strconv.Atoi(val); err == nil && n > 0 {
@@ -159,6 +160,11 @@ func loadConfig(path string) (Config, error) {
 			cfg.HomeproxyUCI = uciBool(val, cfg.HomeproxyUCI)
 		case "auto_switch":
 			cfg.AutoSwitch = uciBool(val, cfg.AutoSwitch)
+		case "auto_switch_mode":
+			switch strings.ToLower(val) {
+			case "homeip_only", "always", "off":
+				cfg.AutoSwitchMode = strings.ToLower(val)
+			}
 		case "speedtest_interval":
 			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
 				cfg.SpeedtestInterval = n
@@ -176,6 +182,30 @@ func loadConfig(path string) (Config, error) {
 		}
 	}
 	return cfg, sc.Err()
+}
+
+// effectiveAutoSwitchMode 决定测速后自动切换语义：
+// auto_switch_mode 显式设置优先；否则旧开关 auto_switch=1 等于 homeip_only，0 等于 off。
+// 默认 homeip_only：主节点不是 homeip 时不擅自抢主节点，要抢须显式设 always。
+func (c Config) effectiveAutoSwitchMode() string {
+	if c.AutoSwitchMode != "" {
+		return c.AutoSwitchMode
+	}
+	if c.AutoSwitch {
+		return "homeip_only"
+	}
+	return "off"
+}
+
+// shouldAutoSwitch 判断本次测速后是否把主节点切到最快 homeip 节点。
+func shouldAutoSwitch(mode, mainNode string) bool {
+	switch mode {
+	case "always":
+		return true
+	case "homeip_only":
+		return strings.HasPrefix(mainNode, homeipSectionPrefix)
+	}
+	return false
 }
 
 func uciBool(s string, def bool) bool {

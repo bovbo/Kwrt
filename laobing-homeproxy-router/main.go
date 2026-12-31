@@ -544,7 +544,7 @@ func cmdStatus(args []string) error {
 		"max_free_nodes": cfg.MaxFreeNodes, "max_tunnels": cfg.MaxTunnels,
 		"rank_url_set": cfg.RankURL != "", "rank_url": cfg.RankURL, "refresh_hours": cfg.RefreshHours,
 		"verify_interval": cfg.VerifyInterval, "speedtest_interval": cfg.SpeedtestInterval,
-		"auto_switch": cfg.AutoSwitch, "homeproxy_uci": cfg.HomeproxyUCI,
+		"auto_switch": cfg.AutoSwitch, "auto_switch_mode": cfg.effectiveAutoSwitchMode(), "homeproxy_uci": cfg.HomeproxyUCI,
 		"warp_detour": cfg.WarpDetour, "warp_detour_auto": cfg.WarpDetourAuto,
 		"pairing_url_set": cfg.PairingURL != "", "subscription_urls": len(cfg.SubscriptionURLs),
 		"check_port": cfg.CheckPort(),
