@@ -64,6 +64,8 @@ def extract_homeip_uc(dest):
     with open(layer, encoding="utf-8") as fh:
         s = fh.read()
     head = "hp_put /usr/libexec/homeip/homeip.uc <<'__HP_EOF__'\n"
+    if head not in s:
+        return None  # .36 起旧 homeip.uc 已删，无可抽
     rest = s[s.index(head) + len(head):]
     payload = rest[:rest.index("\n__HP_EOF__\n") + 1]
     with open(dest, "w", encoding="utf-8") as fh:
@@ -81,7 +83,9 @@ def main(argv):
     failed = False
     with tempfile.TemporaryDirectory(prefix="hp-ucode-stubs-") as stub_dir:
         if not argv[1:]:
-            files = files + [extract_homeip_uc(os.path.join(stub_dir, "homeip.uc"))]
+            _hp = extract_homeip_uc(os.path.join(stub_dir, "homeip.uc"))
+        if _hp:
+            files = files + [_hp]
             for module, names in collect_imports(files[-1]).items():
                 modules.setdefault(module, set()).update(names)
         write_stubs(modules, stub_dir)
