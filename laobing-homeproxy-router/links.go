@@ -366,15 +366,34 @@ func parseSubscriptionText(body string) (proxies []Proxy, rawOutbounds, rawEndpo
 }
 
 func fetchSubscription(urlStr string) (string, error) {
-	req, err := http.NewRequest("GET", urlStr, nil)
-	if err != nil {
-		return "", err
+	// 外部订阅经 HomeProxy 本地混合代理拉取（不直连，防真实 IP 暴露给订阅站）；
+	// 本地地址直连。报错绝不带完整链接，防 token 进状态/日志。
+	isLocal := strings.Contains(urlStr, "://127.0.0.1") || strings.Contains(urlStr, "://localhost")
+	var client *http.Client
+	if isLocal {
+		client = &http.Client{Timeout: 20 * time.Second}
+	} else if pu, perr := url.Parse("http://127.0.0.1:5330"); perr == nil {
+		client = &http.Client{Timeout: 25 * time.Second,
+			Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
+	} else {
+		client = &http.Client{Timeout: 20 * time.Second}
 	}
-	req.Header.Set("User-Agent", "HiddifyNext")
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Do(req)
+	var resp *http.Response
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		var req *http.Request
+		req, err = http.NewRequest("GET", urlStr, nil)
+		if err != nil {
+			return "", fmt.Errorf("订阅链接格式不对")
+		}
+		req.Header.Set("User-Agent", "HiddifyNext")
+		resp, err = client.Do(req)
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("订阅拉取失败（经代理重试后仍不通，检查主节点与链接）")
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))

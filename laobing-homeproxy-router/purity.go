@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -198,6 +199,18 @@ func fetchPurity(ctx context.Context, urls []string) (map[string]purityInfo, []s
 			}
 			req.Header.Set("User-Agent", "HiddifyNext")
 			resp, err := client.Do(req)
+			if err != nil {
+				// 直连拉不到就经 HomeProxy 本地混合代理重试一次（资源更新多路规则）
+				if pu, perr := url.Parse("http://127.0.0.1:5330"); perr == nil {
+					pc := &http.Client{Timeout: 15 * time.Second, CheckRedirect: noHTTPSDowngrade,
+						Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
+					req2, rerr := http.NewRequestWithContext(ctx, "GET", u, nil)
+					if rerr == nil {
+						req2.Header.Set("User-Agent", "HiddifyNext")
+						resp, err = pc.Do(req2)
+					}
+				}
+			}
 			if err != nil {
 				ch <- res{url: u, err: err}
 				return

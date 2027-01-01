@@ -1,34 +1,48 @@
 'use strict';
+
 'require view';
 'require rpc';
 'require ui';
 'require poll';
 
+// 藏侧边栏 HomeProxy 子菜单（顶部标签已够用，侧边重复展开是主题行为）
+(function() {
+	var st = document.createElement('style');
+	st.textContent = '.vt-rail-sub .vt-rail-sub{display:none!important}';
+	document.head.appendChild(st);
+})();
+
 const callStatus = rpc.declare({
 	object: 'luci.homeip', method: 'status', expect: { '': {} }
 });
 const callRefresh = rpc.declare({
-	object: 'luci.homeip', method: 'refresh', expect: { '': {} }
+	object: 'luci.homeip', method: 'refresh', timeout: 320, expect: { '': {} }
 });
 const callVerify = rpc.declare({
-	object: 'luci.homeip', method: 'verify', expect: { '': {} }
+	object: 'luci.homeip', method: 'verify', timeout: 320, expect: { '': {} }
 });
 const callSpeedtest = rpc.declare({
-	object: 'luci.homeip', method: 'speedtest', expect: { '': {} }
+	object: 'luci.homeip', method: 'speedtest', timeout: 320, expect: { '': {} }
 });
 const callSwitch = rpc.declare({
 	object: 'luci.homeip', method: 'switch_node', params: [ 'node' ], expect: { '': {} }
 });
 const callDiag = rpc.declare({
-	object: 'luci.homeip', method: 'diag', expect: { '': {} }
+	object: 'luci.homeip', method: 'diag', timeout: 60, expect: { '': {} }
 });
 const callSetWarp = rpc.declare({
 	object: 'luci.homeip', method: 'set_warp', params: [ 'detour', 'auto' ], expect: { '': {} }
 });
 const callSetSelect = rpc.declare({
-	object: 'luci.homeip', method: 'set_select',
+	object: 'luci.homeip', method: 'set_select', timeout: 320,
 	params: [ 'mode', 'min_up_days', 'min_clean', 'per24', 'countries', 'max_risk', 'clean_only' ],
 	expect: { '': {} }
+});
+const callImport = rpc.declare({
+	object: 'luci.homeip', method: 'add_import', timeout: 320, params: [ 'urls' ], expect: { '': {} }
+});
+const callSetQuota = rpc.declare({
+	object: 'luci.homeip', method: 'set_quota', timeout: 320, params: [ 'free', 'tunnels' ], expect: { '': {} }
 });
 
 function val(v, dash) {
@@ -45,7 +59,13 @@ function kindText(k) {
 }
 
 function notify(msg, kind) {
-	ui.addNotification(null, E('p', {}, [ msg ]), kind || 'info');
+	var note = ui.addNotification(null, E('p', {}, [ msg ]), kind || 'info');
+	// 通知自动消失，不堆积：成功/进度 6 秒，失败 15 秒看清原因
+	var ttl = (kind === 'error') ? 15000 : 6000;
+	setTimeout(function() {
+		var el = note && note.nodeType ? note : document.querySelector('.alert-message:last-of-type');
+		if (el && el.parentNode) el.parentNode.removeChild(el);
+	}, ttl);
 }
 
 return view.extend({
@@ -55,7 +75,8 @@ return view.extend({
 
 	busy: function(btn, promise) {
 		btn.disabled = true;
-		return promise.finally(() => { btn.disabled = false; });
+		this._busy = true;
+		return promise.finally(() => { btn.disabled = false; this._busy = false; });
 	},
 
 	render: function(data) {
@@ -135,7 +156,7 @@ return view.extend({
 					delay = '—';
 				const btn = E('button', {
 					'class': 'btn cbi-button cbi-button-action',
-					'click': ui.createHandlerFn(self, function() {
+					'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
 						return self.busy(btn, L.resolveDefault(callSwitch(n.section), {}).then((r) => {
 							if (!r.ok) notify(r.output || '切换失败', 'error');
 							else notify('已把 HomeProxy 主节点切到 ' + n.label, 'info');
@@ -182,7 +203,7 @@ return view.extend({
 
 		const btnRefresh = E('button', {
 			'class': 'btn cbi-button cbi-button-action',
-			'click': ui.createHandlerFn(self, function() {
+			'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
 				notify('正在刷新节点…', 'info');
 				return self.busy(btnRefresh, L.resolveDefault(callRefresh(), {}).then((r) => {
 					notify(r.ok ? '节点已刷新并同步到 HomeProxy' : ('刷新失败：' + val(r.output, '未知错误')), r.ok ? 'info' : 'error');
@@ -193,10 +214,10 @@ return view.extend({
 
 		const btnVerify = E('button', {
 			'class': 'btn cbi-button cbi-button-positive',
-			'click': ui.createHandlerFn(self, function() {
+			'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
 				notify('正在经家宽节点做真实出口校验…', 'info');
 				return self.busy(btnVerify, L.resolveDefault(callVerify(), {}).then((r) => {
-					if (!r.ok) notify('校验失败：' + val(r.error), 'error');
+					if (!r.ok) notify('校验失败：' + val(r.error || r.output, '页面等待超时或后台无返回，稍后刷新看结果'), 'error');
 					else notify(r.status && r.status.ok ? '出口校验通过' : '出口校验未通过：' + val(r.status && r.status.error), r.status && r.status.ok ? 'info' : 'error');
 					return refresh();
 				}));
@@ -205,9 +226,9 @@ return view.extend({
 
 		const btnDiag = E('button', {
 			'class': 'btn cbi-button cbi-button-neutral',
-			'click': ui.createHandlerFn(self, function() {
+			'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
 				return self.busy(btnDiag, L.resolveDefault(callDiag(), {}).then((r) => {
-					if (!r.ok) { notify('诊断失败：' + val(r.error), 'error'); return; }
+					if (!r.ok) { notify('诊断失败：' + val(r.error || r.output, '页面等待超时或后台无返回'), 'error'); return; }
 					const d = r.diag || {};
 					const hp = d.health && d.health.nodes ? Object.keys(d.health.nodes).length : 0;
 					notify('HomeProxy=' + (d.homeproxy_running ? '运行中' : '未运行') + ' · 内存可用 ' + val(d.mem_avail_mb) + '/' + val(d.mem_total_mb) + ' MB' + (d.memory_pressure ? '（内存紧张）' : '') + ' · 健康记录 ' + hp + ' 条 · 主节点 ' + val(d.main_node), d.memory_pressure ? 'warning' : 'info');
@@ -217,10 +238,10 @@ return view.extend({
 
 		const btnSpeed = E('button', {
 			'class': 'btn cbi-button cbi-button-action',
-			'click': ui.createHandlerFn(self, function() {
+			'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
 				notify('正在经真实节点逐台测速，约需数十秒…', 'info');
 				return self.busy(btnSpeed, L.resolveDefault(callSpeedtest(), {}).then((r) => {
-					if (!r.ok) notify('测速失败：' + val(r.error), 'error');
+					if (!r.ok) notify('测速失败：' + val(r.error || r.output, '页面等待超时或后台无返回，稍后刷新看结果'), 'error');
 					else notify('测速完成，最快节点：' + val(r.speed && r.speed.best), 'info');
 					return refresh();
 				}));
@@ -238,7 +259,7 @@ return view.extend({
 		});
 		const btnSaveWarp = E('button', {
 			'class': 'btn cbi-button cbi-button-save',
-			'click': ui.createHandlerFn(self, function() {
+			'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
 				notify('正在保存 WARP 前置设置并刷新节点…', 'info');
 				return self.busy(btnSaveWarp, L.resolveDefault(callSetWarp(inpDetour.value.trim(), chkWarpAuto.checked), {}).then((r) => {
 					notify(r.ok ? 'WARP 前置设置已保存并刷新' : ('保存失败：' + val(r.output, '未知错误')), r.ok ? 'info' : 'error');
@@ -261,7 +282,7 @@ return view.extend({
 		const chkCleanOnly = E('input', { 'type': 'checkbox', 'checked': !!cfg0.select_clean_only });
 		const btnSaveSelect = E('button', {
 			'class': 'btn cbi-button cbi-button-save',
-			'click': ui.createHandlerFn(self, function() {
+			'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
 				notify('正在保存选台设置并刷新节点…', 'info');
 				return self.busy(btnSaveSelect, L.resolveDefault(callSetSelect(
 					selMode.value, inpMinUp.value.trim(), inpMinClean.value.trim(), inpPer24.value.trim(),
@@ -271,6 +292,37 @@ return view.extend({
 				}));
 			})
 		}, [ '保存选台设置' ]);
+
+		const inpImport = E('textarea', {
+			'class': 'cbi-input-textarea', 'style': 'width: 100%; min-height: 64px',
+			'placeholder': '一行一个订阅链接，支持 Clash/Mihomo YAML（.yaml）、sing-box JSON、base64 和 vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 单节点链接'
+		});
+		const btnImport = E('button', {
+			'class': 'btn cbi-button cbi-button-save',
+			'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
+				if (!inpImport.value.trim()) { self._busy = false; notify('先粘贴订阅链接再导入', 'warning'); return; }
+				notify('正在导入订阅并刷新节点…', 'info');
+				return self.busy(btnImport, L.resolveDefault(callImport(inpImport.value.trim()), {}).then((r) => {
+					notify(r.ok ? ('导入完成：' + val(r.output, '已刷新')) : ('导入失败：' + val(r.error || r.output, '未知错误')), r.ok ? 'info' : 'error');
+					if (r.ok) inpImport.value = '';
+					return refresh();
+				}));
+			})
+		}, [ '导入订阅' ]);
+
+		const inpFree = E('input', { 'class': 'cbi-input-text', 'style': 'width: 90px', 'value': cfg0.max_free_nodes != null ? cfg0.max_free_nodes : 12 });
+		const inpTunnels = E('input', { 'class': 'cbi-input-text', 'style': 'width: 90px', 'value': cfg0.max_tunnels != null ? cfg0.max_tunnels : 13 });
+		const btnSaveQuota = E('button', {
+			'class': 'btn cbi-button cbi-button-save',
+			'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
+				notify('正在保存台数设置并刷新节点…', 'info');
+				return self.busy(btnSaveQuota, L.resolveDefault(callSetQuota(inpFree.value.trim(), inpTunnels.value.trim()), {}).then((r) => {
+					notify(r.ok ? ('台数已保存：免费家宽 ' + inpFree.value.trim() + ' 台，隧道上限 ' + inpTunnels.value.trim() + ' 条') : ('保存失败：' + val(r.error || r.output, '未知错误')), r.ok ? 'info' : 'error');
+					return refresh();
+				}));
+			})
+		}, [ '保存台数' ]);
+
 		const selRow = function(title, field, desc) {
 			return E('div', { 'class': 'cbi-value' }, [
 				E('label', { 'class': 'cbi-value-title' }, [ title ]),
@@ -311,6 +363,18 @@ return view.extend({
 				selRow('最高风险值', inpMaxRisk, '风险 = 100 − 纯净度。空 = 不限；填 30 ≈ 只要纯净 100 的。'),
 				selRow('只要纯净住宅', E('span', {}, [ chkCleanOnly, ' 没被标代理/机房且纯净 50 以上' ])),
 				E('div', {}, [ btnSaveSelect ])
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, [ '导入订阅（支持 YAML）' ]),
+				E('p', {}, [ '支持 Clash/Mihomo YAML（.yaml，含 wireguard/masque/openvpn 端点和 dialer-proxy 链）、sing-box JSON、base64 订阅，以及 vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 单节点链接，一行一个，可多个一起导入。隧道总数 = 免费家宽台数 + WARP 前置 1 条 + 导入节点；占满时导入节点会被截断，在下面手动调台数给导入留位置。' ]),
+				E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, [ '订阅链接' ]),
+					E('div', { 'class': 'cbi-value-field' }, [ inpImport ])
+				]),
+				E('div', {}, [ btnImport ]),
+				selRow('免费家宽台数', inpFree, '手动调整，默认 12，范围 0-24。调小给导入节点留隧道，填 0 只用导入节点。'),
+				selRow('同时运行隧道上限', inpTunnels, '默认 13（12 台家宽 + WARP）。范围 2-40，台数越多越吃内存，RT-AC42U 建议不超过 16。'),
+				E('div', {}, [ btnSaveQuota ])
 			]),
 			statusBox,
 			sourcesBox,

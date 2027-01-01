@@ -1750,7 +1750,9 @@ function homeip_merge() {
 		type: 'urltest',
 		tag: 'homeip-auto-out',
 		outbounds: available,
+		url: 'https://www.gstatic.com/generate_204',
 		interval: '5m',
+		timeout: '20s',
 		tolerance: 50,
 		interrupt_exist_connections: true
 	});
