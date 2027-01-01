@@ -196,10 +196,17 @@ func TestClashYAMLBuildSubscriptionDetour(t *testing.T) {
 	if ovpnDetour == "" || !tags[ovpnDetour] {
 		t.Fatalf("openvpn detour %q not in endpoints %v", ovpnDetour, tags)
 	}
-	// 隧道截断时链不能断成悬空：只留 2 条应是前置+落地
+	// 隧道截断时链不能断成悬空：只留 2 条隧道应是前置+落地；
+	// 3 个普通节点（vless/ss/hy2）不是隧道，全部保留
 	capFragmentTunnels(frag, 2)
 	if len(frag.Endpoints) != 2 {
 		t.Fatalf("capped endpoints = %d, want 2", len(frag.Endpoints))
+	}
+	if len(frag.Outbounds) != 3 || len(frag.Nodes) != 5 {
+		t.Fatalf("普通节点被截: outbounds=%d nodes=%d, want 3/5", len(frag.Outbounds), len(frag.Nodes))
+	}
+	if countTunnels(frag) != 2 {
+		t.Fatalf("countTunnels=%d, want 2", countTunnels(frag))
 	}
 	kept := map[string]bool{}
 	for _, ep := range frag.Endpoints {

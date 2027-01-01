@@ -13,7 +13,7 @@
 })();
 
 const callStatus = rpc.declare({
-	object: 'luci.homeip', method: 'status', expect: { '': {} }
+	object: 'luci.homeip', method: 'status', timeout: 20, expect: { '': {} }
 });
 const callRefresh = rpc.declare({
 	object: 'luci.homeip', method: 'refresh', timeout: 320, expect: { '': {} }
@@ -69,8 +69,12 @@ function notify(msg, kind) {
 }
 
 return view.extend({
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null,
+
 	load: function() {
-		return L.resolveDefault(callStatus(), { ok: false, error: '无法连接 homeipd' });
+		return L.resolveDefault(callStatus(), { ok: false, error: 'homeipd 忙，稍等几秒自动重试' });
 	},
 
 	busy: function(btn, promise) {
@@ -151,7 +155,13 @@ return view.extend({
 				if (n.delay_ok)
 					delay = E('span', { 'style': 'color:' + (n.delay_ms < 800 ? '#16a34a' : (n.delay_ms < 1500 ? '#d97706' : '#dc2626')) + ';font-weight:bold' }, [ n.delay_ms + ' ms' ]);
 				else if (n.delay_error)
-					delay = E('span', { 'style': 'color:#c0392b' }, [ '失败' ]);
+					delay = E('span', { 'style': 'color:#c0392b', 'title': n.delay_error }, [ '失败' ]);
+				else if (n.alive === false)
+					delay = E('span', { 'style': 'color:#c0392b', 'title': n.alive_note || '' }, [ '验活失败' ]);
+				else if (n.alive === true)
+					delay = E('span', { 'style': 'color:#16a34a', 'title': n.alive_note || '' }, [ '验活通过' ]);
+				else if (n.alive_note)
+					delay = E('span', { 'style': 'color:#d97706', 'title': n.alive_note }, [ '未验活' ]);
 				else
 					delay = '—';
 				const btn = E('button', {
@@ -198,7 +208,13 @@ return view.extend({
 		}
 
 		function refresh() {
-			return L.resolveDefault(callStatus(), { ok: false, error: '无法连接 homeipd' }).then(apply);
+			return L.resolveDefault(callStatus(), { ok: false, error: 'homeipd 忙，稍等几秒自动重试' }).then(function(d) {
+				if ((!d || d.ok === false) && last && last.ok) {
+					notify('homeipd 忙，稍等几秒自动重试（显示的是上次状态）', 'warning');
+					return;
+				}
+				apply(d);
+			});
 		}
 
 		const btnRefresh = E('button', {
@@ -206,7 +222,7 @@ return view.extend({
 			'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
 				notify('正在刷新节点…', 'info');
 				return self.busy(btnRefresh, L.resolveDefault(callRefresh(), {}).then((r) => {
-					notify(r.ok ? '节点已刷新并同步到 HomeProxy' : ('刷新失败：' + val(r.output, '未知错误')), r.ok ? 'info' : 'error');
+					notify(r.ok ? '节点已刷新并同步到 HomeProxy' : ('刷新失败：' + val(r.error || r.output, '后台无返回（可能超时），稍后刷新页面看结果')), r.ok ? 'info' : 'error');
 					return refresh();
 				}));
 			})
@@ -262,7 +278,7 @@ return view.extend({
 			'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
 				notify('正在保存 WARP 前置设置并刷新节点…', 'info');
 				return self.busy(btnSaveWarp, L.resolveDefault(callSetWarp(inpDetour.value.trim(), chkWarpAuto.checked), {}).then((r) => {
-					notify(r.ok ? 'WARP 前置设置已保存并刷新' : ('保存失败：' + val(r.output, '未知错误')), r.ok ? 'info' : 'error');
+					notify(r.ok ? 'WARP 前置设置已保存并刷新' : ('保存失败：' + val(r.error || r.output, '后台无返回（可能超时），稍后刷新页面看结果')), r.ok ? 'info' : 'error');
 					return refresh();
 				}));
 			})
@@ -287,7 +303,7 @@ return view.extend({
 				return self.busy(btnSaveSelect, L.resolveDefault(callSetSelect(
 					selMode.value, inpMinUp.value.trim(), inpMinClean.value.trim(), inpPer24.value.trim(),
 					inpCountries.value.trim(), inpMaxRisk.value.trim(), chkCleanOnly.checked), {}).then((r) => {
-					notify(r.ok ? '选台设置已保存并刷新' : ('保存失败：' + val(r.error || r.output, '未知错误')), r.ok ? 'info' : 'error');
+					notify(r.ok ? '选台设置已保存并刷新' : ('保存失败：' + val(r.error || r.output, '后台无返回（可能超时），稍后刷新页面看结果')), r.ok ? 'info' : 'error');
 					return refresh();
 				}));
 			})
@@ -303,7 +319,7 @@ return view.extend({
 				if (!inpImport.value.trim()) { self._busy = false; notify('先粘贴订阅链接再导入', 'warning'); return; }
 				notify('正在导入订阅并刷新节点…', 'info');
 				return self.busy(btnImport, L.resolveDefault(callImport(inpImport.value.trim()), {}).then((r) => {
-					notify(r.ok ? ('导入完成：' + val(r.output, '已刷新')) : ('导入失败：' + val(r.error || r.output, '未知错误')), r.ok ? 'info' : 'error');
+					notify(r.ok ? ('导入完成：' + val(r.output, '已刷新')) : ('导入失败：' + val(r.error || r.output, '后台无返回（可能超时），稍后刷新页面看结果')), r.ok ? 'info' : 'error');
 					if (r.ok) inpImport.value = '';
 					return refresh();
 				}));
@@ -317,7 +333,7 @@ return view.extend({
 			'click': ui.createHandlerFn(self, function() { if (self._busy) { notify('上一项还在执行，等它完成再点', 'warning'); return; } self._busy = true;
 				notify('正在保存台数设置并刷新节点…', 'info');
 				return self.busy(btnSaveQuota, L.resolveDefault(callSetQuota(inpFree.value.trim(), inpTunnels.value.trim()), {}).then((r) => {
-					notify(r.ok ? ('台数已保存：免费家宽 ' + inpFree.value.trim() + ' 台，隧道上限 ' + inpTunnels.value.trim() + ' 条') : ('保存失败：' + val(r.error || r.output, '未知错误')), r.ok ? 'info' : 'error');
+					notify(r.ok ? ('台数已保存：免费家宽 ' + inpFree.value.trim() + ' 台，隧道上限 ' + inpTunnels.value.trim() + ' 条') : ('保存失败：' + val(r.error || r.output, '后台无返回（可能超时），稍后刷新页面看结果')), r.ok ? 'info' : 'error');
 					return refresh();
 				}));
 			})
@@ -366,14 +382,14 @@ return view.extend({
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, [ '导入订阅（支持 YAML）' ]),
-				E('p', {}, [ '支持 Clash/Mihomo YAML（.yaml，含 wireguard/masque/openvpn 端点和 dialer-proxy 链）、sing-box JSON、base64 订阅，以及 vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 单节点链接，一行一个，可多个一起导入。隧道总数 = 免费家宽台数 + WARP 前置 1 条 + 导入节点；占满时导入节点会被截断，在下面手动调台数给导入留位置。' ]),
+				E('p', {}, [ '支持 Clash/Mihomo YAML（.yaml，含 wireguard/masque/openvpn 端点和 dialer-proxy 链）、sing-box JSON、base64 订阅，以及 vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 单节点链接，一行一个，可多个一起导入。隧道总数 = 免费家宽台数 + WARP 前置 1 条 + 导入节点中的隧道类（wireguard/masque/openvpn）；vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 等普通节点不是隧道，不受隧道上限限制、不会被截断。隧道占满时只截导入隧道，在下面手动调台数给导入隧道留位置。' ]),
 				E('div', { 'class': 'cbi-value' }, [
 					E('label', { 'class': 'cbi-value-title' }, [ '订阅链接' ]),
 					E('div', { 'class': 'cbi-value-field' }, [ inpImport ])
 				]),
 				E('div', {}, [ btnImport ]),
-				selRow('免费家宽台数', inpFree, '手动调整，默认 12，范围 0-24。调小给导入节点留隧道，填 0 只用导入节点。'),
-				selRow('同时运行隧道上限', inpTunnels, '默认 13（12 台家宽 + WARP）。范围 2-40，台数越多越吃内存，RT-AC42U 建议不超过 16。'),
+				selRow('免费家宽台数', inpFree, '手动调整，默认 12，范围 0-24。调小给导入隧道留位置，填 0 只用导入节点。普通节点不限量。'),
+				selRow('同时运行隧道上限', inpTunnels, '默认 13（12 台家宽 + WARP 前置 1 条）。隧道 = 免费家宽 + WARP 前置 + 导入 wireguard/masque/openvpn；普通节点（vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 等）不是隧道，不限量。范围 2-40，隧道越多越吃内存，RT-AC42U 建议不超过 16。'),
 				E('div', {}, [ btnSaveQuota ])
 			]),
 			statusBox,

@@ -330,7 +330,7 @@ func cmdFree(args []string) error {
 	csv := fs.String("csv", "", "本地 VPNGate CSV 文件（不给则在线拉取）")
 	out := fs.String("out", "", "输出片段文件（不给输出到标准输出）")
 	limit := fs.Int("limit", 12, "最多免费节点数")
-	maxTunnels := fs.Int("max-tunnels", 13, "同时运行的隧道上限（0=不限；WARP 算 1 条，每台 VPNGate 算 1 条）")
+	maxTunnels := fs.Int("max-tunnels", 13, "同时运行的隧道上限（0=不限；隧道 = 免费家宽 + WARP 前置 1 条 + 导入 wireguard/masque/openvpn，普通节点不限）")
 	noWarp := fs.Bool("no-warp", false, "已禁用：免费家宽必须经 WARP 前置，不允许直连")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -585,6 +585,12 @@ func cmdStatus(args []string) error {
 				if n.StableScore != nil {
 					item["stable_score"] = *n.StableScore
 				}
+				if n.Alive != nil {
+					item["alive"] = *n.Alive
+				}
+				if n.AliveNote != "" {
+					item["alive_note"] = n.AliveNote
+				}
 				if d, ok := delays[n.Tag]; ok {
 					item["delay_ms"] = d.DelayMs
 					item["warmup_ms"] = d.WarmupMs
@@ -598,7 +604,7 @@ func cmdStatus(args []string) error {
 				list = append(list, item)
 			}
 			out["nodes"] = len(frag.Nodes)
-			out["active_tunnels"] = len(frag.Endpoints) + len(frag.Outbounds)
+			out["active_tunnels"] = countTunnels(&frag) // 只数隧道类，普通节点不限量
 			out["by_kind"] = count
 			out["sources"] = frag.Sources
 			out["generated_at"] = frag.GeneratedAt
