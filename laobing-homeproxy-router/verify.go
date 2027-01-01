@@ -200,13 +200,25 @@ func verifyExit(cfg Config) VerifyStatus {
 	// 避免把“节点没连上”误判成 UDP 转发或出口问题。
 	pc := proxyClient(checkPort, 15*time.Second)
 	// 并行预筛全部候选并写入健康画像；真实流量校验只跑预筛可用（通过或 API 不认识）的节点。
-	_, preErrs := preScreenHomeipNodes(cfg, info, frag.Nodes, traceURLs[0], 8000)
 	ordered := []NodeMeta{node}
 	for _, n := range orderHomeipNodes(cfg, frag.Nodes) {
 		if n.Tag != node.Tag {
 			ordered = append(ordered, n)
 		}
 	}
+	// 只预筛前 6 台候选（实际最多试 3 台），不为用不上的台白等
+	screen := ordered
+	if len(screen) > 6 {
+		screen = screen[:6]
+	}
+	_, preErrs := preScreenHomeipNodes(cfg, info, screen, traceURLs[0], 15000)
+	usable := 0
+	for _, n := range screen {
+		if perr, ok := preErrs[n.Tag]; !ok || preScreenUsable(perr) {
+			usable++
+		}
+	}
+	prescreenAllDead := usable == 0 && len(screen) > 0
 	var picked NodeMeta
 	var tcpErr error
 	selected := false
@@ -219,7 +231,7 @@ func verifyExit(cfg Config) VerifyStatus {
 			tcpErr = fmt.Errorf("节点 %s 认证失败，临时跳过", cand.Tag)
 			continue
 		}
-		if perr, ok := preErrs[cand.Tag]; ok && !preScreenUsable(perr) {
+		if perr, ok := preErrs[cand.Tag]; ok && !preScreenUsable(perr) && !prescreenAllDead {
 			tcpErr = fmt.Errorf("节点 %s 并行预筛失败: %v", cand.Tag, perr)
 			continue
 		}

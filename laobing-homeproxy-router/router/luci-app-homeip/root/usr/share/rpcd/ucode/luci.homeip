@@ -60,7 +60,7 @@ const methods = {
 	/* 立即刷新节点（VPNGate/配对/导入），写片段与 HomeProxy 节点并重载 */
 	refresh: {
 		call: function() {
-			const r = homeipd('refresh', 160);
+			const r = homeipd('refresh', 240);
 			return { ok: match(r.out, /^ok:/) != null, output: trim(r.out), code: r.code };
 		}
 	},
@@ -68,7 +68,7 @@ const methods = {
 	/* 立刻做一次真实出口校验（TCP/UDP/IPv6/大陆直连） */
 	verify: {
 		call: function() {
-			const r = homeipd('verify', 120);
+			const r = homeipd('verify', 240);
 			const data = parseJSON(r.out);
 			if (!data)
 				return { ok: false, error: trim(r.out) || '校验没有返回数据' };
@@ -79,7 +79,7 @@ const methods = {
 	/* 经真实节点逐台测速，自动选最快并调度 */
 	speedtest: {
 		call: function() {
-			const r = homeipd('speedtest', 100);
+			const r = homeipd('speedtest', 300);
 			const data = parseJSON(r.out);
 			if (!data)
 				return { ok: false, error: trim(r.out) || '测速没有返回数据' };
@@ -100,7 +100,7 @@ const methods = {
 			const s = run(script, 10);
 			if (s.code !== 0)
 				return { ok: false, error: '保存失败：' + trim(s.out) };
-			const r = homeipd('refresh', 160);
+			const r = homeipd('refresh', 240);
 			return { ok: r.code === 0, output: trim(r.out), code: r.code };
 		}
 	},
@@ -144,7 +144,63 @@ const methods = {
 			const s = run(script, 10);
 			if (s.code !== 0)
 				return { ok: false, error: '保存失败：' + trim(s.out) };
-			const r = homeipd('refresh', 160);
+			const r = homeipd('refresh', 240);
+			return { ok: r.code === 0, output: trim(r.out), code: r.code };
+		}
+	},
+
+	/* 导入订阅链接（YAML/JSON/base64/单节点，一行一个）并刷新 */
+	add_import: {
+		args: { urls: 'urls' },
+		call: function(req) {
+			const text = trim(req.args?.urls || '');
+			if (text === '')
+				return { ok: false, error: '没有可导入的链接' };
+			let script = 'uci -q get homeip.main >/dev/null || uci set homeip.main=homeip; ';
+			let existing = {};
+			for (let u in split(trim(run('uci -q get homeip.main.subscription_urls', 5).out), /[ \n]/))
+				if (u !== '') existing[trim(u)] = true;
+			let n = 0, dup = 0;
+			for (let line in split(text, /\n/)) {
+				line = trim(line);
+				if (line === '')
+					continue;
+				if (length(line) > 2048 || match(line, /[ 	'"]/) ||
+				    !match(line, /^(https?|vless|vmess|hysteria2?|hy2|tuic|anytls|ss|trojan|socks5?):\/\//))
+					return { ok: false, error: '链接不合法（已隐藏内容防 token 外泄），一行一个完整链接' };
+				if (existing[line]) { dup++; continue; }
+				existing[line] = true;
+				script += sprintf('uci add_list homeip.main.subscription_urls=%s; ', shellquote(line));
+				n++;
+			}
+			if (n === 0)
+				return { ok: false, error: dup > 0 ? '链接已导入过，不重复添加' : '没有可导入的链接' };
+			script += 'uci commit homeip';
+			const s = run(script, 10);
+			if (s.code !== 0)
+				return { ok: false, error: '保存失败：' + trim(s.out) };
+			const r = homeipd('refresh', 240);
+			return { ok: r.code === 0, output: '已导入 ' + n + ' 条订阅，' + trim(r.out), code: r.code };
+		}
+	},
+
+	/* 手动调整免费家宽台数与隧道上限并刷新 */
+	set_quota: {
+		args: { free: 'free', tunnels: 'tunnels' },
+		call: function(req) {
+			const free = trim('' + (req.args?.free ?? ''));
+			const tunnels = trim('' + (req.args?.tunnels ?? ''));
+			if (!match(free, /^[0-9]+$/) || int(free) > 24)
+				return { ok: false, error: '免费家宽台数范围 0-24' };
+			if (!match(tunnels, /^[0-9]+$/) || int(tunnels) < 2 || int(tunnels) > 40)
+				return { ok: false, error: '隧道上限范围 2-40' };
+			const script = sprintf('uci -q get homeip.main >/dev/null || uci set homeip.main=homeip; ' +
+				'uci set homeip.main.max_free_nodes=%s; uci set homeip.main.max_tunnels=%s; uci commit homeip',
+				shellquote(free), shellquote(tunnels));
+			const s = run(script, 10);
+			if (s.code !== 0)
+				return { ok: false, error: '保存失败：' + trim(s.out) };
+			const r = homeipd('refresh', 240);
 			return { ok: r.code === 0, output: trim(r.out), code: r.code };
 		}
 	},

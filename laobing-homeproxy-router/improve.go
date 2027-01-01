@@ -205,20 +205,21 @@ func readMemInfoMB() (total, avail int) {
 // RT-AC42U 256MB 正常可用约 33MB，旧阈值 48MB 等于永久触发。
 func memoryPressure() bool {
 	_, avail := readMemInfoMB()
-	return avail > 0 && avail < 20
+	return avail > 0 && avail < 12
 }
 
 // memoryDegradeCap 返回内存真正危险时的隧道上限，0 表示不降级。
 // 显式设定的 max_tunnels（如 13=12 台家宽+WARP）在正常内存下不被覆盖：
-// 可用 >=20MB 不降级；12-19MB 砍到 6 条；<12MB 才砍到 2 条保命。
+// 手动台数优先：可用 >=12MB 不降级（正常负载下可用常在 12-20MB，旧阈值会把
+// lee 设的 8 台砍成 5 台）；8-11MB 砍到 6 条；<8MB 才砍到 2 条保命。
 func memoryDegradeCap(maxTunnels, availMB int) int {
 	if availMB <= 0 || (maxTunnels > 0 && maxTunnels <= 2) {
 		return 0
 	}
 	switch {
-	case availMB < 12:
+	case availMB < 8:
 		return 2
-	case availMB < 20:
+	case availMB < 12:
 		if maxTunnels == 0 || maxTunnels > 6 {
 			return 6
 		}
@@ -334,7 +335,7 @@ func preScreenHomeipNodes(cfg Config, info homeproxyInfo, nodes []NodeMeta, prob
 	if len(tags) == 0 {
 		return map[string]int{}, map[string]error{}
 	}
-	conc := 4
+	conc := 3
 	if memoryPressure() {
 		conc = 2
 	}

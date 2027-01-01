@@ -159,7 +159,17 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 	// 先按纯净度 + 健康画像排序，再用 Clash API 并行预筛候选，
 	// 预筛失败（超时/认证失败等）的节点不再占用串行实测时间。
 	ordered := orderHomeipNodes(cfg, frag.Nodes)
-	preRes, preErrs := preScreenHomeipNodes(cfg, info, ordered, testURL, 8000)
+	preRes, preErrs := preScreenHomeipNodes(cfg, info, ordered, testURL, 15000)
+	// 预筛全军覆没多半是测速接口/握手挤兑，不等于节点全死：
+	// 此时忽略预筛，前 6 台串行真实测速兜底，避免误报“所有节点都失败”
+	usable := 0
+	for _, n := range ordered {
+		if perr, ok := preErrs[n.Tag]; !ok || preScreenUsable(perr) {
+			usable++
+		}
+	}
+	prescreenAllDead := usable == 0 && len(ordered) > 0
+	serialTried := 0
 	_ = preRes
 
 	bestIdx := -1
@@ -170,11 +180,12 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 			sp.Results = append(sp.Results, r)
 			continue
 		}
-		if perr, ok := preErrs[n.Tag]; ok && !preScreenUsable(perr) {
+		if perr, ok := preErrs[n.Tag]; ok && !preScreenUsable(perr) && !(prescreenAllDead && serialTried < 6) {
 			r.Error = "并行预筛失败: " + perr.Error()
 			sp.Results = append(sp.Results, r)
 			continue
 		}
+		serialTried++
 		if err := clashSelect(info, "homeip-out", n.Tag); err != nil {
 			r.Error = "选择节点失败: " + err.Error()
 			sp.Results = append(sp.Results, r)
