@@ -94,6 +94,12 @@ homeipd（procd 服务）
 
 - `pairing_url` 留空即不访问面板、不占内存；填入自家面板短链则拉取并转成 outbounds，`panel_country` 可开机切面板出口。
 - `subscription_urls` 可加多条：节点链接、整串 base64、sing-box JSON（`outbounds`+`endpoints`）、Clash/Mihomo YAML（`proxies` 段，含 wireguard/masque/openvpn 转 endpoints、普通协议转 outbounds、`dialer-proxy` 链式前置按订阅内名字/组名解析，解析不到前置的节点跳过不留悬空 detour）。导入的隧道类与免费家宽共用 `max_tunnels` 额度，普通节点不限量；隧道截断会在来源里明说。
+- **WARP 节点分类（lee 定版）**：导入 WARP 类节点（wireguard/masque/AmneziaWG 等）按出口国家分类——
+  CN 的只作 VPNGate 家宽前置候选（tag `homeip-warp-cnfront-*`，不进 `homeip-auto-out`/`homeip-out` 出口组、
+  不写主节点段、不能切成主节点，CN 出口是 Cloudflare 机房出口不是家宽）；非 CN 的可直连当出口保留，
+  标注「WARP·直连出口」；国家判不出的标注未知、同样不进自动组（未知不等于非 CN，不假装），
+  手动切主节点仍可。国家判定用节点名/colo/服务器名里明示的信息（国旗、中文/英文国名、国家代码、colo），
+  纯净度源没有国家字段，判不出就是未知。来源行写清三类数量，页面节点表标注前置/直连/未知。
 - 面板换出口 CLI：`homeipd exit-list -u <短链>`、`homeipd exit-switch -u <短链> -country JP`。
 
 ### 真实延迟测速与调度
@@ -116,7 +122,9 @@ homeipd（procd 服务）
    OpenVPN 认证失败只写在 hiddify-core 的 debug 日志里：`generate_client.uc` 补丁在 `/var/run/homeip/profile.json` 存在时
    自动把生成配置的核心日志级别提升为 `debug`，用户不需要改 HomeProxy 的 `log_level`（HomeProxy 的 `clean_log.sh` 把日志限制在约 50KB）。
 2. **TCP 出口**：经 `homeip-check-in`（`127.0.0.1:5339`，规则固定路由到 `homeip-out`）请求 `cdn-cgi/trace`，取真实出口 IP/loc/warp/colo；
-   请求失败、出口 IP 等于直连出口、或 loc=CN 都判失败。
+   请求失败、出口 IP 等于直连出口、或 loc=CN 都判失败；CN + warp=on 明说「CN WARP 机房出口，
+   不算家宽通过，只能当前置」；非 CN + warp=on 通过但如实标注「WARP 直连出口，是机房出口不是住宅家宽」。
+   CN WARP 前置与国家未知 WARP 永不作校验/测速/自动切换候选。
 3. **UDP 出口**：经同一入站做 SOCKS5 UDP ASSOCIATE，向 `1.1.1.1:53` 发 DNS A 查询，校验事务 ID、rcode 与应答记录。
 4. **IPv6 出口**：本机有 IPv6 时，经节点请求 `https://[2606:4700:4700::1111]/cdn-cgi/trace`，必须拿到 IPv6 出口且与直连 IPv6 不同；
    被回退成 IPv4 或与直连 IPv6 相同都判失败。本机无 IPv6 时该子项标记「跳过」。

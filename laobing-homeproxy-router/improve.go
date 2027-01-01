@@ -165,6 +165,9 @@ func bestSpeedResult(cfg Config, nodes []NodeMeta, results []DelayResult) int {
 		if !r.OK {
 			continue
 		}
+		if n, ok := meta[r.Tag]; ok && !isExitCandidate(n) {
+			continue // CN WARP 前置/国家未知 WARP 不能当最快出口
+		}
 		if authBlacklisted(cfg, r.Tag) {
 			continue
 		}
@@ -277,7 +280,7 @@ func updateDetourPurity(cfg Config, uciShow string) {
 	if len(addrs) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	purity, _, err := fetchPurity(ctx, cfg.PurityURLs)
 	if err != nil {
@@ -307,10 +310,16 @@ func sortCandidatesByHealth(cfg Config, tags []string) []string {
 	return out
 }
 
-// orderHomeipNodes 按纯净度档位 + 健康衰减分排序 homeip 候选。
+// orderHomeipNodes 按纯净度档位 + 健康衰减分排序 homeip 出口候选。
+// CN WARP 前置与国家未知 WARP 不在 homeip-out 组里，永不进候选。
 func orderHomeipNodes(cfg Config, nodes []NodeMeta) []NodeMeta {
 	p := loadHealthProfile(cfg)
-	out := append([]NodeMeta(nil), nodes...)
+	out := make([]NodeMeta, 0, len(nodes))
+	for _, n := range nodes {
+		if isExitCandidate(n) {
+			out = append(out, n)
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		si := float64(nodePurityTier(out[i]))*1e6 + healthDecayScore(p.Nodes[out[i].Tag])*100
 		sj := float64(nodePurityTier(out[j]))*1e6 + healthDecayScore(p.Nodes[out[j].Tag])*100
@@ -335,9 +344,11 @@ func preScreenHomeipNodes(cfg Config, info homeproxyInfo, nodes []NodeMeta, prob
 	if len(tags) == 0 {
 		return map[string]int{}, map[string]error{}
 	}
-	conc := 3
+	// 并发 6：AC42U 上只是发 Clash API 延迟请求，核心内部拨号；
+	// 内存真正紧张时降到 3，不压垮机器也不串行拖时间
+	conc := 6
 	if memoryPressure() {
-		conc = 2
+		conc = 3
 	}
 	probe := func(tag string) (int, error) {
 		return clashDelay(info, tag, probeURL, timeoutMs)

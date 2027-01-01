@@ -125,12 +125,19 @@ func proxyClient(port int, timeout time.Duration) *http.Client {
 }
 
 // pickVerifyNode 选择校验节点：verify_node 配置 > 最近测速最快 > 片段第一个节点。
+// CN WARP 前置与国家未知 WARP 不在出口组里，永不作校验出口（配置指定也不行）。
 func pickVerifyNode(cfg Config, frag *Fragment) (NodeMeta, bool) {
-	if len(frag.Nodes) == 0 {
+	var cands []NodeMeta
+	for _, n := range frag.Nodes {
+		if isExitCandidate(n) {
+			cands = append(cands, n)
+		}
+	}
+	if len(cands) == 0 {
 		return NodeMeta{}, false
 	}
 	if cfg.VerifyNode != "" {
-		for _, n := range frag.Nodes {
+		for _, n := range cands {
 			if n.Tag == cfg.VerifyNode || NodeSection(n.Tag) == cfg.VerifyNode {
 				return n, true
 			}
@@ -139,7 +146,7 @@ func pickVerifyNode(cfg Config, frag *Fragment) (NodeMeta, bool) {
 	if b, err := os.ReadFile(cfg.SpeedPath()); err == nil {
 		var sp SpeedStatus
 		if json.Unmarshal(b, &sp) == nil && sp.Best != "" {
-			for _, n := range frag.Nodes {
+			for _, n := range cands {
 				if n.Tag == sp.Best {
 					return n, true
 				}
@@ -147,9 +154,9 @@ func pickVerifyNode(cfg Config, frag *Fragment) (NodeMeta, bool) {
 		}
 	}
 	// 没有指定节点时：按纯净度档位 + 健康画像选择，避免只看第一台
-	best := frag.Nodes[0]
+	best := cands[0]
 	bestScore := float64(nodePurityTier(best))*10000 + healthDecayScore(loadHealthProfile(cfg).Nodes[best.Tag])*10
-	for _, n := range frag.Nodes[1:] {
+	for _, n := range cands[1:] {
 		if authBlacklisted(cfg, n.Tag) {
 			continue
 		}
@@ -191,7 +198,7 @@ func verifyExit(cfg Config) VerifyStatus {
 		return st
 	}
 	if !ok {
-		return fail("没有可用的 homeip 节点（片段为空，先刷新节点）")
+		return fail("没有可用的 homeip 出口节点（片段为空，或只有 CN WARP 前置/国家未知 WARP，先刷新节点）")
 	}
 	st.Node = node.Tag
 
@@ -283,19 +290,9 @@ func verifyExit(cfg Config) VerifyStatus {
 		st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false,
 			Detail: fmt.Sprintf("尝试 %d 台节点均取不到出口: %v", min(3, len(ordered)), tcpErr)})
 	} else {
-		switch {
-		case st.LocalIP != "" && st.ExitIP == st.LocalIP:
-			tcpOK = false
-			st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false,
-				Detail: "出口 IP 与直连相同（" + st.ExitIP + "），节点未生效"})
-		case strings.EqualFold(st.ExitLoc, "CN"):
-			tcpOK = false
-			st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false,
-				Detail: "出口定位为 CN（" + st.ExitIP + "），不像家宽出口"})
-		default:
-			st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: true,
-				Detail: fmt.Sprintf("出口 %s (%s, warp=%s, colo=%s) 延迟 %dms", st.ExitIP, st.ExitLoc, st.Warp, st.Colo, st.LatencyMs)})
-		}
+		chk := judgeTCPExit(st.ExitIP, st.ExitLoc, st.Warp, st.Colo, st.LocalIP, st.LatencyMs)
+		tcpOK = chk.OK
+		st.Checks = append(st.Checks, chk)
 	}
 
 	// 4. UDP：经节点 SOCKS5 UDP 转发 DNS 查询。
@@ -360,6 +357,33 @@ func verifyExit(cfg Config) VerifyStatus {
 	}
 	st.OK = true
 	return st
+}
+
+// judgeTCPExit 判定真实出口（lee 定版）：
+//   - 出口与直连相同：节点未生效，失败。
+//   - CN + warp=on：CN WARP 机房出口，不算家宽通过，只能当前置，失败。
+//   - CN + warp=off：不像家宽出口，失败。
+//   - 非 CN + warp=on：WARP 直连出口，通过但如实标注是 WARP 机房出口、非住宅家宽。
+//   - 非 CN + warp=off：家宽/落地出口，通过。
+func judgeTCPExit(exitIP, loc, warp, colo, localIP string, latencyMs int) Check {
+	warpOn := strings.EqualFold(strings.TrimSpace(warp), "on")
+	switch {
+	case localIP != "" && exitIP == localIP:
+		return Check{Name: "tcp_exit", OK: false,
+			Detail: "出口 IP 与直连相同（" + exitIP + "），节点未生效"}
+	case strings.EqualFold(loc, "CN") && warpOn:
+		return Check{Name: "tcp_exit", OK: false,
+			Detail: fmt.Sprintf("出口 %s (CN, warp=on, colo=%s) 是 CN WARP 机房出口，不算家宽通过；CN WARP 只能作 VPNGate 前置", exitIP, colo)}
+	case strings.EqualFold(loc, "CN"):
+		return Check{Name: "tcp_exit", OK: false,
+			Detail: "出口定位为 CN（" + exitIP + "），不像家宽出口"}
+	case warpOn:
+		return Check{Name: "tcp_exit", OK: true,
+			Detail: fmt.Sprintf("WARP 直连出口 %s (%s, warp=on, colo=%s) 延迟 %dms；是 WARP 机房出口，不是住宅家宽", exitIP, loc, colo, latencyMs)}
+	default:
+		return Check{Name: "tcp_exit", OK: true,
+			Detail: fmt.Sprintf("出口 %s (%s, warp=%s, colo=%s) 延迟 %dms", exitIP, loc, warp, colo, latencyMs)}
+	}
 }
 
 // udpDNSTargets 是 UDP 校验依次尝试的 DNS 目标：单目标被节点侧挡住不等于 UDP 不通。

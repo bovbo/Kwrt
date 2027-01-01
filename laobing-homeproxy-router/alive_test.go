@@ -20,3 +20,11 @@ func TestVerifyAliveRanking(t *testing.T) {
 		t.Fatalf("排序不对: %+v", frag.Nodes)
 	}
 }
+
+func TestMaskSourceURL(t *testing.T) {
+	in := "https://noon.example.org/sub?token=abc123&x=1"
+	got := maskSourceURL(in)
+	if got != "https://noon.example.org/sub?token=***&x=1" {
+		t.Fatalf("mask=%q", got)
+	}
+}

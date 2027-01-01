@@ -387,12 +387,14 @@ func clashProxies(info homeproxyInfo) (map[string]clashProxyInfo, error) {
 	return d.Proxies, nil
 }
 
+// fragHasWarp 只认内置 WARP 前置；导入 CN WARP 前置（homeip-warp-cnfront-*）
+// 不是内置前置，不能让 warp_detour 逻辑误以为内置前置还在。
 func fragHasWarp(frag *Fragment) bool {
 	if frag == nil {
 		return false
 	}
 	for _, ep := range frag.Endpoints {
-		if t, _ := ep["tag"].(string); strings.HasPrefix(t, "homeip-warp-") {
+		if t, _ := ep["tag"].(string); isBuiltinWarpFrontTag(t) {
 			return true
 		}
 	}
@@ -404,7 +406,7 @@ func warpDetourOf(frag *Fragment) string {
 		return ""
 	}
 	for _, ep := range frag.Endpoints {
-		if t, _ := ep["tag"].(string); strings.HasPrefix(t, "homeip-warp-") {
+		if t, _ := ep["tag"].(string); isBuiltinWarpFrontTag(t) {
 			d, _ := ep["detour"].(string)
 			return d
 		}
@@ -499,7 +501,7 @@ func tryWarpPath(cfg Config) error {
 		return err
 	}
 	// 先等 Clash API 起来（重载中会 connection refused）
-	deadline := time.Now().Add(25 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if _, err := clashProxies(info); err == nil {
 			break
@@ -511,7 +513,7 @@ func tryWarpPath(cfg Config) error {
 	}
 	// WARP 隧道在重载后建立需要时间：超时类错误持续重试到 45 秒；
 	// 明确失败（证书不对、节点拒绝、未就绪等）则立即返回。
-	deadline = time.Now().Add(45 * time.Second)
+	deadline = time.Now().Add(20 * time.Second)
 	var lastErr error
 	for {
 		_, err := clashDelay(info, "homeip-warp-front", "https://www.gstatic.com/generate_204", 6000)
@@ -571,7 +573,7 @@ func applyWarpDetourWithFallback(cfg Config, frag *Fragment, prev, skip string) 
 	lastCand := ""
 	var lastErr error
 	for _, cand := range candidates {
-		if tries >= 3 || probes >= 10 {
+		if tries >= 2 || probes >= 8 {
 			break
 		}
 		if probe != nil {

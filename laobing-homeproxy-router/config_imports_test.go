@@ -26,6 +26,9 @@ func TestSubscriptionBackupRestoresAfterUCICleared(t *testing.T) {
 }
 
 func TestPurityCacheRoundTrip(t *testing.T) {
+	old := purityCacheFile
+	purityCacheFile = filepath.Join(t.TempDir(), "purity.json")
+	defer func() { purityCacheFile = old }()
 	cfg := defaultConfig()
 	cfg.TmpDir = t.TempDir()
 	savePurityCache(cfg, map[string]purityInfo{"1.2.3.4": {Clean: 90, CleanKnown: true, Residential: true, ResidentialKnown: true}})

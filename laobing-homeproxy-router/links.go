@@ -371,12 +371,12 @@ func fetchSubscription(urlStr string) (string, error) {
 	isLocal := strings.Contains(urlStr, "://127.0.0.1") || strings.Contains(urlStr, "://localhost")
 	var client *http.Client
 	if isLocal {
-		client = &http.Client{Timeout: 20 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second}
 	} else if pu, perr := url.Parse("http://127.0.0.1:5330"); perr == nil {
-		client = &http.Client{Timeout: 25 * time.Second,
+		client = &http.Client{Timeout: 12 * time.Second,
 			Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
 	} else {
-		client = &http.Client{Timeout: 20 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second}
 	}
 	var resp *http.Response
 	var err error

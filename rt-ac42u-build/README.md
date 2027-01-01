@@ -11,7 +11,7 @@
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout + ucode-mod-uci |
 | HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 默认自动取 GitHub latest release（当前 `homeproxy-2026.12.22-r1`），构建时集成界面层 `lee-20261227.36` 和 Dashboard 中文显示层 1.0.4 |
 | Hiddify Core | 每次构建自动取 [hiddify/hiddify-core](https://github.com/hiddify/hiddify-core) 最新稳定标签（当前 v6.4.0，可用 `HIDDIFY_VERSION` 覆盖）+ `custom/hiddify-patches`；用 XiaoHaiSly 仓库的 `hiddify-core/Makefile` 和 Go 1.27.5 编译，输出 `_full` / `_slim` 两个 IPK；默认不内置，刷机后按需安装 |
-| HomeIP 家宽 | 内置进固件，装机就在（homeipd + LuCI 页面 + 默认配置，开机自启）；节点开机联网拉 VPNGate 等源，在线源全拉不到时回退内置种子清单快照 2026-12-27 照样试连，status 来源写明「内置清单快照」 |
+| HomeIP 家宽 | 内置进固件，装机就在（homeipd + LuCI 页面 + 默认配置，开机自启）；节点开机联网拉 VPNGate 等源，在线源全拉不到时回退内置种子清单快照 2026-12-27 照样试连，status 来源写明「内置清单快照」。隧道口径：免费家宽 + WARP 前置 1 条 + 导入隧道类（WG/MASQUE/OpenVPN），普通节点不限量；CN WARP 只当前置、非 CN 直连、国家未知不进自动组。**未修好（2027-01-01 真机）**：订阅拉取偶发失败（保留旧导入）、纯净度整列为空、验活/真实延迟不稳定、来源 token 打码不彻底、WARP 国家未知多。交接见 [docs/HomeIP交接-20270101.md](docs/HomeIP交接-20270101.md) |
 | CF 优选 IP | v11.18.78 插件（LuCI：服务 → CF 优选 IP）+ mcis 0.2.4-cfip5（ARMv7），开机即用 |
 | 其他自定义 | IPv6 中继、无线、root 密码 root、永久在线 |
 
@@ -35,6 +35,7 @@ rt-ac42u-build/
 │   ├── mcis-armv7.gz                # mcis 0.2.4-cfip5 ARMv7 程序（sha256 固定在 build.sh）
 │   └── router-defaults/             # network（IPv6 中继）/ dhcp / wireless / firewall（软件流量卸载等）/ sysctl.conf（内核参数优化）
 ├── docs/本地双跳订阅-使用说明.md
+├── docs/HomeIP交接-20270101.md     # HomeIP 交接总结（真机实测/未修好/定版口径）
 ├── tests/                           # 构建预检与回归测试（见 tests/README.md）
 └── tools/
     ├── hp-layer-pack.py             # 重新生成界面层的内嵌文件和补丁

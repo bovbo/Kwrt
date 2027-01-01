@@ -360,9 +360,9 @@ func fetchRankNodes(ctx context.Context, url string) ([]FreeNode, string, error)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 25 * time.Second, CheckRedirect: noHTTPSDowngrade}
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: noHTTPSDowngrade}
 	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
 	req.Header.Set("User-Agent", "HiddifyNext")
 	resp, err := client.Do(req)

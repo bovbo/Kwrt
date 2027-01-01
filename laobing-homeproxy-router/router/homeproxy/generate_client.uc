@@ -1720,7 +1720,7 @@ function homeip_merge() {
 		else
 			delete ep.routing_mark;
 		homeip_add_obj(config.endpoints, ep);
-		/* WARP 前置只是拨号通道，绝不能进自动组当家宽出口 */
+		/* WARP 前置只是拨号通道，绝不能进自动组当家宽出口；导入 CN WARP 前置（homeip-warp-cnfront-*）与国家未知 WARP（homeip-warp-unknown-*）同理排除，非 CN WARP 直连出口正常进组 */
 		if (!match(ep.tag, /^homeip-warp-/))
 			push(tags, ep.tag);
 	}
