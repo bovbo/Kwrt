@@ -54,8 +54,14 @@ func TestPreScreenUsable(t *testing.T) {
 	if !preScreenUsable(fmt.Errorf("HTTP 404 resource not found")) {
 		t.Fatal("404 must fall back to real test")
 	}
-	if preScreenUsable(fmt.Errorf("HTTP 504 Timeout")) {
-		t.Fatal("timeout must skip")
+	if !preScreenUsable(fmt.Errorf("HTTP 504 Timeout")) {
+		t.Fatal("timeout must fall back to a real request")
+	}
+	if !preScreenUsable(fmt.Errorf("context deadline exceeded")) {
+		t.Fatal("deadline must fall back to a real request")
+	}
+	if preScreenUsable(fmt.Errorf("authentication failed")) {
+		t.Fatal("explicit authentication failures must remain excluded")
 	}
 }
 func TestMemoryDegradeCap(t *testing.T) {

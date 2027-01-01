@@ -401,7 +401,7 @@ func preScreenUsable(err error) bool {
 	// Clash API 的 503/超时/连接重置多为 hiddify-core 繁忙或节点刚切换，
 	// 不等于节点死亡；交给真实串行测速判断，避免误杀“绝对能用”的节点。
 	for _, tok := range []string{
-		"http 503", "503", "connection reset", "连接被重置",
+		"http 503", "503", "timeout", "deadline", "超时", "connection reset", "连接被重置",
 		"connection refused", "连接被拒绝", "未就绪", "not ready",
 	} {
 		if strings.Contains(s, tok) {

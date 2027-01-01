@@ -48,6 +48,15 @@ var traceURLs = []string{
 
 const traceURLv6 = "https://[2606:4700:4700::1111]/cdn-cgi/trace"
 
+const maxVerifyNodeAttempts = 3
+
+func verifyAttemptLimit(candidateCount int) int {
+	if candidateCount < maxVerifyNodeAttempts {
+		return candidateCount
+	}
+	return maxVerifyNodeAttempts
+}
+
 // checkLabel 把校验项标识名转成页面显示的中文名，标识本身（Name）不变。
 func checkLabel(name string) string {
 	switch name {
@@ -224,7 +233,7 @@ func verifyExit(cfg Config) VerifyStatus {
 	// 1. 按顺序选节点（verify_node/最快/第一台，失败再换下一台，最多 3 台）。
 	// VPNGate 免费节点经常未就绪（认证超时/连接重置），换一台再判，
 	// 避免把“节点没连上”误判成 UDP 转发或出口问题。
-	pc := proxyClient(checkPort, 15*time.Second)
+	pc := proxyClient(checkPort, 8*time.Second)
 	// 并行预筛全部候选并写入健康画像；真实流量校验只跑预筛可用（通过或 API 不认识）的节点。
 	ordered := []NodeMeta{node}
 	for _, n := range orderHomeipNodes(cfg, frag.Nodes) {
@@ -237,7 +246,7 @@ func verifyExit(cfg Config) VerifyStatus {
 	if len(screen) > 6 {
 		screen = screen[:6]
 	}
-	_, preErrs := preScreenHomeipNodes(cfg, info, screen, traceURLs[0], 15000)
+	_, preErrs := preScreenHomeipNodes(cfg, info, screen, traceURLs[0], 7000)
 	usable := 0
 	nonAuth := 0
 	for _, n := range screen {
@@ -255,7 +264,7 @@ func verifyExit(cfg Config) VerifyStatus {
 	selected := false
 	triedCandidates := 0
 	for _, cand := range ordered {
-		if triedCandidates >= len(ordered) {
+		if triedCandidates >= verifyAttemptLimit(len(ordered)) {
 			break
 		}
 		// 认证黑名单不跳过 TCP 复核，给误判节点重新验证的机会。
@@ -309,7 +318,7 @@ func verifyExit(cfg Config) VerifyStatus {
 	tcpOK := picked.Tag != ""
 	if !tcpOK {
 		st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false,
-			Detail: fmt.Sprintf("尝试 %d 台节点均取不到出口：%s", min(3, len(ordered)), shortErrCN(tcpErr))})
+			Detail: fmt.Sprintf("尝试 %d 台节点均取不到出口：%s", verifyAttemptLimit(len(ordered)), shortErrCN(tcpErr))})
 	} else {
 		chk := judgeTCPExit(st.ExitIP, st.ExitLoc, st.Warp, st.Colo, st.LocalIP, st.LatencyMs)
 		tcpOK = chk.OK

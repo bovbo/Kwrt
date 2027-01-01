@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 )
 
@@ -76,6 +75,68 @@ func probeAnyURLWinner(client *http.Client, timeout time.Duration, urls ...strin
 	return "", lastErr
 }
 
+// probeAnyURLWinnerBudget applies one total deadline across all candidate URLs.
+func probeAnyURLWinnerBudget(client *http.Client, budget time.Duration, urls ...string) (string, error) {
+	if budget <= 0 {
+		return probeAnyURLWinner(client, 0, urls...)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	var lastErr error
+	seen := map[string]bool{}
+	for _, u := range urls {
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		if err := probeURLWithContext(ctx, client, u); err == nil {
+			return u, nil
+		} else {
+			lastErr = err
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("没有测速目标")
+	}
+	return "", lastErr
+}
+
+// speedtestCandidateLimit caps real probes based on available memory.
+func speedtestCandidateLimit(availMB int) int {
+	if availMB > 0 && availMB < 12 {
+		return 2
+	}
+	return 3
+}
+
+// speedtestCandidateWindow keeps the highest-ranked node and rotates the rest
+// in ten-minute slots so lower-ranked nodes are not permanently starved.
+func speedtestCandidateWindow(nodes []NodeMeta, limit int, at time.Time) []NodeMeta {
+	if len(nodes) == 0 || limit <= 0 {
+		return nil
+	}
+	if len(nodes) <= limit {
+		return append([]NodeMeta(nil), nodes...)
+	}
+	if limit == 1 {
+		idx := int(at.Unix()/600) % len(nodes)
+		return []NodeMeta{nodes[idx]}
+	}
+	out := []NodeMeta{nodes[0]}
+	rest := nodes[1:]
+	width := limit - 1
+	slots := (len(rest) + width - 1) / width
+	slot := int(at.Unix()/600) % slots
+	start := slot * width
+	for i := 0; i < width && len(out) < limit; i++ {
+		out = append(out, rest[(start+i)%len(rest)])
+	}
+	return out
+}
+
 // verifyMainPath 切换主节点后经 HomeProxy mixed 入站（主流量路径）复验：
 // 重载期间核心短暂不可用，重试几轮再判死。失败由调用方回滚原主节点。
 func verifyMainPath(info homeproxyInfo, testURL string) error {
@@ -84,11 +145,12 @@ func verifyMainPath(info homeproxyInfo, testURL string) error {
 		port = 5330
 	}
 	var lastErr error
-	for i := 0; i < 5; i++ {
+	urls := append([]string{testURL}, speedtestFallbackURLs...)
+	for i := 0; i < 3; i++ {
 		if i > 0 {
-			time.Sleep(3 * time.Second)
+			time.Sleep(1 * time.Second)
 		}
-		if err := probeAnyURL(proxyClient(port, 6*time.Second), append([]string{testURL}, speedtestFallbackURLs...)...); err == nil {
+		if _, err := probeAnyURLWinnerBudget(proxyClient(port, 7*time.Second), 6*time.Second, urls...); err == nil {
 			return nil
 		} else {
 			lastErr = err
@@ -108,6 +170,10 @@ func probeURLTimeout(client *http.Client, u string, timeout time.Duration) error
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
+	return probeURLWithContext(ctx, client, u)
+}
+
+func probeURLWithContext(ctx context.Context, client *http.Client, u string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return err
@@ -118,8 +184,14 @@ func probeURLTimeout(client *http.Client, u string, timeout time.Duration) error
 		return err
 	}
 	// 读完（限量）再关，连接才能回池复用；直接 Close 会让计时那次又是冷连接。
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_, readErr := io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	resp.Body.Close()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if readErr != nil {
+		return readErr
+	}
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
@@ -157,43 +229,14 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 	}
 	sp := &SpeedStatus{At: time.Now().Format(time.RFC3339), URL: testURL, Results: []DelayResult{}}
 
-	// 先按纯净度 + 健康画像排序，再用 Clash API 并行预筛候选，
-	// 预筛失败（超时/认证失败等）的节点不再占用串行实测时间。
-	ordered := orderHomeipNodes(cfg, frag.Nodes)
-	preRes, preErrs := preScreenHomeipNodes(cfg, info, ordered, testURL, 15000)
-	// Clash API 503 多半是核心刚重载/节点未就绪，等 2 秒再筛一次，
-	// 避免把 transient 503 当成节点全死而跳过真实测速。
-	var retryNodes []NodeMeta
-	for _, n := range ordered {
-		if authBlacklisted(cfg, n.Tag) {
-			continue
-		}
-		if perr, ok := preErrs[n.Tag]; ok && (isClash503(perr) || strings.Contains(strings.ToLower(perr.Error()), "http 504")) {
-			retryNodes = append(retryNodes, n)
-		}
-	}
-	if len(retryNodes) > 0 {
-		time.Sleep(2 * time.Second)
-		_ = waitForClashNodes(info, retryNodes, 10*time.Second)
-		res2, errs2 := preScreenHomeipNodes(cfg, info, retryNodes, testURL, 15000)
-		for t, d := range res2 {
-			if preRes == nil {
-				preRes = map[string]int{}
-			}
-			preRes[t] = d
-			delete(preErrs, t)
-		}
-		for t, e := range errs2 {
-			if _, ok := preRes[t]; !ok {
-				if preErrs == nil {
-					preErrs = map[string]error{}
-				}
-				preErrs[t] = e
-			}
-		}
-	}
+	// 每轮只实测 2–3 台候选，避免低内存路由器被全量预筛/预热拖慢。
+	// 排序第一的节点每轮保留，其余节点按 10 分钟时间片轮换，最终覆盖全部候选。
+	allOrdered := orderHomeipNodes(cfg, frag.Nodes)
+	_, availMB := readMemInfoMB()
+	ordered := speedtestCandidateWindow(allOrdered, speedtestCandidateLimit(availMB), time.Now())
+	_, preErrs := preScreenHomeipNodes(cfg, info, ordered, testURL, 7000)
 	// 预筛全军覆没多半是测速接口/握手挤兑，不等于节点全死：
-	// 此时忽略预筛，前 6 台串行真实测速兜底，避免误报“所有节点都失败”
+	// 此时忽略预筛，当前轮候选照样串行真实测速兜底，避免误报“所有节点都失败”
 	usable := 0
 	nonAuth := 0
 	for _, n := range ordered {
@@ -206,9 +249,6 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 		}
 	}
 	prescreenAllDead := nonAuth > 0 && usable == 0
-	serialTried := 0
-	_ = preRes
-
 	bestIdx := -1
 	for _, n := range ordered {
 		r := DelayResult{Tag: n.Tag, Label: n.Label, Kind: n.Kind, Country: n.Country}
@@ -218,7 +258,6 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 			sp.Results = append(sp.Results, r)
 			continue
 		}
-		serialTried++
 		if err := clashSelect(info, "homeip-out", n.Tag); err != nil {
 			r.Error = "选择节点失败：" + shortErrCN(err)
 			sp.Results = append(sp.Results, r)
@@ -231,16 +270,16 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 		// 预热与计时共用同一 client（连接复用），计时只测预热胜出的 URL，
 		// 失败目标的耗时不再叠进延迟；冷耗时单独记 WarmupMs。
 		// 仍串行逐台：homeip-out 是单个 selector，并行测会互相切节点。
-		client := proxyClient(checkPort, 15*time.Second)
+		client := proxyClient(checkPort, 9*time.Second)
 		warmStart := time.Now()
 		var winner string
 		var err error
-		// 预热连接被重置多为节点刚切换/隧道未就绪，重试几次避免误判死节点。
-		for attempt := 0; attempt < 3; attempt++ {
+		// 每轮主/备用 URL 共用 8 秒预算；最多重试一轮，避免超时按 URL 数量倍增。
+		for attempt := 0; attempt < 2; attempt++ {
 			if attempt > 0 {
-				time.Sleep(2 * time.Second)
+				time.Sleep(1 * time.Second)
 			}
-			winner, err = probeAnyURLWinner(client, 15*time.Second, append([]string{testURL}, speedtestFallbackURLs...)...)
+			winner, err = probeAnyURLWinnerBudget(client, 8*time.Second, append([]string{testURL}, speedtestFallbackURLs...)...)
 			if err == nil {
 				break
 			}
@@ -257,7 +296,7 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 		}
 		r.ProbeURL = winner
 		start := time.Now()
-		if err := probeURLTimeout(client, winner, 8*time.Second); err != nil {
+		if err := probeURLTimeout(client, winner, 5*time.Second); err != nil {
 			r.Error = shortErrCN(err)
 		} else {
 			r.OK = true
@@ -269,6 +308,17 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 			}
 		}
 		sp.Results = append(sp.Results, r)
+	}
+	// Keep every node visible: nodes outside this time slice are explicitly marked
+	// as not tested, not failed, so UI state cannot be mistaken for a health result.
+	tested := make(map[string]bool, len(sp.Results))
+	for _, r := range sp.Results {
+		tested[r.Tag] = true
+	}
+	for _, n := range allOrdered {
+		if !tested[n.Tag] {
+			sp.Results = append(sp.Results, DelayResult{Tag: n.Tag, Label: n.Label, Kind: n.Kind, Country: n.Country, Error: "本轮未测速（按 10 分钟轮换）"})
+		}
 	}
 
 	bestIdx = bestSpeedResult(cfg, frag.Nodes, sp.Results)
