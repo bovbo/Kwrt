@@ -147,6 +147,7 @@ jobs:
 
       - name: Build (firmware without hiddify-core + hiddify-core full / slim IPK)
         env:
+          HIDDIFY_VERSION: '6.2.1'
           HIDDIFY_BUILDS: full slim
           HIDDIFY_EMBED: none
           HP_DASHBOARD: full
