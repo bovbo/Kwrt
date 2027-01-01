@@ -54,29 +54,48 @@ func TestSpeedtestCandidateWindowRotatesWithoutDroppingPriority(t *testing.T) {
 
 func TestProbeAnyURLWinnerBudgetSharesDeadline(t *testing.T) {
 	var requests atomic.Int32
+	secondStarted := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		select {
-		case <-time.After(300 * time.Millisecond):
-			w.WriteHeader(http.StatusNoContent)
-		case <-r.Context().Done():
+		if r.URL.Path == "/first" {
+			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+		if r.URL.Path == "/second" {
+			close(secondStarted)
+			<-r.Context().Done()
+			return
+		}
+		http.NotFound(w, r)
 	}))
 	defer server.Close()
 
 	client := &http.Client{Timeout: 2 * time.Second}
 	start := time.Now()
-	_, err := probeAnyURLWinnerBudget(client, 450*time.Millisecond,
-		server.URL+"/first", server.URL+"/second")
-	elapsed := time.Since(start)
-	if err == nil {
-		t.Fatal("expected the shared deadline to expire before both URLs finish")
+	done := make(chan error, 1)
+	go func() {
+		_, err := probeAnyURLWinnerBudget(client, 200*time.Millisecond,
+			server.URL+"/first", server.URL+"/second")
+		done <- err
+	}()
+
+	select {
+	case <-secondStarted:
+	case <-time.After(1 * time.Second):
+		t.Fatal("second URL was not attempted")
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected shared context deadline to cancel the second URL")
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("probe did not stop after the shared deadline")
 	}
 	if got := requests.Load(); got != 2 {
 		t.Fatalf("requests=%d, want both URLs to have been attempted", got)
 	}
-	if elapsed > 750*time.Millisecond {
+	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("shared URL budget was not enforced: elapsed=%v", elapsed)
 	}
 }
