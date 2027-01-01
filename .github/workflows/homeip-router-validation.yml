@@ -1,16 +1,22 @@
 name: HomeIP router validation (ARMv7)
 
 on:
-  # 手动运行，避免每次 push 自动编译；仅生成 Actions artifact，不创建 Release。
+  push:
+    branches:
+      - feature/homeip-router
+    paths:
+      - 'laobing-homeproxy-router/**'
+      - '.github/workflows/homeip-router-validation.yml'
+  # ARMv7 cross-build remains manual; push only runs tests and static checks.
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  validate:
+  test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -21,11 +27,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - name: Install ARM smoke-test tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static file
 
       - name: Go tests and static analysis
         working-directory: laobing-homeproxy-router
@@ -44,6 +45,23 @@ jobs:
           sh -n router/install.sh
           sh -n router/files/homeip.init
           node --check router/luci-app-homeip/htdocs/luci-static/resources/view/homeproxy/homeip.js
+
+  armv7:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Install ARM smoke-test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user-static file
 
       - name: Build ARMv7 homeipd
         working-directory: laobing-homeproxy-router
