@@ -23,10 +23,8 @@ type Config struct {
 	VerifyInterval    int      // 真实出口校验间隔（秒，0 关闭）
 	ProxyHost         string   // HomeProxy mixed 入站地址
 	ProxyMixedPort    int      // HomeProxy mixed 入站端口（默认 5330）
-	PairingURL        string   // 自家面板配对订阅链接（可选，没有 VPS 留空）
 	SubscriptionURLs  []string
 	HomeproxyReload   bool   // 片段更新后重载正在运行的 HomeProxy
-	PanelCountry      string // 启动时让面板把出口切到该国（可选）
 	TmpDir            string // /var/run/homeip（tmpfs）
 	HomeproxyUCI      bool   // 把 homeip 节点同步进 /etc/config/homeproxy（HomeProxy 节点管理）
 	AutoSwitch        bool   // 真实延迟测速后，自动把 HomeProxy 主节点切到最快的 homeip 节点（旧开关）
@@ -175,16 +173,12 @@ func loadConfig(path string) (Config, error) {
 			if n, err := strconv.Atoi(val); err == nil && n > 0 {
 				cfg.ProxyMixedPort = n
 			}
-		case "pairing_url":
-			cfg.PairingURL = val
 		case "subscription_urls":
 			if val != "" {
 				cfg.SubscriptionURLs = append(cfg.SubscriptionURLs, val)
 			}
 		case "homeproxy_reload":
 			cfg.HomeproxyReload = uciBool(val, cfg.HomeproxyReload)
-		case "panel_country":
-			cfg.PanelCountry = val
 		case "tmp_dir":
 			if val != "" {
 				cfg.TmpDir = strings.TrimRight(val, "/")

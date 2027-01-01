@@ -13,7 +13,7 @@
 
 | 上游 | 职责 | 本项目怎么用 |
 | --- | --- | --- |
-| `laobing-homeip-windows` | 家宽节点获取、WARP、配对、出口切换业务逻辑 | 移植 VPNGate 五源拉取/排序、.ovpn 解析、链接与订阅解析、配对面板换出口接口；断线保护与测速口径改为路由端端到端校验 |
+| `laobing-homeip-windows` | 家宽节点获取与 WARP 业务逻辑 | 移植 VPNGate 五源拉取/排序、.ovpn 解析和普通订阅解析；断线保护与测速口径改为路由端端到端校验 |
 | `XiaoHaiSly/luci-app-homeproxy` | 节点、订阅、分流、URLTest、故障转移、LuCI 界面 | 不改 HomeProxy 界面文件；只给 `generate_client.uc` 打补丁（6 处，见 `.patch`） |
 | `hiddify-core` | ARM 路由端代理执行（openvpn-client / warp 端点、TUN、转发） | 原生 OpenWrt 包独立安装，不重复打包；免费家宽直接用它的 `warp` + `openvpn-client` 端点 |
 | `bovbo/Kwrt` | 固件集成、交叉编译、GitHub Actions | 产物为静态二进制 + 安装脚本 + OpenWrt 包 Makefile；`.github/workflows/build.yml` 做测试、LuCI 资产检查、交叉编译和 QEMU 冒烟 |
@@ -27,7 +27,7 @@ LuCI · HomeProxy 中文管理界面（节点/订阅/分流/URLTest/故障转移
 HomeProxy generate_client.uc（homeip 补丁）
   ├─ 读取 /var/run/homeip/profile.json（tmpfs，homeipd 生成）
   ├─ homeip_tag 节点 → 直接使用片段里的 outbound / endpoint（不按 type 生成）
-  ├─ 合并 endpoints: WARP + VPNGate openvpn-client；outbounds: 配对/导入订阅节点
+  ├─ 合并 endpoints: WARP + VPNGate openvpn-client；outbounds: 导入订阅节点
   ├─ 生成 homeip-auto-out (urltest) / homeip-out (select)
   ├─ 生成 homeip-check-in（127.0.0.1:mixed_port+9，固定路由到 homeip-out，仅供校验）
   └─ main-out 是 urltest/fallback/balancer 且未含 homeip 节点时追加 homeip-out
@@ -40,7 +40,7 @@ Kwrt 防火墙 / nftables（原样不动）
 
 homeipd（procd 服务）
   ├─ 定时拉 VPNGate 清单（五源 HTTPS 竞速）→ 解析 .ovpn → 写 tmpfs 片段
-  ├─ 定时拉配对订阅（可选）与导入订阅（可选）
+  ├─ 定时拉取导入订阅（可选）
   ├─ 片段变更 → 同步 /etc/config/homeproxy 的 homeip 节点 → 重载正在运行的 HomeProxy
   ├─ 定时真实延迟测速（经每台 homeip 节点发真实 HTTP 请求）→ 选最快 → 调度
   └─ 定时端到端出口校验（TCP/UDP/IPv6/大陆直连）→ 写 /var/run/homeip/status.json
@@ -90,9 +90,8 @@ homeipd（procd 服务）
 - **纯净度与并发预筛**：纯净度源（ono/mi99）按 IP 叠加到候选排序；WARP 前置候选（HomeProxy 节点）也按纯净度档位 + 健康衰减分排序。
   speedtest/verify 先用 Clash API 并行预筛候选（内存紧张时并发 2，否则 4），预筛超时/认证失败的节点不再进入串行实测。
 
-### 配对订阅（可选）与导入订阅
+### 导入订阅
 
-- `pairing_url` 留空即不访问面板、不占内存；填入自家面板短链则拉取并转成 outbounds，`panel_country` 可开机切面板出口。
 - `subscription_urls` 可加多条：节点链接、整串 base64、sing-box JSON（`outbounds`+`endpoints`）、Clash/Mihomo YAML（`proxies` 段，含 wireguard/masque/openvpn 转 endpoints、普通协议转 outbounds、`dialer-proxy` 链式前置按订阅内名字/组名解析，解析不到前置的节点跳过不留悬空 detour）。导入的隧道类与免费家宽共用 `max_tunnels` 额度，普通节点不限量；隧道截断会在来源里明说。
 - **WARP 节点分类（lee 定版）**：导入 WARP 类节点（wireguard/masque/AmneziaWG 等）按出口国家分类——
   CN 的只作 VPNGate 家宽前置候选（tag `homeip-warp-cnfront-*`，不进 `homeip-auto-out`/`homeip-out` 出口组、
@@ -100,7 +99,6 @@ homeipd（procd 服务）
   标注「WARP·直连出口」；国家判不出的标注未知、同样不进自动组（未知不等于非 CN，不假装），
   手动切主节点仍可。国家判定用节点名/colo/服务器名里明示的信息（国旗、中文/英文国名、国家代码、colo），
   纯净度源没有国家字段，判不出就是未知。来源行写清三类数量，页面节点表标注前置/直连/未知。
-- 面板换出口 CLI：`homeipd exit-list -u <短链>`、`homeipd exit-switch -u <短链> -country JP`。
 
 ### 真实延迟测速与调度
 
@@ -144,7 +142,7 @@ homeipd（procd 服务）
 新增独立页面 **服务 → HomeProxy → HomeIP 家宽**，不改 HomeProxy 主界面文件：
 
 - 显示：节点数、HomeProxy 当前主节点、同步开关、节点来源、最近测速最快节点、真实出口与逐项校验结果；
-- 节点表格：节点名、来源（VPNGate 免费家宽/配对订阅/导入订阅）、国家、服务器、真实延迟、是否当前主节点；
+- 节点表格：节点名、来源（VPNGate 免费家宽/导入订阅）、国家、服务器、真实延迟、是否当前主节点；
 - 操作：「刷新节点」「立刻校验」「真实延迟测速」「切换为主节点」「诊断」（显示 HomeProxy 状态、内存、健康画像与最近错误）。
 
 文件：`router/luci-app-homeip/`（rpcd ucode 后端 `luci.homeip`、menu.d、acl.d、JS 视图），安装脚本和 Makefile 都会装进固件。
@@ -199,8 +197,8 @@ sh install.sh                 # 自动按 uname -m 选二进制；--uninstall �
 ### 配置（/etc/config/homeip 常用项）
 
 `enabled`、`include_free`、`warp_front`、`warp_detour`、`warp_detour_auto`、`max_free_nodes`、`max_tunnels`、`rank_url`、`refresh_hours`、`verify_interval`、`speedtest_interval`、
-`speedtest_url`、`auto_switch`、`homeproxy_uci`、`verify_node`、`check_port`、`proxy_mixed_port`、`pairing_url`、
-`subscription_urls`、`homeproxy_reload`、`panel_country`、`tmp_dir`。
+`speedtest_url`、`auto_switch`、`homeproxy_uci`、`verify_node`、`check_port`、`proxy_mixed_port`、
+`subscription_urls`、`homeproxy_reload`、`tmp_dir`。
 
 ```sh
 /etc/init.d/homeip restart

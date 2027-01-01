@@ -18,7 +18,6 @@ func TestFetchRefreshInputsParallelSubs(t *testing.T) {
 	defer srv.Close()
 	cfg := defaultConfig()
 	cfg.IncludeFree = false
-	cfg.PairingURL = ""
 	cfg.SubscriptionURLs = []string{srv.URL, srv.URL}
 	timing := &refreshTiming{start: time.Now()}
 	start := time.Now()

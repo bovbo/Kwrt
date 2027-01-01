@@ -52,7 +52,6 @@ function val(v, dash) {
 function kindText(k) {
 	switch (k) {
 	case 'free': return 'VPNGate 免费家宽';
-	case 'panel': return '配对订阅';
 	case 'import': return '导入订阅';
 	default: return val(k);
 	}

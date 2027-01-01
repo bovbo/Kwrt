@@ -20,7 +20,7 @@ const version = "0.1.0"
 
 type NodeMeta struct {
 	Tag         string   `json:"tag"`
-	Kind        string   `json:"kind"` // free / panel / import
+	Kind        string   `json:"kind"` // free / import
 	Label       string   `json:"label"`
 	Country     string   `json:"country,omitempty"`
 	Server      string   `json:"server,omitempty"`
@@ -360,7 +360,7 @@ func buildFreeNodesSelect(nodes []FreeNode, src string, names *tagNamer, frag *F
 	return added, nil
 }
 
-// buildSubscription 配对订阅或导入订阅：解析成 sing-box outbounds + endpoints。
+// buildSubscription 导入订阅：解析成 sing-box outbounds + endpoints。
 // 链式前置（dialer-proxy/detour）按订阅内名字解析成 homeip tag；
 // 解析不到前置的节点直接跳过，绝不生成悬空 detour 拖垮整个 HomeProxy 配置。
 func buildSubscription(body, srcURL, kind string, names *tagNamer, frag *Fragment) (added int, skipped int, err error) {
@@ -687,10 +687,7 @@ func fetchRefreshInputs(cfg Config, csvOverride string, timing *refreshTiming) *
 		start := time.Now()
 		defer func() { subCh <- time.Since(start) }()
 		type job struct{ url, kind string }
-		var jobs []job
-		if cfg.PairingURL != "" {
-			jobs = append(jobs, job{cfg.PairingURL, "panel"})
-		}
+		jobs := make([]job, 0, len(cfg.SubscriptionURLs))
 		for _, u := range cfg.SubscriptionURLs {
 			jobs = append(jobs, job{u, "import"})
 		}
@@ -1126,9 +1123,6 @@ func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool, in 
 	subFail := map[string]bool{}
 	for _, s := range in.subs {
 		label := "导入订阅"
-		if s.kind == "panel" {
-			label = "配对订阅"
-		}
 		if s.err != nil {
 			errs = append(errs, label+"："+shortErrCN(s.err))
 			subFail[s.kind] = true
@@ -1146,9 +1140,6 @@ func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool, in 
 		// 已成功拉到的 tag 不会重复（names.used 已占用）。
 		if n := carryOverKindNodes(cfg, kind, names, frag); n > 0 {
 			label := "导入订阅"
-			if kind == "panel" {
-				label = "配对订阅"
-			}
 			frag.Sources = append(frag.Sources, fmt.Sprintf("%s拉取失败，保留上次导入节点 %d 个（下次刷新成功后更新）", label, n))
 		}
 	}
@@ -1308,17 +1299,6 @@ func waitForHomeproxyReady(cfg Config, timeout time.Duration) error {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-}
-
-// panelBaseToken 从自家面板短链 https://host/s/<token> 解析面板地址与令牌。
-var subLinkRe = regexp.MustCompile(`^(https?://[^/]+)/s/([A-Za-z0-9_-]{16,64})`)
-
-func panelBaseToken(subURL string) (string, string, bool) {
-	m := subLinkRe.FindStringSubmatch(strings.TrimSpace(subURL))
-	if m == nil {
-		return "", "", false
-	}
-	return m[1], m[2], true
 }
 
 // ensureHomeproxyRunning 确保 HomeProxy 服务正在运行（必要时启动）。

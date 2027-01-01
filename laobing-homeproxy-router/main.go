@@ -42,10 +42,6 @@ func main() {
 		err = cmdStatus(args)
 	case "diag":
 		err = cmdDiag(args)
-	case "exit-list":
-		err = cmdExitList(args)
-	case "exit-switch":
-		err = cmdExitSwitch(args)
 	case "version", "-v", "--version":
 		fmt.Println("homeipd", version)
 	case "help", "-h", "--help":
@@ -68,15 +64,13 @@ func usage() {
   refresh [-c 配置] [-csv 文件]         立即刷新一次片段并重载 HomeProxy
   free    [--csv 文件] [-out 文件] [-limit N] [-max-tunnels N]
                                         只用 VPNGate 免费家宽生成片段（必须经 WARP 前置，离线可测）
-  sub     (-u 订阅链接 | -i 文本文件 | -text 文本) [-out 文件] [--kind panel|import]
-                                        把配对/导入订阅转成片段
+  sub     (-u 订阅链接 | -i 文本文件 | -text 文本) [-out 文件]
+                                        把导入订阅转成片段
   verify  [-c 配置]                     经 homeip 真实节点端到端校验出口（TCP/UDP/IPv6/大陆直连）
   speedtest [-c 配置]                   经 homeip 真实节点逐台测速，选最快并调度
   switch  [-c 配置] -node 节点标签|段名   把 HomeProxy 主节点切到指定 homeip 节点（urltest 可切回 URLTest）
   status  [-c 配置]                     查看状态、节点、测速与片段摘要
   diag    [-c 配置]                     诊断：HomeProxy 状态、内存、健康画像、最近错误
-  exit-list   -u 配对短链               列出面板可换出口（VPS 配对功能，可选）
-  exit-switch -u 配对短链 [-country JP | -node 节点ID]
 `, version)
 }
 
@@ -97,13 +91,6 @@ func cmdRun(args []string) error {
 	if !cfg.Enabled {
 		log.Println("homeip 未启用（/etc/config/homeip: enabled 0）")
 		return nil
-	}
-	if cfg.PanelCountry != "" && cfg.PairingURL != "" {
-		if _, err := switchExit(cfg.PairingURL, cfg.PanelCountry, ""); err != nil {
-			log.Printf("启动切换出口国家失败：%s", shortErrCN(err))
-		} else {
-			log.Printf("已请求面板把出口切到 %s", cfg.PanelCountry)
-		}
 	}
 	doRefresh := func() bool {
 		frag, err := refresh(cfg, "")
@@ -376,11 +363,10 @@ func cmdFree(args []string) error {
 
 func cmdSub(args []string) error {
 	fs := flag.NewFlagSet("sub", flag.ContinueOnError)
-	urlStr := fs.String("u", "", "订阅链接（配对短链或普通订阅）")
+	urlStr := fs.String("u", "", "普通订阅链接")
 	inFile := fs.String("i", "", "本地文本文件（节点链接/base64/sing-box JSON，可多行）")
 	text := fs.String("text", "", "直接给链接/节点文本")
 	out := fs.String("out", "", "输出片段文件（不给输出到标准输出）")
-	kind := fs.String("kind", "", "节点分组类型 panel/import（默认自动判断）")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -403,14 +389,7 @@ func cmdSub(args []string) error {
 	default:
 		return fmt.Errorf("要给 -u 订阅链接、-i 文件或 -text 文本之一")
 	}
-	k := *kind
-	if k == "" {
-		if subLinkRe.MatchString(src) {
-			k = "panel"
-		} else {
-			k = "import"
-		}
-	}
+	k := "import"
 	names := newTagNamer()
 	frag := &Fragment{GeneratedAt: time.Now().Format(time.RFC3339), Version: version, Nodes: []NodeMeta{}}
 	if _, _, err := buildSubscription(body, src, k, names, frag); err != nil {
@@ -631,7 +610,7 @@ func cmdStatus(args []string) error {
 		"verify_interval": cfg.VerifyInterval, "speedtest_interval": cfg.SpeedtestInterval,
 		"auto_switch": cfg.AutoSwitch, "auto_switch_mode": cfg.effectiveAutoSwitchMode(), "homeproxy_uci": cfg.HomeproxyUCI,
 		"warp_detour": cfg.WarpDetour, "warp_detour_auto": cfg.WarpDetourAuto, "warp_detour_prefer_fast": cfg.WarpDetourPreferFast,
-		"pairing_url_set": cfg.PairingURL != "", "subscription_urls": len(cfg.SubscriptionURLs),
+		"subscription_urls": len(cfg.SubscriptionURLs),
 		"select_stable_mode": cfg.SelectStableMode, "select_min_up_days": cfg.SelectMinUpDays,
 		"select_min_clean": cfg.SelectMinClean, "select_per24": cfg.SelectPer24,
 		"select_countries": cfg.SelectCountries, "select_max_risk": cfg.SelectMaxRisk,
@@ -654,38 +633,6 @@ func cmdDiag(args []string) error {
 		return err
 	}
 	b, _ := json.MarshalIndent(diagnosticReport(cfg), "", "  ")
-	fmt.Println(string(b))
-	return nil
-}
-
-func cmdExitList(args []string) error {
-	fs := flag.NewFlagSet("exit-list", flag.ContinueOnError)
-	u := fs.String("u", "", "配对短链")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	d, err := fetchExitNodes(*u)
-	if err != nil {
-		return err
-	}
-	b, _ := json.MarshalIndent(d, "", "  ")
-	fmt.Println(string(b))
-	return nil
-}
-
-func cmdExitSwitch(args []string) error {
-	fs := flag.NewFlagSet("exit-switch", flag.ContinueOnError)
-	u := fs.String("u", "", "配对短链")
-	country := fs.String("country", "", "目标国家代码，如 JP")
-	nodeID := fs.String("node", "", "目标节点 ID")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	d, err := switchExit(*u, *country, *nodeID)
-	if err != nil {
-		return err
-	}
-	b, _ := json.MarshalIndent(d, "", "  ")
 	fmt.Println(string(b))
 	return nil
 }
