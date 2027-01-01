@@ -61,7 +61,7 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
 : "${HP_REF:=}"        # HomeProxy 上游引用；默认自动取最新发布标签，可显式覆盖
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
-: "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
+: "${PACKAGES_GOLANG_REF:=239931a05db436c129b508d421ab9aa385953b01}" # lang/golang -> Go 1.27.5
 # hiddify-core 不固定版本：默认取 hiddify/hiddify-core 最新稳定标签；
 # 需要复现旧版本时用 HIDDIFY_VERSION（如 6.2.1）或 HIDDIFY_SOURCE_VERSION（标签/提交号）覆盖。
 : "${HIDDIFY_VERSION:=}"
