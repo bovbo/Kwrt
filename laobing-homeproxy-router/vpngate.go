@@ -17,9 +17,8 @@ import (
 	"time"
 )
 
-// VPNGate 免费家宽节点清单：HTTPS 来源竞速（拒绝 HTTPS 降级重定向）。
-// 上游 laobing-homeip-windows 还有一个 HTTP 官方接口作最后兜底：
-// 只在全部 HTTPS 来源失败后才试这一个写死的地址，不参与竞速。
+// VPNGate 免费家宽节点清单：只使用 HTTPS 来源，拒绝 HTTPS 降级重定向。
+// 在线来源全部失败时回退内置种子快照，不发起 HTTP 请求。
 var vpngateSources = []string{
 	"https://www.vpngate.net/api/iphone/",
 	"https://zjh012600.github.io/laobing-homeip/vpngate.csv",
@@ -28,7 +27,6 @@ var vpngateSources = []string{
 	"https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv",
 }
 
-var vpngateHTTPFallback = "http://www.vpngate.net/api/iphone/"
 
 // 内置种子清单快照（上游 laobing v0.6.7 同法）：在线源全拉不到时兜底照样试连。
 // 快照 2026-12-27 镜像。
@@ -140,62 +138,11 @@ func fetchVPNGateCSV(ctx context.Context, cachePath string) (string, string, err
 		}
 		lastErr = r.err
 	}
-	// 全部 HTTPS 来源失败：试上游的 HTTP 官方接口兜底（写死地址，只此一个）。
-	if body, err := fetchVPNGateHTTPFallback(ctx); err == nil {
-		if cachePath != "" {
-			tmp := cachePath + ".tmp"
-			if os.WriteFile(tmp, []byte(body), 0o600) == nil {
-				if os.Rename(tmp, cachePath) != nil {
-					_ = os.Remove(tmp)
-				}
-			} else {
-				_ = os.Remove(tmp)
-			}
-		}
-		return body, vpngateHTTPFallback, nil
-	} else {
-		lastErr = err
-	}
 	// 在线源全失败：回退内置种子清单照样试连，不硬失败。
 	if ns, err := parseVPNGateCSV(seedCSV); err == nil && len(ns) >= 10 {
 		return seedCSV, "内置清单快照 " + seedSnapshotDate + "（在线没拉到，先用内置的照样试连）", nil
 	}
 	return "", "", fmt.Errorf("免费节点清单拉取失败：所有来源都不通（%s）", shortErrCN(lastErr))
-}
-
-// fetchVPNGateHTTPFallback 拉取 HTTP 兜底清单；重定向只允许升到同主机 HTTPS。
-func fetchVPNGateHTTPFallback(ctx context.Context) (string, error) {
-	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if req.URL.Host != "www.vpngate.net" || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
-			return errors.New("拒绝 VPNGate HTTP 兜底重定向到其它地址")
-		}
-		if len(via) >= 4 {
-			return http.ErrUseLastResponse
-		}
-		return nil
-	}}
-	req, err := http.NewRequestWithContext(ctx, "GET", vpngateHTTPFallback, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "HiddifyNext")
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("%s: HTTP %d", vpngateHTTPFallback, resp.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return "", err
-	}
-	ns, perr := parseVPNGateCSV(string(b))
-	if perr != nil || len(ns) < 5 {
-		return "", fmt.Errorf("%s 解析失败", vpngateHTTPFallback)
-	}
-	return string(b), nil
 }
 
 func parseVPNGateCSV(text string) ([]FreeNode, error) {

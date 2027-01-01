@@ -5,13 +5,8 @@
 name: RT-AC42U Kwrt + HomeProxy + Hiddify 一体化固件
 
 on:
-  # 推送不再自动构建：只在 Actions 页面手动点 Run workflow 编译（2026-12-07 按用户要求关闭 push 触发）
+  # 推送不自动构建；仅手动运行。产物只保留在 Actions artifacts。
   workflow_dispatch:
-    inputs:
-      publish_release:
-        description: '构建并校验成功后发布 Release'
-        type: boolean
-        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -183,23 +178,3 @@ jobs:
             rt-ac42u-build/out/ipk/homeipd-linux-armv7
             rt-ac42u-build/out/logs/*
           retention-days: 30
-
-  release:
-    needs: build
-    if: ${{ inputs.publish_release && needs.build.result == 'success' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: rt-ac42u-kwrt-homeproxy-hiddify
-          path: rel
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: rt-ac42u-${{ github.run_number }}
-          name: RT-AC42U Kwrt + HomeProxy + Hiddify 最新版 一体化 #${{ github.run_number }}
-          body_path: rel/firmware/build-info.txt
-          files: |
-            rel/firmware/*
-            rel/ipk/*.ipk

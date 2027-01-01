@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -83,28 +84,27 @@ func isAuthError(err error) bool {
 
 // isAuthErrorString 只认真正的认证失败，不把节点名/协议名里偶然含
 // "auth"（如 SSR 的 auth_chain_a、authoritative）的报错误判成认证失败。
+var authFailurePattern = regexp.MustCompile(`(?i)\b(auth|authentication|authorization|credential|credentials|password)\b.{0,24}\b(fail(ed|ure)?|error|denied|reject(ed)?|invalid|incorrect)\b|\b(invalid|incorrect|wrong|bad|failed|failure)\b.{0,24}\b(auth|authentication|authorization|credential|credentials|password)\b`)
+var authStatusPattern = regexp.MustCompile(`(?i)\bhttp(/[0-9]+(\.[0-9]+)?[ \t]+|[ \t]+)(401|403)\b|\bstatus([ \t]+code)?[ \t]*[=:][ \t]*(401|403)\b`)
+
+// isAuthErrorString 只匹配明确的认证失败语义或明确标注的 HTTP 401/403。
+// 不把 auth_chain_a、普通 authentication 描述、端口号或其它数字误判为认证失败。
 func isAuthErrorString(s string) bool {
 	l := strings.ToLower(strings.TrimSpace(s))
 	if l == "" {
 		return false
 	}
 	for _, tok := range []string{
-		"认证失败", "认证错误", "密码错误", "auth failed", "auth_failed",
-		"authentication", "unauthorized", "invalid credentials", "invalid password",
+		"认证失败", "认证错误", "密码错误", "用户名或密码错误",
+		"auth_failed", "unauthorized", "invalid credentials", "invalid password",
 		"wrong password", "password incorrect", "access denied", "permission denied",
-		"login failed", "401", "403",
+		"login failed",
 	} {
 		if strings.Contains(l, tok) {
 			return true
 		}
 	}
-	// 只有 "auth" 同时伴随明确的失败/拒绝/无效语义时，才按认证失败处理。
-	if strings.Contains(l, "auth") && (strings.Contains(l, "fail") ||
-		strings.Contains(l, "denied") || strings.Contains(l, "invalid") ||
-		strings.Contains(l, "reject") || strings.Contains(l, "error")) {
-		return true
-	}
-	return false
+	return authFailurePattern.MatchString(l) || authStatusPattern.MatchString(l)
 }
 
 // hiddifyLogPath 是 HomeProxy 核心日志；Clash API 对 OpenVPN 认证失败只回笼统错误。

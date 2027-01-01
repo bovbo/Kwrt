@@ -81,3 +81,30 @@ func TestMemoryDegradeCap(t *testing.T) {
 		}
 	}
 }
+
+func TestIsAuthErrorStringPrecision(t *testing.T) {
+	cases := []struct {
+		input string
+		want  bool
+	}{
+		{"OpenVPN endpoint: AUTH_FAILED", true},
+		{"authentication failed", true},
+		{"authentication error", true},
+		{"HTTP/1.1 403 Forbidden", true},
+		{"status=401", true},
+		{"invalid credentials", true},
+		{"用户名或密码错误", true},
+		{"SSR auth_chain_a: network error", false},
+		{"authoritative DNS returned an error", false},
+		{"authentication handshake timeout", false},
+		{"proxy node auth_chain_a: failed to connect", false},
+		{"HTTP 4010 endpoint timeout", false},
+		{"dial tcp 127.0.0.1:4030: connect failed", false},
+		{"request to 127.0.0.1:403 failed", false},
+	}
+	for _, tc := range cases {
+		if got := isAuthErrorString(tc.input); got != tc.want {
+			t.Errorf("isAuthErrorString(%q) = %v, want %v", tc.input, got, tc.want)
+		}
+	}
+}
