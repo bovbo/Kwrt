@@ -651,9 +651,9 @@ func fetchRefreshInputs(cfg Config, csvOverride string, timing *refreshTiming) *
 		if csvOverride != "" {
 			b, err := os.ReadFile(csvOverride)
 			if err != nil {
-				in.freeErrs = append(in.freeErrs, "读取 CSV 失败: "+err.Error())
+				in.freeErrs = append(in.freeErrs, "读取 CSV 失败："+shortErrCN(err))
 			} else if ns, perr := parseVPNGateCSV(string(b)); perr != nil {
-				in.freeErrs = append(in.freeErrs, "解析 CSV 失败: "+perr.Error())
+				in.freeErrs = append(in.freeErrs, "解析 CSV 失败："+shortErrCN(perr))
 			} else {
 				in.nodes, in.src = ns, csvOverride
 			}
@@ -671,12 +671,12 @@ func fetchRefreshInputs(cfg Config, csvOverride string, timing *refreshTiming) *
 		b, s, err := fetchVPNGateCSV(ctx, cfg.CachePath())
 		if err != nil {
 			if rankErr != nil {
-				in.freeErrs = append(in.freeErrs, "节点浏览器: "+rankErr.Error())
+				in.freeErrs = append(in.freeErrs, "节点浏览器："+shortErrCN(rankErr))
 			}
 			in.freeErrs = append(in.freeErrs, err.Error())
 		} else if ns, perr := parseVPNGateCSV(b); perr != nil {
 			if rankErr != nil {
-				in.freeErrs = append(in.freeErrs, "节点浏览器: "+rankErr.Error())
+				in.freeErrs = append(in.freeErrs, "节点浏览器："+shortErrCN(rankErr))
 			}
 			in.freeErrs = append(in.freeErrs, "解析 CSV 失败: "+perr.Error())
 		} else {
@@ -728,9 +728,9 @@ func fetchRefreshInputs(cfg Config, csvOverride string, timing *refreshTiming) *
 				applyPurity(in.nodes, pr.m)
 				in.purityNote = fmt.Sprintf("纯净度命中 %d/%d 台（来源 %s）", countCleanKnown(in.nodes), len(in.nodes), strings.Join(pr.used, " "))
 			} else if len(cached) > 0 {
-				in.purityNote = fmt.Sprintf("纯净度源拉不到，用上次缓存命中 %d/%d 台（%s）", countCleanKnown(in.nodes), len(in.nodes), pr.err.Error())
+				in.purityNote = fmt.Sprintf("纯净度源拉不到，用上次缓存命中 %d/%d 台（%s）", countCleanKnown(in.nodes), len(in.nodes), shortErrCN(pr.err))
 			} else {
-				in.purityNote = "纯净度源不可用且无缓存，已按速度/评分排序（" + pr.err.Error() + "）"
+				in.purityNote = "纯净度源不可用且无缓存，已按速度/评分排序（" + shortErrCN(pr.err) + "）"
 			}
 		}
 	}
@@ -845,7 +845,7 @@ func verifyFragmentAlive(cfg Config, frag *Fragment) []string {
 			tried++
 			rechecked[n.Tag] = true
 			if err := clashSelect(info, "homeip-out", n.Tag); err != nil {
-				errs[n.Tag] = fmt.Errorf("串行复核选择节点失败: %v", err)
+				errs[n.Tag] = fmt.Errorf("串行复核选择节点失败：%s", shortErrCN(err))
 				continue
 			}
 			start := time.Now()
@@ -854,7 +854,7 @@ func verifyFragmentAlive(cfg Config, frag *Fragment) []string {
 				res[n.Tag] = int(time.Since(start).Milliseconds())
 				delete(errs, n.Tag)
 			} else {
-				errs[n.Tag] = fmt.Errorf("串行真实预热复核失败: %v", err)
+				errs[n.Tag] = fmt.Errorf("串行真实预热复核失败：%s", shortErrCN(err))
 			}
 		}
 		if len(res) > 0 {
@@ -875,11 +875,11 @@ func verifyFragmentAlive(cfg Config, frag *Fragment) []string {
 			n.AliveNote = fmt.Sprintf("验活通过 %dms", d)
 			alive++
 		} else if e, ok := errs[n.Tag]; ok && prescreenAllDead && !rechecked[n.Tag] {
-			n.AliveNote = "未验活（并发预筛失败待真实测速: " + e.Error() + "）"
+			n.AliveNote = "未验活（并发预筛失败待真实测速：" + shortErrCN(e) + "）"
 		} else if e, ok := errs[n.Tag]; ok && !preScreenUsable(e) {
 			f := false
 			n.Alive = &f
-			n.AliveNote = "验活失败: " + e.Error()
+			n.AliveNote = "验活失败：" + shortErrCN(e)
 			dead++
 			if n.Kind == "free" && n.Server != "" {
 				deadFree = append(deadFree, n.Server)
@@ -1082,7 +1082,7 @@ func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool, in 
 					frag.Sources = append(frag.Sources, in.purityNote)
 				}
 				if _, err := buildFreeNodesSelect(nodes, in.src, names, frag, freeLimit, useWarp, cfg); err != nil {
-					errs = append(errs, "免费家宽: "+err.Error())
+					errs = append(errs, "免费家宽："+shortErrCN(err))
 				} else if fragHasWarp(frag) {
 					if in.detourDone {
 						// 补位轮次复用首轮 detour 结果，不再回退重试
@@ -1130,21 +1130,20 @@ func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool, in 
 			label = "配对订阅"
 		}
 		if s.err != nil {
-			errs = append(errs, label+": "+s.err.Error())
+			errs = append(errs, label+"："+shortErrCN(s.err))
 			subFail[s.kind] = true
 			continue
 		}
 		if _, _, err := buildSubscription(s.body, s.url, s.kind, names, frag); err != nil {
-			errs = append(errs, label+": "+err.Error())
+			errs = append(errs, label+"："+shortErrCN(err))
 			subFail[s.kind] = true
 		} else {
 			subOK[s.kind] = true
 		}
 	}
 	for kind := range subFail {
-		if subOK[kind] {
-			continue // 同类有成功条目，无法区分旧节点归属，不整批带回免重复
-		}
+		// 有任一该类订阅失败时，把上次该类节点里缺失的 tag 带回；
+		// 已成功拉到的 tag 不会重复（names.used 已占用）。
 		if n := carryOverKindNodes(cfg, kind, names, frag); n > 0 {
 			label := "导入订阅"
 			if kind == "panel" {
@@ -1193,17 +1192,17 @@ func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool, in 
 		if err := homeproxyPatchInstalled(); err != nil {
 			errs = append(errs, err.Error())
 		} else if changed, err := syncHomeproxyNodes(frag, cfg); err != nil {
-			errs = append(errs, "写入 HomeProxy 节点: "+err.Error())
+			errs = append(errs, "写入 HomeProxy 节点："+shortErrCN(err))
 		} else if changed {
 			needReload = true
 		}
 	}
 	if cfg.HomeproxyReload && (needReload || fragChanged) {
 		if err := reloadHomeproxy(); err != nil {
-			errs = append(errs, "重载 HomeProxy: "+err.Error())
+			errs = append(errs, "重载 HomeProxy："+shortErrCN(err))
 		}
 		if err := waitForHomeproxyReady(cfg, 15*time.Second); err != nil {
-			errs = append(errs, "HomeProxy 就绪等待: "+err.Error())
+			errs = append(errs, "HomeProxy 就绪等待："+shortErrCN(err))
 		}
 	}
 	if len(errs) > 0 {
@@ -1227,7 +1226,7 @@ func reloadHomeproxy() error {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		_ = startHomeproxy()
-		return fmt.Errorf("reload HomeProxy 失败: %v: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("重载 HomeProxy 失败：%s：%s", shortErrCN(err), strings.TrimSpace(string(out)))
 	}
 	if err := waitForHomeproxyRunning(30 * time.Second); err != nil {
 		_ = startHomeproxy()
@@ -1251,7 +1250,7 @@ func startHomeproxy() error {
 	}
 	out, err := exec.Command("/etc/init.d/homeproxy", "start").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("start HomeProxy 失败: %v: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("启动 HomeProxy 失败：%s：%s", shortErrCN(err), strings.TrimSpace(string(out)))
 	}
 	return waitForHomeproxyRunning(30 * time.Second)
 }

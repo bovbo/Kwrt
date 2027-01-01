@@ -58,6 +58,18 @@ function kindText(k) {
 	}
 }
 
+function checkNameText(k) {
+	switch (k) {
+	case 'node_select': return '选节点';
+	case 'tcp_exit': return 'TCP 出口';
+	case 'udp_exit': return 'UDP 出口';
+	case 'ipv6_exit': return 'IPv6 出口';
+	case 'cn_direct_route': return '大陆直连路由';
+	case 'firewall_homeproxy': return 'HomeProxy 防火墙';
+	default: return val(k);
+	}
+}
+
 function roleText(n) {
 	if (!n.warp) return '';
 	switch (n.role) {
@@ -124,7 +136,7 @@ return view.extend({
 					E('p', {}, [ '校验结果：' + (st.ok ? '通过' : '失败') + (st.error ? '（' + st.error + '）' : '') +
 						' · 时间：' + val(st.checked_at) + ' · 延迟：' + val(st.latency_ms, '—') + ' ms' ]),
 					(st.checks && st.checks.length) ? E('ul', {}, st.checks.map((c) =>
-						E('li', { 'style': 'word-break:break-all' }, [ c.name + '：' + (c.skipped ? '跳过' : (c.warn ? '警告' : (c.ok ? '通过' : '失败'))) + ' — ' + val(c.detail) ])
+						E('li', { 'style': 'word-break:break-all' }, [ checkNameText(c.name) + '：' + (c.skipped ? '跳过' : (c.warn ? '警告' : (c.ok ? '通过' : '失败'))) + ' — ' + val(c.detail) ])
 					)) : ''
 				]);
 			}

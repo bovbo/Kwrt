@@ -250,7 +250,7 @@ var homeproxyScriptPath = "/etc/homeproxy/scripts/generate_client.uc"
 func homeproxyPatchInstalled() error {
 	b, err := os.ReadFile(homeproxyScriptPath)
 	if err != nil {
-		return fmt.Errorf("读取 %s 失败: %v", homeproxyScriptPath, err)
+		return fmt.Errorf("读取 %s 失败：%s", homeproxyScriptPath, shortErrCN(err))
 	}
 	if !bytes.Contains(b, []byte("homeip_merge")) {
 		return fmt.Errorf("HomeProxy generate_client.uc 没有 homeip 补丁（HomeProxy 升级覆盖了？请重新运行 install.sh），已跳过写入 HomeProxy 节点")
@@ -261,7 +261,7 @@ func homeproxyPatchInstalled() error {
 func uciShowHomeproxy() (string, error) {
 	out, err := exec.Command("uci", "-q", "show", "homeproxy").Output()
 	if err != nil {
-		return "", fmt.Errorf("uci show homeproxy: %v", err)
+		return "", fmt.Errorf("读取 uci show homeproxy 失败：%s", shortErrCN(err))
 	}
 	return string(out), nil
 }
@@ -275,7 +275,7 @@ func uciRunBatch(script string) error {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("uci batch: %v: %s", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("应用 HomeProxy 配置失败：%s", shortErrCN(err))
 	}
 	return nil
 }
@@ -391,7 +391,8 @@ func clashSelect(info homeproxyInfo, group, tag string) error {
 		return err
 	}
 	if code >= 400 {
-		return fmt.Errorf("Clash API 切换 %s -> %s 失败: HTTP %d %s", group, tag, code, strings.TrimSpace(string(b)))
+		_ = b
+		return fmt.Errorf("Clash API 切换节点失败（HTTP %d）", code)
 	}
 	return nil
 }
@@ -408,14 +409,20 @@ func clashDelay(info homeproxyInfo, tag, testURL string, timeoutMs int) (int, er
 	if err != nil {
 		return 0, err
 	}
+	if code == 404 {
+		return 0, fmt.Errorf("接口不认识该节点（HTTP 404）")
+	}
+	if code == 503 {
+		return 0, fmt.Errorf("节点未就绪（HTTP 503）")
+	}
 	if code >= 400 {
-		return 0, fmt.Errorf("HTTP %d %s", code, strings.TrimSpace(string(b)))
+		return 0, fmt.Errorf("测速失败（HTTP %d）", code)
 	}
 	var d struct {
 		Delay int `json:"delay"`
 	}
 	if json.Unmarshal(b, &d) != nil || d.Delay <= 0 {
-		return 0, fmt.Errorf("无法解析延迟: %s", strings.TrimSpace(string(b)))
+		return 0, fmt.Errorf("无法解析节点延迟")
 	}
 	return d.Delay, nil
 }

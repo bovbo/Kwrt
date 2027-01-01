@@ -124,7 +124,7 @@ step "3. homeipd refresh：在线刷新一次"
 OUT="$(homeipd refresh -c /etc/config/homeip 2>&1)"
 RC=$?
 echo "$OUT"
-if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '^ok:'; then
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '^成功：'; then
 	ok "refresh 成功"
 else
 	bad "refresh 失败（退出码 $RC；离线环境看是否只是排行源/VPNGate 拉取失败，旧片段会保留）"

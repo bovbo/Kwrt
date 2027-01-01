@@ -74,7 +74,7 @@ const methods = {
 	refresh: {
 		call: function() {
 			const r = homeipd('refresh', 240);
-			const ok = match(r.out, /^ok:/) != null;
+			const ok = match(r.out, /^成功：/) != null;
 			return { ok: ok, output: ok ? trim(r.out) : failReason(r, '刷新节点'), error: ok ? null : failReason(r, '刷新节点'), code: r.code };
 		}
 	},
@@ -216,6 +216,71 @@ const methods = {
 				return { ok: false, error: failReason(s, '保存配置') };
 			const r = homeipd('refresh', 240);
 			return { ok: r.code === 0, output: r.code === 0 ? trim(r.out) : failReason(r, '保存后刷新节点'), error: r.code === 0 ? null : failReason(r, '保存后刷新节点'), code: r.code };
+		}
+	},
+
+	/* 导入链接列表（订阅链接或单节点链接） */
+	import_list: {
+		call: function() {
+			try {
+				const r = run('uci -q get homeip.main.subscription_urls', 10);
+				const urls = [];
+				const parts = split(trim(r.out || ''), ' ');
+				for (let i = 0; i < length(parts); i++) {
+					let v = trim(parts[i]);
+					if (length(v) >= 2) {
+						const first = substr(v, 0, 1);
+						const last = substr(v, length(v) - 1, 1);
+						if ((first === "'" && last === "'") || (first === '"' && last === '"'))
+							v = substr(v, 1, length(v) - 2);
+					}
+					if (v !== '') push(urls, v);
+				}
+				return { ok: true, urls: urls };
+			} catch (e) {
+				return { ok: false, error: 'import_list 异常: ' + e };
+			}
+		}
+	},
+
+	/* 添加导入链接（可多行），自动刷新节点 */
+	import_add: {
+		args: { text: 'text' },
+		call: function(req) {
+			const text = (req.args ? req.args.text : '') || '';
+			const rawLines = split(text + '', '\n');
+			const lines = [];
+			for (let i = 0; i < length(rawLines); i++) {
+				const v = trim(rawLines[i]);
+				if (v !== '') push(lines, v);
+			}
+			if (length(lines) === 0)
+				return { ok: false, error: '没有链接' };
+			let script = '';
+			for (let i = 0; i < length(lines); i++)
+				script += sprintf('uci add_list homeip.main.subscription_urls=%s\n', shellquote(lines[i]));
+			script += 'uci commit homeip\n';
+			const s = run(script, 10);
+			if (s.code !== 0)
+				return { ok: false, error: '保存失败：' + trim(s.out) };
+			const r = homeipd('refresh', 160);
+			return { ok: r.code === 0, output: trim(r.out), code: r.code };
+		}
+	},
+
+	/* 删除一条导入链接，自动刷新节点 */
+	import_remove: {
+		args: { value: 'value' },
+		call: function(req) {
+			const v = trim((req.args ? req.args.value : '') || '');
+			if (v === '')
+				return { ok: false, error: '链接为空' };
+			const script = sprintf('uci del_list homeip.main.subscription_urls=%s\nuci commit homeip\n', shellquote(v));
+			const s = run(script, 10);
+			if (s.code !== 0)
+				return { ok: false, error: '删除失败：' + trim(s.out) };
+			const r = homeipd('refresh', 160);
+			return { ok: r.code === 0, output: trim(r.out), code: r.code };
 		}
 	},
 

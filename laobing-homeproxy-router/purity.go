@@ -69,7 +69,7 @@ func purityBool(v any) (bool, bool) {
 func parsePurityJSON(data []byte) (map[string]purityInfo, error) {
 	var root any
 	if err := json.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("纯净度 JSON 解析失败: %v", err)
+		return nil, fmt.Errorf("纯净度 JSON 解析失败：%s", shortErrCN(err))
 	}
 	out := map[string]purityInfo{}
 	var walk func(v any)
@@ -255,7 +255,7 @@ func fetchPurity(ctx context.Context, urls []string) (map[string]purityInfo, []s
 		}
 	}
 	if len(used) == 0 {
-		return nil, nil, fmt.Errorf("纯净度源全部拉取失败（%v）", lastErr)
+		return nil, nil, fmt.Errorf("纯净度源全部拉取失败（%s）", shortErrCN(lastErr))
 	}
 	sort.Strings(used)
 	return merged, used, nil

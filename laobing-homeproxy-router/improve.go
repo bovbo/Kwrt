@@ -63,7 +63,7 @@ func healthDecayScore(rec NodeHealthRecord) float64 {
 	return score
 }
 
-// authBlacklisted 判断节点是否因认证失败被临时拉黑（默认 30 分钟）。
+// authBlacklisted 判断节点是否因认证失败被临时拉黑（默认 5 分钟）。
 func authBlacklisted(cfg Config, tag string) bool {
 	p := loadHealthProfile(cfg)
 	rec, ok := p.Nodes[tag]
@@ -74,15 +74,37 @@ func authBlacklisted(cfg Config, tag string) bool {
 	if err != nil {
 		return false
 	}
-	return time.Since(t) < 30*time.Minute
+	return time.Since(t) < 5*time.Minute
 }
 
 func isAuthError(err error) bool {
-	if err == nil {
+	return err != nil && isAuthErrorString(err.Error())
+}
+
+// isAuthErrorString 只认真正的认证失败，不把节点名/协议名里偶然含
+// "auth"（如 SSR 的 auth_chain_a、authoritative）的报错误判成认证失败。
+func isAuthErrorString(s string) bool {
+	l := strings.ToLower(strings.TrimSpace(s))
+	if l == "" {
 		return false
 	}
-	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "auth") || strings.Contains(s, "认证")
+	for _, tok := range []string{
+		"认证失败", "认证错误", "密码错误", "auth failed", "auth_failed",
+		"authentication", "unauthorized", "invalid credentials", "invalid password",
+		"wrong password", "password incorrect", "access denied", "permission denied",
+		"login failed", "401", "403",
+	} {
+		if strings.Contains(l, tok) {
+			return true
+		}
+	}
+	// 只有 "auth" 同时伴随明确的失败/拒绝/无效语义时，才按认证失败处理。
+	if strings.Contains(l, "auth") && (strings.Contains(l, "fail") ||
+		strings.Contains(l, "denied") || strings.Contains(l, "invalid") ||
+		strings.Contains(l, "reject") || strings.Contains(l, "error")) {
+		return true
+	}
+	return false
 }
 
 // hiddifyLogPath 是 HomeProxy 核心日志；Clash API 对 OpenVPN 认证失败只回笼统错误。
@@ -344,11 +366,11 @@ func preScreenHomeipNodes(cfg Config, info homeproxyInfo, nodes []NodeMeta, prob
 	if len(tags) == 0 {
 		return map[string]int{}, map[string]error{}
 	}
-	// 并发 6：AC42U 上只是发 Clash API 延迟请求，核心内部拨号；
-	// 内存真正紧张时降到 3，不压垮机器也不串行拖时间
-	conc := 6
+	// 并发 1：Clash delay API 在核心繁忙时会返回 HTTP 503；
+	// 串行预筛避免把“核心忙”误判成“节点死”。
+	conc := 1
 	if memoryPressure() {
-		conc = 3
+		conc = 1
 	}
 	probe := func(tag string) (int, error) {
 		return clashDelay(info, tag, probeURL, timeoutMs)
@@ -371,7 +393,21 @@ func preScreenUsable(err error) bool {
 	if err == nil {
 		return true
 	}
+	// 认证失败是明确的节点问题，不进入真实测速。
+	if isAuthError(err) {
+		return false
+	}
 	s := strings.ToLower(err.Error())
+	// Clash API 的 503/超时/连接重置多为 hiddify-core 繁忙或节点刚切换，
+	// 不等于节点死亡；交给真实串行测速判断，避免误杀“绝对能用”的节点。
+	for _, tok := range []string{
+		"http 503", "503", "connection reset", "连接被重置",
+		"connection refused", "连接被拒绝", "未就绪", "not ready",
+	} {
+		if strings.Contains(s, tok) {
+			return true
+		}
+	}
 	return strings.Contains(s, "404") || strings.Contains(s, "not found") || strings.Contains(s, "not exist")
 }
 

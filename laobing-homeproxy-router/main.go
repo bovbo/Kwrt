@@ -100,7 +100,7 @@ func cmdRun(args []string) error {
 	}
 	if cfg.PanelCountry != "" && cfg.PairingURL != "" {
 		if _, err := switchExit(cfg.PairingURL, cfg.PanelCountry, ""); err != nil {
-			log.Printf("启动切换出口国家失败: %v", err)
+			log.Printf("启动切换出口国家失败：%s", shortErrCN(err))
 		} else {
 			log.Printf("已请求面板把出口切到 %s", cfg.PanelCountry)
 		}
@@ -108,7 +108,7 @@ func cmdRun(args []string) error {
 	doRefresh := func() bool {
 		frag, err := refresh(cfg, "")
 		if err != nil {
-			log.Printf("刷新节点: %v", err)
+			log.Printf("刷新节点：%s", shortErrCN(err))
 			return false
 		}
 		if frag != nil && len(frag.Nodes) > 0 {
@@ -125,7 +125,7 @@ func cmdRun(args []string) error {
 			st = verifyExit(cfg)
 		}
 		if err := saveStatus(cfg, st); err != nil {
-			log.Printf("写状态失败: %v", err)
+			log.Printf("写状态失败：%s", shortErrCN(err))
 		}
 		if st.OK {
 			log.Printf("出口校验通过：本机 %s -> 出口 %s (%s) via %s", st.LocalIP, st.ExitIP, st.ExitLoc, st.Via)
@@ -140,7 +140,7 @@ func cmdRun(args []string) error {
 			err = fmt.Errorf("没有测到可用节点")
 		}
 		if err != nil {
-			log.Printf("真实延迟测速: %v", err)
+			log.Printf("真实延迟测速：%s", shortErrCN(err))
 			return
 		}
 		log.Printf("真实延迟测速完成：最快 %s (%dms)%s", sp.Best, sp.Results[bestResult(sp)].DelayMs, switchedNote(sp))
@@ -259,7 +259,7 @@ func cmdRun(args []string) error {
 					refreshTick.Reset(time.Duration(cfg.RefreshHours) * time.Hour)
 					setupTimers()
 				} else {
-					log.Printf("重新加载配置失败（保留旧配置）: %v", err)
+					log.Printf("重新加载配置失败（保留旧配置）：%s", shortErrCN(err))
 				}
 				if doRefresh() {
 					refreshFails = 0
@@ -303,7 +303,7 @@ func cmdRefresh(args []string) error {
 	}
 	frag, rerr := refresh(cfg, *csv)
 	if frag != nil && len(frag.Nodes) > 0 {
-		fmt.Printf("ok: %d 个节点 -> %s\n", len(frag.Nodes), cfg.FragmentPath())
+		fmt.Printf("成功：%d 个节点 -> %s\n", len(frag.Nodes), cfg.FragmentPath())
 	}
 	return rerr
 }
@@ -476,10 +476,10 @@ func cmdSwitch(args []string) error {
 		frag := &Fragment{}
 		b, err := os.ReadFile(cfg.FragmentPath())
 		if err != nil {
-			return fmt.Errorf("读取节点片段失败: %v", err)
+			return fmt.Errorf("读取节点片段失败：%s", shortErrCN(err))
 		}
 		if err := json.Unmarshal(b, frag); err != nil {
-			return fmt.Errorf("节点片段损坏: %v", err)
+			return fmt.Errorf("节点片段损坏：%s", shortErrCN(err))
 		}
 		found := ""
 		for _, n := range frag.Nodes {

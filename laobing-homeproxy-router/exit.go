@@ -57,7 +57,7 @@ func fetchExitNodes(pairURL string) (map[string]any, error) {
 	}
 	b, err := panelHTTP("GET", base+"/app/"+token+"/exit-nodes", "")
 	if err != nil {
-		return nil, fmt.Errorf("出口清单拉取失败：%v", err)
+		return nil, fmt.Errorf("出口清单拉取失败：%s", shortErrCN(err))
 	}
 	var d map[string]any
 	if json.Unmarshal(b, &d) != nil {
@@ -80,7 +80,7 @@ func switchExit(pairURL, country, nodeID string) (map[string]any, error) {
 	raw, _ := json.Marshal(payload)
 	b, err := panelHTTP("POST", base+"/app/"+token+"/switch", string(raw))
 	if err != nil {
-		return nil, fmt.Errorf("切换请求失败：%v", err)
+		return nil, fmt.Errorf("切换请求失败：%s", shortErrCN(err))
 	}
 	var d map[string]any
 	if json.Unmarshal(b, &d) != nil || d == nil {

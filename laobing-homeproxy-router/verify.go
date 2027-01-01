@@ -48,6 +48,25 @@ var traceURLs = []string{
 
 const traceURLv6 = "https://[2606:4700:4700::1111]/cdn-cgi/trace"
 
+// checkLabel 把校验项标识名转成页面显示的中文名，标识本身（Name）不变。
+func checkLabel(name string) string {
+	switch name {
+	case "node_select":
+		return "选节点"
+	case "tcp_exit":
+		return "TCP 出口"
+	case "udp_exit":
+		return "UDP 出口"
+	case "ipv6_exit":
+		return "IPv6 出口"
+	case "cn_direct_route":
+		return "大陆直连路由"
+	case "firewall_homeproxy":
+		return "HomeProxy 防火墙"
+	}
+	return name
+}
+
 func fetchTraceURL(client *http.Client, u string) (map[string]string, error) {
 	resp, err := client.Get(u)
 	if err != nil {
@@ -56,7 +75,7 @@ func fetchTraceURL(client *http.Client, u string) (map[string]string, error) {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("trace 返回 HTTP %d", resp.StatusCode)
 	}
 	out := map[string]string{}
 	sc := bufio.NewScanner(strings.NewReader(string(body)))
@@ -220,31 +239,33 @@ func verifyExit(cfg Config) VerifyStatus {
 	}
 	_, preErrs := preScreenHomeipNodes(cfg, info, screen, traceURLs[0], 15000)
 	usable := 0
+	nonAuth := 0
 	for _, n := range screen {
+		if authBlacklisted(cfg, n.Tag) {
+			continue
+		}
+		nonAuth++
 		if perr, ok := preErrs[n.Tag]; !ok || preScreenUsable(perr) {
 			usable++
 		}
 	}
-	prescreenAllDead := usable == 0 && len(screen) > 0
+	prescreenAllDead := nonAuth > 0 && usable == 0
 	var picked NodeMeta
 	var tcpErr error
 	selected := false
 	triedCandidates := 0
 	for _, cand := range ordered {
-		if triedCandidates >= 3 {
+		if triedCandidates >= len(ordered) {
 			break
 		}
-		if authBlacklisted(cfg, cand.Tag) {
-			tcpErr = fmt.Errorf("节点 %s 认证失败，临时跳过", cand.Tag)
-			continue
-		}
+		// 认证黑名单不跳过 TCP 复核，给误判节点重新验证的机会。
 		if perr, ok := preErrs[cand.Tag]; ok && !preScreenUsable(perr) && !prescreenAllDead {
-			tcpErr = fmt.Errorf("节点 %s 并行预筛失败: %v", cand.Tag, perr)
+			tcpErr = fmt.Errorf("节点 %s 并行预筛失败：%s", cand.Tag, shortErrCN(perr))
 			continue
 		}
 		triedCandidates++
 		if err := clashSelect(info, "homeip-out", cand.Tag); err != nil {
-			tcpErr = fmt.Errorf("无法经 Clash API 选中节点: %v", err)
+			tcpErr = fmt.Errorf("无法经 Clash API 选中节点：%s", shortErrCN(err))
 			continue
 		}
 		selected = true
@@ -269,8 +290,8 @@ func verifyExit(cfg Config) VerifyStatus {
 		if tcpErr == nil {
 			tcpErr = fmt.Errorf("没有通过并行预筛的候选节点")
 		}
-		st.Checks = append(st.Checks, Check{Name: "node_select", OK: false, Detail: tcpErr.Error()})
-		return fail(tcpErr.Error())
+		st.Checks = append(st.Checks, Check{Name: "node_select", OK: false, Detail: shortErrCN(tcpErr)})
+		return fail(shortErrCN(tcpErr))
 	}
 	if picked.Tag != "" {
 		st.Checks = append(st.Checks, Check{Name: "node_select", OK: true, Detail: picked.Tag})
@@ -288,7 +309,7 @@ func verifyExit(cfg Config) VerifyStatus {
 	tcpOK := picked.Tag != ""
 	if !tcpOK {
 		st.Checks = append(st.Checks, Check{Name: "tcp_exit", OK: false,
-			Detail: fmt.Sprintf("尝试 %d 台节点均取不到出口: %v", min(3, len(ordered)), tcpErr)})
+			Detail: fmt.Sprintf("尝试 %d 台节点均取不到出口：%s", min(3, len(ordered)), shortErrCN(tcpErr))})
 	} else {
 		chk := judgeTCPExit(st.ExitIP, st.ExitLoc, st.Warp, st.Colo, st.LocalIP, st.LatencyMs)
 		tcpOK = chk.OK
@@ -322,7 +343,7 @@ func verifyExit(cfg Config) VerifyStatus {
 		tr6, err := fetchTraceURL(pc, traceURLv6)
 		switch {
 		case err != nil:
-			st.Checks = append(st.Checks, Check{Name: "ipv6_exit", OK: false, Detail: "本机有 IPv6（" + localV6 + "），但经节点 IPv6 失败: " + err.Error()})
+			st.Checks = append(st.Checks, Check{Name: "ipv6_exit", OK: false, Detail: "本机有 IPv6（" + localV6 + "），但经节点 IPv6 失败：" + shortErrCN(err)})
 		case !strings.Contains(tr6["ip"], ":"):
 			st.Checks = append(st.Checks, Check{Name: "ipv6_exit", OK: false,
 				Detail: "本机有 IPv6，但经节点被回退成 IPv4 出口 " + tr6["ip"]})
@@ -350,7 +371,7 @@ func verifyExit(cfg Config) VerifyStatus {
 	if !allOK {
 		for _, c := range st.Checks {
 			if !c.Skipped && !c.Warn && !c.OK {
-				return fail(c.Name + ": " + c.Detail)
+				return fail(checkLabel(c.Name) + "：" + c.Detail)
 			}
 		}
 		return fail("出口校验未通过")
@@ -400,7 +421,7 @@ func checkUDPExit(checkPort int, tcpOK bool, probe func(proxyAddr, dnsServer, do
 			return Check{Name: "udp_exit", OK: true,
 				Detail: "经节点 SOCKS5 UDP DNS 查询成功（" + target + "）"}
 		} else {
-			errs = append(errs, target+": "+err.Error())
+			errs = append(errs, target+"："+shortErrCN(err))
 		}
 	}
 	detail := "经节点 UDP 三个目标都不通（" + strings.Join(errs, "；") + "）"
@@ -587,7 +608,7 @@ func socks5UDPDNS(proxyAddr, dnsServer, domain string, timeout time.Duration) ([
 		return nil, fmt.Errorf("DNS 事务 ID 不匹配")
 	}
 	if rcode := dnsResp[3] & 0x0f; rcode != 0 {
-		return nil, fmt.Errorf("DNS rcode=%d", rcode)
+		return nil, fmt.Errorf("DNS 返回错误码 %d", rcode)
 	}
 	if binary.BigEndian.Uint16(dnsResp[6:8]) == 0 {
 		return nil, fmt.Errorf("DNS 无应答记录")

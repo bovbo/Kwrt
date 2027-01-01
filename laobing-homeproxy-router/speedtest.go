@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -133,9 +134,9 @@ func probeURLTimeout(client *http.Client, u string, timeout time.Duration) error
 func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 	frag := &Fragment{}
 	if b, err := os.ReadFile(cfg.FragmentPath()); err != nil {
-		return nil, fmt.Errorf("读取节点片段失败（先刷新节点）: %v", err)
+		return nil, fmt.Errorf("读取节点片段失败（先刷新节点）：%s", shortErrCN(err))
 	} else if err := json.Unmarshal(b, frag); err != nil {
-		return nil, fmt.Errorf("节点片段损坏: %v", err)
+		return nil, fmt.Errorf("节点片段损坏：%s", shortErrCN(err))
 	}
 	if len(frag.Nodes) == 0 {
 		return nil, fmt.Errorf("片段里没有节点")
@@ -160,37 +161,71 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 	// 预筛失败（超时/认证失败等）的节点不再占用串行实测时间。
 	ordered := orderHomeipNodes(cfg, frag.Nodes)
 	preRes, preErrs := preScreenHomeipNodes(cfg, info, ordered, testURL, 15000)
+	// Clash API 503 多半是核心刚重载/节点未就绪，等 2 秒再筛一次，
+	// 避免把 transient 503 当成节点全死而跳过真实测速。
+	var retryNodes []NodeMeta
+	for _, n := range ordered {
+		if authBlacklisted(cfg, n.Tag) {
+			continue
+		}
+		if perr, ok := preErrs[n.Tag]; ok && (isClash503(perr) || strings.Contains(strings.ToLower(perr.Error()), "http 504")) {
+			retryNodes = append(retryNodes, n)
+		}
+	}
+	if len(retryNodes) > 0 {
+		time.Sleep(2 * time.Second)
+		_ = waitForClashNodes(info, retryNodes, 10*time.Second)
+		res2, errs2 := preScreenHomeipNodes(cfg, info, retryNodes, testURL, 15000)
+		for t, d := range res2 {
+			if preRes == nil {
+				preRes = map[string]int{}
+			}
+			preRes[t] = d
+			delete(preErrs, t)
+		}
+		for t, e := range errs2 {
+			if _, ok := preRes[t]; !ok {
+				if preErrs == nil {
+					preErrs = map[string]error{}
+				}
+				preErrs[t] = e
+			}
+		}
+	}
 	// 预筛全军覆没多半是测速接口/握手挤兑，不等于节点全死：
 	// 此时忽略预筛，前 6 台串行真实测速兜底，避免误报“所有节点都失败”
 	usable := 0
+	nonAuth := 0
 	for _, n := range ordered {
+		if authBlacklisted(cfg, n.Tag) {
+			continue
+		}
+		nonAuth++
 		if perr, ok := preErrs[n.Tag]; !ok || preScreenUsable(perr) {
 			usable++
 		}
 	}
-	prescreenAllDead := usable == 0 && len(ordered) > 0
+	prescreenAllDead := nonAuth > 0 && usable == 0
 	serialTried := 0
 	_ = preRes
 
 	bestIdx := -1
 	for _, n := range ordered {
 		r := DelayResult{Tag: n.Tag, Label: n.Label, Kind: n.Kind, Country: n.Country}
-		if authBlacklisted(cfg, n.Tag) {
-			r.Error = "认证失败临时拉黑，跳过"
-			sp.Results = append(sp.Results, r)
-			continue
-		}
-		if perr, ok := preErrs[n.Tag]; ok && !preScreenUsable(perr) && !(prescreenAllDead && serialTried < 6) {
-			r.Error = "并行预筛失败: " + perr.Error()
+		// 认证黑名单只作排序降权，不跳过真实测速：被误判的节点必须有机会被重新测到并清黑。
+		if perr, ok := preErrs[n.Tag]; ok && !preScreenUsable(perr) && !prescreenAllDead {
+			r.Error = "并行预筛失败：" + shortErrCN(perr)
 			sp.Results = append(sp.Results, r)
 			continue
 		}
 		serialTried++
 		if err := clashSelect(info, "homeip-out", n.Tag); err != nil {
-			r.Error = "选择节点失败: " + err.Error()
+			r.Error = "选择节点失败：" + shortErrCN(err)
 			sp.Results = append(sp.Results, r)
 			continue
 		}
+		// 切换后给 OpenVPN/WARP 隧道一点建立时间，避免把“握手未完成”误判为死节点。
+		time.Sleep(1 * time.Second)
 		// 预热一次不计入 DelayMs：OpenVPN 握手/AUTH_FAILED 重试（auth_retry=nointeract）
 		// 的时间不能算进延迟，更不能因此误杀活节点。预热失败才判死。
 		// 预热与计时共用同一 client（连接复用），计时只测预热胜出的 URL，
@@ -198,10 +233,21 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 		// 仍串行逐台：homeip-out 是单个 selector，并行测会互相切节点。
 		client := proxyClient(checkPort, 15*time.Second)
 		warmStart := time.Now()
-		winner, err := probeAnyURLWinner(client, 15*time.Second, append([]string{testURL}, speedtestFallbackURLs...)...)
+		var winner string
+		var err error
+		// 预热连接被重置多为节点刚切换/隧道未就绪，重试几次避免误判死节点。
+		for attempt := 0; attempt < 3; attempt++ {
+			if attempt > 0 {
+				time.Sleep(2 * time.Second)
+			}
+			winner, err = probeAnyURLWinner(client, 15*time.Second, append([]string{testURL}, speedtestFallbackURLs...)...)
+			if err == nil {
+				break
+			}
+		}
 		r.WarmupMs = int(time.Since(warmStart).Milliseconds())
 		if err != nil {
-			r.Error = "预热失败: " + err.Error()
+			r.Error = "预热失败：" + shortErrCN(err)
 			recordNodeHealth(cfg, n.Tag, 0, err)
 			if isAuthErrorForNode(err, n.Tag) {
 				recordAuthFailure(cfg, n.Tag)
@@ -212,7 +258,7 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 		r.ProbeURL = winner
 		start := time.Now()
 		if err := probeURLTimeout(client, winner, 8*time.Second); err != nil {
-			r.Error = err.Error()
+			r.Error = shortErrCN(err)
 		} else {
 			r.OK = true
 			r.DelayMs = int(time.Since(start).Milliseconds())
@@ -230,7 +276,7 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 		sp.Best = sp.Results[bestIdx].Tag
 		// 让 homeip-out 停在最快节点（校验入站与手动使用都走它）
 		if err := clashSelect(info, "homeip-out", sp.Best); err != nil && sp.Error == "" {
-			sp.Error = "恢复选择最快节点失败: " + err.Error()
+			sp.Error = "恢复选择最快节点失败：" + shortErrCN(err)
 		}
 		// 自动调度：主节点当前是 homeip 节点时，切到最快那台
 		if shouldAutoSwitch(cfg.effectiveAutoSwitchMode(), info.MainNode) {
@@ -238,11 +284,11 @@ func runSpeedtest(cfg Config) (*SpeedStatus, error) {
 			if info.MainNode != bestSec {
 				prev := info.MainNode
 				if err := switchMainNode(bestSec, cfg); err != nil {
-					sp.Error = "切换 HomeProxy 主节点失败: " + err.Error()
+					sp.Error = "切换 HomeProxy 主节点失败：" + shortErrCN(err)
 				} else if err := verifyMainPath(info, testURL); err != nil {
 					// 切完经主流量路径复验不通：回滚原主节点，不留坏出口
 					_ = switchMainNode(prev, cfg)
-					sp.Error = "切换后主路径复验失败，已回滚原主节点 " + prev + ": " + err.Error()
+					sp.Error = "切换后主路径复验失败，已回滚原主节点 " + prev + "：" + shortErrCN(err)
 				} else {
 					sp.SwitchedTo = sp.Best
 				}

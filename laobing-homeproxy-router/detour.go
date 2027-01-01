@@ -109,10 +109,8 @@ func homeproxyNodeTypes(uciShow string) map[string]string {
 }
 
 func isCDNProxyType(t string) bool {
-	switch t {
-	case "vless", "vmess", "trojan":
-		return true
-	}
+	// 用户节点类型不作为 WARP 前置的排除条件：CDN/WS 节点也可能转发 MASQUE，
+	// 是否可用由真实 probe 决定，避免把“绝对能用”的 vmess-ws 等节点误杀。
 	return false
 }
 
@@ -174,7 +172,7 @@ func probeFasterDetour(uciShow string, proxies map[string]clashProxyInfo, probe 
 	sort.Slice(list, func(i, j int) bool { return list[i].delay < list[j].delay })
 	best, bestDelay := "", 0
 	for i, c := range list {
-		if i >= 4 {
+		if i >= 8 {
 			break
 		}
 		if d, err := probe(c.tag); err == nil && detourClearlyFaster(currentDelay, d) && (best == "" || d < bestDelay) {
@@ -330,7 +328,7 @@ func resolveWarpDetour(cfg Config, uciShow string, proxies map[string]clashProxy
 		return "", "Clash API 暂不可用，无法自动选择"
 	}
 	for i, c := range list {
-		if i >= 8 {
+		if i >= 12 {
 			break
 		}
 		if d, err := probe(c.tag); err == nil {
@@ -373,16 +371,16 @@ func clashProxies(info homeproxyInfo) (map[string]clashProxyInfo, error) {
 		return nil, err
 	}
 	if code >= 400 {
-		return nil, fmt.Errorf("Clash API /proxies HTTP %d", code)
+		return nil, fmt.Errorf("读取 Clash API 代理列表失败（HTTP %d）", code)
 	}
 	var d struct {
 		Proxies map[string]clashProxyInfo `json:"proxies"`
 	}
 	if err := json.Unmarshal(b, &d); err != nil {
-		return nil, fmt.Errorf("解析 Clash API /proxies 失败: %v", err)
+		return nil, fmt.Errorf("解析 Clash API 代理列表失败：%s", shortErrCN(err))
 	}
 	if len(d.Proxies) == 0 {
-		return nil, fmt.Errorf("Clash API /proxies 为空")
+		return nil, fmt.Errorf("Clash API 代理列表为空")
 	}
 	return d.Proxies, nil
 }
@@ -522,9 +520,9 @@ func tryWarpPath(cfg Config) error {
 		}
 		lastErr = err
 		msg := strings.ToLower(err.Error())
-		transient := strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline") || strings.Contains(msg, "not ready") || strings.Contains(msg, "connection refused")
+		transient := strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline") || strings.Contains(msg, "not ready") || strings.Contains(msg, "connection refused") || strings.Contains(msg, "未就绪") || strings.Contains(msg, "超时") || strings.Contains(msg, "连接被拒绝")
 		if !transient || time.Now().After(deadline) {
-			return fmt.Errorf("WARP 端点实测失败: %v", lastErr)
+			return fmt.Errorf("WARP 端点实测失败：%s", shortErrCN(lastErr))
 		}
 		time.Sleep(2 * time.Second)
 	}
@@ -573,7 +571,7 @@ func applyWarpDetourWithFallback(cfg Config, frag *Fragment, prev, skip string) 
 	lastCand := ""
 	var lastErr error
 	for _, cand := range candidates {
-		if tries >= 2 || probes >= 8 {
+		if tries >= 4 || probes >= 12 {
 			break
 		}
 		if probe != nil {
@@ -607,16 +605,35 @@ func applyWarpDetourWithFallback(cfg Config, frag *Fragment, prev, skip string) 
 		_ = writeJSONAtomic(cfg.FragmentPath(), frag)
 		return cand, note
 	}
-	// 全部候选未通过实测：保留最后写入的候选（可能只是 WARP 还没就绪，交给校验重试），
-	// 并如实记录失败原因；一个候选都没有时保留原配置值。
-	if lastCand != "" {
-		if lastErr == nil {
-			lastErr = fmt.Errorf("没有可用候选")
+	// 全部用户节点候选未通过实测：最后尝试直连 Cloudflare（不依赖用户节点），
+	// 作为 WARP 前置的保底路径，避免所有节点都因 detour 失效而不可用。
+	savedLastErr := lastErr
+	apply("", "直连检测中")
+	if err := writeJSONAtomic(cfg.FragmentPath(), frag); err == nil {
+		if !cfg.HomeproxyReload {
+			return apply("", "自动选择直连 Cloudflare")
 		}
-		return apply(lastCand, fmt.Sprintf("自动回退未通过实测（%v），暂时保留候选 %s", lastErr, lastCand))
+		if rerr := reloadHomeproxy(); rerr == nil {
+			terr := tryWarpPath(cfg)
+			if terr == nil {
+				_, note := apply("", "自动选择直连 Cloudflare")
+				_ = writeJSONAtomic(cfg.FragmentPath(), frag)
+				return "", note
+			}
+			lastErr = terr
+		} else {
+			lastErr = rerr
+		}
+	}
+	// 直连也失败：恢复原配置值，如实记录失败原因。
+	if lastCand != "" {
+		if savedLastErr == nil {
+			savedLastErr = fmt.Errorf("没有可用候选")
+		}
+		return apply(lastCand, fmt.Sprintf("自动回退未通过实测（%s），暂时保留候选 %s", shortErrCN(savedLastErr), lastCand))
 	}
 	if lastErr != nil {
-		return apply(configured, "自动回退失败："+lastErr.Error())
+		return apply(configured, "自动回退失败："+shortErrCN(lastErr))
 	}
 	return apply(configured, "自动回退失败：没有可用候选")
 }
@@ -659,7 +676,7 @@ func ensureWarpDetour(cfg Config) (string, bool) {
 		return cur, false
 	}
 	if err := writeJSONAtomic(cfg.FragmentPath(), frag); err != nil {
-		log.Printf("写回 WARP detour 失败: %v", err)
+		log.Printf("写回 WARP detour 失败：%s", shortErrCN(err))
 		return cur, false
 	}
 	log.Printf("WARP 前置 detour 已自动切换：%q -> %q（%s）", cur, chosen, note)
@@ -699,7 +716,7 @@ func ensureWarpDetourForce(cfg Config) bool {
 		return false
 	}
 	if err := writeJSONAtomic(cfg.FragmentPath(), frag); err != nil {
-		log.Printf("写回 WARP detour 失败: %v", err)
+		log.Printf("写回 WARP detour 失败：%s", shortErrCN(err))
 		return false
 	}
 	log.Printf("WARP 前置 detour 实测不可用，已切换：%q -> %q（%s）", cur, chosen, note)
@@ -753,10 +770,10 @@ func recordNodeHealth(cfg Config, tag string, delay int, err error) {
 	rec.OK = err == nil
 	rec.ProbedAt = time.Now().Format(time.RFC3339)
 	if err != nil {
-		rec.Error = err.Error()
+		rec.Error = shortErrCN(err)
 		rec.Fails++
 		if isAuthErrorForNode(err, tag) {
-			rec.Error = "AUTH_FAILED: " + err.Error()
+			rec.Error = "认证失败：" + shortErrCN(err)
 			rec.AuthFailed = true
 			rec.AuthAt = rec.ProbedAt
 		}

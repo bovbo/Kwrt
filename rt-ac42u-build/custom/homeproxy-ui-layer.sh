@@ -846,14 +846,14 @@ new 0644 /usr/share/rpcd/acl.d/luci-app-homeproxy-netq.json - fb47ade63a56330b80
 new 0644 /usr/share/rpcd/acl.d/luci-app-homeproxy-score.json - af8915ff3462144599eec677d4b87603ae37fff83df33a9471a52f91155d6745
 patch 0644 /usr/share/rpcd/acl.d/luci-app-homeproxy.json 77052b4ab308c86e9e413700b53ee8749c325cd034ae2faa9033d1b585eac71d 9e1fd392c776e88eb7e4257517255e217c450c2deada7c1cf225faebf75834d9
 patch 0755 /usr/share/rpcd/ucode/luci.homeproxy 25cff2f63ab0a488e80a1c53085083e9b7b78932a126c41a2021d3abe4762873 2d08ced0e5febfa8f1d7d66a12e076ef96b0f24d9d2460f70190c30f9573ebe1
-new 0644 /www/luci-static/custom-layer/homeproxy-cards.js - 2beed72376e4b06b244899054cba747f0583078136b9087132fedff4ed230fe6
+new 0644 /www/luci-static/custom-layer/homeproxy-cards.js - 9098b53113ead26758ad8106cb288699e3c6bf2bde65bbe4bc13c2419fe5f307
 new 0644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
 new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 4d02c4facdb9196e2690c7af228e00f822b2b0e74ac09efcbd440af877c30bed
 new 0644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
-new 0644 /www/luci-static/resources/homeproxy-cards.js - 2beed72376e4b06b244899054cba747f0583078136b9087132fedff4ed230fe6
+new 0644 /www/luci-static/resources/homeproxy-cards.js - 9098b53113ead26758ad8106cb288699e3c6bf2bde65bbe4bc13c2419fe5f307
 new 0644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 0644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
@@ -1050,7 +1050,7 @@ config app_rule 'hp_rs_finance'
 	option custom_mode 'url_domain'
 	option custom_format 'binary'
 	option label '加密金融规则集'
-	option node 'urltest'
+	option node 'homeip-out'
 	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/crypto.srs'
 	list custom_url 'https://gcore.jsdelivr.net/gh/QuixoticHeart/rule-set@ruleset/singbox/version5/paypal.srs'
 	option enabled '1'
@@ -4403,19 +4403,7 @@ function attach(root) {
       const n = root.querySelector(sel);
       if (n && !hl0.contains(n)) hl0.appendChild(n);
     });
-    /* HP_REBUILD_V2: OpenVPN four rows = independent sub-card inside its tab */
-    if (!root.querySelector('.hp-ovpn-card')) {
-      const names = ['hp_ovpn_auto_interval', 'hp_ovpn_auto_tolerance'];
-      const rows = names.map(n => root.querySelector('.cbi-value[data-name="' + n + '"]')).filter(Boolean);
-      if (rows.length && rows[0].parentElement) {
-        const card = el('div', 'hp-ovpn-card');
-        card.appendChild(el('h4', null, 'OpenVPN · VPN 独立组'));
-        rows[0].parentElement.insertBefore(card, rows[0]);
-        const section = rows[0].closest('[data-section-id]'); const tab = tabKeysOf(rows[0])[0];
-        rows.forEach(r => { const rs = r.closest('[data-section-id]');
-          if ((rs ? rs.dataset.sectionId : '') === (section ? section.dataset.sectionId : '') && tabKeysOf(r)[0] === tab) card.appendChild(r); });
-      }
-    }
+    /* HP_REBUILD_V2: OpenVPN/VPN independent card deleted; rows stay in their original sections. */
     /* HP_REBUILD_V22: OpenVPN/VPN = ONE independent group card, fully separate from
        main node and routing groups. Sweep EVERY VPN row: hp_ovpn_* (auto/refill/groups
        1-3 on/name/sub/kw/bak), tunnel rows hp_front_ and hp_tunnel_ (front interval,
@@ -8684,19 +8672,7 @@ function attach(root) {
       const n = root.querySelector(sel);
       if (n && !hl0.contains(n)) hl0.appendChild(n);
     });
-    /* HP_REBUILD_V2: OpenVPN four rows = independent sub-card inside its tab */
-    if (!root.querySelector('.hp-ovpn-card')) {
-      const names = ['hp_ovpn_auto_interval', 'hp_ovpn_auto_tolerance'];
-      const rows = names.map(n => root.querySelector('.cbi-value[data-name="' + n + '"]')).filter(Boolean);
-      if (rows.length && rows[0].parentElement) {
-        const card = el('div', 'hp-ovpn-card');
-        card.appendChild(el('h4', null, 'OpenVPN · VPN 独立组'));
-        rows[0].parentElement.insertBefore(card, rows[0]);
-        const section = rows[0].closest('[data-section-id]'); const tab = tabKeysOf(rows[0])[0];
-        rows.forEach(r => { const rs = r.closest('[data-section-id]');
-          if ((rs ? rs.dataset.sectionId : '') === (section ? section.dataset.sectionId : '') && tabKeysOf(r)[0] === tab) card.appendChild(r); });
-      }
-    }
+    /* HP_REBUILD_V2: OpenVPN/VPN independent card deleted; rows stay in their original sections. */
     /* HP_REBUILD_V22: OpenVPN/VPN = ONE independent group card, fully separate from
        main node and routing groups. Sweep EVERY VPN row: hp_ovpn_* (auto/refill/groups
        1-3 on/name/sub/kw/bak), tunnel rows hp_front_ and hp_tunnel_ (front interval,

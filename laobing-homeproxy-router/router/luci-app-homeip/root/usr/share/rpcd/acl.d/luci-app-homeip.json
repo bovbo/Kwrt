@@ -3,12 +3,12 @@
 		"description": "HomeIP 家宽节点、测速与真实出口校验",
 		"read": {
 			"ubus": {
-				"luci.homeip": [ "status", "diag" ]
+				"luci.homeip": [ "status", "diag", "import_list" ]
 			}
 		},
 		"write": {
 			"ubus": {
-				"luci.homeip": [ "refresh", "verify", "speedtest", "switch_node", "set_warp", "set_select", "add_import", "set_quota" ]
+				"luci.homeip": [ "refresh", "verify", "speedtest", "switch_node", "set_warp", "set_select", "add_import", "import_add", "import_remove", "set_quota" ]
 			}
 		}
 	}

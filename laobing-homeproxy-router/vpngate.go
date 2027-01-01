@@ -160,7 +160,7 @@ func fetchVPNGateCSV(ctx context.Context, cachePath string) (string, string, err
 	if ns, err := parseVPNGateCSV(seedCSV); err == nil && len(ns) >= 10 {
 		return seedCSV, "内置清单快照 " + seedSnapshotDate + "（在线没拉到，先用内置的照样试连）", nil
 	}
-	return "", "", fmt.Errorf("免费节点清单拉取失败：所有来源都不通（%v）", lastErr)
+	return "", "", fmt.Errorf("免费节点清单拉取失败：所有来源都不通（%s）", shortErrCN(lastErr))
 }
 
 // fetchVPNGateHTTPFallback 拉取 HTTP 兜底清单；重定向只允许升到同主机 HTTPS。
@@ -296,7 +296,7 @@ type rankResponse struct {
 func parseRankJSON(data []byte) ([]FreeNode, error) {
 	var r rankResponse
 	if err := json.Unmarshal(data, &r); err != nil {
-		return nil, fmt.Errorf("节点浏览器 JSON 解析失败: %v", err)
+		return nil, fmt.Errorf("节点浏览器 JSON 解析失败：%s", shortErrCN(err))
 	}
 	switch v := r.Error.(type) {
 	case bool:
