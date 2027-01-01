@@ -67,7 +67,7 @@ jobs:
         run: |
           GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o homeipd-linux-armv7 .
           file homeipd-linux-armv7 | grep -q 'ELF 32-bit LSB.*ARM'
-          qemu-arm-static -cpu cortex-a7 ./homeipd-linux-armv7 -version
+          qemu-arm-static -cpu cortex-a7 ./homeipd-linux-armv7 version
 
       - uses: actions/upload-artifact@v4
         with:
