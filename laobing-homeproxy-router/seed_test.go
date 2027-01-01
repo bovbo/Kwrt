@@ -7,10 +7,9 @@ import (
 )
 
 func TestSeedFallbackWhenOnlineFails(t *testing.T) {
-	oldSrc, oldHTTP := vpngateSources, vpngateHTTPFallback
-	defer func() { vpngateSources, vpngateHTTPFallback = oldSrc, oldHTTP }()
+	oldSrc := vpngateSources
+	defer func() { vpngateSources = oldSrc }()
 	vpngateSources = []string{"https://127.0.0.1:1/vpngate.csv"}
-	vpngateHTTPFallback = "http://127.0.0.1:1/api/iphone/"
 	body, src, err := fetchVPNGateCSV(context.Background(), "")
 	if err != nil {
 		t.Fatalf("seed fallback failed: %v", err)
