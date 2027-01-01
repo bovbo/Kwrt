@@ -7,7 +7,7 @@ on:
     paths:
       - 'laobing-homeproxy-router/**'
       - '.github/workflows/homeip-router-validation.yml'
-  # ARMv7 cross-build remains manual; push only runs tests and static checks.
+  # Push and manual validation both include the ARMv7 helper build; firmware build remains separate/manual.
   workflow_dispatch:
 
 permissions:
@@ -47,7 +47,6 @@ jobs:
           node --check router/luci-app-homeip/htdocs/luci-static/resources/view/homeproxy/homeip.js
 
   armv7:
-    if: github.event_name == 'workflow_dispatch'
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 15
