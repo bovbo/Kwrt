@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
@@ -27,7 +28,15 @@ var vpngateSources = []string{
 	"https://raw.githubusercontent.com/zjh012600/laobing-homeip/main/mirror/vpngate.csv",
 }
 
-const vpngateHTTPFallback = "http://www.vpngate.net/api/iphone/"
+var vpngateHTTPFallback = "http://www.vpngate.net/api/iphone/"
+
+// 内置种子清单快照（上游 laobing v0.6.7 同法）：在线源全拉不到时兜底照样试连。
+// 快照 2026-12-27 镜像。
+//
+//go:embed seed.csv
+var seedCSV string
+
+const seedSnapshotDate = "2026-12-27"
 
 // noHTTPSDowngrade 拒绝 VPNGate 请求被重定向到非 HTTPS 地址。
 func noHTTPSDowngrade(req *http.Request, via []*http.Request) error {
@@ -146,6 +155,10 @@ func fetchVPNGateCSV(ctx context.Context, cachePath string) (string, string, err
 		return body, vpngateHTTPFallback, nil
 	} else {
 		lastErr = err
+	}
+	// 在线源全失败：回退内置种子清单照样试连，不硬失败。
+	if ns, err := parseVPNGateCSV(seedCSV); err == nil && len(ns) >= 10 {
+		return seedCSV, "内置清单快照 " + seedSnapshotDate + "（在线没拉到，先用内置的照样试连）", nil
 	}
 	return "", "", fmt.Errorf("免费节点清单拉取失败：所有来源都不通（%v）", lastErr)
 }
