@@ -58,6 +58,16 @@ function kindText(k) {
 	}
 }
 
+function roleText(n) {
+	if (!n.warp) return '';
+	switch (n.role) {
+	case 'front': return 'CN WARP·只作前置';
+	case 'exit': return 'WARP·直连出口';
+	case 'unknown': return 'WARP·国家未知';
+	default: return 'WARP';
+	}
+}
+
 function notify(msg, kind) {
 	var note = ui.addNotification(null, E('p', {}, [ msg ]), kind || 'info');
 	// 通知自动消失，不堆积：成功/进度 6 秒，失败 15 秒看清原因
@@ -155,13 +165,13 @@ return view.extend({
 				if (n.delay_ok)
 					delay = E('span', { 'style': 'color:' + (n.delay_ms < 800 ? '#16a34a' : (n.delay_ms < 1500 ? '#d97706' : '#dc2626')) + ';font-weight:bold' }, [ n.delay_ms + ' ms' ]);
 				else if (n.delay_error)
-					delay = E('span', { 'style': 'color:#c0392b', 'title': n.delay_error }, [ '失败' ]);
+					delay = E('span', { 'style': 'color:#c0392b', 'title': n.delay_error }, [ '失败：' + String(n.delay_error).slice(0, 60) ]);
 				else if (n.alive === false)
-					delay = E('span', { 'style': 'color:#c0392b', 'title': n.alive_note || '' }, [ '验活失败' ]);
+					delay = E('span', { 'style': 'color:#c0392b', 'title': n.alive_note || '' }, [ String(n.alive_note || '验活失败').slice(0, 60) ]);
 				else if (n.alive === true)
 					delay = E('span', { 'style': 'color:#16a34a', 'title': n.alive_note || '' }, [ '验活通过' ]);
 				else if (n.alive_note)
-					delay = E('span', { 'style': 'color:#d97706', 'title': n.alive_note }, [ '未验活' ]);
+					delay = E('span', { 'style': 'color:#d97706', 'title': n.alive_note }, [ String(n.alive_note).slice(0, 60) ]);
 				else
 					delay = '—';
 				const btn = E('button', {
@@ -173,9 +183,11 @@ return view.extend({
 							return refresh();
 						}));
 					})
-				}, [ n.selected ? '当前主节点' : '切换为主节点' ]);
-				if (n.selected)
+				}, [ n.role === 'front' ? '只作前置' : (n.selected ? '当前主节点' : '切换为主节点') ]);
+				if (n.selected || n.role === 'front')
 					btn.disabled = true;
+				if (n.role === 'front')
+					btn.title = 'CN WARP 是机房出口，只作 VPNGate 家宽前置候选，不进出口组、不能切成主节点';
 				let purity = '—';
 				if (n.clean != null || n.residential != null) {
 					const parts = [];
@@ -185,7 +197,7 @@ return view.extend({
 				}
 				rows.push(E('tr', {}, [
 					E('td', {}, [ val(n.label), n.best ? E('span', { 'style': 'color:#16a34a' }, [ ' ★最快' ]) : '' ]),
-					E('td', {}, [ kindText(n.kind) ]),
+					E('td', {}, [ kindText(n.kind), roleText(n) ? E('span', { 'style': 'color:' + (n.role === 'front' ? '#c0392b' : '#d97706') + ';font-weight:bold' }, [ ' ' + roleText(n) ]) : '' ]),
 					E('td', {}, [ val(n.country) ]),
 					E('td', {}, [ val(n.server) + (n.port ? ':' + n.port : '') ]),
 					E('td', {}, [ purity ]),
@@ -195,7 +207,7 @@ return view.extend({
 				]));
 			});
 			nodeBox.replaceChildren(
-				E('h3', {}, [ 'HomeIP 节点（' + list.length + ' 台，已同步到 /etc/config/homeproxy）' ]),
+				E('h3', {}, [ 'HomeIP 节点（' + list.length + ' 台；CN WARP 只作前置不进出口组，其余已同步到 /etc/config/homeproxy）' ]),
 				list.length ? E('table', { 'class': 'table cbi-section-table' }, rows)
 					: E('p', {}, [ '还没有节点。' ])
 			);
@@ -382,7 +394,7 @@ return view.extend({
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, [ '导入订阅（支持 YAML）' ]),
-				E('p', {}, [ '支持 Clash/Mihomo YAML（.yaml，含 wireguard/masque/openvpn 端点和 dialer-proxy 链）、sing-box JSON、base64 订阅，以及 vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 单节点链接，一行一个，可多个一起导入。隧道总数 = 免费家宽台数 + WARP 前置 1 条 + 导入节点中的隧道类（wireguard/masque/openvpn）；vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 等普通节点不是隧道，不受隧道上限限制、不会被截断。隧道占满时只截导入隧道，在下面手动调台数给导入隧道留位置。' ]),
+				E('p', {}, [ '支持 Clash/Mihomo YAML（.yaml，含 wireguard/masque/openvpn 端点和 dialer-proxy 链）、sing-box JSON、base64 订阅，以及 vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 单节点链接，一行一个，可多个一起导入。隧道总数 = 免费家宽台数 + WARP 前置 1 条 + 导入节点中的隧道类（wireguard/masque/openvpn）；vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 等普通节点不是隧道，不受隧道上限限制、不会被截断。隧道占满时只截导入隧道，在下面手动调台数给导入隧道留位置。WARP 类节点（wireguard/masque/AmneziaWG）按国家分类：CN 的只作 VPNGate 家宽前置候选，不进出口组、不冒充家宽；非 CN 的可直连当出口（标注 WARP 直连出口）；国家判不出的标注未知、不进自动组。' ]),
 				E('div', { 'class': 'cbi-value' }, [
 					E('label', { 'class': 'cbi-value-title' }, [ '订阅链接' ]),
 					E('div', { 'class': 'cbi-value-field' }, [ inpImport ])

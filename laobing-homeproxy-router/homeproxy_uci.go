@@ -111,6 +111,10 @@ func homeipDesiredSections(frag *Fragment) map[string]map[string]string {
 	out := map[string]map[string]string{}
 	used := map[string]bool{}
 	for _, n := range frag.Nodes {
+		// CN WARP 只作前置：不写主节点段，不能被选成主节点/进出口组冒充家宽
+		if n.Role == warpRoleFront {
+			continue
+		}
 		base := NodeSection(n.Tag)
 		sec := base
 		for i := 2; used[sec]; i++ {
@@ -130,6 +134,9 @@ func homeipDesiredSections(frag *Fragment) map[string]map[string]string {
 		}
 		if n.Country != "" {
 			opts["country"] = n.Country
+		}
+		if n.Role != "" {
+			opts["homeip_role"] = n.Role
 		}
 		if n.Server != "" {
 			opts["address"] = n.Server
@@ -180,7 +187,7 @@ func buildHomeproxyUCIScript(cur map[string]*uciSection, frag *Fragment) string 
 		}
 	}
 
-	managed := []string{"type", "label", "homeip_tag", "homeip_kind", "country", "address", "port"}
+	managed := []string{"type", "label", "homeip_tag", "homeip_kind", "homeip_role", "country", "address", "port"}
 	secs := make([]string, 0, len(desired))
 	for sec := range desired {
 		secs = append(secs, sec)

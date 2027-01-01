@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,6 +31,8 @@ type NodeMeta struct {
 	StableScore *float64 `json:"stable_score,omitempty"` // 稳定分 0-100，未知不输出
 	Alive       *bool    `json:"alive,omitempty"`        // 刷新验活结果，未验不输出
 	AliveNote   string   `json:"alive_note,omitempty"`   // 验活说明（延迟/失败原因/未验原因）
+	Warp        bool     `json:"warp,omitempty"`         // 导入 WARP 类节点（WG/MASQUE/AmneziaWG）
+	Role        string   `json:"role,omitempty"`         // WARP 角色：front=CN 只作前置 / exit=非 CN 直连出口 / unknown=国家未知
 }
 
 // Fragment 是 homeipd 写给 HomeProxy 的临时片段（/var/run/homeip/profile.json）。
@@ -196,7 +199,7 @@ func capFragmentTunnels(frag *Fragment, max int) {
 			if d == "" || keptTags[d] {
 				return false
 			}
-			if t := tunnelTag(obj); strings.HasPrefix(t, "homeip-warp-") && !strings.HasPrefix(d, "homeip-") {
+			if t := tunnelTag(obj); isBuiltinWarpFrontTag(t) && !strings.HasPrefix(d, "homeip-") {
 				return false
 			}
 			return true
@@ -244,15 +247,17 @@ func capFragmentTunnels(frag *Fragment, max int) {
 	frag.Nodes = keptNodes
 }
 
-// applyWarpDetour 让 WARP 端点经已有 HomeProxy 节点/组出站（例如网络直连
+// applyWarpDetour 让内置 WARP 前置经已有 HomeProxy 节点/组出站（例如网络直连
 // Cloudflare MASQUE 被阻断时，用 warp_detour 指定一个可用节点）。
+// 只作用于内置前置：导入 CN WARP 前置（homeip-warp-cnfront-*）是直连拨号通道，
+// 不能再被 warp_detour 套一层。
 func applyWarpDetour(frag *Fragment, detour string) {
 	detour = strings.TrimSpace(detour)
 	if frag == nil || detour == "" {
 		return
 	}
 	for _, ep := range frag.Endpoints {
-		if t, _ := ep["tag"].(string); strings.HasPrefix(t, "homeip-warp-") {
+		if t, _ := ep["tag"].(string); isBuiltinWarpFrontTag(t) {
 			ep["detour"] = detour
 		}
 	}
@@ -351,7 +356,7 @@ func buildFreeNodesSelect(nodes []FreeNode, src string, names *tagNamer, frag *F
 	if useWarp {
 		label += " + WARP(MASQUE/H2)"
 	}
-	frag.Sources = append(frag.Sources, label+" 来源 "+src)
+	frag.Sources = append(frag.Sources, label+" 来源 "+maskSourceURL(src))
 	return added, nil
 }
 
@@ -382,22 +387,46 @@ func buildSubscription(body, srcURL, kind string, names *tagNamer, frag *Fragmen
 			labelTag[name] = proxyTags[i]
 		}
 	}
-	assignTags := func(nodes []importedNode) []string {
+	// WARP 分类（lee 定版）：CN WARP 只作前置、国家未知不进自动组，
+	// 两者的 tag 都用 homeip-warp- 前缀，生成器据此排除进出口组；
+	// 非 CN WARP 可直连当出口，正常 tag 进组并如实标注。
+	type warpInfo struct {
+		isWarp  bool
+		country string
+		role    string
+	}
+	classify := func(nodes []importedNode) []warpInfo {
+		infos := make([]warpInfo, len(nodes))
+		for i, n := range nodes {
+			infos[i].isWarp, infos[i].country, infos[i].role = classifyWarpNode(n.Label, n.Server, n.Obj)
+		}
+		return infos
+	}
+	outboundWarp := classify(rawOutbounds)
+	endpointWarp := classify(rawEndpoints)
+	assignTags := func(nodes []importedNode, infos []warpInfo) []string {
 		tags := make([]string, len(nodes))
 		for i, n := range nodes {
 			label := n.Label
 			if label == "" {
 				label = fmt.Sprintf("%v-%d", n.Obj["type"], i+1)
 			}
-			tags[i] = names.make(kind, label)
+			switch infos[i].role {
+			case warpRoleFront:
+				tags[i] = names.make("warp", "cnfront-"+label)
+			case warpRoleUnknown:
+				tags[i] = names.make("warp", "unknown-"+label)
+			default:
+				tags[i] = names.make(kind, label)
+			}
 			if _, exists := labelTag[label]; !exists {
 				labelTag[label] = tags[i]
 			}
 		}
 		return tags
 	}
-	outboundTags := assignTags(rawOutbounds)
-	endpointTags := assignTags(rawEndpoints)
+	outboundTags := assignTags(rawOutbounds, outboundWarp)
+	endpointTags := assignTags(rawEndpoints, endpointWarp)
 	// 前置解析：名字在订阅内才算数；指向自己或找不到都跳过该节点
 	resolveDetour := func(dialer, selfTag string) (string, bool) {
 		if dialer == "" {
@@ -431,7 +460,8 @@ func buildSubscription(body, srcURL, kind string, names *tagNamer, frag *Fragmen
 		frag.Nodes = append(frag.Nodes, NodeMeta{Tag: proxyTags[i], Kind: kind, Label: name, Server: p.Server, Port: p.Port})
 		added++
 	}
-	addRaw := func(nodes []importedNode, tags []string, isEndpoint bool) {
+	warpFront, warpExit, warpUnknown := 0, 0, 0
+	addRaw := func(nodes []importedNode, tags []string, infos []warpInfo, isEndpoint bool) {
 		for i, n := range nodes {
 			label := n.Label
 			if label == "" {
@@ -455,16 +485,70 @@ func buildSubscription(body, srcURL, kind string, names *tagNamer, frag *Fragmen
 			} else {
 				frag.Outbounds = append(frag.Outbounds, o)
 			}
-			frag.Nodes = append(frag.Nodes, NodeMeta{Tag: tags[i], Kind: kind, Label: label, Server: n.Server, Port: n.Port})
+			meta := NodeMeta{Tag: tags[i], Kind: kind, Label: label, Server: n.Server, Port: n.Port}
+			if infos[i].isWarp {
+				meta.Warp = true
+				meta.Role = infos[i].role
+				meta.Country = infos[i].country
+				meta.Label = label + warpRoleLabel(infos[i].country, infos[i].role)
+				switch infos[i].role {
+				case warpRoleFront:
+					warpFront++
+				case warpRoleExit:
+					warpExit++
+				case warpRoleUnknown:
+					warpUnknown++
+				}
+			}
+			frag.Nodes = append(frag.Nodes, meta)
 			added++
 		}
 	}
-	addRaw(rawEndpoints, endpointTags, true)
-	addRaw(rawOutbounds, outboundTags, false)
+	addRaw(rawEndpoints, endpointTags, endpointWarp, true)
+	addRaw(rawOutbounds, outboundTags, outboundWarp, false)
 	if added > 0 {
-		frag.Sources = append(frag.Sources, fmt.Sprintf("%s 节点 %d 个（跳过 %d）来源 %s", kind, added, skipped, srcURL))
+		frag.Sources = append(frag.Sources, fmt.Sprintf("%s 节点 %d 个（跳过 %d）来源 %s", kind, added, skipped, maskSourceURL(srcURL)))
+	}
+	if warpFront+warpExit+warpUnknown > 0 {
+		frag.Sources = append(frag.Sources, fmt.Sprintf(
+			"WARP 分类：CN 前置 %d 个（只作 VPNGate 家宽前置候选，不进出口组、不冒充家宽）、非 CN 直连出口 %d 个、国家未知 %d 个（未进自动组，判不出不假装）",
+			warpFront, warpExit, warpUnknown))
 	}
 	return added, skipped, nil
+}
+
+// maskSourceURL 来源行打码：只留 scheme://host/path，query 里 token/key/
+// secret/password/auth 等值掩码，订阅 token 绝不明文进来源/状态/页面。
+var sourceSecretRe = regexp.MustCompile(`(?i)(token|key|secret|password|passwd|auth|access_token|api_key)=[^&\s"']+`)
+
+func maskSourceURL(u string) string {
+	return sourceSecretRe.ReplaceAllString(u, "$1=***")
+}
+
+func scrubSources(frag *Fragment) {
+	for i := range frag.Sources {
+		frag.Sources[i] = maskSourceURL(frag.Sources[i])
+	}
+}
+
+// fragSemanticEqual 比较旧片段与新片段的实质内容（忽略生成时间/来源/说明）。
+func fragSemanticEqual(oldJSON []byte, frag *Fragment) bool {
+	if len(oldJSON) == 0 {
+		return false
+	}
+	var old Fragment
+	if json.Unmarshal(oldJSON, &old) != nil {
+		return false
+	}
+	norm := func(f Fragment) []byte {
+		f.GeneratedAt, f.Sources, f.WarpDetourNote = "", nil, ""
+		for i := range f.Nodes {
+			f.Nodes[i].Alive, f.Nodes[i].AliveNote = nil, ""
+		}
+		b, _ := json.Marshal(f)
+		return b
+	}
+	return bytes.Equal(norm(old), norm(*frag))
 }
 
 func writeJSONAtomic(path string, v any) error {
@@ -495,32 +579,192 @@ func dirOf(p string) string {
 }
 
 // refresh 组合免费家宽 + 配对 + 导入订阅，写片段并按需重载 HomeProxy。
-// refresh 刷新并验活：死免费台排除后补位重刷（最多 3 轮，候选池实际扩大到约 3 倍），
-// 导入死节点沉底标注。验不了（核心没起/CSV 模式）就标注未验，不假装可用。
+// 提速口径（lee 定版：死节点快失败、别浪费接入时间、刷新目标 60 秒内）：
+// 拉源/纯净/订阅只拉一次且并行，补位轮次复用同一批输入，不再每轮重拉、
+// 重做 detour 回退；验活并发 6、单台 8 秒上限；总时长超预算就先交当前
+// 活台结果，不再补位拖长。各阶段耗时写进来源，真机能看哪段慢。
+const (
+	refreshBudget  = 60 * time.Second
+	aliveTimeoutMs = 15000
+)
+
+type refreshTiming struct {
+	start  time.Time
+	stages []string
+}
+
+func (t *refreshTiming) add(name string, d time.Duration) {
+	t.stages = append(t.stages, fmt.Sprintf("%s %.1fs", name, d.Seconds()))
+}
+
+func (t *refreshTiming) summary() string {
+	return fmt.Sprintf("刷新耗时：%s，总计 %.1fs（预算 %ds）",
+		strings.Join(t.stages, "、"), time.Since(t.start).Seconds(), int(refreshBudget.Seconds()))
+}
+
+type subBody struct {
+	url, kind, body string
+	err             error
+}
+
+// refreshInputs 一次刷新只拉一遍的输入，补位轮次全部复用。
+type refreshInputs struct {
+	nodes      []FreeNode
+	src        string
+	freeErrs   []string
+	purityNote string
+	subs       []subBody
+	detourDone bool
+	detourTag  string
+	detourNote string
+}
+
+// fetchRefreshInputs 并行拉免费源、纯净度、全部订阅；纯净度拉完叠到节点上。
+func fetchRefreshInputs(cfg Config, csvOverride string, timing *refreshTiming) *refreshInputs {
+	in := &refreshInputs{}
+	ctx := context.Background()
+	type purityRes struct {
+		m    map[string]purityInfo
+		used []string
+		err  error
+		dur  time.Duration
+	}
+	purityCh := make(chan purityRes, 1)
+	freeCh := make(chan time.Duration, 1)
+	subCh := make(chan time.Duration, 1)
+
+	go func() {
+		start := time.Now()
+		if len(cfg.PurityURLs) == 0 || csvOverride != "" || !cfg.IncludeFree {
+			purityCh <- purityRes{dur: 0}
+			return
+		}
+		m, used, err := fetchPurity(ctx, cfg.PurityURLs)
+		purityCh <- purityRes{m, used, err, time.Since(start)}
+	}()
+	go func() {
+		start := time.Now()
+		defer func() { freeCh <- time.Since(start) }()
+		if !cfg.IncludeFree {
+			return
+		}
+		if csvOverride != "" {
+			b, err := os.ReadFile(csvOverride)
+			if err != nil {
+				in.freeErrs = append(in.freeErrs, "读取 CSV 失败: "+err.Error())
+			} else if ns, perr := parseVPNGateCSV(string(b)); perr != nil {
+				in.freeErrs = append(in.freeErrs, "解析 CSV 失败: "+perr.Error())
+			} else {
+				in.nodes, in.src = ns, csvOverride
+			}
+			return
+		}
+		var rankErr error
+		if cfg.RankURL != "" {
+			if ns, s, err := fetchRankNodes(ctx, cfg.RankURL); err == nil {
+				in.nodes, in.src = ns, s
+				return
+			} else {
+				rankErr = err
+			}
+		}
+		b, s, err := fetchVPNGateCSV(ctx, cfg.CachePath())
+		if err != nil {
+			if rankErr != nil {
+				in.freeErrs = append(in.freeErrs, "节点浏览器: "+rankErr.Error())
+			}
+			in.freeErrs = append(in.freeErrs, err.Error())
+		} else if ns, perr := parseVPNGateCSV(b); perr != nil {
+			if rankErr != nil {
+				in.freeErrs = append(in.freeErrs, "节点浏览器: "+rankErr.Error())
+			}
+			in.freeErrs = append(in.freeErrs, "解析 CSV 失败: "+perr.Error())
+		} else {
+			in.nodes, in.src = ns, s
+		}
+	}()
+	go func() {
+		start := time.Now()
+		defer func() { subCh <- time.Since(start) }()
+		type job struct{ url, kind string }
+		var jobs []job
+		if cfg.PairingURL != "" {
+			jobs = append(jobs, job{cfg.PairingURL, "panel"})
+		}
+		for _, u := range cfg.SubscriptionURLs {
+			jobs = append(jobs, job{u, "import"})
+		}
+		in.subs = make([]subBody, len(jobs))
+		var wg sync.WaitGroup
+		for i, j := range jobs {
+			wg.Add(1)
+			go func(i int, j job) {
+				defer wg.Done()
+				body, err := fetchSubscription(j.url)
+				in.subs[i] = subBody{url: j.url, kind: j.kind, body: body, err: err}
+			}(i, j)
+		}
+		wg.Wait()
+	}()
+
+	freeDur := <-freeCh
+	pr := <-purityCh
+	subDur := <-subCh
+	if cfg.IncludeFree {
+		timing.add("拉源", freeDur)
+	}
+	if len(cfg.PurityURLs) > 0 && csvOverride == "" && cfg.IncludeFree {
+		timing.add("纯净度", pr.dur)
+		if in.nodes != nil {
+			// 先叠持久缓存、再叠本次新数据：新表对某台没纯净分时
+			// 缓存的分还在，不让纯净度列整片变空。命中按有纯净分计，
+			// 只在表里出现但无分不算命中（旧口径把无分也算命中误导）。
+			cached := loadPurityCache(cfg)
+			if len(cached) > 0 {
+				applyPurity(in.nodes, cached)
+			}
+			if pr.err == nil {
+				savePurityCache(cfg, pr.m)
+				applyPurity(in.nodes, pr.m)
+				in.purityNote = fmt.Sprintf("纯净度命中 %d/%d 台（来源 %s）", countCleanKnown(in.nodes), len(in.nodes), strings.Join(pr.used, " "))
+			} else if len(cached) > 0 {
+				in.purityNote = fmt.Sprintf("纯净度源拉不到，用上次缓存命中 %d/%d 台（%s）", countCleanKnown(in.nodes), len(in.nodes), pr.err.Error())
+			} else {
+				in.purityNote = "纯净度源不可用且无缓存，已按速度/评分排序（" + pr.err.Error() + "）"
+			}
+		}
+	}
+	if len(in.subs) > 0 {
+		timing.add("订阅", subDur)
+	}
+	return in
+}
+
 func refresh(cfg Config, csvOverride string) (*Fragment, error) {
+	timing := &refreshTiming{start: time.Now()}
+	in := fetchRefreshInputs(cfg, csvOverride, timing)
 	exclude := map[string]bool{}
 	var frag *Fragment
 	var err error
-	for round := 0; round < 3; round++ {
-		frag, err = refreshOnce(cfg, csvOverride, exclude)
-		if frag == nil || len(frag.Nodes) == 0 || csvOverride != "" {
-			return frag, err
-		}
-		deadFree := verifyFragmentAlive(cfg, frag)
-		if len(deadFree) == 0 || round == 2 {
-			break
-		}
-		for _, ip := range deadFree {
-			exclude[ip] = true
-		}
-		log.Printf("刷新验活: %d 台免费家宽不通，排除补位重刷（第 %d 轮）", len(deadFree), round+2)
-	}
+	// 验活只排序标注，绝不排除/补位删台（fix8 真机：补位把 14 节点
+	// 删到 5 个、刷新 2m2s）。节点全量保留，死的沉底标注。
+	buildStart := time.Now()
+	frag, err = refreshOnce(cfg, csvOverride, exclude, in)
+	timing.add("选台重载", time.Since(buildStart))
 	if frag != nil && len(frag.Nodes) > 0 && csvOverride == "" {
-		// 验活标注/排序写回片段并同步
-		if werr := writeJSONAtomic(cfg.FragmentPath(), frag); werr == nil && cfg.HomeproxyUCI {
-			if changed, serr := syncHomeproxyNodes(frag, cfg); serr == nil && changed && cfg.HomeproxyReload {
-				_ = reloadHomeproxy()
-				_ = waitForHomeproxyReady(cfg, 40*time.Second)
+		aliveStart := time.Now()
+		verifyFragmentAlive(cfg, frag)
+		timing.add("验活", time.Since(aliveStart))
+	}
+	if frag != nil && len(frag.Nodes) > 0 {
+		frag.Sources = append(frag.Sources, timing.summary())
+		scrubSources(frag)
+		if csvOverride == "" {
+			if werr := writeJSONAtomic(cfg.FragmentPath(), frag); werr == nil && cfg.HomeproxyUCI {
+				if changed, serr := syncHomeproxyNodes(frag, cfg); serr == nil && changed && cfg.HomeproxyReload {
+					_ = reloadHomeproxy()
+					_ = waitForHomeproxyReady(cfg, 15*time.Second)
+				}
 			}
 		}
 	}
@@ -529,6 +773,7 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 
 // verifyFragmentAlive 经 Clash API 并行验活片段节点，标注 Alive 并按
 // 活 > 未验 > 死排序；返回死的免费台 IP（供补位排除）。
+// CN WARP 前置不是出口，不验、不占验活时间。
 func verifyFragmentAlive(cfg Config, frag *Fragment) []string {
 	info, ierr := loadHomeproxyInfo()
 	if ierr != nil || !homeproxyRunning() {
@@ -538,22 +783,99 @@ func verifyFragmentAlive(cfg Config, frag *Fragment) []string {
 		frag.Sources = append(frag.Sources, "刷新验活跳过：HomeProxy 核心未运行，节点未验活")
 		return nil
 	}
-	_ = waitForClashAPI(info, 15*time.Second)
 	testURL := cfg.SpeedtestURL
 	if testURL == "" {
 		testURL = "https://cp.cloudflare.com/generate_204"
 	}
-	// 10s 上限：死节点快失败，不拖长刷新；活台握手慢的靠补位轮次兜底
-	res, errs := preScreenHomeipNodes(cfg, info, frag.Nodes, testURL, 10000)
+	var targets []NodeMeta
+	for _, n := range frag.Nodes {
+		if n.Role == warpRoleFront {
+			continue
+		}
+		targets = append(targets, n)
+	}
+	// 与真实测速同口径：预筛 15s（冷 OpenVPN 握手 5-13s，旧 8s 并发
+	// 冷测把活台全误判死，真机活 0 死 14 而测速 745ms）。预筛全死时
+	// 再串行真实预热复核前 6 台（同 speedtest 兜底），复核活的改判活，
+	// 没复核到的标未验活、不当死台排除补位，避免误判驱动补位循环。
+	// 核心刚重载时 Clash API 已通但新节点还没加载完，delay 必回 503
+	// （真机 fix10：5 台并行预筛 HTTP 503）。先等目标 tag 出现在
+	// /proxies 里再测；仍 503 的等 2 秒重试一次，不直接判死。
+	_ = waitForClashNodes(info, targets, 15*time.Second)
+	res, errs := preScreenHomeipNodes(cfg, info, targets, testURL, aliveTimeoutMs)
+	var retry []NodeMeta
+	for _, n := range targets {
+		if e, ok := errs[n.Tag]; ok && isClash503(e) {
+			retry = append(retry, n)
+		}
+	}
+	if len(retry) > 0 {
+		time.Sleep(2 * time.Second)
+		_ = waitForClashNodes(info, retry, 10*time.Second)
+		res2, errs2 := preScreenHomeipNodes(cfg, info, retry, testURL, aliveTimeoutMs)
+		for t, d := range res2 {
+			res[t] = d
+			delete(errs, t)
+		}
+		for t, e := range errs2 {
+			if _, ok := res[t]; !ok {
+				errs[t] = e
+			}
+		}
+	}
+	// 预筛全失败多半是冷握手并发挤兑/前置未就绪，不等于全死（真机测速
+	// 745ms 活台被 8s 并发预筛全判死）。同 speedtest 兜底：串行经
+	// homeip-check-in 真实预热复核，至多 3 台、找到 1 台活即停；
+	// 没复核到的标未验活，不冒充死台。绝不删台/补位。
+	prescreenAllDead := len(targets) > 0 && len(res) == 0
+	rechecked := map[string]bool{}
+	if prescreenAllDead {
+		checkPort := info.checkPort()
+		if cfg.VerifyPort > 0 {
+			checkPort = cfg.VerifyPort
+		}
+		tried := 0
+		for _, n := range targets {
+			if tried >= 3 || len(res) > 0 {
+				break
+			}
+			if !isExitCandidate(n) {
+				continue
+			}
+			tried++
+			rechecked[n.Tag] = true
+			if err := clashSelect(info, "homeip-out", n.Tag); err != nil {
+				errs[n.Tag] = fmt.Errorf("串行复核选择节点失败: %v", err)
+				continue
+			}
+			start := time.Now()
+			client := proxyClient(checkPort, 15*time.Second)
+			if _, err := probeAnyURLWinner(client, 15*time.Second, append([]string{testURL}, speedtestFallbackURLs...)...); err == nil {
+				res[n.Tag] = int(time.Since(start).Milliseconds())
+				delete(errs, n.Tag)
+			} else {
+				errs[n.Tag] = fmt.Errorf("串行真实预热复核失败: %v", err)
+			}
+		}
+		if len(res) > 0 {
+			_ = clashSelect(info, "homeip-out", "homeip-auto-out")
+		}
+	}
 	var deadFree []string
 	alive, dead := 0, 0
 	for i := range frag.Nodes {
 		n := &frag.Nodes[i]
+		if n.Role == warpRoleFront {
+			n.AliveNote = "CN WARP 只作前置，不验出口"
+			continue
+		}
 		if d, ok := res[n.Tag]; ok {
 			t := true
 			n.Alive = &t
 			n.AliveNote = fmt.Sprintf("验活通过 %dms", d)
 			alive++
+		} else if e, ok := errs[n.Tag]; ok && prescreenAllDead && !rechecked[n.Tag] {
+			n.AliveNote = "未验活（并发预筛失败待真实测速: " + e.Error() + "）"
 		} else if e, ok := errs[n.Tag]; ok && !preScreenUsable(e) {
 			f := false
 			n.Alive = &f
@@ -567,13 +889,17 @@ func verifyFragmentAlive(cfg Config, frag *Fragment) []string {
 		}
 	}
 	sortNodesByAlive(frag)
-	frag.Sources = append(frag.Sources, fmt.Sprintf("刷新验活：活 %d 台、死 %d 台（死的沉底，免费死台已排除补位）", alive, dead))
+	frag.Sources = append(frag.Sources, fmt.Sprintf("刷新验活：活 %d 台、死 %d 台（死的沉底标注，不删台）", alive, dead))
 	return deadFree
 }
 
-// sortNodesByAlive 活 > 未验 > 死，同档保持原顺序。
+// sortNodesByAlive 活 > 未验 > 死，同档保持原顺序；
+// CN WARP 前置不是出口，永远沉底，不占页面前排冒充可用出口。
 func sortNodesByAlive(frag *Fragment) {
 	rank := func(n NodeMeta) int {
+		if n.Role == warpRoleFront {
+			return 3
+		}
 		if n.Alive == nil {
 			return 1
 		}
@@ -585,11 +911,152 @@ func sortNodesByAlive(frag *Fragment) {
 	sort.SliceStable(frag.Nodes, func(i, j int) bool { return rank(frag.Nodes[i]) < rank(frag.Nodes[j]) })
 }
 
-func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool) (*Fragment, error) {
+// detour 失败冷却：回退失败后 10 分钟内刷新直接沿用上次/配置值，
+// 不再每轮逐个候选重载实测拖时间（真机 503/504 反复重试的根源）。
+type detourCooldown struct {
+	Until int64  `json:"until"`
+	Tag   string `json:"tag"`
+	Note  string `json:"note"`
+}
+
+func detourCooldownPath(cfg Config) string { return cfg.TmpDir + "/detour-cooldown.json" }
+
+func loadDetourCooldown(cfg Config) (detourCooldown, bool) {
+	var c detourCooldown
+	b, err := os.ReadFile(detourCooldownPath(cfg))
+	if err != nil || json.Unmarshal(b, &c) != nil {
+		return c, false
+	}
+	return c, time.Now().Unix() < c.Until
+}
+
+func saveDetourCooldown(cfg Config, tag, note string) {
+	_ = writeJSONAtomic(detourCooldownPath(cfg), detourCooldown{
+		Until: time.Now().Add(10 * time.Minute).Unix(), Tag: tag, Note: note})
+}
+
+// profileCachePath 上次成功片段的持久缓存（profile.json 在 tmpfs，重启即丢；
+// 订阅拉取失败时靠它保留导入节点）。含节点凭据，600 权限、不进日志。
+var profileCachePath = "/etc/homeip-profile-cache.json"
+
+func loadPrevFragment(cfg Config) *Fragment {
+	for _, p := range []string{cfg.FragmentPath(), profileCachePath} {
+		b, err := os.ReadFile(p)
+		if err != nil || len(b) == 0 {
+			continue
+		}
+		var f Fragment
+		if json.Unmarshal(b, &f) == nil && len(f.Nodes) > 0 {
+			return &f
+		}
+	}
+	return nil
+}
+
+// carryOverKindNodes 把上次片段里 kind 类节点及其 endpoint/outbound
+// （含 detour 依赖闭包）带进新片段，返回带回节点数。
+func carryOverKindNodes(cfg Config, kind string, names *tagNamer, frag *Fragment) int {
+	prev := loadPrevFragment(cfg)
+	if prev == nil {
+		return 0
+	}
+	want := map[string]bool{}
+	var nodes []NodeMeta
+	for _, n := range prev.Nodes {
+		if n.Kind == kind && !names.used[n.Tag] {
+			want[n.Tag] = true
+			nodes = append(nodes, n)
+		}
+	}
+	if len(nodes) == 0 {
+		return 0
+	}
+	objs := append(append([]map[string]any{}, prev.Endpoints...), prev.Outbounds...)
+	byTag := map[string]map[string]any{}
+	for _, o := range objs {
+		if t, _ := o["tag"].(string); t != "" {
+			byTag[t] = o
+		}
+	}
+	// detour 依赖闭包：带回节点的链式前置一并带回，不留悬空 detour
+	for changed := true; changed; {
+		changed = false
+		for t := range want {
+			if o, ok := byTag[t]; ok {
+				if d, _ := o["detour"].(string); d != "" && !want[d] {
+					if _, exists := byTag[d]; exists {
+						want[d] = true
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	for _, ep := range prev.Endpoints {
+		if t, _ := ep["tag"].(string); want[t] {
+			frag.Endpoints = append(frag.Endpoints, ep)
+		}
+	}
+	for _, ob := range prev.Outbounds {
+		if t, _ := ob["tag"].(string); want[t] {
+			frag.Outbounds = append(frag.Outbounds, ob)
+		}
+	}
+	for _, n := range nodes {
+		names.used[n.Tag] = true
+		n.Alive, n.AliveNote = nil, "上次导入保留（本次订阅拉取失败）"
+		frag.Nodes = append(frag.Nodes, n)
+	}
+	return len(nodes)
+}
+
+func countCleanKnown(nodes []FreeNode) int {
+	n := 0
+	for _, x := range nodes {
+		if x.CleanKnown {
+			n++
+		}
+	}
+	return n
+}
+
+// isClash503 判断 delay 错误是否为核心未就绪的 503。
+func isClash503(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "HTTP 503")
+}
+
+// waitForClashNodes 等目标节点 tag 全部出现在 Clash API /proxies 里
+// （核心重载后节点加载完成的标志）；超时返回错误，调用方照常测、
+// 靠 503 重试兜底，不阻塞刷新。
+func waitForClashNodes(info homeproxyInfo, targets []NodeMeta, timeout time.Duration) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		proxies, err := clashProxies(info)
+		if err == nil {
+			missing := 0
+			for _, n := range targets {
+				if _, ok := proxies[n.Tag]; !ok {
+					missing++
+				}
+			}
+			if missing == 0 {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("等待 Clash 节点加载超时")
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool, in *refreshInputs) (*Fragment, error) {
 	names := newTagNamer()
 	frag := &Fragment{GeneratedAt: time.Now().Format(time.RFC3339), Version: version, Nodes: []NodeMeta{}}
 	var errs []string
-	ctx := context.Background()
 	if cfg.IncludeFree {
 		freeLimit, useWarp := effectiveFreePlan(cfg.MaxFreeNodes, cfg.MaxTunnels, cfg.WarpFront)
 		if !useWarp || freeLimit < 1 {
@@ -599,45 +1066,9 @@ func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool) (*F
 				errs = append(errs, "免费家宽: max_tunnels 至少为 2 才能容纳 WARP 前置 + 1 台 VPNGate，已跳过免费家宽")
 			}
 		} else {
-			var nodes []FreeNode
-			src := ""
-			if csvOverride != "" {
-				b, err := os.ReadFile(csvOverride)
-				if err != nil {
-					errs = append(errs, "读取 CSV 失败: "+err.Error())
-				} else if ns, perr := parseVPNGateCSV(string(b)); perr != nil {
-					errs = append(errs, "解析 CSV 失败: "+perr.Error())
-				} else {
-					nodes, src = ns, csvOverride
-				}
-			} else {
-				// 优先节点浏览器排行源，失败回退 VPNGate 六源；两者都失败才记错
-				var rankErr error
-				if cfg.RankURL != "" {
-					if ns, s, err := fetchRankNodes(ctx, cfg.RankURL); err == nil {
-						nodes, src = ns, s
-					} else {
-						rankErr = err
-					}
-				}
-				if nodes == nil {
-					b, s, err := fetchVPNGateCSV(ctx, cfg.CachePath())
-					if err != nil {
-						if rankErr != nil {
-							errs = append(errs, "节点浏览器: "+rankErr.Error())
-						}
-						errs = append(errs, err.Error())
-					} else if ns, perr := parseVPNGateCSV(b); perr != nil {
-						if rankErr != nil {
-							errs = append(errs, "节点浏览器: "+rankErr.Error())
-						}
-						errs = append(errs, "解析 CSV 失败: "+perr.Error())
-					} else {
-						nodes, src = ns, s
-					}
-				}
-			}
-			if nodes != nil && len(excludeIPs) > 0 {
+			errs = append(errs, in.freeErrs...)
+			nodes := append([]FreeNode(nil), in.nodes...)
+			if len(nodes) > 0 && len(excludeIPs) > 0 {
 				kept := nodes[:0]
 				for _, n := range nodes {
 					if !excludeIPs[n.IP] {
@@ -646,60 +1077,80 @@ func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool) (*F
 				}
 				nodes = kept
 			}
-			if nodes != nil {
-				// 纯净度多源竞争：ono/mi99 data.json 只叠排序信号，拉不到退回速度排序，不记硬错误
-				if len(cfg.PurityURLs) > 0 && csvOverride == "" {
-					if purity, used, perr := fetchPurity(ctx, cfg.PurityURLs); perr == nil {
-						savePurityCache(cfg, purity)
-						hit := applyPurity(nodes, purity)
-						frag.Sources = append(frag.Sources, fmt.Sprintf("纯净度排序命中 %d/%d 台（来源 %s）", hit, len(nodes), strings.Join(used, " ")))
-					} else if cached := loadPurityCache(cfg); len(cached) > 0 {
-						hit := applyPurity(nodes, cached)
-						frag.Sources = append(frag.Sources, fmt.Sprintf("纯净度源拉不到，用上次缓存命中 %d/%d 台（%s）", hit, len(nodes), perr.Error()))
-					} else {
-						frag.Sources = append(frag.Sources, "纯净度源不可用，已按速度/评分排序（"+perr.Error()+"）")
-					}
+			if len(nodes) > 0 {
+				if in.purityNote != "" {
+					frag.Sources = append(frag.Sources, in.purityNote)
 				}
-				if _, err := buildFreeNodesSelect(nodes, src, names, frag, freeLimit, useWarp, cfg); err != nil {
+				if _, err := buildFreeNodesSelect(nodes, in.src, names, frag, freeLimit, useWarp, cfg); err != nil {
 					errs = append(errs, "免费家宽: "+err.Error())
 				} else if fragHasWarp(frag) {
-					// 配置的 warp_detour 可能因订阅刷新改了标签而失效；自动回退到可达节点
-					prev := ""
-					if b, err := os.ReadFile(cfg.FragmentPath()); err == nil {
-						old := Fragment{}
-						if json.Unmarshal(b, &old) == nil {
-							prev = old.WarpDetour
-							if prev == "" {
-								prev = warpDetourOf(&old)
+					if in.detourDone {
+						// 补位轮次复用首轮 detour 结果，不再回退重试
+						applyWarpDetour(frag, in.detourTag)
+						frag.WarpDetour = in.detourTag
+						frag.WarpDetourNote = in.detourNote
+					} else if cd, cooling := loadDetourCooldown(cfg); cooling && cd.Tag != "" {
+						applyWarpDetour(frag, cd.Tag)
+						frag.WarpDetour = cd.Tag
+						frag.WarpDetourNote = "detour 回退失败冷却中，沿用上次 " + cd.Tag + "（" + cd.Note + "）"
+						in.detourDone, in.detourTag, in.detourNote = true, cd.Tag, frag.WarpDetourNote
+						log.Printf("WARP 前置 detour=%q：%s", cd.Tag, frag.WarpDetourNote)
+					} else {
+						prev := ""
+						if b, err := os.ReadFile(cfg.FragmentPath()); err == nil {
+							old := Fragment{}
+							if json.Unmarshal(b, &old) == nil {
+								prev = old.WarpDetour
+								if prev == "" {
+									prev = warpDetourOf(&old)
+								}
 							}
 						}
-					}
-					chosen, note := applyWarpDetourWithFallback(cfg, frag, prev, "")
-					if note != "" {
-						log.Printf("WARP 前置 detour=%q：%s", chosen, note)
+						chosen, note := applyWarpDetourWithFallback(cfg, frag, prev, "")
+						in.detourDone, in.detourTag, in.detourNote = true, chosen, note
+						if strings.Contains(note, "失败") || strings.Contains(note, "未通过") {
+							saveDetourCooldown(cfg, chosen, note)
+						}
+						if note != "" {
+							log.Printf("WARP 前置 detour=%q：%s", chosen, note)
+						}
 					}
 				}
 			}
 		}
 	}
-	if cfg.PairingURL != "" {
-		body, err := fetchSubscription(cfg.PairingURL)
-		if err != nil {
-			errs = append(errs, "配对订阅: "+err.Error())
-		} else if n, sk, err := buildSubscription(body, cfg.PairingURL, "panel", names, frag); err != nil {
-			errs = append(errs, "配对订阅: "+err.Error())
-		} else if n > 0 {
-			_ = sk
+	// 订阅拉取/解析失败绝不清空导入：该类订阅一条都没成功时，
+	// 把上次片段（profile 缓存）里的同类节点连同其 endpoint/outbound
+	// 原样保留。真机 fix10：一次拉取失败导入全丢、只剩 6 台免费。
+	subOK := map[string]bool{}
+	subFail := map[string]bool{}
+	for _, s := range in.subs {
+		label := "导入订阅"
+		if s.kind == "panel" {
+			label = "配对订阅"
 		}
-	}
-	for _, u := range cfg.SubscriptionURLs {
-		body, err := fetchSubscription(u)
-		if err != nil {
-			errs = append(errs, "导入订阅: "+err.Error())
+		if s.err != nil {
+			errs = append(errs, label+": "+s.err.Error())
+			subFail[s.kind] = true
 			continue
 		}
-		if _, _, err := buildSubscription(body, u, "import", names, frag); err != nil {
-			errs = append(errs, "导入订阅: "+err.Error())
+		if _, _, err := buildSubscription(s.body, s.url, s.kind, names, frag); err != nil {
+			errs = append(errs, label+": "+err.Error())
+			subFail[s.kind] = true
+		} else {
+			subOK[s.kind] = true
+		}
+	}
+	for kind := range subFail {
+		if subOK[kind] {
+			continue // 同类有成功条目，无法区分旧节点归属，不整批带回免重复
+		}
+		if n := carryOverKindNodes(cfg, kind, names, frag); n > 0 {
+			label := "导入订阅"
+			if kind == "panel" {
+				label = "配对订阅"
+			}
+			frag.Sources = append(frag.Sources, fmt.Sprintf("%s拉取失败，保留上次导入节点 %d 个（下次刷新成功后更新）", label, n))
 		}
 	}
 	nodesBeforeCap := len(frag.Nodes)
@@ -711,8 +1162,6 @@ func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool) (*F
 		frag.Sources = append(frag.Sources, fmt.Sprintf("内存可用仅 %dMB，已自动把同时运行隧道降级到 %d 条（只降隧道类，普通节点不限）", availMB, capN))
 	}
 	if dropped := nodesBeforeCap - len(frag.Nodes); dropped > 0 {
-		// 只截隧道类（免费家宽 + WARP 前置 + 导入 wireguard/masque/openvpn），
-		// 普通节点不限量；截断必须明说，不能装作全导入了
 		tunnelDropped := tunnelsBeforeCap - countTunnels(frag)
 		msg := fmt.Sprintf("隧道上限 %d 条，本次截断 %d 条隧道（隧道 = 免费家宽 + WARP 前置 1 条 + 导入隧道类；普通节点 vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 不限量、不截断。要留导入隧道请调大 max_tunnels 或减少免费台数）", cfg.MaxTunnels, tunnelDropped)
 		if dropped > tunnelDropped {
@@ -721,18 +1170,24 @@ func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool) (*F
 		frag.Sources = append(frag.Sources, msg)
 	}
 	if len(frag.Nodes) == 0 {
-		// 全部失败：保留旧片段，避免 HomeProxy 被重载成空节点
 		if b, err := os.ReadFile(cfg.FragmentPath()); err == nil && len(b) > 0 {
 			return frag, fmt.Errorf("本次刷新没有拿到节点，已保留旧片段：%s", strings.Join(errs, "；"))
 		}
 		return frag, fmt.Errorf("没有拿到任何节点：%s", strings.Join(errs, "；"))
 	}
 	oldFrag, _ := os.ReadFile(cfg.FragmentPath())
+	scrubSources(frag)
 	if err := writeJSONAtomic(cfg.FragmentPath(), frag); err != nil {
 		return frag, err
 	}
-	newFrag, _ := os.ReadFile(cfg.FragmentPath())
-	fragChanged := !bytes.Equal(oldFrag, newFrag)
+	if csvOverride == "" {
+		if b, merr := json.Marshal(frag); merr == nil {
+			_ = os.WriteFile(profileCachePath, b, 0o600)
+		}
+	}
+	// 只比节点/端点/outbound 本体：GeneratedAt/Sources 每轮都变，
+	// 按字节比会每轮误判变化、白白重载 HomeProxy（真机选台重载 44.8s 大头）。
+	fragChanged := !fragSemanticEqual(oldFrag, frag)
 	needReload := false
 	if cfg.HomeproxyUCI {
 		if err := homeproxyPatchInstalled(); err != nil {
@@ -747,7 +1202,7 @@ func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool) (*F
 		if err := reloadHomeproxy(); err != nil {
 			errs = append(errs, "重载 HomeProxy: "+err.Error())
 		}
-		if err := waitForHomeproxyReady(cfg, 40*time.Second); err != nil {
+		if err := waitForHomeproxyReady(cfg, 15*time.Second); err != nil {
 			errs = append(errs, "HomeProxy 就绪等待: "+err.Error())
 		}
 	}
@@ -811,7 +1266,7 @@ func waitForHomeproxyRunning(timeout time.Duration) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("等待 HomeProxy 服务启动超时")
 		}
-		time.Sleep(time.Second)
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 
@@ -825,7 +1280,7 @@ func waitForClashAPI(info homeproxyInfo, timeout time.Duration) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("等待 HomeProxy Clash API 超时")
 		}
-		time.Sleep(time.Second)
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 
@@ -852,7 +1307,7 @@ func waitForHomeproxyReady(cfg Config, timeout time.Duration) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("等待 HomeProxy homeip-out 组就绪超时")
 		}
-		time.Sleep(time.Second)
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 

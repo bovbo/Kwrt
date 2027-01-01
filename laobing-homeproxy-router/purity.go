@@ -178,7 +178,7 @@ func fetchPurity(ctx context.Context, urls []string) (map[string]purityInfo, []s
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	type res struct {
 		url  string
@@ -186,7 +186,7 @@ func fetchPurity(ctx context.Context, urls []string) (map[string]purityInfo, []s
 		err  error
 	}
 	ch := make(chan res, len(clean))
-	client := &http.Client{Timeout: 12 * time.Second, CheckRedirect: noHTTPSDowngrade}
+	client := &http.Client{Timeout: 6 * time.Second, CheckRedirect: noHTTPSDowngrade}
 	for _, u := range clean {
 		go func(u string) {
 			if !strings.HasPrefix(u, "https://") {
@@ -203,7 +203,7 @@ func fetchPurity(ctx context.Context, urls []string) (map[string]purityInfo, []s
 			if err != nil {
 				// 直连拉不到就经 HomeProxy 本地混合代理重试一次（资源更新多路规则）
 				if pu, perr := url.Parse("http://127.0.0.1:5330"); perr == nil {
-					pc := &http.Client{Timeout: 15 * time.Second, CheckRedirect: noHTTPSDowngrade,
+					pc := &http.Client{Timeout: 12 * time.Second, CheckRedirect: noHTTPSDowngrade,
 						Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
 					req2, rerr := http.NewRequestWithContext(ctx, "GET", u, nil)
 					if rerr == nil {
@@ -344,12 +344,40 @@ func sortFreeNodes(nodes []FreeNode) {
 	})
 }
 
-// 纯净度缓存：源拉不到时用上次成功数据，不让纯净度列整片变空
-func purityCachePath(cfg Config) string { return "/etc/homeip-purity-cache.json" } // 持久化，重启不丢
+// 纯净度缓存：源拉不到时用上次成功数据，不让纯净度列整片变空。
+// 持久化到 /etc（tmpfs 重启即丢）；变量便于测试改路径。
+var purityCacheFile = "/etc/homeip-purity-cache.json"
 
+func purityCachePath(cfg Config) string { return purityCacheFile }
+
+// savePurityCache 合并保存：新数据叠到旧缓存上，绝不整表覆盖。
+// 真机纯净度整列空的根源之一：某次拉到的表对当前台无纯净分，
+// 整表覆盖把之前的好缓存冲掉，之后拉不到也无缓存可兜底。
 func savePurityCache(cfg Config, m map[string]purityInfo) {
-	if b, err := json.Marshal(m); err == nil {
-		_ = os.MkdirAll(cfg.TmpDir, 0o700)
+	if len(m) == 0 {
+		return
+	}
+	merged := loadPurityCache(cfg)
+	if merged == nil {
+		merged = map[string]purityInfo{}
+	}
+	for ip, info := range m {
+		cur := merged[ip]
+		if info.CleanKnown && (!cur.CleanKnown || info.Clean > cur.Clean) {
+			cur.Clean, cur.CleanKnown = info.Clean, true
+		}
+		if info.ResidentialKnown {
+			cur.ResidentialKnown = true
+			if info.Residential {
+				cur.Residential = true
+			}
+		}
+		if info.SSTPOK {
+			cur.SSTPOK = true
+		}
+		merged[ip] = cur
+	}
+	if b, err := json.Marshal(merged); err == nil {
 		_ = os.WriteFile(purityCachePath(cfg), b, 0o600)
 	}
 }

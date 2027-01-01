@@ -484,6 +484,9 @@ func cmdSwitch(args []string) error {
 		found := ""
 		for _, n := range frag.Nodes {
 			if n.Tag == target || NodeSection(n.Tag) == target {
+				if n.Role == warpRoleFront {
+					return fmt.Errorf("节点 %q 是 CN WARP，只作 VPNGate 家宽前置，不能切成主节点出口", n.Label)
+				}
 				found = NodeSection(n.Tag)
 				break
 			}
@@ -553,6 +556,8 @@ func cmdStatus(args []string) error {
 		}
 	}
 	delays := map[string]DelayResult{}
+	// 旧测速结果不能盖住刷新后的新节点/新验活：片段比测速新时整批失效，
+	// 页面改显示本次验活结果，不再满屏旧「失败」。
 	if haveSpeed {
 		for _, r := range speed.Results {
 			delays[r.Tag] = r
@@ -561,6 +566,10 @@ func cmdStatus(args []string) error {
 	if b, err := os.ReadFile(cfg.FragmentPath()); err == nil {
 		var frag Fragment
 		if json.Unmarshal(b, &frag) == nil {
+			if haveSpeed && speed.At < frag.GeneratedAt {
+				delays = map[string]DelayResult{}
+				delete(out, "speed")
+			}
 			count := map[string]int{}
 			info, _ := loadHomeproxyInfo()
 			list := make([]map[string]any, 0, len(frag.Nodes))
@@ -571,7 +580,7 @@ func cmdStatus(args []string) error {
 					"tag": n.Tag, "kind": n.Kind, "label": n.Label, "country": n.Country,
 					"server": n.Server, "port": n.Port, "section": sec,
 					"delay_ms": 0, "delay_ok": false, "delay_error": "",
-					"selected": info.MainNode == sec,
+					"selected": info.MainNode == sec, "warp": n.Warp, "role": n.Role,
 				}
 				if n.Clean != nil {
 					item["clean"] = *n.Clean
