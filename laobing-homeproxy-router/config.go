@@ -16,7 +16,7 @@ type Config struct {
 	WarpDetour        string   // 可选：WARP 端点经哪个已有 HomeProxy 节点/组出站（留空=直连 Cloudflare）
 	WarpDetourAuto    bool     // warp_detour 找不到或不可达时，自动从 HomeProxy 节点里选一个可达的前置
 	MaxFreeNodes      int      // 一个片段里最多放多少台免费节点（定版默认 12）
-	MaxTunnels        int      // 同时运行的隧道上限（0 = 不限制；WARP、每台 VPNGate、每个订阅 outbound 各算 1 条）
+	MaxTunnels        int      // 同时运行的隧道上限（0 = 不限制；只算隧道类：免费家宽 + WARP 前置 1 条 + 导入 wireguard/masque/openvpn，普通 outbound 不限）
 	RankURL           string   // 节点浏览器排行源 URL（留空关闭，失败回退 VPNGate 六源）
 	PurityURLs        []string // 纯净度源 data.json（ono/mi99，只作选台排序信号；空=关闭）
 	RefreshHours      int      // 免费清单刷新间隔（小时）
@@ -241,8 +241,25 @@ func loadConfig(path string) (Config, error) {
 			}
 		}
 	}
+	// 订阅链接双写备份：页面保存/配置重写清掉 uci list 时，从备份文件恢复，不丢导入
+	if b, err := os.ReadFile(importsBackupPath); err == nil {
+		seen := map[string]bool{}
+		for _, u := range cfg.SubscriptionURLs {
+			seen[u] = true
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			line = strings.TrimSpace(line)
+			if line != "" && !seen[line] {
+				cfg.SubscriptionURLs = append(cfg.SubscriptionURLs, line)
+				seen[line] = true
+			}
+		}
+	}
 	return cfg, sc.Err()
 }
+
+// importsBackupPath 导入订阅链接的持久备份（add_import 双写，600 权限，含 token 不进日志）
+var importsBackupPath = "/etc/homeip-imports.txt"
 
 // effectiveAutoSwitchMode 决定测速后自动切换语义：
 // auto_switch_mode 显式设置优先；否则旧开关 auto_switch=1 等于 homeip_only，0 等于 off。

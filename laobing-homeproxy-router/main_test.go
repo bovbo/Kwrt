@@ -209,30 +209,26 @@ func TestCapFragmentTunnels(t *testing.T) {
 		Nodes:     []NodeMeta{{Tag: "a"}, {Tag: "b"}, {Tag: "c"}, {Tag: "panel-x"}},
 	}
 	capFragmentTunnels(frag, 3)
-	if len(frag.Endpoints) != 3 || len(frag.Outbounds) != 0 {
-		t.Fatalf("endpoints=%d outbounds=%d, want 3/0", len(frag.Endpoints), len(frag.Outbounds))
+	// 普通 outbound 不是隧道：隧道占满 3 条也不截它
+	if len(frag.Endpoints) != 3 || len(frag.Outbounds) != 1 {
+		t.Fatalf("endpoints=%d outbounds=%d, want 3/1 (普通节点不限)", len(frag.Endpoints), len(frag.Outbounds))
 	}
-	if len(frag.Nodes) != 3 {
-		t.Fatalf("nodes=%d, want 3 (a,b,c)", len(frag.Nodes))
+	if len(frag.Nodes) != 4 {
+		t.Fatalf("nodes=%d, want 4 (a,b,c,panel-x)", len(frag.Nodes))
 	}
-	for _, n := range frag.Nodes {
-		if n.Tag == "panel-x" {
-			t.Fatalf("capped outbound's node must be removed")
-		}
-	}
-	// endpoints+outbounds 合计截断：保留 outbound 时保留它的节点
+	// 普通 outbound 全部保留；只有隧道类计入上限
 	frag = &Fragment{
 		Endpoints: []map[string]any{{"tag": "a"}, {"tag": "b"}, {"tag": "c"}},
 		Outbounds: []map[string]any{{"tag": "panel-x"}, {"tag": "import-y"}},
 		Nodes:     []NodeMeta{{Tag: "a"}, {Tag: "b"}, {Tag: "c"}, {Tag: "panel-x"}, {Tag: "import-y"}},
 	}
 	capFragmentTunnels(frag, 4)
-	if len(frag.Endpoints) != 3 || len(frag.Outbounds) != 1 || len(frag.Nodes) != 4 {
-		t.Fatalf("total cap wrong: endpoints=%d outbounds=%d nodes=%d, want 3/1/4",
+	if len(frag.Endpoints) != 3 || len(frag.Outbounds) != 2 || len(frag.Nodes) != 5 {
+		t.Fatalf("ordinary outbounds must not be capped: endpoints=%d outbounds=%d nodes=%d, want 3/2/5",
 			len(frag.Endpoints), len(frag.Outbounds), len(frag.Nodes))
 	}
-	if frag.Outbounds[0]["tag"] != "panel-x" || frag.Nodes[3].Tag != "panel-x" {
-		t.Fatalf("unexpected kept outbound/nodes: %v %v", frag.Outbounds, frag.Nodes)
+	if countTunnels(frag) != 3 {
+		t.Fatalf("countTunnels=%d, want 3 (只数隧道类)", countTunnels(frag))
 	}
 	// max<=0 或未超上限不改动
 	frag2 := &Fragment{Endpoints: []map[string]any{{"tag": "a"}}, Nodes: []NodeMeta{{Tag: "a"}}}
@@ -259,11 +255,11 @@ func TestCapFragmentTunnelsConsistency(t *testing.T) {
 		},
 	}
 	capFragmentTunnels(frag, 2)
-	if len(frag.Endpoints) != 2 || len(frag.Outbounds) != 0 {
-		t.Fatalf("endpoints=%d outbounds=%d, want 2/0", len(frag.Endpoints), len(frag.Outbounds))
+	if len(frag.Endpoints) != 2 || len(frag.Outbounds) != 2 {
+		t.Fatalf("endpoints=%d outbounds=%d, want 2/2 (普通 outbound 不截)", len(frag.Endpoints), len(frag.Outbounds))
 	}
-	if len(frag.Nodes) != 1 || frag.Nodes[0].Tag != "ep1" {
-		t.Fatalf("nodes must match kept tunnels only, got %+v", frag.Nodes)
+	if len(frag.Nodes) != 3 || frag.Nodes[0].Tag != "ep1" {
+		t.Fatalf("nodes must match kept objects, got %+v", frag.Nodes)
 	}
 	if frag.Endpoints[1]["detour"] != "warp" {
 		t.Fatalf("kept endpoint lost valid detour: %v", frag.Endpoints[1])
@@ -297,7 +293,7 @@ func TestCapFragmentTunnelsConsistency(t *testing.T) {
 }
 
 func TestCapFragmentTunnelsSubscriptionOutbounds(t *testing.T) {
-	// 导入订阅的 outbound 也受 max_tunnels 限制
+	// lee 定版：vless/trojan/hy2 等普通节点不是隧道，不受 max_tunnels 限制
 	body := strings.Join([]string{
 		"vless://11111111-2222-3333-4444-555555555555@a.example.com:443?security=tls#A",
 		"trojan://pass123@b.example.com:443?sni=b.example.com#B",
@@ -309,9 +305,12 @@ func TestCapFragmentTunnelsSubscriptionOutbounds(t *testing.T) {
 	if err != nil || added != 3 {
 		t.Fatalf("buildSubscription: added=%d err=%v", added, err)
 	}
-	capFragmentTunnels(frag, 2)
-	if len(frag.Outbounds) != 2 || len(frag.Nodes) != 2 {
-		t.Fatalf("outbounds=%d nodes=%d, want 2/2", len(frag.Outbounds), len(frag.Nodes))
+	capFragmentTunnels(frag, 1)
+	if len(frag.Outbounds) != 3 || len(frag.Nodes) != 3 {
+		t.Fatalf("普通节点被隧道上限截断: outbounds=%d nodes=%d, want 3/3", len(frag.Outbounds), len(frag.Nodes))
+	}
+	if countTunnels(frag) != 0 {
+		t.Fatalf("countTunnels=%d, want 0", countTunnels(frag))
 	}
 	kept := map[string]bool{}
 	for _, o := range frag.Outbounds {
@@ -614,6 +613,86 @@ func TestRefreshRetryDelayAndDefaults(t *testing.T) {
 		}
 		if !strings.Contains(string(b), "if (!match(ep.tag, /^homeip-warp-/))") {
 			t.Fatalf("%s missing warp member exclusion", p)
+		}
+	}
+}
+
+// lee 定版口径模拟：隧道总数 = 免费家宽 + WARP 前置 1 条 + 导入隧道类；
+// 普通节点（单链接/sing-box JSON/base64 里的 vless 等）不限量。
+func TestTunnelQuotaMixedImport(t *testing.T) {
+	// 免费家宽 2 台 + WARP 前置 = 3 条隧道
+	frag := &Fragment{Nodes: []NodeMeta{}}
+	frag.Endpoints = append(frag.Endpoints,
+		map[string]any{"tag": "homeip-warp-front", "type": "warp"},
+		map[string]any{"tag": "homeip-free-JP-1", "type": "openvpn-client", "detour": "homeip-warp-front"},
+		map[string]any{"tag": "homeip-free-JP-2", "type": "openvpn-client", "detour": "homeip-warp-front"})
+	frag.Nodes = append(frag.Nodes,
+		NodeMeta{Tag: "homeip-free-JP-1", Kind: "free"},
+		NodeMeta{Tag: "homeip-free-JP-2", Kind: "free"})
+	// 导入混合订阅：YAML 含 wg/masque/openvpn 隧道 + vless/ss/hy2 普通节点
+	names := newTagNamer()
+	names.used["homeip-warp-front"] = true
+	added, _, err := buildSubscription(clashYAMLSample, "test", "import", names, frag)
+	if err != nil || added != 6 {
+		t.Fatalf("buildSubscription added=%d err=%v", added, err)
+	}
+	// 再导入一批普通单节点链接
+	links := strings.Join([]string{
+		"vless://11111111-2222-3333-4444-555555555555@a.example.com:443?security=tls#L1",
+		"vmess://eyJ2IjogIjIiLCAicHMiOiAiTDIiLCAiYWRkIjogImIuZXhhbXBsZS5jb20iLCAicG9ydCI6ICI0NDMiLCAiaWQiOiAiMTExMTExMTEtMjIyMi0zMzMzLTQ0NDQtNTU1NTU1NTU1NTU1IiwgImFpZCI6ICIwIiwgIm5ldCI6ICJ0Y3AiLCAidGxzIjogInRscyJ9",
+		"tuic://11111111-2222-3333-4444-555555555555:pw@c.example.com:443?sni=c.example.com#L3",
+		"anytls://pw@d.example.com:443?sni=d.example.com#L4",
+		"ss://YWVzLTI1Ni1nY206cHcxMjM=@e.example.com:8388#L5",
+		"trojan://pw123@f.example.com:443?sni=f.example.com#L6",
+		"socks5://user:pw@g.example.com:1080#L7",
+		"hy2://pw123@h.example.com:443?sni=h.example.com#L8",
+	}, "\n")
+	added2, _, err := buildSubscription(links, "test", "import", names, frag)
+	if err != nil || added2 != 8 {
+		t.Fatalf("buildSubscription links added=%d err=%v", added2, err)
+	}
+	// sing-box JSON：1 条 wireguard 隧道 + 普通 vless（经 wg 前置）
+	singbox := `{"outbounds":[{"type":"vless","tag":"sb1","server":"a.example.com","server_port":443,"uuid":"u","detour":"wg1"}],` +
+		`"endpoints":[{"type":"wireguard","tag":"wg1","address":["172.16.0.2/32"],"private_key":"k","peers":[]}]}`
+	added3, _, err := buildSubscription(singbox, "test", "import", names, frag)
+	if err != nil || added3 != 2 {
+		t.Fatalf("buildSubscription singbox added=%d err=%v", added3, err)
+	}
+	ordinaryBefore := 0
+	for _, ob := range frag.Outbounds {
+		if !isTunnelObj(ob, false) {
+			ordinaryBefore++
+		}
+	}
+	// 上限 5 条隧道：免费2+WARP1+导入隧道2，其余导入隧道截断；普通节点一个不少
+	capFragmentTunnels(frag, 5)
+	if got := countTunnels(frag); got != 5 {
+		t.Fatalf("countTunnels=%d, want 5", got)
+	}
+	ordinaryAfter := 0
+	for _, ob := range frag.Outbounds {
+		if !isTunnelObj(ob, false) {
+			ordinaryAfter++
+		}
+	}
+	// sing-box vless 依赖的 wg 隧道在截断顺序靠后被截掉，该节点 fail-closed
+	// 一并去掉（不留悬空 detour）；其余普通节点全部保留
+	if ordinaryAfter != ordinaryBefore-1 {
+		t.Fatalf("普通节点被截: before=%d after=%d, want 只少依赖被截隧道的 1 个", ordinaryBefore, ordinaryAfter)
+	}
+	kept := map[string]bool{}
+	for _, ep := range frag.Endpoints {
+		kept[ep["tag"].(string)] = true
+	}
+	for _, ob := range frag.Outbounds {
+		kept[ob["tag"].(string)] = true
+		if d, _ := ob["detour"].(string); d != "" && !kept[d] {
+			t.Fatalf("dangling detour after cap: %v", ob)
+		}
+	}
+	for _, n := range frag.Nodes {
+		if !kept[n.Tag] {
+			t.Fatalf("node %q has no kept object", n.Tag)
 		}
 	}
 }

@@ -72,11 +72,14 @@ homeipd（procd 服务）
   这时把 `warp_detour` 设为一个已可用的 HomeProxy 节点标签或分组名（例如 `option warp_detour 'FI-Hetzner_Online'`），WARP 端点就会经它出站。
   不要填包含 homeip 节点的组（例如主节点为 urltest 时的 `main-out`），否则会形成回环。openvpn-client 端点保留 `auth_retry=nointeract`，
   避免 VPNGate 偶发 AUTH_FAILED 后端点永久不可用。
-- 默认最多 `max_free_nodes` 台（默认 10，443 端口优先、/24 打散），且受 `max_tunnels` 约束（默认 3，0 = 不限制）：
-  WARP 端点算 1 条隧道、每台 VPNGate openvpn-client 端点算 1 条隧道，每个配对/导入订阅的 outbound 也算 1 条。
-  所有来源合并后按 endpoints → panel → import 顺序硬性截断到 `max_tunnels`，同时按保留隧道的 tag 重建节点列表，
-  被截掉的隧道不会在节点列表/HomeProxy UCI 中留下孤儿节点；若 WARP 被截掉，依赖它的端点直接丢弃（fail-closed，不改直连）。
-  `homeipd status` 的 `active_tunnels` = endpoints 数 + outbounds 数，确保不超上限（SSH/RAM 256MB 可控）。
+- 默认最多 `max_free_nodes` 台（默认 12），且隧道类受 `max_tunnels` 约束（默认 13，0 = 不限制）。
+  隧道口径（lee 定版）：隧道总数 = 免费家宽台数 + WARP 前置 1 条 + 导入节点中的隧道类
+  （wireguard/masque/openvpn endpoints）；vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 等普通
+  outbound（含 sing-box JSON、base64 订阅里的）不是隧道，不占额度、不限量、不会被截断。
+  所有来源合并后只把隧道类硬性截断到 `max_tunnels`，同时按保留对象的 tag 重建节点列表，
+  被截掉的隧道不会在节点列表/HomeProxy UCI 中留下孤儿节点；依赖被截隧道的节点直接丢弃
+  （fail-closed，不改直连、不留悬空 detour）。
+  `homeipd status` 的 `active_tunnels` 只数隧道类，确保不超上限（RAM 256MB 可控）。
 - **内存保护**：刷新时若 `MemAvailable < 48MB`，本次片段自动把同时运行隧道上限降到 12 条（WARP + 11 台免费节点），
   节点列表与 HomeProxy 节点段同步重建；只影响本次片段，不修改 `/etc/config/homeip` 的 `max_tunnels`，内存恢复后下次刷新自动恢复原上限。
 - **选台（稳定榜）**：原本地双跳订阅的稳定榜并入 homeip（双跳订阅机制退役，前置只留 WARP）。
@@ -90,7 +93,7 @@ homeipd（procd 服务）
 ### 配对订阅（可选）与导入订阅
 
 - `pairing_url` 留空即不访问面板、不占内存；填入自家面板短链则拉取并转成 outbounds，`panel_country` 可开机切面板出口。
-- `subscription_urls` 可加多条：节点链接、整串 base64、sing-box JSON（`outbounds`+`endpoints`）、Clash/Mihomo YAML（`proxies` 段，含 wireguard/masque/openvpn 转 endpoints、普通协议转 outbounds、`dialer-proxy` 链式前置按订阅内名字/组名解析，解析不到前置的节点跳过不留悬空 detour）。导入节点与免费家宽共用 `max_tunnels` 额度，截断会在来源里明说。
+- `subscription_urls` 可加多条：节点链接、整串 base64、sing-box JSON（`outbounds`+`endpoints`）、Clash/Mihomo YAML（`proxies` 段，含 wireguard/masque/openvpn 转 endpoints、普通协议转 outbounds、`dialer-proxy` 链式前置按订阅内名字/组名解析，解析不到前置的节点跳过不留悬空 detour）。导入的隧道类与免费家宽共用 `max_tunnels` 额度，普通节点不限量；隧道截断会在来源里明说。
 - 面板换出口 CLI：`homeipd exit-list -u <短链>`、`homeipd exit-switch -u <短链> -country JP`。
 
 ### 真实延迟测速与调度

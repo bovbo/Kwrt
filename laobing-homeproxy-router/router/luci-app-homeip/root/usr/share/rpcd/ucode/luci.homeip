@@ -33,6 +33,19 @@ function parseJSON(text) {
 	}
 }
 
+
+function maskLinks(t) {
+	return replace(trim(t || ''), /(https?|vless|vmess|hysteria2?|hy2|tuic|anytls|ss|trojan|socks5?):\/\/[^ \t\r\n'"]+/g, '$1://<已隐藏>');
+}
+
+/* 失败必须给真实原因：退出码 + 脱敏输出摘要，输出空也明说，永不未知错误 */
+function failReason(r, what) {
+	const out = maskLinks(r.out);
+	if (r.code === 124)
+		return what + '超时（后台还在跑或已超时终止，稍后刷新页面看结果）' + (out ? '：' + substr(out, 0, 300) : '');
+	return what + '失败（退出码 ' + r.code + '）' + (out ? '：' + substr(out, 0, 300) : '，后台没有输出');
+}
+
 const methods = {
 	/* 状态 + 节点列表 + 来源 + 测速 + 真实出口校验 + HomeProxy 当前主节点 */
 	status: {
@@ -40,7 +53,7 @@ const methods = {
 			const r = homeipd('status', 15);
 			const data = parseJSON(r.out);
 			if (!data)
-				return { ok: false, error: 'homeipd 没有返回数据（服务可能未启动）' };
+				return { ok: false, error: (r.code === 124) ? 'homeipd 忙，稍等几秒自动重试' : 'homeipd 没有返回数据（服务可能未启动）' };
 			data.ok = true;
 			return data;
 		}
@@ -61,7 +74,8 @@ const methods = {
 	refresh: {
 		call: function() {
 			const r = homeipd('refresh', 240);
-			return { ok: match(r.out, /^ok:/) != null, output: trim(r.out), code: r.code };
+			const ok = match(r.out, /^ok:/) != null;
+			return { ok: ok, output: ok ? trim(r.out) : failReason(r, '刷新节点'), error: ok ? null : failReason(r, '刷新节点'), code: r.code };
 		}
 	},
 
@@ -99,9 +113,9 @@ const methods = {
 				shellquote(detour), shellquote(auto));
 			const s = run(script, 10);
 			if (s.code !== 0)
-				return { ok: false, error: '保存失败：' + trim(s.out) };
+				return { ok: false, error: failReason(s, '保存配置') };
 			const r = homeipd('refresh', 240);
-			return { ok: r.code === 0, output: trim(r.out), code: r.code };
+			return { ok: r.code === 0, output: r.code === 0 ? trim(r.out) : failReason(r, '保存后刷新节点'), error: r.code === 0 ? null : failReason(r, '保存后刷新节点'), code: r.code };
 		}
 	},
 
@@ -143,9 +157,9 @@ const methods = {
 				shellquote(countries), shellquote(maxRisk), shellquote(cleanOnly));
 			const s = run(script, 10);
 			if (s.code !== 0)
-				return { ok: false, error: '保存失败：' + trim(s.out) };
+				return { ok: false, error: failReason(s, '保存配置') };
 			const r = homeipd('refresh', 240);
-			return { ok: r.code === 0, output: trim(r.out), code: r.code };
+			return { ok: r.code === 0, output: r.code === 0 ? trim(r.out) : failReason(r, '保存后刷新节点'), error: r.code === 0 ? null : failReason(r, '保存后刷新节点'), code: r.code };
 		}
 	},
 
@@ -175,12 +189,12 @@ const methods = {
 			}
 			if (n === 0)
 				return { ok: false, error: dup > 0 ? '链接已导入过，不重复添加' : '没有可导入的链接' };
-			script += 'uci commit homeip';
+			script += 'uci commit homeip; '; for (let u in existing) script += sprintf('grep -qxF %s /etc/homeip-imports.txt 2>/dev/null || echo %s >> /etc/homeip-imports.txt; ', shellquote(u), shellquote(u)); script += 'chmod 600 /etc/homeip-imports.txt';
 			const s = run(script, 10);
 			if (s.code !== 0)
-				return { ok: false, error: '保存失败：' + trim(s.out) };
+				return { ok: false, error: failReason(s, '保存配置') };
 			const r = homeipd('refresh', 240);
-			return { ok: r.code === 0, output: '已导入 ' + n + ' 条订阅，' + trim(r.out), code: r.code };
+			return { ok: r.code === 0, output: r.code === 0 ? ('已导入 ' + n + ' 条订阅，' + trim(r.out)) : ('链接已保存，但' + failReason(r, '刷新节点')), error: r.code === 0 ? null : ('链接已保存，但' + failReason(r, '刷新节点')), code: r.code };
 		}
 	},
 
@@ -199,9 +213,9 @@ const methods = {
 				shellquote(free), shellquote(tunnels));
 			const s = run(script, 10);
 			if (s.code !== 0)
-				return { ok: false, error: '保存失败：' + trim(s.out) };
+				return { ok: false, error: failReason(s, '保存配置') };
 			const r = homeipd('refresh', 240);
-			return { ok: r.code === 0, output: trim(r.out), code: r.code };
+			return { ok: r.code === 0, output: r.code === 0 ? trim(r.out) : failReason(r, '保存后刷新节点'), error: r.code === 0 ? null : failReason(r, '保存后刷新节点'), code: r.code };
 		}
 	},
 
@@ -213,7 +227,7 @@ const methods = {
 			if (!match(node, /^[A-Za-z0-9._-]+$/))
 				return { ok: false, error: '节点名不合法' };
 			const r = homeipd(sprintf('switch -node %s', shellquote(node)), 20);
-			return { ok: r.code === 0, output: trim(r.out), code: r.code };
+			return { ok: r.code === 0, output: r.code === 0 ? trim(r.out) : failReason(r, '保存后刷新节点'), error: r.code === 0 ? null : failReason(r, '保存后刷新节点'), code: r.code };
 		}
 	}
 };

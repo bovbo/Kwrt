@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,8 @@ type NodeMeta struct {
 	Residential *bool    `json:"residential,omitempty"`  // 住宅/机房，未知不输出
 	UptimeDays  *float64 `json:"uptime_days,omitempty"`  // 连续运行天数，未知不输出
 	StableScore *float64 `json:"stable_score,omitempty"` // 稳定分 0-100，未知不输出
+	Alive       *bool    `json:"alive,omitempty"`        // 刷新验活结果，未验不输出
+	AliveNote   string   `json:"alive_note,omitempty"`   // 验活说明（延迟/失败原因/未验原因）
 }
 
 // Fragment 是 homeipd 写给 HomeProxy 的临时片段（/var/run/homeip/profile.json）。
@@ -103,69 +106,120 @@ func effectiveFreePlan(maxFree, maxTunnels int, warpFront bool) (freeLimit int, 
 	return freeLimit, true
 }
 
-// capFragmentTunnels 硬性限制同时运行的隧道数量：
-// endpoints（WARP + 免费 openvpn-client）与 outbounds（配对/导入订阅）都算 1 条。
-// 超出时保留前 max 条并删除其余隧道，再按保留隧道的 tag 重建节点列表，
-// 保证片段里的 endpoints / outbounds / nodes 与 HomeProxy UCI 段一致。
-// 有任何一条保留隧道的 detour 目标已被截掉时，直接丢弃该隧道而不是改成直连
-// （WARP 强制前置，fail-closed）。
+// isTunnelObj 判断一个片段对象是否算隧道（lee 定版 2027-01-01）：
+// 隧道 = 免费家宽 OpenVPN + WARP 前置 + 导入的 wireguard/masque/openvpn
+// endpoints；普通 outbound（vless/vmess/hy2/tuic/anytls/ss/trojan/socks5
+// 等，含 sing-box JSON / base64 订阅里的）不是隧道，不受隧道上限限制。
+// endpoints 段本身就是隧道段；outbounds 段里若混有隧道类型也按隧道计。
+func isTunnelObj(obj map[string]any, endpoint bool) bool {
+	if endpoint {
+		return true
+	}
+	t, _ := obj["type"].(string)
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "wireguard", "masque", "warp", "openvpn", "openvpn-client", "tailscale", "amneziawg", "awg":
+		return true
+	}
+	return false
+}
+
+// countTunnels 只数隧道类（status 的 active_tunnels 用同一口径）。
+func countTunnels(frag *Fragment) int {
+	if frag == nil {
+		return 0
+	}
+	n := 0
+	for _, ep := range frag.Endpoints {
+		if isTunnelObj(ep, true) {
+			n++
+		}
+	}
+	for _, ob := range frag.Outbounds {
+		if isTunnelObj(ob, false) {
+			n++
+		}
+	}
+	return n
+}
+
+// capFragmentTunnels 硬性限制同时运行的隧道数量，只截隧道类：
+// 免费家宽 + WARP 前置 + 导入隧道 endpoints 合计不超过 max；
+// 普通 outbound 全部保留，不占额度、不截断。
+// 截断后按保留对象的 tag 重建节点列表，保证 endpoints / outbounds /
+// nodes 与 HomeProxy UCI 段一致。
+// 有任何一条保留对象的 detour 目标已被截掉时，直接丢弃该对象而不是改成
+// 直连（WARP 强制前置，fail-closed）；普通节点本身不限量，但它依赖的
+// 隧道前置被截掉时不能留悬空 detour。
 func capFragmentTunnels(frag *Fragment, max int) {
 	if frag == nil || max <= 0 {
 		return
 	}
-	keptEndpoints := frag.Endpoints
-	if len(keptEndpoints) > max {
-		keptEndpoints = keptEndpoints[:max]
+	budget := max
+	keptEndpoints := make([]map[string]any, 0, len(frag.Endpoints))
+	for _, ep := range frag.Endpoints {
+		if isTunnelObj(ep, true) {
+			if budget <= 0 {
+				continue
+			}
+			budget--
+		}
+		keptEndpoints = append(keptEndpoints, ep)
 	}
-	keptOutbounds := frag.Outbounds
-	if keep := max - len(keptEndpoints); keep <= 0 {
-		keptOutbounds = nil
-	} else if len(keptOutbounds) > keep {
-		keptOutbounds = keptOutbounds[:keep]
+	keptOutbounds := make([]map[string]any, 0, len(frag.Outbounds))
+	for _, ob := range frag.Outbounds {
+		if isTunnelObj(ob, false) {
+			if budget <= 0 {
+				continue
+			}
+			budget--
+		}
+		keptOutbounds = append(keptOutbounds, ob)
+	}
+
+	// detour 目标不在保留对象里就丢弃（fail-closed），迭代到稳定，
+	// 链式依赖（A→B→被截的 C）也不能留悬空；唯一例外是 WARP 端点
+	// 的 warp_detour 指向外部 HomeProxy 节点/组（非 homeip-* 标签）。
+	for {
+		keptTags := map[string]bool{}
+		for _, ep := range keptEndpoints {
+			if t := tunnelTag(ep); t != "" {
+				keptTags[t] = true
+			}
+		}
+		for _, ob := range keptOutbounds {
+			if t := tunnelTag(ob); t != "" {
+				keptTags[t] = true
+			}
+		}
+		missingDetour := func(obj map[string]any) bool {
+			d, _ := obj["detour"].(string)
+			if d == "" || keptTags[d] {
+				return false
+			}
+			if t := tunnelTag(obj); strings.HasPrefix(t, "homeip-warp-") && !strings.HasPrefix(d, "homeip-") {
+				return false
+			}
+			return true
+		}
+		validEndpoints := make([]map[string]any, 0, len(keptEndpoints))
+		for _, ep := range keptEndpoints {
+			if !missingDetour(ep) {
+				validEndpoints = append(validEndpoints, ep)
+			}
+		}
+		validOutbounds := make([]map[string]any, 0, len(keptOutbounds))
+		for _, ob := range keptOutbounds {
+			if !missingDetour(ob) {
+				validOutbounds = append(validOutbounds, ob)
+			}
+		}
+		if len(validEndpoints) == len(keptEndpoints) && len(validOutbounds) == len(keptOutbounds) {
+			break
+		}
+		keptEndpoints, keptOutbounds = validEndpoints, validOutbounds
 	}
 
 	keptTags := map[string]bool{}
-	for _, ep := range keptEndpoints {
-		if t := tunnelTag(ep); t != "" {
-			keptTags[t] = true
-		}
-	}
-	for _, ob := range keptOutbounds {
-		if t := tunnelTag(ob); t != "" {
-			keptTags[t] = true
-		}
-	}
-
-	// detour 目标不在保留隧道里就丢弃（fail-closed）；唯一例外是 WARP 端点
-	// 的 warp_detour 指向外部 HomeProxy 节点/组（非 homeip-* 标签）。
-	missingDetour := func(obj map[string]any) bool {
-		d, _ := obj["detour"].(string)
-		if d == "" || keptTags[d] {
-			return false
-		}
-		if t := tunnelTag(obj); strings.HasPrefix(t, "homeip-warp-") && !strings.HasPrefix(d, "homeip-") {
-			return false
-		}
-		return true
-	}
-	validEndpoints := make([]map[string]any, 0, len(keptEndpoints))
-	for _, ep := range keptEndpoints {
-		if missingDetour(ep) {
-			continue
-		}
-		validEndpoints = append(validEndpoints, ep)
-	}
-	keptEndpoints = validEndpoints
-	validOutbounds := make([]map[string]any, 0, len(keptOutbounds))
-	for _, ob := range keptOutbounds {
-		if missingDetour(ob) {
-			continue
-		}
-		validOutbounds = append(validOutbounds, ob)
-	}
-	keptOutbounds = validOutbounds
-
-	keptTags = map[string]bool{}
 	for _, ep := range keptEndpoints {
 		if t := tunnelTag(ep); t != "" {
 			keptTags[t] = true
@@ -441,7 +495,97 @@ func dirOf(p string) string {
 }
 
 // refresh 组合免费家宽 + 配对 + 导入订阅，写片段并按需重载 HomeProxy。
+// refresh 刷新并验活：死免费台排除后补位重刷（最多 3 轮，候选池实际扩大到约 3 倍），
+// 导入死节点沉底标注。验不了（核心没起/CSV 模式）就标注未验，不假装可用。
 func refresh(cfg Config, csvOverride string) (*Fragment, error) {
+	exclude := map[string]bool{}
+	var frag *Fragment
+	var err error
+	for round := 0; round < 3; round++ {
+		frag, err = refreshOnce(cfg, csvOverride, exclude)
+		if frag == nil || len(frag.Nodes) == 0 || csvOverride != "" {
+			return frag, err
+		}
+		deadFree := verifyFragmentAlive(cfg, frag)
+		if len(deadFree) == 0 || round == 2 {
+			break
+		}
+		for _, ip := range deadFree {
+			exclude[ip] = true
+		}
+		log.Printf("刷新验活: %d 台免费家宽不通，排除补位重刷（第 %d 轮）", len(deadFree), round+2)
+	}
+	if frag != nil && len(frag.Nodes) > 0 && csvOverride == "" {
+		// 验活标注/排序写回片段并同步
+		if werr := writeJSONAtomic(cfg.FragmentPath(), frag); werr == nil && cfg.HomeproxyUCI {
+			if changed, serr := syncHomeproxyNodes(frag, cfg); serr == nil && changed && cfg.HomeproxyReload {
+				_ = reloadHomeproxy()
+				_ = waitForHomeproxyReady(cfg, 40*time.Second)
+			}
+		}
+	}
+	return frag, err
+}
+
+// verifyFragmentAlive 经 Clash API 并行验活片段节点，标注 Alive 并按
+// 活 > 未验 > 死排序；返回死的免费台 IP（供补位排除）。
+func verifyFragmentAlive(cfg Config, frag *Fragment) []string {
+	info, ierr := loadHomeproxyInfo()
+	if ierr != nil || !homeproxyRunning() {
+		for i := range frag.Nodes {
+			frag.Nodes[i].AliveNote = "未验活（HomeProxy 核心未运行）"
+		}
+		frag.Sources = append(frag.Sources, "刷新验活跳过：HomeProxy 核心未运行，节点未验活")
+		return nil
+	}
+	_ = waitForClashAPI(info, 15*time.Second)
+	testURL := cfg.SpeedtestURL
+	if testURL == "" {
+		testURL = "https://cp.cloudflare.com/generate_204"
+	}
+	// 10s 上限：死节点快失败，不拖长刷新；活台握手慢的靠补位轮次兜底
+	res, errs := preScreenHomeipNodes(cfg, info, frag.Nodes, testURL, 10000)
+	var deadFree []string
+	alive, dead := 0, 0
+	for i := range frag.Nodes {
+		n := &frag.Nodes[i]
+		if d, ok := res[n.Tag]; ok {
+			t := true
+			n.Alive = &t
+			n.AliveNote = fmt.Sprintf("验活通过 %dms", d)
+			alive++
+		} else if e, ok := errs[n.Tag]; ok && !preScreenUsable(e) {
+			f := false
+			n.Alive = &f
+			n.AliveNote = "验活失败: " + e.Error()
+			dead++
+			if n.Kind == "free" && n.Server != "" {
+				deadFree = append(deadFree, n.Server)
+			}
+		} else {
+			n.AliveNote = "未验活（测速接口不认识该节点）"
+		}
+	}
+	sortNodesByAlive(frag)
+	frag.Sources = append(frag.Sources, fmt.Sprintf("刷新验活：活 %d 台、死 %d 台（死的沉底，免费死台已排除补位）", alive, dead))
+	return deadFree
+}
+
+// sortNodesByAlive 活 > 未验 > 死，同档保持原顺序。
+func sortNodesByAlive(frag *Fragment) {
+	rank := func(n NodeMeta) int {
+		if n.Alive == nil {
+			return 1
+		}
+		if *n.Alive {
+			return 0
+		}
+		return 2
+	}
+	sort.SliceStable(frag.Nodes, func(i, j int) bool { return rank(frag.Nodes[i]) < rank(frag.Nodes[j]) })
+}
+
+func refreshOnce(cfg Config, csvOverride string, excludeIPs map[string]bool) (*Fragment, error) {
 	names := newTagNamer()
 	frag := &Fragment{GeneratedAt: time.Now().Format(time.RFC3339), Version: version, Nodes: []NodeMeta{}}
 	var errs []string
@@ -493,12 +637,25 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 					}
 				}
 			}
+			if nodes != nil && len(excludeIPs) > 0 {
+				kept := nodes[:0]
+				for _, n := range nodes {
+					if !excludeIPs[n.IP] {
+						kept = append(kept, n)
+					}
+				}
+				nodes = kept
+			}
 			if nodes != nil {
 				// 纯净度多源竞争：ono/mi99 data.json 只叠排序信号，拉不到退回速度排序，不记硬错误
 				if len(cfg.PurityURLs) > 0 && csvOverride == "" {
 					if purity, used, perr := fetchPurity(ctx, cfg.PurityURLs); perr == nil {
+						savePurityCache(cfg, purity)
 						hit := applyPurity(nodes, purity)
 						frag.Sources = append(frag.Sources, fmt.Sprintf("纯净度排序命中 %d/%d 台（来源 %s）", hit, len(nodes), strings.Join(used, " ")))
+					} else if cached := loadPurityCache(cfg); len(cached) > 0 {
+						hit := applyPurity(nodes, cached)
+						frag.Sources = append(frag.Sources, fmt.Sprintf("纯净度源拉不到，用上次缓存命中 %d/%d 台（%s）", hit, len(nodes), perr.Error()))
 					} else {
 						frag.Sources = append(frag.Sources, "纯净度源不可用，已按速度/评分排序（"+perr.Error()+"）")
 					}
@@ -546,15 +703,22 @@ func refresh(cfg Config, csvOverride string) (*Fragment, error) {
 		}
 	}
 	nodesBeforeCap := len(frag.Nodes)
+	tunnelsBeforeCap := countTunnels(frag)
 	capFragmentTunnels(frag, cfg.MaxTunnels)
 	_, availMB := readMemInfoMB()
 	if capN := memoryDegradeCap(cfg.MaxTunnels, availMB); capN > 0 {
 		capFragmentTunnels(frag, capN)
-		frag.Sources = append(frag.Sources, fmt.Sprintf("内存可用仅 %dMB，已自动把同时运行隧道降级到 %d 条", availMB, capN))
+		frag.Sources = append(frag.Sources, fmt.Sprintf("内存可用仅 %dMB，已自动把同时运行隧道降级到 %d 条（只降隧道类，普通节点不限）", availMB, capN))
 	}
 	if dropped := nodesBeforeCap - len(frag.Nodes); dropped > 0 {
-		// 导入节点与免费家宽共用隧道额度，截断必须明说，不能装作全导入了
-		frag.Sources = append(frag.Sources, fmt.Sprintf("隧道上限 %d 条，本次截断 %d 台（免费家宽与导入节点共用额度，要留导入节点请调大 max_tunnels 或减少免费台数）", cfg.MaxTunnels, dropped))
+		// 只截隧道类（免费家宽 + WARP 前置 + 导入 wireguard/masque/openvpn），
+		// 普通节点不限量；截断必须明说，不能装作全导入了
+		tunnelDropped := tunnelsBeforeCap - countTunnels(frag)
+		msg := fmt.Sprintf("隧道上限 %d 条，本次截断 %d 条隧道（隧道 = 免费家宽 + WARP 前置 1 条 + 导入隧道类；普通节点 vless/vmess/hy2/tuic/anytls/ss/trojan/socks5 不限量、不截断。要留导入隧道请调大 max_tunnels 或减少免费台数）", cfg.MaxTunnels, tunnelDropped)
+		if dropped > tunnelDropped {
+			msg += fmt.Sprintf("；另有 %d 个节点因依赖的隧道前置被截断而一并去掉（不能留悬空 detour）", dropped-tunnelDropped)
+		}
+		frag.Sources = append(frag.Sources, msg)
 	}
 	if len(frag.Nodes) == 0 {
 		// 全部失败：保留旧片段，避免 HomeProxy 被重载成空节点

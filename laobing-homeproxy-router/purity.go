@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,11 +21,11 @@ import (
 // 拉不到纯净度源不算失败，退回原来的速度/评分排序。
 
 type purityInfo struct {
-	Clean            int
-	CleanKnown       bool
-	Residential      bool
-	ResidentialKnown bool
-	SSTPOK           bool
+	Clean            int  `json:"clean"`
+	CleanKnown       bool `json:"clean_known"`
+	Residential      bool `json:"residential"`
+	ResidentialKnown bool `json:"residential_known"`
+	SSTPOK           bool `json:"sstp_ok"`
 }
 
 // defaultPurityURLs 是 lee 指定的纯净度源（ono 新版页面明示 data.json；
@@ -341,4 +342,26 @@ func sortFreeNodes(nodes []FreeNode) {
 		}
 		return a.Score > b.Score
 	})
+}
+
+// 纯净度缓存：源拉不到时用上次成功数据，不让纯净度列整片变空
+func purityCachePath(cfg Config) string { return "/etc/homeip-purity-cache.json" } // 持久化，重启不丢
+
+func savePurityCache(cfg Config, m map[string]purityInfo) {
+	if b, err := json.Marshal(m); err == nil {
+		_ = os.MkdirAll(cfg.TmpDir, 0o700)
+		_ = os.WriteFile(purityCachePath(cfg), b, 0o600)
+	}
+}
+
+func loadPurityCache(cfg Config) map[string]purityInfo {
+	b, err := os.ReadFile(purityCachePath(cfg))
+	if err != nil {
+		return nil
+	}
+	m := map[string]purityInfo{}
+	if json.Unmarshal(b, &m) != nil {
+		return nil
+	}
+	return m
 }
