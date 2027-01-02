@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261227.47（2027-01-02，AI 直连优先 + 预检语法门修正）
+
+- AI 服务组（hp_ai_noncn）改走「🏠 AI 直连优先出口」fallback[`app-ai_noncn-out`, `⚡ 自动住宅出口`]：先用 Gemini/ChatGPT/Muse 海外 AI 探活通过的直连组，能连就直连；风险或不支持时回退住宅家宽出口。主流量门控与管理组不变。
+- 预检语法门 `check-ucode-syntax.py` 不再读取 `.warp-work` 旧生成器：从界面层 `hp_diff` 还原上游生成器并核对清单 sha256，再按 build.sh 打 HomeIP generator 补丁，最后检查实际安装文件；`update_subscriptions.uc` 同样按层目标还原并核对。
+- 回归测试版本断言更新到 `.47`。
+
 ## lee-20261227.39-.46（2027-01-02，说明截断/类型/仪表盘修复链）
 
 - .39-.41 说明全宽不截断尝试；.40 清除旧 HomeIP 家宽页面/菜单残留 7 个文件；.42 修 SIP008 标记误判（hp-chain 首节点 ss 前置把 12 台 OpenVPN 落地冲成假 shadowsocks），类型列 nowrap 一行显示。真机 .42 装机+订阅更新后落地 12 台 openvpn、出口 loc=JP warp=off，可用内存约 22MB 偏紧。
