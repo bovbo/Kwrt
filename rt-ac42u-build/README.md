@@ -9,9 +9,9 @@
 | 内核 | 6.12.122（Kwrt 官方 ImageBuilder 自带，构建时校验 kmod 版本） |
 | 包格式 | opkg IPK（OpenWrt 25.12.6 SDK 编译，手工打包） |
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout + ucode-mod-uci |
-| HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 默认自动取 GitHub latest release（当前 `homeproxy-2026.12.22-r1`），构建时集成界面层 `lee-20261227.36` 和 Dashboard 中文显示层 1.0.4 |
+| HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 默认自动取 GitHub latest release（当前 `homeproxy-2026.12.22-r1`），构建时集成界面层 `lee-20261227.46` 和 Dashboard 中文显示层 1.0.4 |
 | Hiddify Core | 每次构建自动取 [hiddify/hiddify-core](https://github.com/hiddify/hiddify-core) 最新稳定标签（当前 v6.4.0，可用 `HIDDIFY_VERSION` 覆盖）+ `custom/hiddify-patches`；用 XiaoHaiSly 仓库的 `hiddify-core/Makefile` 和 Go 1.27.5 编译，输出 `_full` / `_slim` 两个 IPK；默认不内置，刷机后按需安装 |
-| HomeIP 家宽 | 内置进固件，装机就在（homeipd + LuCI 页面 + 默认配置，开机自启）；节点开机联网拉 VPNGate 等源，在线源全拉不到时回退内置种子清单快照 2026-12-27 照样试连，status 来源写明「内置清单快照」。隧道口径：免费家宽 + WARP 前置 1 条 + 导入隧道类（WG/MASQUE/OpenVPN），普通节点不限量；CN WARP 只当前置、非 CN 直连、国家未知不进自动组。**未修好（2027-01-01 真机）**：订阅拉取偶发失败（保留旧导入）、纯净度整列为空、验活/真实延迟不稳定、来源 token 打码不彻底、WARP 国家未知多。交接见 [docs/HomeIP交接-20270101.md](docs/HomeIP交接-20270101.md) |
+| 家宽（单核心回归 .38-.46） | 已删 homeipd，回归本地双跳订阅 http://127.0.0.1/hp-chain：boat 主池速度稳定优先 + nmxx0/ono/mi99 纯净源只 JP,KR 信号合并，cc 默认 JP,KR 硬过滤，落地封顶 12，前置订阅只写路由器 UCI（令牌不入仓库）。面板 hp_chain_* 设置生效，地址 list/cc/n/max 覆盖。真机已装 .44（家宽落地 12 台 openvpn、出口 JP warp=off）；.46 已做好存档未装机，说明截断修复待真机验证 |
 | CF 优选 IP | v11.18.78 插件（LuCI：服务 → CF 优选 IP）+ mcis 0.2.4-cfip5（ARMv7），开机即用 |
 | 其他自定义 | IPv6 中继、无线、root 密码 root、永久在线 |
 
