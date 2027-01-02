@@ -3373,6 +3373,93 @@ let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
 			}
 		}
 	}
+	/* HP_CHAIN_RESIDENT_EXIT_V1：本地双跳订阅的住宅落地（OpenVPN 端点，detour 为
+	 * CF_PRE 等链式前置组）只被 HP_CHAIN_DETOUR 改写前置，从未进入 ⚡ 自动住宅出口、
+	 * 🏠 住宅优先出口、🏠 落地选择 与 AI 直连优先回退组，真机 .47 住宅自动出口整组缺失。
+	 * 收齐标签含「住宅」的链式端点，补齐自动组/门控/落地选择/主流量/AI 回退。 */
+	if (!length(hp_warp_land_auto_tag) && !length(hp_homeip_tags) && hp_warp_on) {
+		let hp_cr_eps = [];
+		const hp_cr_ccs = { '日本': 'JP', '韩国': 'KR', '美国': 'US', '台湾': 'TW', '香港': 'HK', '新加坡': 'SG',
+			'英国': 'GB', '德国': 'DE', '法国': 'FR', '加拿大': 'CA', '澳大利亚': 'AU', '荷兰': 'NL',
+			'俄罗斯': 'RU', '印度': 'IN', '巴西': 'BR', '越南': 'VN', '泰国': 'TH', '阿根廷': 'AR', '罗马尼亚': 'RO' };
+		uci.foreach(uciconfig, ucinode, (ncfg) => {
+			if (!hp_node_is_endpoint(ncfg)) return;
+			const d = hp_ep_detour(ncfg);
+			if (!length(d) || d === '🚀 节点选择') return;
+			const lbl = '' + (ncfg.label || '');
+			if (!match(lbl, /住宅/)) return;
+			let cc = '';
+			const ln = length(lbl);
+			for (let i = 0; i + 7 < ln; i++) {
+				if (ord(lbl, i) === 0xF0 && ord(lbl, i + 1) === 0x9F && ord(lbl, i + 2) === 0x87 &&
+				    ord(lbl, i + 4) === 0xF0 && ord(lbl, i + 5) === 0x9F && ord(lbl, i + 6) === 0x87) {
+					const b3 = ord(lbl, i + 3), b7 = ord(lbl, i + 7);
+					if (b3 >= 0xA6 && b3 <= 0xBF && b7 >= 0xA6 && b7 <= 0xBF) {
+						cc = chr(65 + b3 - 0xA6) + chr(65 + b7 - 0xA6);
+						break;
+					}
+				}
+			}
+			if (!length(cc)) for (let nm in keys(hp_cr_ccs))
+				if (index(lbl, nm) >= 0) { cc = hp_cr_ccs[nm]; break; }
+			push(hp_cr_eps, { id: ncfg['.name'], t: node_out_tag(ncfg['.name']), cc: cc, lbl: lbl });
+		});
+		let hp_cr_tags = [];
+		for (let x in hp_cr_eps) {
+			if (length(hp_cr_tags) >= 24) break;
+			if (!emitted_tags[x.t] && !hp_tot_room()) continue;
+			const t = ensure_node_emitted(x.id);
+			if (t && index(hp_cr_tags, t) < 0) { push(hp_cr_tags, t); hp_tot_used = length(config.endpoints || []); }
+		}
+		for (let it in config.endpoints)
+			if (it && index(hp_cr_tags, it.tag) >= 0) it.on_demand = false;
+		if (length(hp_cr_tags)) {
+			hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
+			push(config.outbounds, {
+				type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: hp_cr_tags,
+				url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 50,
+				idle_timeout: '30m', interrupt_exist_connections: true
+			});
+			emitted_tags[hp_warp_land_auto_tag] = true;
+			const hp_cr_fb = length(hp_warp_carrier_tag) ? hp_warp_carrier_tag : (emitted_tags['main-out'] ? 'main-out' : 'direct-out');
+			hp_warp_gate_tag = hp_uniq_out_tag('🏠 住宅优先出口');
+			push(config.outbounds, {
+				type: 'fallback', tag: hp_warp_gate_tag,
+				outbounds: [ hp_warp_land_auto_tag, hp_cr_fb ]
+			});
+			emitted_tags[hp_warp_gate_tag] = true;
+			hp_warp_landing_tag = hp_uniq_out_tag('🏠 落地选择');
+			let hp_cr_mem = [ hp_warp_gate_tag, hp_warp_land_auto_tag ];
+			if (length(hp_warp_carrier_tag)) push(hp_cr_mem, hp_warp_carrier_tag);
+			push(config.outbounds, {
+				type: 'selector', tag: hp_warp_landing_tag, outbounds: hp_cr_mem,
+				default: hp_warp_gate_tag, interrupt_exist_connections: true
+			});
+			emitted_tags[hp_warp_landing_tag] = true;
+			hp_ep_cap_log(sprintf('⚡ 自动住宅出口：本地双跳住宅落地 %d 个（%s），「%s」默认「%s」。',
+				length(hp_cr_tags), join(',', slice(map(hp_cr_eps, (x) => x.cc), 0, 4)), hp_warp_landing_tag, hp_warp_gate_tag));
+			if ((main_node === 'urltest' || main_node === 'fallback' || main_node === 'balancer') && config.route) {
+				config.route.final = hp_warp_landing_tag;
+				hp_ep_cap_log(sprintf('主流量出口已切到「%s」（默认首项「%s」）。', hp_warp_landing_tag, hp_warp_gate_tag));
+			}
+			if (emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
+				let hp_ai_hits = 0;
+				for (let r in config.route.rules)
+					if (r && r.outbound === 'app-ai_noncn-out') hp_ai_hits++;
+				if (hp_ai_hits) {
+					hp_ai_gate_tag = hp_uniq_out_tag('🏠 AI 直连优先出口');
+					push(config.outbounds, {
+						type: 'fallback', tag: hp_ai_gate_tag,
+						outbounds: [ 'app-ai_noncn-out', hp_warp_land_auto_tag ]
+					});
+					emitted_tags[hp_ai_gate_tag] = true;
+					for (let r in config.route.rules)
+						if (r && r.outbound === 'app-ai_noncn-out') r.outbound = hp_ai_gate_tag;
+					hp_ep_cap_log(sprintf('AI 服务组改用「%s」（AI 可直连优先，失败回退住宅 %d 个）。', hp_ai_gate_tag, length(hp_cr_tags)));
+				}
+			}
+		}
+	}
 	if (length(keys(hp_chain_meta)))
 	for (let item in [ ...config.endpoints, ...config.outbounds ]) {
 		if (!item || !length(item.detour)) continue;

@@ -9,9 +9,9 @@
 | 内核 | 6.12.122（Kwrt 官方 ImageBuilder 自带，构建时校验 kmod 版本） |
 | 包格式 | opkg IPK（OpenWrt 25.12.6 SDK 编译，手工打包） |
 | 软件包 | 你的**出厂软件包清单**（原样）+ uhttpd/luci-light + Vantage + coreutils-base64/timeout + ucode-mod-uci |
-| HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 默认自动取 GitHub latest release（当前 `homeproxy-2026.12.22-r1`），构建时集成界面层 `lee-20261227.47` 和 Dashboard 中文显示层 1.0.4 |
+| HomeProxy | [XiaoHaiSly/luci-app-homeproxy](https://github.com/XiaoHaiSly/luci-app-homeproxy) 默认自动取 GitHub latest release（当前 `homeproxy-2026.12.22-r1`），构建时集成界面层 `lee-20261227.48` 和 Dashboard 中文显示层 1.0.4 |
 | Hiddify Core | 每次构建自动取 [hiddify/hiddify-core](https://github.com/hiddify/hiddify-core) 最新稳定标签（当前 v6.4.0，可用 `HIDDIFY_VERSION` 覆盖）+ `custom/hiddify-patches`；用 XiaoHaiSly 仓库的 `hiddify-core/Makefile` 和 Go 1.27.5 编译，输出 `_full` / `_slim` 两个 IPK；默认不内置，刷机后按需安装 |
-| 家宽（单核心回归 .38-.47） | 已删 homeipd，回归本地双跳订阅 http://127.0.0.1/hp-chain：boat 主池速度稳定优先 + nmxx0/ono/mi99 纯净源只 JP,KR 信号合并，cc 默认 JP,KR 硬过滤，落地封顶 12，前置订阅只写路由器 UCI（令牌不入仓库）。面板 hp_chain_* 设置生效，地址 list/cc/n/max 覆盖。.47 起 AI 组直连优先（海外 AI 探活通过走直连，失败回退住宅），预检语法门校验实际安装生成器；.44 已装机，.47 存档未装机待真机验证 |
+| 家宽（单核心回归 .38-.48） | 已删 homeipd，回归本地双跳订阅 http://127.0.0.1/hp-chain：boat 主池速度稳定优先 + nmxx0/ono/mi99 纯净源只 JP,KR 信号合并，cc 默认 JP,KR 硬过滤，落地封顶 12，前置订阅只写路由器 UCI（令牌不入仓库）。面板 hp_chain_* 设置生效，地址 list/cc/n/max 覆盖。.47 起 AI 组直连优先（海外 AI 探活通过走直连，失败回退住宅）；.48 把本地双跳订阅 12 个住宅 OpenVPN 落地接入「⚡ 自动住宅出口 / 🏠 住宅优先出口 / 🏠 落地选择 / 🏠 AI 直连优先出口」，真机已装机：12 个住宅端点经「隧道前置」拨号，主流量与 AI 走住宅出口，海外 AI 优先直连 |
 | CF 优选 IP | v11.18.78 插件（LuCI：服务 → CF 优选 IP）+ mcis 0.2.4-cfip5（ARMv7），开机即用 |
 | 其他自定义 | IPv6 中继、无线、root 密码 root、永久在线 |
 

@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.47'
+HP_LAYER_VERSION='lee-20261227.48'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -833,7 +833,7 @@ hp_manifest() {
 seed 0644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 7170f01e01e7855943c750935717ba5b6ffb1501928611e0d4660be99cee0a18
+patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f d34e90f7943a55646353211cbcd0f7ad2a305eb4eb60e9a603b75fc407433c7b
 patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
 new 0755 /etc/homeproxy/scripts/hp_chain_sub.uc - 8d08e54b63846efa7776ff2c3b9697e8e433d4fbdab1ca9f589761e2152ff371
 new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
@@ -872,14 +872,14 @@ new 0644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2
 new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 93858e1f6332489af01871accc7b8385c30bfe4cb1affb0b0dbf5f441b7f8762
+new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 18584b5db6b3e5f369fda3ef38c1c742ce8f38934127d4035313e9aa88835ca0
 new 0644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 new 0644 /www/luci-static/resources/homeproxy-cards.js - 47e5012f8da9bde354e194efa3e29d25bc262da50e06ebab95976167c86ae92e
 new 0644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 0644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 0644 /www/luci-static/resources/homeproxy-theme.js - 93858e1f6332489af01871accc7b8385c30bfe4cb1affb0b0dbf5f441b7f8762
+new 0644 /www/luci-static/resources/homeproxy-theme.js - 18584b5db6b3e5f369fda3ef38c1c742ce8f38934127d4035313e9aa88835ca0
 new 0644 /www/luci-static/resources/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 patch 0644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 0644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
@@ -8477,7 +8477,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.47';
+const HP_LAYER_VERSION='lee-20261227.48';
 /* .41 auto-expand truncated help */
 try{const hpExpand=()=>{document.querySelectorAll('button,a').forEach(b=>{if(b.dataset&&b.dataset.hpDone)return;if(/显示完整|展开完整|Show more|Show full/.test(b.textContent||'')){b.dataset.hpDone='1';try{b.click();}catch(e){}b.style.display='none';}});};new MutationObserver(()=>setTimeout(hpExpand,50)).observe(document.documentElement,{childList:true,subtree:true});[100,500,1500,3000,6000].forEach(t=>setTimeout(hpExpand,t));}catch(e){}
 /* .44 说明真修复：说明节点搬到字段行末尾全宽，不再困在字段列里被压窄 */
@@ -12777,7 +12777,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.47';
+const HP_LAYER_VERSION='lee-20261227.48';
 /* .41 auto-expand truncated help */
 try{const hpExpand=()=>{document.querySelectorAll('button,a').forEach(b=>{if(b.dataset&&b.dataset.hpDone)return;if(/显示完整|展开完整|Show more|Show full/.test(b.textContent||'')){b.dataset.hpDone='1';try{b.click();}catch(e){}b.style.display='none';}});};new MutationObserver(()=>setTimeout(hpExpand,50)).observe(document.documentElement,{childList:true,subtree:true});[100,500,1500,3000,6000].forEach(t=>setTimeout(hpExpand,t));}catch(e){}
 /* .44 说明真修复：说明节点搬到字段行末尾全宽，不再困在字段列里被压窄 */
@@ -16289,7 +16289,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2907,860 @@
+@@ -1626,0 +2907,947 @@
 +/* HP_GATE_NO_SHARED_PROBE_V1 lee 2026-12-28：门控组 tag 必须在顶层声明，
 + * 下面的零额度共享测速循环要用；放在 CHAIN_DETOUR 块内会报 undeclared variable。 */
 +let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
@@ -16755,6 +16755,93 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +					for (let r in config.route.rules)
 +						if (r && r.outbound === 'app-ai_noncn-out') r.outbound = hp_ai_gate_tag;
 +					hp_ep_cap_log(sprintf('AI 服务组改用「%s」（AI 可直连优先，失败回退住宅家宽）。', hp_ai_gate_tag));
++				}
++			}
++		}
++	}
++	/* HP_CHAIN_RESIDENT_EXIT_V1：本地双跳订阅的住宅落地（OpenVPN 端点，detour 为
++	 * CF_PRE 等链式前置组）只被 HP_CHAIN_DETOUR 改写前置，从未进入 ⚡ 自动住宅出口、
++	 * 🏠 住宅优先出口、🏠 落地选择 与 AI 直连优先回退组，真机 .47 住宅自动出口整组缺失。
++	 * 收齐标签含「住宅」的链式端点，补齐自动组/门控/落地选择/主流量/AI 回退。 */
++	if (!length(hp_warp_land_auto_tag) && !length(hp_homeip_tags) && hp_warp_on) {
++		let hp_cr_eps = [];
++		const hp_cr_ccs = { '日本': 'JP', '韩国': 'KR', '美国': 'US', '台湾': 'TW', '香港': 'HK', '新加坡': 'SG',
++			'英国': 'GB', '德国': 'DE', '法国': 'FR', '加拿大': 'CA', '澳大利亚': 'AU', '荷兰': 'NL',
++			'俄罗斯': 'RU', '印度': 'IN', '巴西': 'BR', '越南': 'VN', '泰国': 'TH', '阿根廷': 'AR', '罗马尼亚': 'RO' };
++		uci.foreach(uciconfig, ucinode, (ncfg) => {
++			if (!hp_node_is_endpoint(ncfg)) return;
++			const d = hp_ep_detour(ncfg);
++			if (!length(d) || d === '🚀 节点选择') return;
++			const lbl = '' + (ncfg.label || '');
++			if (!match(lbl, /住宅/)) return;
++			let cc = '';
++			const ln = length(lbl);
++			for (let i = 0; i + 7 < ln; i++) {
++				if (ord(lbl, i) === 0xF0 && ord(lbl, i + 1) === 0x9F && ord(lbl, i + 2) === 0x87 &&
++				    ord(lbl, i + 4) === 0xF0 && ord(lbl, i + 5) === 0x9F && ord(lbl, i + 6) === 0x87) {
++					const b3 = ord(lbl, i + 3), b7 = ord(lbl, i + 7);
++					if (b3 >= 0xA6 && b3 <= 0xBF && b7 >= 0xA6 && b7 <= 0xBF) {
++						cc = chr(65 + b3 - 0xA6) + chr(65 + b7 - 0xA6);
++						break;
++					}
++				}
++			}
++			if (!length(cc)) for (let nm in keys(hp_cr_ccs))
++				if (index(lbl, nm) >= 0) { cc = hp_cr_ccs[nm]; break; }
++			push(hp_cr_eps, { id: ncfg['.name'], t: node_out_tag(ncfg['.name']), cc: cc, lbl: lbl });
++		});
++		let hp_cr_tags = [];
++		for (let x in hp_cr_eps) {
++			if (length(hp_cr_tags) >= 24) break;
++			if (!emitted_tags[x.t] && !hp_tot_room()) continue;
++			const t = ensure_node_emitted(x.id);
++			if (t && index(hp_cr_tags, t) < 0) { push(hp_cr_tags, t); hp_tot_used = length(config.endpoints || []); }
++		}
++		for (let it in config.endpoints)
++			if (it && index(hp_cr_tags, it.tag) >= 0) it.on_demand = false;
++		if (length(hp_cr_tags)) {
++			hp_warp_land_auto_tag = hp_uniq_out_tag('⚡ 自动住宅出口');
++			push(config.outbounds, {
++				type: 'urltest', tag: hp_warp_land_auto_tag, outbounds: hp_cr_tags,
++				url: 'https://www.gstatic.com/generate_204', interval: '30m', tolerance: 50,
++				idle_timeout: '30m', interrupt_exist_connections: true
++			});
++			emitted_tags[hp_warp_land_auto_tag] = true;
++			const hp_cr_fb = length(hp_warp_carrier_tag) ? hp_warp_carrier_tag : (emitted_tags['main-out'] ? 'main-out' : 'direct-out');
++			hp_warp_gate_tag = hp_uniq_out_tag('🏠 住宅优先出口');
++			push(config.outbounds, {
++				type: 'fallback', tag: hp_warp_gate_tag,
++				outbounds: [ hp_warp_land_auto_tag, hp_cr_fb ]
++			});
++			emitted_tags[hp_warp_gate_tag] = true;
++			hp_warp_landing_tag = hp_uniq_out_tag('🏠 落地选择');
++			let hp_cr_mem = [ hp_warp_gate_tag, hp_warp_land_auto_tag ];
++			if (length(hp_warp_carrier_tag)) push(hp_cr_mem, hp_warp_carrier_tag);
++			push(config.outbounds, {
++				type: 'selector', tag: hp_warp_landing_tag, outbounds: hp_cr_mem,
++				default: hp_warp_gate_tag, interrupt_exist_connections: true
++			});
++			emitted_tags[hp_warp_landing_tag] = true;
++			hp_ep_cap_log(sprintf('⚡ 自动住宅出口：本地双跳住宅落地 %d 个（%s），「%s」默认「%s」。',
++				length(hp_cr_tags), join(',', slice(map(hp_cr_eps, (x) => x.cc), 0, 4)), hp_warp_landing_tag, hp_warp_gate_tag));
++			if ((main_node === 'urltest' || main_node === 'fallback' || main_node === 'balancer') && config.route) {
++				config.route.final = hp_warp_landing_tag;
++				hp_ep_cap_log(sprintf('主流量出口已切到「%s」（默认首项「%s」）。', hp_warp_landing_tag, hp_warp_gate_tag));
++			}
++			if (emitted_tags['app-ai_noncn-out'] && type(config.route?.rules) === 'array') {
++				let hp_ai_hits = 0;
++				for (let r in config.route.rules)
++					if (r && r.outbound === 'app-ai_noncn-out') hp_ai_hits++;
++				if (hp_ai_hits) {
++					hp_ai_gate_tag = hp_uniq_out_tag('🏠 AI 直连优先出口');
++					push(config.outbounds, {
++						type: 'fallback', tag: hp_ai_gate_tag,
++						outbounds: [ 'app-ai_noncn-out', hp_warp_land_auto_tag ]
++					});
++					emitted_tags[hp_ai_gate_tag] = true;
++					for (let r in config.route.rules)
++						if (r && r.outbound === 'app-ai_noncn-out') r.outbound = hp_ai_gate_tag;
++					hp_ep_cap_log(sprintf('AI 服务组改用「%s」（AI 可直连优先，失败回退住宅 %d 个）。', hp_ai_gate_tag, length(hp_cr_tags)));
 +				}
 +			}
 +		}

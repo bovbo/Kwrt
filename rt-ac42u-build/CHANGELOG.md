@@ -1,5 +1,12 @@
 # 更新说明
 
+## lee-20261227.48（2027-01-02，修复住宅自动出口组）
+
+- 真机 .47 住宅自动出口整组缺失根因：生成器只认 detour=`🚀 节点选择` 的 WARP 落地，本地双跳订阅的 12 个住宅 OpenVPN 端点（detour=`CF_PRE`）从未进入自动组，导致无 `⚡ 自动住宅出口`、`🏠 住宅优先出口`、`🏠 落地选择`、`🏠 AI 直连优先出口`，AI 规则仍直连 `app-ai_noncn-out`。
+- 生成器新增 `HP_CHAIN_RESIDENT_EXIT_V1`：收集标签含「住宅」的链式端点（12 个），保持 `on_demand=false` 常驻，自动组引用 12 个端点；补齐门控 fallback[自动住宅组, main-out]、落地选择 default 门控、主流量 final=落地选择、AI 门控 fallback[app-ai_noncn-out, 自动住宅组]。`HP_CHAIN_DETOUR` 继续把端点 detour 指到「隧道前置」（同订阅 3 个前置）。
+- 真机 .48 热替换（3 个文件更新）验证：配置有 12 个 OpenVPN 端点、5 个目标组；`ucode -c`、层 verify 通过；住宅节点出口实测 JP（稳定#1 延迟 807–1239 ms、出口 IP 187.15.134.19 / 210.132.182.60），主流量 trace loc=JP，AI 直连组探活约 241 ms，代理 gstatic 204、Gemini 302。
+- 同步清理旧 .44 备份、/tmp 旧脚本日志与旧 homeip 残留（/etc/config/homeip、/etc/homeip、/tmp/homeip、/var/run/homeip、/usr/libexec/homeip、dashboard 备份、generate_client.uc.homeip.orig），overlay 可用空间 21.0→24.1 MiB。
+
 ## lee-20261227.47（2027-01-02，AI 直连优先 + 预检语法门修正）
 
 - AI 服务组（hp_ai_noncn）改走「🏠 AI 直连优先出口」fallback[`app-ai_noncn-out`, `⚡ 自动住宅出口`]：先用 Gemini/ChatGPT/Muse 海外 AI 探活通过的直连组，能连就直连；风险或不支持时回退住宅家宽出口。主流量门控与管理组不变。

@@ -57,7 +57,7 @@ assert 'hp_cy_peer' in uadded and uadded.count('persistent_keepalive_interval') 
 assert 'config.endpoints = null' in added
 assert ": 10) + 's'" in uadded and ": 60) + 's'" in uadded  # ping fallback, not hardcoded override
 assert 'hp_put /etc/homeproxy/scripts/hp_chain_sub.uc' in layer  # .38 双跳生成器恢复
-assert layer.count('lee-20261227.47') == 3
+assert layer.count('lee-20261227.48') == 3
 assert 'HP_CRITICAL_PROBE_V1' in layer
 assert layer.count('HP_WARP_SETTINGS_UI_V18') == 4 and layer.count('hp-warp-settings') >= 4 and 'lee-20261227.11' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],
@@ -68,7 +68,10 @@ assert 'blacklist_timeout' not in added, 'core 6.2.1 rejects blacklist_timeout (
 assert 'HP_WARP_LANDING_UI' in layer and 'hp_residential_health.sh.disabled-by-layer' in layer
 assert "interval: '30m', tolerance: 50, idle_timeout: '30m'" in added
 assert 'HP_AI_GATE_V1' in added and "hp_uniq_out_tag('🏠 AI 直连优先出口')" in added
-assert added.count("outbounds: [ 'app-ai_noncn-out', hp_warp_land_auto_tag ]") == 2, 'AI gate must try AI-capable direct group first, residential fallback'
+assert added.count("outbounds: [ 'app-ai_noncn-out', hp_warp_land_auto_tag ]") == 3, 'AI gate must try AI-capable direct group first, residential fallback'
+assert 'HP_CHAIN_RESIDENT_EXIT_V1' in added, 'chain subscription residential OpenVPN exits must feed the auto residential group'
+assert "if (!match(lbl, /住宅/)) return;" in added and "hp_cr_fb" in added
+assert "outbounds: [ hp_warp_land_auto_tag, hp_cr_fb ]" in added
 assert "outbounds: [ hp_warp_land_auto_tag, 'app-ai_noncn-out' ]" not in added
 assert 'r.outbound = hp_ai_gate_tag' in added
 assert "delete emitted_tags['app-ai_noncn-out']" not in added, 'AI group must not be deleted'
