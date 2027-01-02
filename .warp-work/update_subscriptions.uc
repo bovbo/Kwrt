@@ -1863,9 +1863,9 @@ function main() {
 		}
 		/* HP MASQUE json */
 		nodes = hp_mq_expand(parsed_ok ? parsed : null, nodes);
-/* SIP008 JSON entries need a marker understood by parse_uri(). */
-		if (length(nodes) && type(nodes[0]) === 'object' && nodes[0].server && nodes[0].method)
-			map(nodes, (_, i) => nodes[i].nodetype = 'sip008');
+/* HP_SIP008_GUARD_V1: only true SIP008 entries (no sing-box type/nodetype); hp-chain ss front + OpenVPN endpoints keep hp_singbox, else endpoints become shadowsocks IP:port. */
+		for (let hp_n in nodes)
+			if (type(hp_n) === 'object' && !hp_n.nodetype && !hp_n.type && hp_n.server && hp_n.method) hp_n.nodetype = 'sip008';
 		let count = 0;
 		for (let node in nodes) {
 			let config;

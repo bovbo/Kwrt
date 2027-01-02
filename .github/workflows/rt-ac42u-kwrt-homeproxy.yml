@@ -108,6 +108,7 @@ jobs:
           python3 rt-ac42u-build/tests/test-resource-fetch.py
           python3 rt-ac42u-build/tests/test-cn-schedule.py
           python3 rt-ac42u-build/tests/test-ui-layer.py
+          python3 rt-ac42u-build/tests/test-homeip.py
           python3 rt-ac42u-build/tests/test-muse-rule.py
           python3 rt-ac42u-build/tests/test-cn-direct-order.py
           sh rt-ac42u-build/tests/test-cfip-overlay.sh
@@ -165,6 +166,12 @@ jobs:
             fi
           done
 
+      - name: Build homeipd (linux/armv7)
+        run: |
+          mkdir -p rt-ac42u-build/out/ipk
+          cd laobing-homeproxy-router
+          GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../rt-ac42u-build/out/ipk/homeipd-linux-armv7 .
+          sha256sum ../rt-ac42u-build/out/ipk/homeipd-linux-armv7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -173,6 +180,7 @@ jobs:
             rt-ac42u-build/out/firmware/*
             rt-ac42u-build/out/ipk/*.ipk
             rt-ac42u-build/out/ipk/SHA256SUMS
+            rt-ac42u-build/out/ipk/homeipd-linux-armv7
             rt-ac42u-build/out/logs/*
           retention-days: 30
 

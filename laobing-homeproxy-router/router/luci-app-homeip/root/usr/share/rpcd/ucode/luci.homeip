@@ -1,0 +1,235 @@
+#!/usr/bin/ucode
+/*
+ * HomeIP 精简 LuCI 后端：只调用 homeipd 命令行，不直接改 HomeProxy 配置。
+ */
+'use strict';
+
+import { popen } from 'fs';
+
+function shellquote(s) {
+	return "'" + replace(s, "'", "'\\''") + "'";
+}
+
+function run(cmd, timeout) {
+	const fd = popen(sprintf('timeout %d sh -c %s 2>&1', timeout || 20, shellquote(cmd)));
+	if (!fd)
+		return { code: 127, out: '无法执行命令' };
+	const out = fd.read('all') || '';
+	const code = fd.close();
+	return { code: (type(code) === 'int') ? code : 0, out: out };
+}
+
+const CONF = "/etc/config/homeip";
+
+function homeipd(args, timeout) {
+	return run(sprintf('/usr/bin/homeipd %s -c %s', args, shellquote(CONF)), timeout || 20);
+}
+
+function parseJSON(text) {
+	try {
+		return json(text);
+	} catch (e) {
+		return null;
+	}
+}
+
+
+function maskLinks(t) {
+	return replace(trim(t || ''), /(https?|vless|vmess|hysteria2?|hy2|tuic|anytls|ss|trojan|socks5?):\/\/[^ \t\r\n'"]+/g, '$1://<已隐藏>');
+}
+
+/* 失败必须给真实原因：退出码 + 脱敏输出摘要，输出空也明说，永不未知错误 */
+function failReason(r, what) {
+	const out = maskLinks(r.out);
+	if (r.code === 124)
+		return what + '超时（后台还在跑或已超时终止，稍后刷新页面看结果）' + (out ? '：' + substr(out, 0, 300) : '');
+	return what + '失败（退出码 ' + r.code + '）' + (out ? '：' + substr(out, 0, 300) : '，后台没有输出');
+}
+
+const methods = {
+	/* 状态 + 节点列表 + 来源 + 测速 + 真实出口校验 + HomeProxy 当前主节点 */
+	status: {
+		call: function() {
+			const r = homeipd('status', 15);
+			const data = parseJSON(r.out);
+			if (!data)
+				return { ok: false, error: (r.code === 124) ? 'homeipd 忙，稍等几秒自动重试' : 'homeipd 没有返回数据（服务可能未启动）' };
+			data.ok = true;
+			return data;
+		}
+	},
+
+	/* 诊断：HomeProxy 状态、内存、健康画像、最近错误 */
+	diag: {
+		call: function() {
+			const r = homeipd('diag', 15);
+			const data = parseJSON(r.out);
+			if (!data)
+				return { ok: false, error: trim(r.out) || '诊断没有返回数据' };
+			return { ok: true, diag: data };
+		}
+	},
+
+	/* 立即刷新节点（VPNGate/配对/导入），写片段与 HomeProxy 节点并重载 */
+	refresh: {
+		call: function() {
+			const r = homeipd('refresh', 240);
+			const ok = match(r.out, /^ok:/) != null;
+			return { ok: ok, output: ok ? trim(r.out) : failReason(r, '刷新节点'), error: ok ? null : failReason(r, '刷新节点'), code: r.code };
+		}
+	},
+
+	/* 立刻做一次真实出口校验（TCP/UDP/IPv6/大陆直连） */
+	verify: {
+		call: function() {
+			const r = homeipd('verify', 240);
+			const data = parseJSON(r.out);
+			if (!data)
+				return { ok: false, error: trim(r.out) || '校验没有返回数据' };
+			return { ok: true, status: data };
+		}
+	},
+
+	/* 经真实节点逐台测速，自动选最快并调度 */
+	speedtest: {
+		call: function() {
+			const r = homeipd('speedtest', 300);
+			const data = parseJSON(r.out);
+			if (!data)
+				return { ok: false, error: trim(r.out) || '测速没有返回数据' };
+			return { ok: true, speed: data };
+		}
+	},
+
+	/* 保存 WARP 前置设置（warp_detour 留空=自动；warp_detour_auto 自动回退开关） */
+	set_warp: {
+		args: { detour: 'detour', auto: 'auto' },
+		call: function(req) {
+			const detour = trim(req.args?.detour || '');
+			const auto = (req.args?.auto === true || req.args?.auto === '1') ? '1' : '0';
+			if (length(detour) > 128 || match(detour, /[\r\n]/))
+				return { ok: false, error: '节点标签不合法' };
+			const script = sprintf("uci set homeip.main.warp_detour=%s; uci set homeip.main.warp_detour_auto=%s; uci commit homeip",
+				shellquote(detour), shellquote(auto));
+			const s = run(script, 10);
+			if (s.code !== 0)
+				return { ok: false, error: failReason(s, '保存配置') };
+			const r = homeipd('refresh', 240);
+			return { ok: r.code === 0, output: r.code === 0 ? trim(r.out) : failReason(r, '保存后刷新节点'), error: r.code === 0 ? null : failReason(r, '保存后刷新节点'), code: r.code };
+		}
+	},
+
+	/* 保存选台设置（稳定榜/国家/风险，原双跳订阅设置迁入）并刷新节点 */
+	set_select: {
+		args: { mode: 'mode', min_up_days: 'min_up_days', min_clean: 'min_clean',
+			per24: 'per24', countries: 'countries', max_risk: 'max_risk', clean_only: 'clean_only' },
+		call: function(req) {
+			const mode = trim(req.args?.mode || 'add');
+			if (mode !== 'off' && mode !== 'add' && mode !== 'only')
+				return { ok: false, error: '稳定榜模式不合法' };
+			const num = function(v, lo, hi, def) {
+				if (type(v) !== 'string' && type(v) !== 'int')
+					return def;
+				const s = trim('' + v);
+				if (!match(s, /^[0-9]+$/))
+					return def;
+				const n = int(s);
+				return (n >= lo && n <= hi) ? n : def;
+			};
+			const minUp = num(req.args?.min_up_days, 0, 60, 2);
+			const minClean = num(req.args?.min_clean, 0, 100, 50);
+			const per24 = num(req.args?.per24, 1, 10, 2);
+			const countries = uc(trim(req.args?.countries || ''));
+			if (length(countries) > 64 || match(countries, /[^A-Z, ]/))
+				return { ok: false, error: '国家代码不合法（两位代码逗号分隔，如 JP,KR）' };
+			let maxRisk = (type(req.args?.max_risk) === 'string' || type(req.args?.max_risk) === 'int')
+				? trim('' + req.args.max_risk) : '';
+			if (maxRisk !== '' && !match(maxRisk, /^[0-9]+$/))
+				return { ok: false, error: '最高风险值不合法（空=不限）' };
+			if (maxRisk !== '' && int(maxRisk) > 100)
+				return { ok: false, error: '最高风险值范围 0-100' };
+			const cleanOnly = (req.args?.clean_only === true || req.args?.clean_only === '1') ? '1' : '0';
+			const script = sprintf("uci set homeip.main.select_stable_mode=%s; uci set homeip.main.select_min_up_days=%s; " +
+				"uci set homeip.main.select_min_clean=%s; uci set homeip.main.select_per24=%s; " +
+				"uci set homeip.main.select_countries=%s; uci set homeip.main.select_max_risk=%s; " +
+				"uci set homeip.main.select_clean_only=%s; uci commit homeip",
+				shellquote(mode), shellquote('' + minUp), shellquote('' + minClean), shellquote('' + per24),
+				shellquote(countries), shellquote(maxRisk), shellquote(cleanOnly));
+			const s = run(script, 10);
+			if (s.code !== 0)
+				return { ok: false, error: failReason(s, '保存配置') };
+			const r = homeipd('refresh', 240);
+			return { ok: r.code === 0, output: r.code === 0 ? trim(r.out) : failReason(r, '保存后刷新节点'), error: r.code === 0 ? null : failReason(r, '保存后刷新节点'), code: r.code };
+		}
+	},
+
+	/* 导入订阅链接（YAML/JSON/base64/单节点，一行一个）并刷新 */
+	add_import: {
+		args: { urls: 'urls' },
+		call: function(req) {
+			const text = trim(req.args?.urls || '');
+			if (text === '')
+				return { ok: false, error: '没有可导入的链接' };
+			let script = 'uci -q get homeip.main >/dev/null || uci set homeip.main=homeip; ';
+			let existing = {};
+			for (let u in split(trim(run('uci -q get homeip.main.subscription_urls', 5).out), /[ \n]/))
+				if (u !== '') existing[trim(u)] = true;
+			let n = 0, dup = 0;
+			for (let line in split(text, /\n/)) {
+				line = trim(line);
+				if (line === '')
+					continue;
+				if (length(line) > 2048 || match(line, /[ 	'"]/) ||
+				    !match(line, /^(https?|vless|vmess|hysteria2?|hy2|tuic|anytls|ss|trojan|socks5?):\/\//))
+					return { ok: false, error: '链接不合法（已隐藏内容防 token 外泄），一行一个完整链接' };
+				if (existing[line]) { dup++; continue; }
+				existing[line] = true;
+				script += sprintf('uci add_list homeip.main.subscription_urls=%s; ', shellquote(line));
+				n++;
+			}
+			if (n === 0)
+				return { ok: false, error: dup > 0 ? '链接已导入过，不重复添加' : '没有可导入的链接' };
+			script += 'uci commit homeip; '; for (let u in existing) script += sprintf('grep -qxF %s /etc/homeip-imports.txt 2>/dev/null || echo %s >> /etc/homeip-imports.txt; ', shellquote(u), shellquote(u)); script += 'chmod 600 /etc/homeip-imports.txt';
+			const s = run(script, 10);
+			if (s.code !== 0)
+				return { ok: false, error: failReason(s, '保存配置') };
+			const r = homeipd('refresh', 240);
+			return { ok: r.code === 0, output: r.code === 0 ? ('已导入 ' + n + ' 条订阅，' + trim(r.out)) : ('链接已保存，但' + failReason(r, '刷新节点')), error: r.code === 0 ? null : ('链接已保存，但' + failReason(r, '刷新节点')), code: r.code };
+		}
+	},
+
+	/* 手动调整免费家宽台数与隧道上限并刷新 */
+	set_quota: {
+		args: { free: 'free', tunnels: 'tunnels' },
+		call: function(req) {
+			const free = trim('' + (req.args?.free ?? ''));
+			const tunnels = trim('' + (req.args?.tunnels ?? ''));
+			if (!match(free, /^[0-9]+$/) || int(free) > 24)
+				return { ok: false, error: '免费家宽台数范围 0-24' };
+			if (!match(tunnels, /^[0-9]+$/) || int(tunnels) < 2 || int(tunnels) > 40)
+				return { ok: false, error: '隧道上限范围 2-40' };
+			const script = sprintf('uci -q get homeip.main >/dev/null || uci set homeip.main=homeip; ' +
+				'uci set homeip.main.max_free_nodes=%s; uci set homeip.main.max_tunnels=%s; uci commit homeip',
+				shellquote(free), shellquote(tunnels));
+			const s = run(script, 10);
+			if (s.code !== 0)
+				return { ok: false, error: failReason(s, '保存配置') };
+			const r = homeipd('refresh', 240);
+			return { ok: r.code === 0, output: r.code === 0 ? trim(r.out) : failReason(r, '保存后刷新节点'), error: r.code === 0 ? null : failReason(r, '保存后刷新节点'), code: r.code };
+		}
+	},
+
+	/* 切换 HomeProxy 主节点到指定 homeip 节点（段名或标签） */
+	switch_node: {
+		args: { node: 'node' },
+		call: function(req) {
+			const node = trim(req.args?.node || '');
+			if (!match(node, /^[A-Za-z0-9._-]+$/))
+				return { ok: false, error: '节点名不合法' };
+			const r = homeipd(sprintf('switch -node %s', shellquote(node)), 20);
+			return { ok: r.code === 0, output: r.code === 0 ? trim(r.out) : failReason(r, '保存后刷新节点'), error: r.code === 0 ? null : failReason(r, '保存后刷新节点'), code: r.code };
+		}
+	}
+};
+
+return { 'luci.homeip': methods };

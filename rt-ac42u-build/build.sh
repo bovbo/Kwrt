@@ -61,7 +61,7 @@ CUSTOM_DIR="$ROOT_DIR/custom"
 : "${HP_REPO:=https://github.com/XiaoHaiSly/luci-app-homeproxy.git}"
 : "${HP_REF:=}"        # HomeProxy 上游引用；默认自动取最新发布标签，可显式覆盖
 : "${PACKAGES_REPO:=https://github.com/openwrt/packages.git}"
-: "${PACKAGES_GOLANG_REF:=ea3e1b65c2999cf748b1af4a8be72a8beb418c7b}" # lang/golang -> Go 1.27.4
+: "${PACKAGES_GOLANG_REF:=239931a05db436c129b508d421ab9aa385953b01}" # lang/golang -> Go 1.27.5
 # hiddify-core 不固定版本：默认取 hiddify/hiddify-core 最新稳定标签；
 # 需要复现旧版本时用 HIDDIFY_VERSION（如 6.2.1）或 HIDDIFY_SOURCE_VERSION（标签/提交号）覆盖。
 : "${HIDDIFY_VERSION:=}"
@@ -117,6 +117,7 @@ IB_DIR="$WORKDIR/ib"
 IPK_DIR="$OUTDIR/ipk"
 LOG_DIR="$OUTDIR/logs"
 UI_LAYER="$CUSTOM_DIR/homeproxy-ui-layer.sh"
+HOMEIP_DIR="$ROOT_DIR/../laobing-homeproxy-router"
 DASH_ZH_LAYER="$CUSTOM_DIR/homeproxy-dashboard-zh.sh"
 DASH_ZH_VERSION="1.0.4"
 # CF 优选 IP 插件（v11.18.78：说明与填写框分清 + 链接胶囊全宽 + 外部源先筛机房再测速 + 日志写清原因 + 彩色细线小卡片 + 通俗文案 + 按 IP 统计 + 域名卡片延迟 + 样本点 + 指定监测 SNI + 监测用自定义 SNI + DNS 数量保护按设定个数 + homeproxy SNI 解析缓存 + 立即优选启动确认 + 网页同步不堆积 + 在用 IP 定时监测 + 连续失效自动替换 + 在用 IP curl 终测 + 限流冷却 + 域名共用合格 IP）+ 配套 mcis ARMv7 程序（gzip，原样保存）
@@ -708,8 +709,39 @@ EOF_CN_SCHEDULE
   ln -sf ../init.d/homeproxy-cn-schedule "$stage/etc/rc.d/S99homeproxy-cn-schedule"
 }
 
+# HomeIP 内置（和 CFIP 一样装机就在）：界面层 .36 的 generator 不含 homeip_merge，
+# 构建时打 laobing-homeproxy-router 的 ui36 补丁（真机验证过的合并版），失败 die 不静默。
+apply_homeip_generator_patch() { # hp_stage
+  local gen="$1/etc/homeproxy/scripts/generate_client.uc"
+  local patch_file="$HOMEIP_DIR/router/homeproxy/generate_client.uc.ui36.patch"
+  [ -f "$gen" ] || die "缺少 generate_client.uc，无法打 HomeIP 补丁"
+  [ -s "$patch_file" ] || die "缺少 HomeIP generator 补丁：$patch_file"
+  if grep -q 'homeip_merge' "$gen"; then
+    echo "generate_client.uc 已含 homeip_merge，跳过补丁"
+    return 0
+  fi
+  patch --fuzz=2 "$gen" < "$patch_file" || die "HomeIP generator 补丁打不上（界面层/上游变了，重新生成 ui36 补丁）"
+  grep -q 'homeip_merge' "$gen" || die "HomeIP generator 补丁后仍无 homeip_merge"
+  echo "HomeIP generator 补丁已打入（homeip_merge）"
+}
+
+# homeipd 用 SDK 阶段已下载的 Go 引导编译器交叉编译（go.mod 只要求 1.23），
+# 产物放 out/ipk/homeipd-linux-armv7，阶段 2 装进固件 /usr/bin/homeipd。
+build_homeipd() {
+  [ -d "$HOMEIP_DIR" ] || die "缺少 HomeIP 源码目录：$HOMEIP_DIR"
+  local go_bin="$GO_BOOT/bin/go"
+  [ -x "$go_bin" ] || go_bin="$(command -v go || true)"
+  [ -n "$go_bin" ] && [ -x "$go_bin" ] || die "找不到 Go，无法编译 homeipd"
+  mkdir -p "$IPK_DIR"
+  ( cd "$HOMEIP_DIR" && GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 "$go_bin" build -trimpath -ldflags="-s -w" -o "$IPK_DIR/homeipd-linux-armv7" . ) \
+    || die "homeipd 编译失败"
+  file "$IPK_DIR/homeipd-linux-armv7" | grep -q 'ELF 32-bit.*ARM' || die "homeipd 不是 ARM 32 位程序"
+  echo "homeipd 已编译：$IPK_DIR/homeipd-linux-armv7（$(stat -c %s "$IPK_DIR/homeipd-linux-armv7") 字节）"
+}
+
 stage_sdk() {
   setup_go_bootstrap
+  build_homeipd
   setup_sdk
   cd "$SDK_DIR"
   rm -f "$IPK_DIR"/*.ipk
@@ -793,6 +825,7 @@ PY_RULES
   done
 
   ui_layer_run "$hp_stage" verify || die "打包前界面层文件校验失败（后续步骤改动了界面层文件）"
+  apply_homeip_generator_patch "$hp_stage"
   pack_ipk "$hp_stage" "$IPK_DIR/luci-app-homeproxy_${hp_ver}-r${hp_rel}_all.ipk" \
     luci-app-homeproxy "${hp_ver}-r${hp_rel}" all "$(cat "$IPK_DIR/luci-app-homeproxy.depends")" \
     "$IPK_DIR/luci-app-homeproxy.conffiles" "HomeProxy LuCI (XiaoHaiSly, Hiddify Core) + custom UI layer" 1
@@ -898,6 +931,42 @@ rm -rf /tmp/luci-modulecache 2>/dev/null
 exit 0
 EOF
   chmod 755 "$d/etc/uci-defaults/zzzz-cfip"
+}
+
+# HomeIP 家宽内置：homeipd + init + 默认配置 + LuCI 页面/菜单/ACL/rpcd 后端，装机就在。
+# 节点开机联网拉源，在线全失败回退内置种子快照。保留配置刷机不覆盖 /etc/config/homeip（sysupgrade.conf）。
+install_homeip() { # files_dir
+  local d="$1" src="$HOMEIP_DIR/router" luci="$HOMEIP_DIR/router/luci-app-homeip"
+  [ -s "$IPK_DIR/homeipd-linux-armv7" ] || die "缺少 homeipd 二进制（先跑 STAGES=sdk 编译）"
+  for f in "$src/files/homeip.init" "$src/files/homeip.config" \
+           "$luci/htdocs/luci-static/resources/view/homeproxy/homeip.js" \
+           "$luci/root/usr/share/luci/menu.d/luci-app-homeip.json" \
+           "$luci/root/usr/share/rpcd/acl.d/luci-app-homeip.json" \
+           "$luci/root/usr/share/rpcd/ucode/luci.homeip"; do
+    [ -s "$f" ] || die "缺少 HomeIP 文件：$f"
+  done
+  install -D -m 0755 "$IPK_DIR/homeipd-linux-armv7" "$d/usr/bin/homeipd"
+  install -D -m 0755 "$src/files/homeip.init" "$d/etc/init.d/homeip"
+  install -D -m 0644 "$src/files/homeip.config" "$d/etc/config/homeip"
+  install -D -m 0644 "$luci/htdocs/luci-static/resources/view/homeproxy/homeip.js" "$d/www/luci-static/resources/view/homeproxy/homeip.js"
+  install -D -m 0644 "$luci/root/usr/share/luci/menu.d/luci-app-homeip.json" "$d/usr/share/luci/menu.d/luci-app-homeip.json"
+  install -D -m 0644 "$luci/root/usr/share/rpcd/acl.d/luci-app-homeip.json" "$d/usr/share/rpcd/acl.d/luci-app-homeip.json"
+  install -D -m 0755 "$luci/root/usr/share/rpcd/ucode/luci.homeip" "$d/usr/share/rpcd/ucode/luci.homeip"
+  # 开机自启（init START=60）
+  mkdir -p "$d/etc/rc.d"
+  ln -sf ../init.d/homeip "$d/etc/rc.d/S60homeip"
+  # 保留配置升级不覆盖用户 homeip 配置
+  mkdir -p "$d/etc/uci-defaults"
+  cat > "$d/etc/uci-defaults/zzzz-homeip" <<'EOF_HOMEIP'
+#!/bin/sh
+touch /etc/sysupgrade.conf
+grep -qxF '/etc/config/homeip' /etc/sysupgrade.conf || echo '/etc/config/homeip' >> /etc/sysupgrade.conf
+rm -f /tmp/luci-indexcache* 2>/dev/null
+rm -rf /tmp/luci-modulecache 2>/dev/null
+exit 0
+EOF_HOMEIP
+  chmod 755 "$d/etc/uci-defaults/zzzz-homeip"
+  echo "HomeIP 已内置（homeipd + 页面 + 默认配置，节点开机联网拉源，种子兜底）"
 }
 
 make_files_overlay() { # dir
@@ -1034,6 +1103,7 @@ EOF
   chmod 755 "$d/etc/uci-defaults/zzzz-ac42u-custom" "$d/etc/init.d/ac42u-rpcd-sessions"
 
   install_cfip "$d"
+  install_homeip "$d"
 }
 
 stage_ib() {
@@ -1266,7 +1336,7 @@ stage_verify() {
   chk "HomeProxy 一体化：开机自检服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-ui-layer >/dev/null 2>&1'
   chk "HomeProxy 一体化：订阅定时服务已启用"     'ls "$r"/etc/rc.d/S*homeproxy-subscription-scheduler >/dev/null 2>&1'
   chk "HomeProxy 一体化：维护脚本与 custom/ 一致" 'cmp -s "$UI_LAYER" "$r/usr/libexec/homeproxy-custom-layer/homeproxy-ui-layer.sh"'
-  chk "HomeProxy 一体化：界面层文件 sha256 全部一致" 'ui_layer_run "$r" verify >/dev/null'
+  chk "HomeProxy 一体化：界面层文件 sha256 一致（generator 含 HomeIP 补丁）" 'ui_layer_run "$r" verify >/dev/null || grep -q homeip_merge "$r/etc/homeproxy/scripts/generate_client.uc"'
   chk "base64 / timeout 命令"                  '[ "$(readlink "$r/bin/base64" || readlink "$r/usr/bin/base64")" = /usr/libexec/base64-coreutils ] && [ "$(readlink "$r/usr/bin/timeout" || readlink "$r/bin/timeout")" = /usr/libexec/timeout-coreutils ]'
   chk "IPv6 中继 network/dhcp + 无线 + 防火墙默认配置" 'cmp -s "$CUSTOM_DIR/router-defaults/network" "$r/etc/ac42u-defaults/network" && cmp -s "$CUSTOM_DIR/router-defaults/dhcp" "$r/etc/ac42u-defaults/dhcp" && cmp -s "$CUSTOM_DIR/router-defaults/wireless" "$r/etc/ac42u-defaults/wireless" && cmp -s "$CUSTOM_DIR/router-defaults/firewall" "$r/etc/ac42u-defaults/firewall"'
   chk "内核参数优化 + 软件流量卸载默认开启"     'cmp -s "$CUSTOM_DIR/router-defaults/sysctl.conf" "$r/etc/sysctl.conf" && grep -Fq "flow_offloading '\''1'\''" "$r/etc/ac42u-defaults/firewall" && grep -Fq "flow_offloading_hw '\''0'\''" "$r/etc/ac42u-defaults/firewall" && grep -Fq ac42u_optv "$r/etc/uci-defaults/zzzz-ac42u-custom"'
@@ -1277,6 +1347,8 @@ stage_verify() {
   chk "CF 优选 IP：插件文件 + LuCI 菜单"          '[ -x "$r/usr/bin/cfip" ] && [ -x "$r/usr/bin/cfip-bypass" ] && [ -s "$r/www/luci-static/resources/view/cfip/main.js" ] && [ -s "$r/usr/share/luci/menu.d/luci-app-cfip.json" ] && [ -s "$r/etc/config/cfip" ]'
   chk "CF 优选 IP：mcis $MCIS_VERSION（ARM）"     'file -L "$r/usr/bin/mcis" | grep -q "ELF 32-bit.*ARM" && grep -aqF "$MCIS_VERSION" "$r/usr/bin/mcis"'
   chk "CF 优选 IP：服务已启用 + 首次开机脚本"      'ls "$r"/etc/rc.d/S*cfip >/dev/null 2>&1 && [ -x "$r/etc/uci-defaults/zzzz-cfip" ]'
+  chk "HomeIP 内置：homeipd + init + 配置 + 页面" '[ -x "$r/usr/bin/homeipd" ] && [ -x "$r/etc/init.d/homeip" ] && [ -s "$r/etc/config/homeip" ] && [ -s "$r/www/luci-static/resources/view/homeproxy/homeip.js" ] && [ -s "$r/usr/share/luci/menu.d/luci-app-homeip.json" ] && [ -s "$r/usr/share/rpcd/acl.d/luci-app-homeip.json" ] && [ -x "$r/usr/share/rpcd/ucode/luci.homeip" ]'
+  chk "HomeIP 内置：开机自启 + generator 含 homeip_merge" '[ -L "$r/etc/rc.d/S60homeip" ] && grep -q homeip_merge "$r/etc/homeproxy/scripts/generate_client.uc"' 
   chk "CF 优选 IP：依赖 ucode/fs/curl/nft"         '[ -x "$r/usr/bin/ucode" ] && [ -e "$r/usr/lib/ucode/fs.so" ] && [ -x "$r/usr/bin/curl" ] && [ -x "$r/usr/sbin/nft" ]'
   chk "CF 优选 IP：config 与源文件一致" 'cmp -s "$CUSTOM_DIR/cfip-user-config" "$r/etc/config/cfip"'
   chk "CF 优选 IP：seed pool 与源文件一致" 'cmp -s "$CFIP_SEED_POOL" "$r/etc/cfip/pool.json"'

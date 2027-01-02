@@ -1,5 +1,99 @@
 # 更新说明
 
+## lee-20261227.39-.46（2027-01-02，说明截断/类型/仪表盘修复链）
+
+- .39-.41 说明全宽不截断尝试；.40 清除旧 HomeIP 家宽页面/菜单残留 7 个文件；.42 修 SIP008 标记误判（hp-chain 首节点 ss 前置把 12 台 OpenVPN 落地冲成假 shadowsocks），类型列 nowrap 一行显示。真机 .42 装机+订阅更新后落地 12 台 openvpn、出口 loc=JP warp=off，可用内存约 22MB 偏紧。
+- .43 仪表盘延迟黄色改亮黄 #ffd452 与红色分开；说明展开只点一次防回折。
+- .44 说明移到字段下方全宽+样式强制刷新，真机已装机，说明长文仍有 3 处截断带「显示完整帮助」。
+- .45 删展开按钮（错误：全文在按钮闭包不在 DOM）；.46 改回只点一次展开并隐藏按钮。对比旧分支 work/arena-dual-urltest-final 与 ac42u-hiddify-6：旧版说明短未触发截断，非旧版已修复。
+- 状态：.44 已装机；.46 已做好存档（回归存档独立文件+索引）未装机，说明截断修复待真机验证。noon 前置未写入 UCI，定时更新长期效果与国内直连复测未验。固件内置 homeipd 未同步删除，等 lee 定。
+
+## lee-20261227.38（2027-01-02，单核心回归：本地双跳恢复，删 homeipd）
+
+- lee 真机删除 homeipd（内存爆 OOM 杀核心），回归单 hiddify-core。恢复本地双跳订阅生成器 hp_chain_sub.uc 与 127.0.0.1/hp-chain 调用，订阅地址只写 http://127.0.0.1/hp-chain 按面板 hp_chain_* 设置挑落地，地址 list=/cc=/n=/max= 以地址为准，每榜前 n 名重复只建一次。
+- 数据源合并：boat 主池（速度/稳定优先）+ nmxx0/ono/mi99 三纯净源 data.json 只 JP,KR 作纯净信号按 IP 求交加分；cc 默认 JP,KR 硬过滤凑不够不混别国；落地总数封顶 12（max 参数，硬上限 12）防 256MB 爆内存；前置缓存不存订阅全地址防令牌落盘，noon 前置只写路由器 UCI。
+- 页面统一：OpenVPN 卡改「家宽 · OpenVPN 统一组」全宽；hp_chain 设置保留接回生成器。
+- 本地实跑生成器（四源真实拉取）：12 台全 JP/KR、纯净信号命中、封顶截断生效；cc=KR&max=3 覆盖正确。层引擎三路径（全新/重复0改动/损坏修复/未知上游拒绝）与 homeip/warp 测试 PASS。未推送、未装真机，明天直装验证。
+
+## lee-20261227.36（2027-01-01，精简一体化：双跳/旧 homeip 层退役）
+
+- 删除本地双跳订阅生成器 `hp_chain_sub.uc`（1619 行）与旧 homeip 层文件（`homeip.sh`/`homeip.uc`/旧家宽页等 7 个文件），界面层 20198 行/1,199,487B → 17896 行/1,093,186B。家宽统一走 homeip-router 的 homeipd + HomeIP 家宽页（稳定榜选台、YAML 订阅已并入），界面层不再内置第二套家宽实现。
+- 旧订阅地址 `127.0.0.1/hp-chain` 更新时明确报错并保留旧节点，提示删除入口；不再建 `homeproxy.hp_chain` UCI 段。安装时只清理旧层独有残留文件，不动新 homeipd 的 `/etc/init.d/homeip` 与 menu/acl。
+- 新增 `homeproxy-ui-layer.sh unify-check`：一体化自检界面层版本、homeipd 是否安装、旧文件是否删净、配置里是否还有 hp-chain 入口、generate 是否含 homeip_merge。
+- 修复清单里 generate_client.uc 目标 sha256 与内嵌 diff 实际生成结果不一致（fresh 安装会 fail-closed）：以 pristine 上游（homeproxy-2026.12.26-r1 ipk，14/14 patch 原版哈希全对）重打包。
+- 保留：WARP 住宅落地/emit-slim/AI 住宅优先门控/分流/only-IPv4（HP_CHAIN_DETOUR 块内住宅逻辑未动）。未做（二期）：OpenVPN 独立组与节点页 hp_chain_* 选项、generate 内 HP_HOMEIP 旧注入段的外科摘除——与住宅块交织，需真机基线对齐后单独一版。
+- 本地模拟：fresh 安装、重复安装（0 文件变更）、verify、unify-check 均过；未推送、未装真机。
+
+## lee-20261227.35（2026-12-30，HomeIP 多隧道 WARP 强制前置）
+
+- 保留最多 3 个独立 OpenVPN outbound（每台独立 tag、独立连接状态），每个 outbound 必须设置 WARP carrier detour；WARP carrier 缺失时拒绝注入，不再清除 detour 直连。
+- 删除 connect 的直连回退阶段；旧 nodes.json 的 direct 标记不再生效。无 WARP 前置时不会把 VPNGate 节点直连到 WAN。
+- 默认及自定义 VPNGate 清单源仅允许 HTTPS，去掉官方 HTTP 镜像；增加 HomeIP 回归测试并纳入 Actions fast precheck。
+- 静态检查通过后由 Actions 继续执行 SDK/ImageBuilder 完整构建；真机握手与多隧道稳定性仍需路由器验证。
+
+## lee-20261227.34（2026-12-30，homeip 家宽常驻预连）
+
+- 真机 .33 家宽已注入（配置 6 处）但 connect 两阶段 18 台全死，核心日志全是 `context deadline exceeded`：家宽 endpoint `on_demand=true` 按需临时握手，OpenVPN TCP 经载体/直连握手慢（上游 Windows 实测约 25 秒起隧道），urltest 探活 deadline 先到判死。住宅自动组常驻预连能活，家宽改同口径：homeip.uc 发出 `on_demand=false`，生成器注入时再强制一次（旧 nodes.json 也常驻）；同时只发 3 台、隧道上限 36 不变。
+- homeip.uc 解析对齐住宅口径：证书改行数组（pem_lines），补 `comp-lzo→compression_lzo`、`data-ciphers` 去重、`remote-cert-tls`、`key-direction`、`tls-crypt-v2`、`tun-mtu`、ping/ping-restart，`handshake_window` 默认 60s。旧版这些全丢弃，VPNGate 配置带 comp-lzo 时数据面不匹配也会挂死超时。
+- connect 验活轮询 30 秒放宽到 60 秒等常驻握手完成再判死（活了立即 break，死台一批最多 60 秒）；.33 六源竞速按 PID 杀、出口验证最多两次不动。国内直连与 nftables 不动，零新内核。本地测试 PASS，真机待终端验证。
+
+## lee-20261227.33（2026-12-30，homeip 修慢）
+
+- 拉清单六源竞速改记 PID 按 PID 杀：旧版 `kill %1…%6` 在非交互 sh 里杀不掉，wait 硬等最慢源跑满（上限 15 秒，直连拦了再经代理一轮约 30 秒）。子 shell 收 TERM 连带杀正在跑的 curl，不留孤儿。本地行为模拟：一源 1 秒出、五源睡 20 秒，.32 等满 20 秒、.33 候选 2 秒返回且慢源杀净。
+- 验活出口验证每批窗口最多两次（首次见家宽活 + 窗口末尾），两次 curl 上限 8 秒降到 3 秒；旧版活了但出口没通时每轮套跑，一批最坏拖约 2 分钟。
+- 只动 homeip.sh：.32 独立注入、国内 IPv4/IPv6 直连、隧道上限 36、两阶段试连台数、30 秒判死都不动。本地 dash 模拟 PASS，路由器 busybox ash 真机待终端验证。
+
+## lee-20261227.32（2026-12-29，homeip 独立注入）
+
+- 真机 .31 家宽仍 0 台根因：家宽整段嵌在 WARP 落地块内，订阅住宅落地丢失时整段不执行、零日志。家宽段移出独立：入口无条件打「家宽注入检查」日志（开关/nodes.json台数/dial/WARP落地数），开关统一读 homeip.config.enabled（旧 hp_homeip=0 仍可关）；WARP 在时家宽进 ⚡自动住宅出口统一组，WARP 不在时直连（有载体经载体）自建同名自动组/住宅优先/落地选择并接主流量与 AI 回退，各自独立又统一出口。
+- connect 验活轮询 60 秒缩到 30 秒（5 秒一查），出口验活超时 15 秒缩到 8 秒，死台不拖时间。
+- 国内直连与 nftables 不动，零新内核。本地测试 PASS，真机待终端验证。
+
+## lee-20261227.31（2026-12-29，homeip 注入预留与 dial 保存修复）
+
+- 真机 .30 connect 两阶段全死根因：家宽 endpoint 排隧道预算最后，被载体 12+住宅常驻占满 36 后逐台静默跳过，生成配置里家宽 0 台、9097 无家宽 tag，验活自然全死。生成器改先读 nodes.json 算家宽预留台数，载体自动优选与住宅常驻发出时给家宽留位（手动选中不占预留、优先照发）；注入日志报实际注入数与跳过原因（预算满/重复或无效），nodes.json 读取失败、无载体组、无自动住宅组未注入全部明说，不再静默、不再假报打算发的台数。
+- `/etc/config/homeip` 从未预置、没有 config 段时 `uci set` 直接失败被 `-q` 吞掉：dial 存不上，阶段2直连实际仍用 WARP 前置试，status 拨号模式永远 WARP 前置。homeip.sh 入口与 set_cfg 先 ensure_cfg 建文件与 config 段，dial/enabled/cap/cc 真能存；connect 拉清单后写 updated_at（旧版只 update 写，status 上次更新永远从未）。
+- 国内直连与 nftables 不动，零新内核。本地测试 PASS，真机待终端验证 connect 两阶段与家宽实际注入。
+
+## lee-20261227.30（2026-12-29，homeip 验活防假通过）
+
+- connect/verify 验活改查家宽节点本身：Clash API 9097 里发出家宽 tag 的 urltest 延迟为正数才算活，出口 IP 再与活台对 /24 佐证。旧版只经 5330 查出口，家宽全死回退载体时出口照样通、会假报「已连上」（与直连谷歌假通过同性质），已根治；verify 明说出口是回退的、不算家宽连上。
+- last.txt 记真正活的那台（旧版记试连名单首台，窗口 offset>0 时记错台）；试连窗口到名单尾停、不取模绕回重复试前几台，名单比上限短时 connect 到尾即停。connect 每窗口最多轮询约 60 秒等 urltest 首测。
+- 国内直连与 nftables 不动，零新内核。本地模拟：家宽全死+出口通判死、第二台活选对台记 last；真机待终端验证。
+
+## lee-20261227.29（2026-12-29，homeip ucode 语法修复）
+
+- 真机 .28 connect 报 Syntax error：homeip.uc pem_block 用了 JS 的 `new RegExp`，ucode 不支持。改字符串查找（index/substr）取 ca/cert/key/tls-crypt/tls-auth 块；全文件扫 JS 语法无其他处。ucode 语法门扩到 homeip.uc payload，防再犯。
+
+## lee-20261227.28（2026-12-29，homeip 还原 laobing 上游）
+
+- 读上游 v0.6.15 源码（app/nodes.go + main.go 两阶段）还原口径：六源原样（官方 + zjh012600.github.io 镜像等）并行竞速先到者胜、直连全拦改经主代理组拉、缓存兜底；评分降序底序、点选/上次连通排第一、443 端口优先、同 /24 打散、AUTH 黑名单沉底不删、只试 proto tcp。
+- 一键连接两阶段：阶段1 WARP 前置拨号（detour 🚀节点选择）试 10 台，整阶段不通回退阶段2 直连拨号试 8 台（无 WARP 前置也是家宽出口，生成器 dial=direct 不设 detour）；同时只发 3 台，换台轮转试连窗口，真出口验活以经核心出口 IP + generate_204 为准，连通记 last.txt 下次排第一。
+- LuCI 家宽节点页：一键连接/换下一批台按钮、评分/端口列、按评分排序、试连第 N 台状态；上限标签改 1–3，优先国家空=按评分。国内直连与 nftables 不动，零新内核。
+
+## lee-20261227.27（2026-12-29，homeip 混合方案）
+
+- 家宽上限改 3（最多3条隧道，endpoint注入零新内核）、一键连接自动换台回退（健康门）、导入链接多协议解析（vless/vmess/hy2/tuic/anytls/ss/trojan/socks5/订阅）、真连接测速（经核心generate_204计时）、国内直连不动。
+
+## lee-20261227.26（2026-12-29，隧道总数硬上限）
+
+- lee 要求必须限制同时运行隧道数量：`hp_tunnel_total_cap` 默认 36、面板可调（0=不限逃生口），载体+住宅+家宽共用预算、已发 endpoints 计入，优先级手动选中>自动优选>常驻>家宽，超限截断不发。生成日志报隧道总数/上限。
+
+## lee-20261227.25（2026-12-29，homeip 第二版：节点浏览器合并）
+
+- 合并 boat VPNGate 节点浏览器浏览筛选进 LuCI「家宽节点」页：全量节点浏览（本地清单 browse.json 前 200，不依赖在线 Worker）、国家下拉筛选、延迟/速度/国家排序、搜索、一键加入自动组（pin 优先注入，/etc/homeip/pinned.txt）、黑名单按钮。
+- 解析器 HP_HOMEIP_V2：pinned 节点最优先选中，输出 browse.json（host/ip/国家/延迟/速度/pinned/selected）；homeip.sh 新增 pin/unpin，立即重选并重生成 HomeProxy 配置。自动组总量仍 ≤24，国内直连与 nftables 不动。
+
+## lee-20261227.24（2026-12-29，homeip 家宽节点第一版）
+
+- 新项目 homeip（借 laobing-homeip 思路自写，零新内核、无 VPS 配对）：独立服务 `/etc/init.d/homeip` + `/usr/libexec/homeip/`，六源轮换经主代理拉 VPNGate 清单，解析排序（优先国家默认 JP,KR、ping 升序）、黑名单 `/etc/homeip/blacklist.txt`、临时 `/tmp/homeip`、缓存兜底。
+- 节点以 OpenVPN endpoint 注入 HomeProxy「⚡ 自动住宅出口」，detour 改写 🚀节点选择（WARP 前置拨号）；上限 `hp_homeip_cap` 默认 12（最大 24），自动组总量仍 ≤24，家宽占位、WARP 住宅补其余。无载体组不注入。
+- LuCI 中文页「家宽节点」：列表/国家筛选/启用/上限/优先国家/更新清单/出口验活（经核心查出口 IP）；测速切换复用 urltest/selector。国内直连与 nftables 不动。
+
+## lee-20261227.23（2026-12-28，关键组密探根治上游假死）
+
+- 真机根因：上游 MASQUE_H2-5 真死，探活间隔 48m 滞后拖死住宅全组 65535。关键组 main-out/⚡自动选择/⚡自动住宅出口改 5-10m 错峰密探、idle 30m 不停、tolerance 50、中断现有连接快速切换；其余组保持 45-70m 省 CPU。
+
 ## lee-20261227.22（2026-12-28，修 .21 门控变量作用域）
 
 - 修复 `.21` 的 `HP_GATE_NO_SHARED_PROBE_V1` 在共享测速循环里读取 `hp_warp_gate_tag` / `hp_ai_gate_tag` 报 `Reference error: access to undeclared variable` 导致配置生成失败、核心停跑：两个 tag 改为顶层声明，CHAIN_DETOUR 块内只赋值。门控保持 fallback 2 成员，载体 12 / 自动组 24 / 落地 24 不变。

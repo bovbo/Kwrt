@@ -303,7 +303,19 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
     });
   }
 
+  function hpDelayColor() {
+    if (document.getElementById('hp-delay-color')) return;
+    var st = document.createElement('style');
+    st.id = 'hp-delay-color';
+    st.textContent = ':root{--warning:#ffd452!important;--color-warning:#ffd452!important}' +
+      '[class*="bg-amber-"],[class*="bg-orange-"],[class*="bg-yellow-"],[class*="bg-warning"]{background-color:#ffd452!important}' +
+      '[class*="text-amber-"],[class*="text-orange-"],[class*="text-yellow-"],[class*="text-warning"]{color:#b8860b!important}' +
+      '[class*="border-amber-"],[class*="border-orange-"],[class*="border-yellow-"]{border-color:#ffd452!important}';
+    (document.head || document.documentElement).appendChild(st);
+  }
+
   function init() {
+    hpDelayColor();
     root = document.getElementById('root');
     if (!root) return;
     scanNode(root);
@@ -329,7 +341,7 @@ cat > "$T/dashboard-display-zh.js" <<'JAVASCRIPT'
     init();
 })();
 JAVASCRIPT
-sed 's@var lang = "en";@var lang = "zh-Hans";@; s@var stored = localStorage.getItem("sing-box-dashboard.language");@localStorage.setItem("sing-box-dashboard.language","zh-Hans"); var stored = "zh-Hans";@; s@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=8"></script></body>@' "$T/original-index.html" > "$T/index.html"
+sed 's@var lang = "en";@var lang = "zh-Hans";@; s@var stored = localStorage.getItem("sing-box-dashboard.language");@localStorage.setItem("sing-box-dashboard.language","zh-Hans"); var stored = "zh-Hans";@; s@<script id="hp-dashboard-display-zh"[^<]*</script>@@g; s@</body>@<script id="hp-dashboard-display-zh" src="./dashboard-display-zh.js?v=9"></script></body>@' "$T/original-index.html" > "$T/index.html"
 [ "$(grep -c 'id="hp-dashboard-display-zh"' "$T/index.html" || true)" = 1 ] || { echo '面板入口生成异常，未修改。' >&2; exit 1; }
 
 echo '检查通过：原生简体中文语言锁定、中文映射、UCI 规则读取及面板入口生成均正常。'

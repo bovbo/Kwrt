@@ -1,0 +1,13 @@
+{
+	"admin/services/homeproxy/homeip": {
+		"title": "HomeIP 家宽",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "homeproxy/homeip"
+		},
+		"depends": {
+			"acl": [ "luci-app-homeip" ]
+		}
+	}
+}
