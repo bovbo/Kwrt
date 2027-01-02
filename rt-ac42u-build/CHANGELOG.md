@@ -1,5 +1,11 @@
 # 更新说明
 
+## lee-20261227.49（2027-01-02，WARP noon 前置 / AI 入组 / 自动住宅健康轮转）
+
+- `hp_chain_sub.uc`：AmneziaWG/WireGuard peers + AWG option 转换；noon MASQUE 链接转 warp 端点；前置 YAML 落地节点（dialer-proxy）与前置端点分离；协议轮转保证 AWG/MASQUE 混入；hp_cy_flow 冒号分割修正。
+- `generate_client.uc`：隧道前置候选并入 front endpoints；生成器自动把 WARP 前置加入 `app-ai_noncn-out`；自动住宅出口经 `hp_ep_cap` 按测速记录只留测得通/待测并登记 hp-tunnels；新增 `RESIDENT_ROTATE` 让 hp_guard 重载剔出测不通节点。
+- 真机 .49：noon 106 节点（64 AWG + 42 MASQUE）接入；隧道前置 11（3 dongtai + 8 WARP）；AI 组加入 8 个 WARP 前置；自动住宅出口 6 个（2 个已测通、4 个待淘汰）；Clash API 测试 7 个 WARP 延迟 1.3-2.0s；hp-score 正在探测并自动切换。
+
 ## lee-20261227.48（2027-01-02，修复住宅自动出口组）
 
 - 真机 .47 住宅自动出口整组缺失根因：生成器只认 detour=`🚀 节点选择` 的 WARP 落地，本地双跳订阅的 12 个住宅 OpenVPN 端点（detour=`CF_PRE`）从未进入自动组，导致无 `⚡ 自动住宅出口`、`🏠 住宅优先出口`、`🏠 落地选择`、`🏠 AI 直连优先出口`，AI 规则仍直连 `app-ai_noncn-out`。
