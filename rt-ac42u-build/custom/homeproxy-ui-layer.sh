@@ -24,7 +24,7 @@
 #   - 版本与修改记录见 rt-ac42u-build/CHANGELOG.md。
 set -eu
 
-HP_LAYER_VERSION='lee-20261227.48'
+HP_LAYER_VERSION='lee-20261227.49'
 HP_LIST_SEED_VERSION='2026-12-21.2'
 R="${HPL_ROOT:-}"
 BACKUP="$R/etc/homeproxy/custom-layer/feature-original"
@@ -833,9 +833,9 @@ hp_manifest() {
 seed 0644 /etc/homeproxy/resources/default-app-rules.uci - -
 new 0755 /etc/homeproxy/scripts/core_version_cached.sh - 6691ad535afbd978f6ab450d108b2aaea5a52f0a1ddda6aa225217537fd61ae9
 patch 0755 /etc/homeproxy/scripts/firewall_post.ut 91a44be5aaf63cf2f55b403e0aa737a97fcad53895908e99a74e3b837b0488da ab5e472a47073d831a538e8d1c8d6c5e3f36c875cfefc5f705a4a1bc7fe1579a
-patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f d34e90f7943a55646353211cbcd0f7ad2a305eb4eb60e9a603b75fc407433c7b
+patch 0755 /etc/homeproxy/scripts/generate_client.uc 1ee880be5f75f36e6c3c4da461a74e5bffc001be9519109d2551657d2e41052f 027d1582c7ece8e98501b9b29dc9a884bff9c0617a136dd30dc1f46267c4fa32
 patch 0644 /etc/homeproxy/scripts/homeproxy.uc eb1330dc9acba31f42084a8429c0474f71e59bf7ca14d08e2d59b6d29764e6d4 fc00fb1c04b55278324b070fc36006325dba283765dc4f0a83fb52fb162a89df
-new 0755 /etc/homeproxy/scripts/hp_chain_sub.uc - 8d08e54b63846efa7776ff2c3b9697e8e433d4fbdab1ca9f589761e2152ff371
+new 0755 /etc/homeproxy/scripts/hp_chain_sub.uc - b2f35bb6e76ebf603081bd47d25d640c593929ffcd93667950ffb9814a1e0a2b
 new 0755 /etc/homeproxy/scripts/hp-cards.sh - 115dc4c0620cae7bc8fc4a005afaaac888b8e8de8832be8ac18dfc6a62a12b7a
 new 0755 /etc/homeproxy/scripts/hp-netq-worker.sh - 1ac5552cc3161e590f3616af7969eb635e95bb751832a25686dd8fa5c5f809bd
 new 0755 /etc/homeproxy/scripts/hp-netq.sh - 72dee5da2c84bfa39c263c9f441a3f9234332731617a1c27293e8bc0c0469015
@@ -845,9 +845,9 @@ new 0755 /etc/homeproxy/scripts/hp-score.sh - 0178a09cb9907e6f2c07b14b1ac274efe4
 new 0644 /etc/homeproxy/scripts/hp-score.uc - eef54a46b2868c1ee2b11a6d70f2a413b7212d82c3706a82d50109788ca4f147
 new 0755 /etc/homeproxy/scripts/hp_blackhole.sh - d59c4abacc0248696e032c84de7891a5bb5abf6ad527d3374fb6a04801454301
 new 0755 /etc/homeproxy/scripts/hp_deferred_restart.sh - d6d6b44c3fac9ae7a929f0b54bbb9fafb8379bb8f8652f649279d887a9711ac2
-new 0755 /etc/homeproxy/scripts/hp_guard.sh - 90582004305b60e515cdb3f7f825c2dfe018a7be23dbc054b241abf44be790d1
+new 0755 /etc/homeproxy/scripts/hp_guard.sh - 87ef9a24acf9e9c4122023d80aa8df431afb8cbe078d85c9fd66ef717427f3f3
 new 0755 /etc/homeproxy/scripts/hp_node_sets.uc - b547b609333fd226ce1d7d71b1f33bad2e4b2ab0b576f6e56ea12979170e1690
-new 0755 /etc/homeproxy/scripts/hp_tunnel_health.uc - 69757dc83da2b8b8218421657187194c1a372bf4451039d58b849ef4cbd5a507
+new 0755 /etc/homeproxy/scripts/hp_tunnel_health.uc - a8f2421e8c18bd10ae36084da6a45d276ab7b6a5fbe79f9c980dc21d1cac4407
 new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.sh - 82fbb5076dd761617524551a5639edf7d2f04c8a4a008b3b4dc1ea7b62f0073e
 new 0755 /etc/homeproxy/scripts/hp_tunnel_scan.uc - 2c98e386ea882948c3b76200d97859fa1c15eea51de636e0ba86155048564e00
 new 0755 /etc/homeproxy/scripts/start_subscription_update.sh - 76911577b177484cfa2d31b4cff4100aa4380ea7fd9f6cc1722fd81bebd7b98c
@@ -872,14 +872,14 @@ new 0644 /www/luci-static/custom-layer/homeproxy-fastdeps.js - 2a2365e5d51c51fb2
 new 0644 /www/luci-static/custom-layer/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/custom-layer/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/custom-layer/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 18584b5db6b3e5f369fda3ef38c1c742ce8f38934127d4035313e9aa88835ca0
+new 0644 /www/luci-static/custom-layer/homeproxy-theme.js - 536bdccf0444b22f26b621f157fe3b35a5cbdec61ab7e5f8b7c884b1187442da
 new 0644 /www/luci-static/custom-layer/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 new 0644 /www/luci-static/resources/homeproxy-cards.js - 47e5012f8da9bde354e194efa3e29d25bc262da50e06ebab95976167c86ae92e
 new 0644 /www/luci-static/resources/homeproxy-fastdeps.js - 2a2365e5d51c51fb2a5987e47113e99908d38c396b8aecfa082565b37a7ee652
 new 0644 /www/luci-static/resources/homeproxy-netq.js - b82f8137cbe94c8509ee8f4a49387b53bc58596bd422aa132af8f4c60f6c7244
 new 0644 /www/luci-static/resources/homeproxy-node-extras.js - db7898aa333b58844fec0f549d0b39034a105bf853c5570cc66f303cb15aaa61
 new 0644 /www/luci-static/resources/homeproxy-score.js - 09e45ca3a26af74694c0a838dc42dbddff65ed6c08a5272491a9aa486a546cee
-new 0644 /www/luci-static/resources/homeproxy-theme.js - 18584b5db6b3e5f369fda3ef38c1c742ce8f38934127d4035313e9aa88835ca0
+new 0644 /www/luci-static/resources/homeproxy-theme.js - 536bdccf0444b22f26b621f157fe3b35a5cbdec61ab7e5f8b7c884b1187442da
 new 0644 /www/luci-static/resources/homeproxy-urltest-selector.js - 41a2842513a3249fbe1bc4d27f3dba7c08fd7974849096faad6cf2a99720d1f8
 patch 0644 /www/luci-static/resources/homeproxy.js f0e89f930282fd3cdef2e552d1e8f50dc1c88930d3cb4f15a8ddd09d8f235585 dce4497bd15821355e86a231b0793b382a61bd8f018c6a499158ef1b21ff0d7a
 patch 0644 /www/luci-static/resources/view/homeproxy/client.js 83a991cb07176519945385797629ca395e842205db1ce7e2b46c5f6e7639a32d 9d63dcbfdcfee5a3a3eabb845f40481d4570748c49558f7543794ecfb49328e0
@@ -1175,7 +1175,7 @@ const DEF_VG = 'https://boat.gigi-3e5.workers.dev';
 const VG_CSV = 'https://www.vpngate.net/api/iphone/';
 const GROUP_CF = 'CF_PRE', GROUP_VG = 'VG_AUTO';
 const MAIL_PORTS = { '25': 1, '465': 1, '587': 1, '995': 1 };
-const FRONT_TYPES = { vless: 1, vmess: 1, trojan: 1, shadowsocks: 1, hysteria2: 1, hysteria: 1, tuic: 1, anytls: 1 };
+const FRONT_TYPES = { vless: 1, vmess: 1, trojan: 1, shadowsocks: 1, hysteria2: 1, hysteria: 1, tuic: 1, anytls: 1, masque: 1, warp: 1, wireguard: 1, awg: 1, 'masque-client': 1 };
 const COUNTRY_CN = {
 	JP: '日本', US: '美国', KR: '韩国', TW: '台湾', HK: '香港', SG: '新加坡', GB: '英国', DE: '德国', FR: '法国',
 	CA: '加拿大', AU: '澳大利亚', NL: '荷兰', RU: '俄罗斯', IN: '印度', BR: '巴西', VN: '越南', TH: '泰国',
@@ -1462,7 +1462,9 @@ function hp_cy_flow(s, anchors) {
 		while (pos < n) {
 			const d = substr(s, pos, 1);
 			if (index(stops, d) >= 0) {
-				if (d !== ':' || pos + 1 >= n || match(substr(s, pos + 1, 1), /[ \t,}\]]/)) break;
+				if (d !== ':') break;
+				const nx = substr(s, pos + 1, 1);
+				if (nx === '' || nx === ' ' || nx === '\t' || nx === ',' || nx === '}' || nx === ']') break;
 			}
 			pos++;
 		}
@@ -1707,7 +1709,9 @@ function hp_cy_alpn(p) {
 /* 单个 Clash 代理 → { link } 或 { obj }；不支持返回 { skip: 原因 } */
 function hp_cy_proxy(p) {
 	const t = lc(hp_cy_s(p.type)), name = hp_cy_s(p.name), host = hp_cy_host(p.server), port = int(p.port || 0);
-	if (!length(name) || !length(hp_cy_s(p.server)) || port < 1 || port > 65535)
+	/* HP_CHAIN_WARP_FRONT_V1: WARP/AmneziaWG 只写 peers 列表没有顶层 server/port */
+	const peers_only = (t === 'wireguard' || t === 'awg') && type(p.peers) === 'array' && length(p.peers) > 0;
+	if (!length(name) || (!peers_only && (!length(hp_cy_s(p.server)) || port < 1 || port > 65535)))
 		return { skip: 'missing server/port' };
 	const frag = '#' + urlencode(name);
 	const sni = p.servername || p.sni || null;
@@ -1814,13 +1818,50 @@ function hp_cy_proxy(p) {
 		let addr = [];
 		if (p.ip) push(addr, index(hp_cy_s(p.ip), '/') >= 0 ? hp_cy_s(p.ip) : (hp_cy_s(p.ip) + '/32'));
 		if (p.ipv6) push(addr, index(hp_cy_s(p.ipv6), '/') >= 0 ? hp_cy_s(p.ipv6) : (hp_cy_s(p.ipv6) + '/128'));
-		if (!length(hp_cy_s(p['private-key'])) || !length(hp_cy_s(p['public-key'])) || !length(addr))
+		if (!length(hp_cy_s(p['private-key'])) || !length(addr))
 			return { skip: 'wireguard missing keys/ip' };
-		let peer = { address: hp_cy_s(p.server), port: port, public_key: hp_cy_s(p['public-key']),
-			allowed_ips: (type(p['allowed-ips']) === 'array') ? p['allowed-ips'] : [ '0.0.0.0/0', '::/0' ] };
-		if (p['pre-shared-key']) peer.pre_shared_key = hp_cy_s(p['pre-shared-key']);
-		if (type(p.reserved) === 'array') peer.reserved = p.reserved;
-		let ep = { type: 'wireguard', tag: name, address: addr, private_key: hp_cy_s(p['private-key']), peers: [ peer ] };
+		/* HP_CHAIN_WARP_FRONT_V1: peers 列表（WARP.yaml / AmneziaWG）与顶层 server/public-key 两种写法统一 */
+		const has_peers = (type(p.peers) === 'array' && length(p.peers) > 0);
+		const hp_cy_peer = function(server, pport, pub, psk, allowed, reserved, keepalive) {
+			if (!length(server) || pport < 1 || pport > 65535 || !length(pub)) return null;
+			let peer = { address: server, port: pport, public_key: pub,
+				allowed_ips: (type(allowed) === 'array' && length(allowed)) ? allowed : [ '0.0.0.0/0', '::/0' ] };
+			if (length(psk)) peer.pre_shared_key = psk;
+			if (type(reserved) === 'array') peer.reserved = reserved;
+			if (keepalive > 0) peer.persistent_keepalive_interval = keepalive;
+			return peer;
+		};
+		let peers = [];
+		if (has_peers) {
+			for (let cp in p.peers) {
+				if (type(cp) !== 'object') continue;
+				const peer = hp_cy_peer(hp_cy_s(cp.server), int(cp.port || 0), hp_cy_s(cp['public-key']),
+					hp_cy_s(cp['pre-shared-key']), cp['allowed-ips'], cp.reserved,
+					int(cp['persistent-keepalive'] || p['persistent-keepalive'] || 0));
+				if (peer) push(peers, peer);
+			}
+		} else {
+			const peer = hp_cy_peer(hp_cy_s(p.server), port, hp_cy_s(p['public-key']),
+				hp_cy_s(p['pre-shared-key']), p['allowed-ips'], p.reserved,
+				int(p['persistent-keepalive'] || 0));
+			if (peer) push(peers, peer);
+		}
+		if (!length(peers))
+			return { skip: 'wireguard missing peer' };
+		let ep = { type: 'wireguard', tag: name, address: addr, private_key: hp_cy_s(p['private-key']), peers: peers };
+		const ao = p['amnezia-wg-option'];
+		if (type(ao) === 'object' && length(keys(ao))) {
+			let awg = {};
+			for (let k in [ 'jc', 'jmin', 'jmax', 's1', 's2', 's3', 's4' ]) {
+				const v = int(ao[k] || 0);
+				if (v) awg[k] = v;
+			}
+			for (let k in [ 'h1', 'h2', 'h3', 'h4', 'i1', 'i2', 'i3', 'i4', 'i5' ]) {
+				const v = hp_cy_s(ao[k] == null ? '' : ao[k]);
+				if (length(v)) awg[k] = v;
+			}
+			if (length(keys(awg))) { ep.type = 'awg'; ep.awg = awg; }
+		}
 		if (int(p.mtu || 0) >= 576) ep.mtu = int(p.mtu);
 		return { obj: ep, udp: true };
 	}
@@ -2100,13 +2141,84 @@ function parse_links(body) {
 }
 
 let PARSE_FMT = '';
+/* HP_CHAIN_WARP_FRONT_V1：WARP MASQUE 节点（noon 等 Clash YAML）→ hiddify-core warp 端点对象 */
+function hp_cy_warp_host(host) {
+	host = lc(trim(host || ''));
+	if (!length(host)) return false;
+	let m = match(host, /^\[([^\]]+)\](:[0-9]+)?$/);
+	if (m) host = m[1];
+	else if (index(host, ':') >= 0) { m = match(host, /^([^:]+):[0-9]+$/); if (m) host = m[1]; }
+	let v4 = null;
+	m = match(host, /^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$/);
+	if (m) v4 = ((+m[1]) * 16777216) + ((+m[2]) * 65536) + ((+m[3]) * 256) + (+m[4]);
+	if (v4 !== null) {
+		for (let p in [ ['162.159.192.0', 21], ['188.114.96.0', 20], ['8.6.112.0', 24], ['8.34.70.0', 24], ['8.34.146.0', 24],
+		                ['8.35.211.0', 24], ['8.39.125.0', 24], ['8.39.204.0', 24], ['8.39.214.0', 24], ['8.47.69.0', 24] ]) {
+			const mm = match(p[0], /^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$/);
+			const base = ((+mm[1]) * 16777216) + ((+mm[2]) * 65536) + ((+mm[3]) * 256) + (+mm[4]);
+			if (v4 >= base && v4 < base + (2 ** (32 - p[1]))) return true;
+		}
+		return false;
+	}
+	if (index(host, ':') >= 0) {
+		for (let p in [ '2606:4700:100:', '2606:4700:d0:', '2606:4700:102:', '2606:4700:103:', '2606:4700:104:' ])
+			if (substr(host, 0, length(p)) === p) return true;
+		return false;
+	}
+	host = replace(host, /\.$/, '');
+	return host === 'cloudflareclient.com' || substr(host, -21) === '.cloudflareclient.com';
+}
+function hp_cy_masque_obj(link, name) {
+	const h = index(link, '#');
+	const raw = substr(link, 9, h >= 0 ? h - 9 : -1);
+	const qi = index(raw, '?');
+	const hp = host_port(qi >= 0 ? substr(raw, 0, qi) : raw);
+	if (!hp) return null;
+	const qp = qs_parse(qi >= 0 ? substr(raw, qi + 1) : '');
+	const pk = qp.privatekey || qp.privateKey || '', pub = qp.publickey || qp.publicKey || '';
+	if (!length(pk) || !length(pub)) return null;
+	const host = hp[0], port = hp[1] || '443';
+	if (!hp_cy_warp_host(host)) return null; /* 仅 WARP 端点，普通 MASQUE 不做前置 */
+	let ipv4 = '', ipv6 = '';
+	for (let a in split(qp.ip || '', ',')) {
+		a = replace(trim(a), /\/[0-9]+$/, '');
+		if (!length(a)) continue;
+		if (index(a, ':') >= 0) { if (!length(ipv6)) ipv6 = a; }
+		else if (!length(ipv4)) ipv4 = a;
+	}
+	if (!length(ipv4)) ipv4 = '172.16.0.2';
+	const ep = (index(host, ':') >= 0 ? ('[' + host + ']:' + port) : (host + ':' + port));
+	const tr = lc(qp.transport || qp.vhttp || '');
+	const vhttp = (tr === 'h2' || tr === 'h3') ? tr : null;
+	let dev = { private_key: pk, endpoint_public_key: pub, ipv4: ipv4, endpoint_v4: ep };
+	if (length(ipv6)) dev.ipv6 = ipv6;
+	if (vhttp === 'h2') dev.endpoint_h2_v4 = ep;
+	const mtu = int(qp.mtu || 0);
+	return { type: 'warp', tag: name, mode: 'masque', mtu: (mtu >= 576 && mtu <= 9000) ? mtu : 1280,
+	         scanner: { enabled: false },
+	         masque: { enabled: true, server_name: qp.sni || '', vhttp: vhttp,
+	                   tls: { insecure: (qp.insecure === '1' || qp.insecure === 'true' || qp.insecure === true) ? true : false },
+	                   device: dev } };
+}
 function parse_front_yaml(raw) {
 	let out = [];
 	const y = hp_cy_parse(raw);
 	for (let p in y.proxies) {
 		if (type(p) !== 'object' || match('' + (p.name || ''), INFO_RE)) continue;
+		/* 链式落地节点（dialer-proxy）只做落地，不做前置 */
+		if (length(hp_cy_s(p['dialer-proxy']))) continue;
 		const r = hp_cy_proxy(p);
+		if (r.obj && (r.obj.type in [ 'wireguard', 'awg', 'masque', 'warp' ])) {
+			const o = r.obj; o.tag = hp_cy_s(p.name);
+			push(out, o);
+			continue;
+		}
 		if (!r.link) continue;
+		if (substr(r.link, 0, 9) === 'masque://') {
+			const o = hp_cy_masque_obj(r.link, hp_cy_s(p.name));
+			if (o) push(out, o);
+			continue;
+		}
 		const o = link_to_outbound(r.link);
 		if (!o) continue;
 		if (r.insecure && type(o.tls) === 'object') o.tls.insecure = true;
@@ -2136,16 +2248,45 @@ function parse_front(path) {
 	PARSE_FMT = 'sing-box JSON';
 	let out = [];
 	for (let o in j.outbounds) {
-		if (type(o) !== 'object' || !FRONT_TYPES[o.type] || !length(o.server) || !o.server_port) continue;
+		if (type(o) !== 'object' || !FRONT_TYPES[o.type]) continue;
+		const hp_epfront = (o.type in [ 'wireguard', 'awg', 'masque', 'warp', 'masque-client' ]);
+		if (!hp_epfront && (!length(o.server) || !o.server_port)) continue;
+		if (!hp_epfront && length(o.detour)) continue;
 		if (match(o.tag || '', INFO_RE)) continue;
-		delete o.detour;
+		if (!hp_epfront) delete o.detour;
 		delete o.routing_mark;
 		push(out, o);
 	}
 	return out;
 }
 
-let front_outbounds = [], front_tags = [], used = { [GROUP_CF]: 1, [GROUP_VG]: 1, 'PROXY': 1, 'direct': 1 };
+let front_outbounds = [], front_endpoints = [], front_tags = [], used = { [GROUP_CF]: 1, [GROUP_VG]: 1, 'PROXY': 1, 'direct': 1 };
+/* HP_CHAIN_WARP_FRONT_V1：前置订阅里 AWG / WireGuard / MASQUE 端点协议轮转选入，避免只取到同一种协议 */
+function mix_front_list(list) {
+	let has_ep = false;
+	for (let o in list) if (type(o) === 'object' && (o.type in [ 'wireguard', 'awg', 'masque', 'warp', 'masque-client' ])) { has_ep = true; break; }
+	if (!has_ep) return list;
+	let kinds = [ 'awg', 'h2', 'h3', 'other' ], buckets = {}, out = [];
+	for (let o in list) {
+		if (type(o) !== 'object') continue;
+		let k = 'other';
+		if (o.type === 'wireguard' || o.type === 'awg') k = 'awg';
+		else if (o.type === 'warp' || o.type === 'masque' || o.type === 'masque-client') {
+			const vh = (type(o.masque) === 'object') ? o.masque.vhttp : null;
+			k = (vh === 'h2') ? 'h2' : ((vh === 'h3') ? 'h3' : 'other');
+		}
+		if (!buckets[k]) buckets[k] = [];
+		push(buckets[k], o);
+	}
+	for (let round = 0; ; round++) {
+		let prog = false;
+		for (let k in kinds) {
+			if (buckets[k] && round < length(buckets[k])) { push(out, buckets[k][round]); prog = true; }
+		}
+		if (!prog) break;
+	}
+	return out;
+}
 function uniq_tag(base) {
 	let t = base, i = 2;
 	while (used[t]) t = base + ' #' + i++;
@@ -2252,6 +2393,7 @@ for (let i = 0; i < length(FRONT_SRC) && i < MAX_SOURCES; i++) {
 		log(sprintf('前置 %s 能下载但认不出节点（试过：%s）', name, join('、', got_fmt)));
 	fs.unlink(tmp);
 	if (length(list)) {
+		list = mix_front_list(list);
 		list = slice(list, 0, FRONT_N);
 		save_cache('front-' + shash(src) + '.json', { list: list, url: ok_t[0], ua: ok_t[1] }); /* 不存src全地址，防令牌落盘 */
 	} else {
@@ -2270,7 +2412,8 @@ for (let k = 0; k < FRONT_N; k++)
 		if (k >= length(pf.list) || length(front_tags) >= FRONT_TOTAL) continue;
 		let o = pf.list[k];
 		o.tag = uniq_tag(pf.name + ' ' + (o.tag || (o.server + ':' + o.server_port)));
-		push(front_outbounds, o);
+		if (o.type in [ 'wireguard', 'awg', 'masque', 'warp', 'openvpn-client' ]) push(front_endpoints, o);
+		else push(front_outbounds, o);
 		push(front_tags, o.tag);
 	}
 per_front = null;
@@ -2763,7 +2906,7 @@ let endpoints = [];
 	}
 }
 
-if (!length(endpoints) && !length(front_outbounds)) {
+if (!length(endpoints) && !length(front_outbounds) && !length(front_endpoints)) {
 	log('前置和落地全部失败，不输出订阅（HomeProxy 会保留现有节点）');
 	exit(1);
 }
@@ -2779,7 +2922,7 @@ if (length(ep_tags))
 push(outbounds, { type: 'selector', tag: 'PROXY', outbounds: filter([ length(ep_tags) ? GROUP_VG : null, length(front_tags) ? GROUP_CF : null ], (x) => x) });
 push(outbounds, { type: 'direct', tag: 'direct' });
 
-const s = sprintf('%J', { outbounds: outbounds, endpoints: endpoints });
+const s = sprintf('%J', { outbounds: outbounds, endpoints: [ ...front_endpoints, ...endpoints ] });
 fs.writefile(OUT + '.tmp', s);
 fs.rename(OUT + '.tmp', OUT);
 log(sprintf('已生成：前置 %d 个，落地 %d 个 → %s', length(front_tags), length(ep_tags), OUT));
@@ -4520,6 +4663,16 @@ tunnel_health() {
 			log '主节点组里的节点全部测不通（外网本来就不通），自动换下一批隧道节点并重新应用 HomeProxy（核心原地热重载）；期间国内照常（uci set homeproxy.config.hp_tunnel_rotate=0 可关闭）。'
 			( sleep 2; /etc/init.d/homeproxy reload ) >/dev/null 2>&1 </dev/null &
 			;;
+		# HP_CHAIN_RESIDENT_HEALTH_V1：自动住宅出口有测不通的成员 → 重载一次，生成器只保留测得通/待测
+		'RESIDENT_ROTATE '*)
+			set -- ${line#RESIDENT_ROTATE }
+			last=$(cat "$RUN_DIR/hp-res-rotate.last" 2>/dev/null || echo 0)
+			now=$(date +%s)
+			[ $((now - last)) -ge 900 ] || continue
+			echo "$now" > "$RUN_DIR/hp-res-rotate.last"
+			log "自动住宅出口有 $1 个测不通，重新生成时剔出自动组（测得通 $2 / 待测 $3），核心原地热重载。"
+			( sleep 2; /etc/init.d/homeproxy reload ) >/dev/null 2>&1 </dev/null &
+			;;
 		# HP_OVPN_REFILL：OpenVPN 自动测速组测得通的太少 → 换一批 / 重新拉订阅（面板：路由设置 → OpenVPN 节点自动补充）
 		'OVPN_ROTATE '*)
 			set -- ${line#OVPN_ROTATE }
@@ -4796,6 +4949,23 @@ if (type(mo) === 'object' && type(mo.all) === 'array' && length(mo.all) && (+st.
 		if (alive(px[m])) { any = true; break; }
 	if (!any)
 		print('ROTATE\n');
+}
+
+/* HP_CHAIN_RESIDENT_HEALTH_V1：自动住宅出口里出现确认测不通的成员时，让 guard 重载一次，
+ * 生成器 hp_ep_cap 会按测速记录把死节点剔出自动组（只留测得通/待测）。 */
+const ag = px['⚡ 自动住宅出口'];
+if (type(ag) === 'object' && type(ag.all) === 'array' && length(ag.all)) {
+	let badn = 0, okn = 0, untested = 0;
+	for (let m in ag.all) {
+		const id = st.tags[m];
+		const h = length(id) ? health[id] : null;
+		const pp = px[m];
+		if (alive(pp)) okn++;
+		else if (type(h) === 'object' && h.s === 'bad') badn++;
+		else if (type(pp) !== 'object' || type(pp.history) !== 'array' || !length(pp.history)) untested++;
+	}
+	if (badn > 0 && okn + untested > 0)
+		print(sprintf('RESIDENT_ROTATE %d %d %d\n', badn, okn, untested));
 }
 
 /* HP_OVPN_REFILL：分流规则用的「OpenVPN 自动测速组」自动补充（面板：客户端设置 → 路由设置 → OpenVPN 节点自动补充）
@@ -8477,7 +8647,7 @@ hp_put /www/luci-static/custom-layer/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.48';
+const HP_LAYER_VERSION='lee-20261227.49';
 /* .41 auto-expand truncated help */
 try{const hpExpand=()=>{document.querySelectorAll('button,a').forEach(b=>{if(b.dataset&&b.dataset.hpDone)return;if(/显示完整|展开完整|Show more|Show full/.test(b.textContent||'')){b.dataset.hpDone='1';try{b.click();}catch(e){}b.style.display='none';}});};new MutationObserver(()=>setTimeout(hpExpand,50)).observe(document.documentElement,{childList:true,subtree:true});[100,500,1500,3000,6000].forEach(t=>setTimeout(hpExpand,t));}catch(e){}
 /* .44 说明真修复：说明节点搬到字段行末尾全宽，不再困在字段列里被压窄 */
@@ -12777,7 +12947,7 @@ hp_put /www/luci-static/resources/homeproxy-theme.js <<'__HP_EOF__'
 'require rpc';
 'require uci';
 /* HomeProxy UI clean: one style authority; native LuCI control behaviour is untouched. */
-const HP_LAYER_VERSION='lee-20261227.48';
+const HP_LAYER_VERSION='lee-20261227.49';
 /* .41 auto-expand truncated help */
 try{const hpExpand=()=>{document.querySelectorAll('button,a').forEach(b=>{if(b.dataset&&b.dataset.hpDone)return;if(/显示完整|展开完整|Show more|Show full/.test(b.textContent||'')){b.dataset.hpDone='1';try{b.click();}catch(e){}b.style.display='none';}});};new MutationObserver(()=>setTimeout(hpExpand,50)).observe(document.documentElement,{childList:true,subtree:true});[100,500,1500,3000,6000].forEach(t=>setTimeout(hpExpand,t));}catch(e){}
 /* .44 说明真修复：说明节点搬到字段行末尾全宽，不再困在字段列里被压窄 */
@@ -16289,7 +16459,7 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2907,947 @@
+@@ -1626,0 +2907,976 @@
 +/* HP_GATE_NO_SHARED_PROBE_V1 lee 2026-12-28：门控组 tag 必须在顶层声明，
 + * 下面的零额度共享测速循环要用；放在 CHAIN_DETOUR 块内会报 undeclared variable。 */
 +let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
@@ -16790,11 +16960,16 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +				if (index(lbl, nm) >= 0) { cc = hp_cr_ccs[nm]; break; }
 +			push(hp_cr_eps, { id: ncfg['.name'], t: node_out_tag(ncfg['.name']), cc: cc, lbl: lbl });
 +		});
++		/* HP_CHAIN_RESIDENT_HEALTH_V1：经 hp_ep_cap 按测速记录筛选，只启用测得通 / 待测的住宅
++		 * 落地（测不通的排最后并跳过），数量受 hp_tunnel_cap 限制；同时把端点登记进
++		 * hp-tunnels.json，hp_tunnel_health / hp_tunnel_scan 会持续记录健康状态。 */
++		let hp_cr_ids = map(hp_cr_eps, (x) => x.id);
++		let hp_cr_pick = length(hp_cr_ids) ? hp_ep_cap(hp_cr_ids, '自动住宅出口', false) : [];
 +		let hp_cr_tags = [];
-+		for (let x in hp_cr_eps) {
++		for (let id in hp_cr_pick) {
 +			if (length(hp_cr_tags) >= 24) break;
-+			if (!emitted_tags[x.t] && !hp_tot_room()) continue;
-+			const t = ensure_node_emitted(x.id);
++			if (!hp_tot_room()) continue;
++			const t = ensure_node_emitted(id);
 +			if (t && index(hp_cr_tags, t) < 0) { push(hp_cr_tags, t); hp_tot_used = length(config.endpoints || []); }
 +		}
 +		for (let it in config.endpoints)
@@ -16858,9 +17033,12 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		if (length(hp_warp_carrier_tag) && item.detour === '🚀 节点选择') { item.detour = hp_warp_carrier_tag; continue; }
 +		const meta = hp_chain_meta[item.tag] || {};
 +		const gh = meta.grouphash || 'auto';
-+		let cand_ids = gh_fronts[gh] || [];
-+		let fg_key = length(cand_ids) ? gh : 'any';
-+		if (!length(cand_ids) && length(gh_eps[gh] || [])) { cand_ids = gh_eps[gh]; fg_key = 'ep:' + gh; }
++		/* HP_CHAIN_WARP_FRONT_V1：同一订阅的无 detour 端点（WARP AmneziaWG/WireGuard/MASQUE）
++		 * 也并进「隧道前置」候选，与普通前置一起测速选优。 */
++		let cand_ids = [];
++		for (let fi in (gh_fronts[gh] || [])) push(cand_ids, fi);
++		for (let ei in (gh_eps[gh] || [])) push(cand_ids, ei);
++		let fg_key = length(gh_fronts[gh] || []) ? gh : (length(cand_ids) ? ('ep:' + gh) : 'any');
 +		if (!length(cand_ids)) cand_ids = all_fronts;
 +		if (length(cand_ids)) {
 +			const fg_tag = hp_front_tag(fg_key);
@@ -16892,6 +17070,27 @@ hp_diff /etc/homeproxy/scripts/generate_client.uc <<'__HP_EOF__'
 +		}
 +		delete item.detour;
 +		if (length(self_mark)) item.routing_mark = int(self_mark);
++	}
++	/* HP_CHAIN_WARP_AI_V1：把进入「隧道前置」的 WARP 端点（AmneziaWG / WireGuard / MASQUE）
++	 * 也加入 app-ai_noncn-out（AI 服务·非大陆组），由核心 AI 探活（Gemini/ChatGPT/Muse）
++	 * 选出真能过 AI 的节点；住宅出口回退逻辑不变。 */
++	let hp_wai_grp = null;
++	for (let o in config.outbounds)
++		if (o && o.tag === 'app-ai_noncn-out' && type(o.outbounds) === 'array') { hp_wai_grp = o; break; }
++	if (hp_wai_grp) {
++		let hp_wai_front = {};
++		for (let o in config.outbounds)
++			if (o && type(o.tag) === 'string' && index(o.tag, '隧道前置') === 0 && type(o.outbounds) === 'array')
++				for (let m in o.outbounds) hp_wai_front[m] = true;
++		let hp_wai_types = { wireguard: 1, awg: 1, amneziawg: 1, warp: 1, masque: 1, 'masque-client': 1 };
++		let hp_wai_added = 0;
++		for (let e in config.endpoints)
++			if (e && hp_wai_types[e.type] && hp_wai_front[e.tag] && index(hp_wai_grp.outbounds, e.tag) < 0) {
++				push(hp_wai_grp.outbounds, e.tag);
++				hp_wai_added++;
++			}
++		if (hp_wai_added)
++			hp_ep_cap_log(sprintf('AI 服务组加入 WARP 前置 %d 个（AmneziaWG/WireGuard/MASQUE），由 AI 探活选优。', hp_wai_added));
 +	}
 +}
 +/* HP_CHAIN_DETOUR end */

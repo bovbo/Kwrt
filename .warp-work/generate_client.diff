@@ -1386,7 +1386,7 @@
 +  config.dns.rules = hp_ordered_dns;
 +}
 +/* HP_APP_DNS_ORDER_V1_END */
-@@ -1626,0 +2907,947 @@
+@@ -1626,0 +2907,976 @@
 +/* HP_GATE_NO_SHARED_PROBE_V1 lee 2026-12-28：门控组 tag 必须在顶层声明，
 + * 下面的零额度共享测速循环要用；放在 CHAIN_DETOUR 块内会报 undeclared variable。 */
 +let hp_warp_gate_tag = '', hp_ai_gate_tag = '';
@@ -1887,11 +1887,16 @@
 +				if (index(lbl, nm) >= 0) { cc = hp_cr_ccs[nm]; break; }
 +			push(hp_cr_eps, { id: ncfg['.name'], t: node_out_tag(ncfg['.name']), cc: cc, lbl: lbl });
 +		});
++		/* HP_CHAIN_RESIDENT_HEALTH_V1：经 hp_ep_cap 按测速记录筛选，只启用测得通 / 待测的住宅
++		 * 落地（测不通的排最后并跳过），数量受 hp_tunnel_cap 限制；同时把端点登记进
++		 * hp-tunnels.json，hp_tunnel_health / hp_tunnel_scan 会持续记录健康状态。 */
++		let hp_cr_ids = map(hp_cr_eps, (x) => x.id);
++		let hp_cr_pick = length(hp_cr_ids) ? hp_ep_cap(hp_cr_ids, '自动住宅出口', false) : [];
 +		let hp_cr_tags = [];
-+		for (let x in hp_cr_eps) {
++		for (let id in hp_cr_pick) {
 +			if (length(hp_cr_tags) >= 24) break;
-+			if (!emitted_tags[x.t] && !hp_tot_room()) continue;
-+			const t = ensure_node_emitted(x.id);
++			if (!hp_tot_room()) continue;
++			const t = ensure_node_emitted(id);
 +			if (t && index(hp_cr_tags, t) < 0) { push(hp_cr_tags, t); hp_tot_used = length(config.endpoints || []); }
 +		}
 +		for (let it in config.endpoints)
@@ -1955,9 +1960,12 @@
 +		if (length(hp_warp_carrier_tag) && item.detour === '🚀 节点选择') { item.detour = hp_warp_carrier_tag; continue; }
 +		const meta = hp_chain_meta[item.tag] || {};
 +		const gh = meta.grouphash || 'auto';
-+		let cand_ids = gh_fronts[gh] || [];
-+		let fg_key = length(cand_ids) ? gh : 'any';
-+		if (!length(cand_ids) && length(gh_eps[gh] || [])) { cand_ids = gh_eps[gh]; fg_key = 'ep:' + gh; }
++		/* HP_CHAIN_WARP_FRONT_V1：同一订阅的无 detour 端点（WARP AmneziaWG/WireGuard/MASQUE）
++		 * 也并进「隧道前置」候选，与普通前置一起测速选优。 */
++		let cand_ids = [];
++		for (let fi in (gh_fronts[gh] || [])) push(cand_ids, fi);
++		for (let ei in (gh_eps[gh] || [])) push(cand_ids, ei);
++		let fg_key = length(gh_fronts[gh] || []) ? gh : (length(cand_ids) ? ('ep:' + gh) : 'any');
 +		if (!length(cand_ids)) cand_ids = all_fronts;
 +		if (length(cand_ids)) {
 +			const fg_tag = hp_front_tag(fg_key);
@@ -1989,6 +1997,27 @@
 +		}
 +		delete item.detour;
 +		if (length(self_mark)) item.routing_mark = int(self_mark);
++	}
++	/* HP_CHAIN_WARP_AI_V1：把进入「隧道前置」的 WARP 端点（AmneziaWG / WireGuard / MASQUE）
++	 * 也加入 app-ai_noncn-out（AI 服务·非大陆组），由核心 AI 探活（Gemini/ChatGPT/Muse）
++	 * 选出真能过 AI 的节点；住宅出口回退逻辑不变。 */
++	let hp_wai_grp = null;
++	for (let o in config.outbounds)
++		if (o && o.tag === 'app-ai_noncn-out' && type(o.outbounds) === 'array') { hp_wai_grp = o; break; }
++	if (hp_wai_grp) {
++		let hp_wai_front = {};
++		for (let o in config.outbounds)
++			if (o && type(o.tag) === 'string' && index(o.tag, '隧道前置') === 0 && type(o.outbounds) === 'array')
++				for (let m in o.outbounds) hp_wai_front[m] = true;
++		let hp_wai_types = { wireguard: 1, awg: 1, amneziawg: 1, warp: 1, masque: 1, 'masque-client': 1 };
++		let hp_wai_added = 0;
++		for (let e in config.endpoints)
++			if (e && hp_wai_types[e.type] && hp_wai_front[e.tag] && index(hp_wai_grp.outbounds, e.tag) < 0) {
++				push(hp_wai_grp.outbounds, e.tag);
++				hp_wai_added++;
++			}
++		if (hp_wai_added)
++			hp_ep_cap_log(sprintf('AI 服务组加入 WARP 前置 %d 个（AmneziaWG/WireGuard/MASQUE），由 AI 探活选优。', hp_wai_added));
 +	}
 +}
 +/* HP_CHAIN_DETOUR end */

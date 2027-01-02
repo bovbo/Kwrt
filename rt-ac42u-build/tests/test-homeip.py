@@ -16,7 +16,7 @@ assert 'hp_put /etc/homeproxy/scripts/hp_chain_sub.uc' in layer
 assert 'HP_CHAIN_LOCAL' in layer and 'HP_CHAIN_PURE_SRC' in layer and 'HP_CHAIN_CC_HARD' in layer
 assert '/etc/homeproxy/scripts/hp_chain_sub.uc' in rows
 assert 'hp_unify_check' in layer and 'unify-check' in layer
-assert layer.count('lee-20261227.48') == 3
+assert layer.count('lee-20261227.49') == 3
 # 住宅落地/门控保留（精简不能整块删 HP_CHAIN_DETOUR）
 diff = hp_layer.diff('/etc/homeproxy/scripts/generate_client.uc')
 assert 'HP_CHAIN_DETOUR' in diff and 'hp_warp_land_auto_tag' in diff
