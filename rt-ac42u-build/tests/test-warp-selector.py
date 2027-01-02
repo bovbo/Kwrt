@@ -57,7 +57,7 @@ assert 'hp_cy_peer' in uadded and uadded.count('persistent_keepalive_interval') 
 assert 'config.endpoints = null' in added
 assert ": 10) + 's'" in uadded and ": 60) + 's'" in uadded  # ping fallback, not hardcoded override
 assert 'hp_put /etc/homeproxy/scripts/hp_chain_sub.uc' in layer  # .38 双跳生成器恢复
-assert layer.count('lee-20261227.38') == 3
+assert layer.count('lee-20261227.46') == 3
 assert 'HP_CRITICAL_PROBE_V1' in layer
 assert layer.count('HP_WARP_SETTINGS_UI_V18') == 4 and layer.count('hp-warp-settings') >= 4 and 'lee-20261227.11' not in layer
 # lee 2026-12-28 health gate: fallback[auto residential, carrier selector],
